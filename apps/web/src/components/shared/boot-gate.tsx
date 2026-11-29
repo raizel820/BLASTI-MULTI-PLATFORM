@@ -66,6 +66,14 @@ export function BootGate({ onDone }: { onDone: () => void }) {
 
   useEffect(() => {
     let cancelled = false;
+    // 0.6.128 dev fix — React 18 StrictMode (reactStrictMode: true) mounts →
+    // unmounts → remounts the component while PRESERVING refs. Without
+    // re-arming here, mount #1's finish() left doneRef=true, its onDone timer
+    // was cancelled by the StrictMode cleanup, and mount #2's finish() bailed
+    // on the stale doneRef → onDone never fired → the gate trapped the user
+    // behind the splash forever (dev only; production never double-invokes).
+    // Re-arm on every effect run: onDone is idempotent (setBootReady(true)).
+    doneRef.current = false;
     const startedAt = Date.now();
     const timers: ReturnType<typeof setTimeout>[] = [];
 

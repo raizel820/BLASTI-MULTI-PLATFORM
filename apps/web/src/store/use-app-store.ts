@@ -89,6 +89,10 @@ export type ViewName =
   | 'customer-agency-profile'
   | 'customer-branch-profile'
   | 'customer-search'
+  // 0.6.128 — dedicated customer reservation page (service list →
+  // reservation-now / more-settings with pinned date+time). Opened from the
+  // redesigned research-card "Reserve now" button.
+  | 'customer-reservation'
   // 'customer-sms-wallet' removed (UI audit R-6): the view existed in the union
   // and URL maps but had NO render case — a dead link. The wallet lives in the
   // profile surface; re-add as a real view when it gets a dedicated screen.
@@ -264,6 +268,14 @@ interface AppState {
   // Task 83 — customer-facing BRANCH profile (session-scoped, NOT persisted).
   branchProfileId: string | null;
 
+  // 0.6.128 — dedicated reservation page target (session-scoped, NOT
+  // persisted): the agency whose queue the customer is joining, plus the
+  // optional branch context (services/reservations are agency-level, so a
+  // branch card books the parent agency's queue — the page shows the branch
+  // name so the customer knows where they are going).
+  reservationAgencyId: string | null;
+  reservationBranchName: string | null;
+
   // Actions
   setUser: (user: UserState | null) => void;
   /**
@@ -301,6 +313,8 @@ interface AppState {
   /** Task 81 — open the customer-facing agency profile view for this agency. */
   setAgencyProfileId: (id: string | null) => void;
   setBranchProfileId: (id: string | null) => void;
+  /** 0.6.128 — open the dedicated reservation page for this agency (+ optional branch label). */
+  setReservationTarget: (target: { agencyId: string; branchName?: string | null } | null) => void;
 }
 
 // ─── Hash-based navigation helpers ─────────────────────────────────────────
@@ -319,6 +333,7 @@ const viewHashMap: Record<ViewName, string> = {
   'customer-agency-profile': '#/customer/agency-profile',
   'customer-branch-profile': '#/customer/branch-profile',
   'customer-search': '#/customer/search',
+  'customer-reservation': '#/customer/reservation',
   'customer-favorites': '#/customer/favorites',
   'customer-settings': '#/customer/settings',
   'customer-analytics': '#/customer/analytics',
@@ -514,6 +529,7 @@ const VALID_VIEW_NAMES: Set<string> = new Set<string>([
   'customer-agency-profile',
   'customer-branch-profile',
   'customer-search',
+  'customer-reservation',
   'customer-analytics',
   // Chargily payment result — must survive persisted-state sanitization
   // (VALID_VIEW_NAMES is the runtime mirror of the ViewName union).
@@ -532,8 +548,8 @@ const VALID_VIEW_NAMES: Set<string> = new Set<string>([
   // Task 2: Storage Manager — must survive persisted-state sanitization
   // (VALID_VIEW_NAMES mirrors the ViewName union).
   'admin-storage',
-  // Platform Settings split (Task 5) — must survive persisted-state
-  // sanitization (VALID_VIEW_NAMES mirrors the ViewName union).
+  // Platform Settings split (Task 5) — must survive persisted-state sanitization
+  // (VALID_VIEW_NAMES mirrors the ViewName union).
   'admin-settings-vps', 'admin-settings-providers', 'admin-settings-maps',
   'admin-settings-payments', 'admin-settings-security', 'admin-settings-faq',
   'admin-settings-config', 'admin-settings-financial',
@@ -717,6 +733,8 @@ export const useAppStore = create<AppState>()(
       lastSessionRefreshAt: 0,
       agencyProfileId: null,
       branchProfileId: null,
+      reservationAgencyId: null,
+      reservationBranchName: null,
 
       setSessionToken: (token, opts) => {
         // Task 33-E — fresh auth re-enables everything the revocation guards
@@ -866,6 +884,12 @@ export const useAppStore = create<AppState>()(
 
       setBranchProfileId: (id) => set({ branchProfileId: id }),
 
+      // 0.6.128 — dedicated reservation page target. `null` clears.
+      setReservationTarget: (target) => set({
+        reservationAgencyId: target?.agencyId ?? null,
+        reservationBranchName: target?.branchName ?? null,
+      }),
+
       // Task 37-e: cache/refill/clear the agency authority. `null` clears.
       setAgencyAuthority: (authority) => set({ agencyAuthority: authority }),
 
@@ -901,6 +925,8 @@ export const useAppStore = create<AppState>()(
           lastSessionRefreshAt: 0,
           agencyProfileId: null,
           branchProfileId: null,
+          reservationAgencyId: null,
+          reservationBranchName: null,
         });
         // Clear Electron cloud sync auth on logout
         const w = window as any;
@@ -1015,6 +1041,8 @@ if (useAppStore.persist) {
     }
   };
 }
+
+
 
 
 

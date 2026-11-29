@@ -22,6 +22,11 @@ import { isCheckoutLocallySettled } from '@/lib/payment-settle-watcher';
 // and the register view is HARD-GATED on real server reachability.
 import { startCloudKeepalive } from '@/lib/cloud-keepalive';
 import { ConnectivityGate } from '@/components/auth/connectivity-gate';
+// 0.6.129 — server-gated first-session welcome dialog: per-device state lives
+// on the API (DeviceRegistration.onboardingCompletedAt), the dialog content
+// diverges per account type, and its settings are enforced on completion.
+import { completeDeviceOnboarding, fetchOnboardingStatus } from '@/lib/onboarding-device';
+import { applyAccountLanguage } from '@/lib/account-language';
 
 // Auth Views — lazy loaded to reduce initial compilation footprint
 const LandingPage = lazyNamed(() => import('@/components/auth/landing-page'), 'LandingPage');
@@ -43,6 +48,9 @@ const CustomerNotifications = lazyNamed(() => import('@/components/customer/cust
 const CustomerFavorites = lazyNamed(() => import('@/components/customer/customer-favorites'), 'CustomerFavorites');
 // Task 86: dedicated full-screen customer search (agencies + branches).
 const CustomerSearch = lazyNamed(() => import('@/components/customer/customer-search'), 'CustomerSearch');
+// 0.6.128: dedicated reservation page — service list → reservation-now /
+// more-settings (pinned date+time). Target rides the store.
+const CustomerReservation = lazyNamed(() => import('@/components/customer/customer-reservation'), 'CustomerReservation');
 const CustomerSettings = lazyNamed(() => import('@/components/customer/customer-settings'), 'CustomerSettings');
 // Task 54-d: personal "My Analytics" module (doc-2 §38-44) over the frozen
 // 54-a customer endpoints (GET /api/customer/analytics/*).
@@ -192,6 +200,7 @@ function warmRoleViews(role: string): void {
       () => import('@/components/customer/customer-history'),
       () => import('@/components/customer/customer-favorites'),
       () => import('@/components/customer/customer-search'),
+      () => import('@/components/customer/customer-reservation'),
       () => import('@/components/customer/customer-notifications'),
       () => import('@/components/customer/customer-agency-profile'),
       () => import('@/components/customer/customer-branch-profile'),
@@ -338,6 +347,10 @@ const ViewRouter = memo(function ViewRouter() {
             // pendingAgencyCode; profiles open via the store profile ids.
             case 'customer-search':
               return <CustomerSearch />;
+            // 0.6.128: dedicated reservation page — reads reservationAgencyId
+            // (+ optional branch context) from the store; self-handles null.
+            case 'customer-reservation':
+              return <CustomerReservation />;
             case 'customer-settings':
               return <CustomerSettings />;
             case 'customer-analytics':
@@ -660,34 +673,30 @@ export default function Home() {
     warmRoleViews(user.role);
   }, [bootReady, user?.role]);
 
-  // Listen for onboarding trigger from register form
-  useEffect(() => {
-    const handleShowOnboarding = () => setShowOnboarding(true);
-    window.addEventListener('blasti:show-onboarding', handleShowOnboarding);
-    return () => window.removeEventListener('blasti:show-onboarding', handleShowOnboarding);
-  }, []);
-
-  // Show onboarding when the user enters the dashboard for the FIRST time.
-  //  - Agency users: right after the agency-creation wizard completes (or on a
-  //    later visit while the flag is still unset). It must NOT appear over the
-  //    create-agency form itself, so the trigger is gated on user.agencyId
-  //    being set.
-  //  - Customers (Task 31-A): the wizard supports them (per-role welcome +
-  //    customer tips) and they have no agency-creation step, so it fires on
-  //    first entry as soon as they are logged in (no agencyId gate).
-  // Both paths share the same `blasti-show-onboarding` localStorage flag and
-  // the store's `onboarded` marker.
+  // 0.6.129 — Show the welcome dialog ONLY for the first session after the
+  // account is created, or when the account is opened on a NEW device. The
+  // gate is SERVER-SIDE per device (DeviceRegistration.onboardingCompletedAt
+  // via /api/user/onboarding/status): a brand-new account has no device rows
+  // so the dialog fires; a known device stays silent across reloads and
+  // re-logins; an unknown deviceId fires once and completing (or skipping)
+  // the dialog marks that device seen. The old localStorage flag + register
+  // form event could never distinguish devices or accounts on one browser.
+  const onboardingCheckedForRef = useRef<string | null>(null);
   useEffect(() => {
     if (!user?.id || onboarded) return;
+    // Agency users: wait until the agency-creation wizard is done so the
+    // dialog never pops over the create-agency form (existing behavior —
+    // gated on user.agencyId being set).
     const isCustomer = user?.role === 'CUSTOMER';
     if (!isCustomer && !user?.agencyId) return;
-    try {
-      const dismissed = localStorage.getItem('blasti-show-onboarding');
-      if (dismissed !== 'true') {
+    if (onboardingCheckedForRef.current === user.id) return;
+    onboardingCheckedForRef.current = user.id;
+    fetchOnboardingStatus().then(({ showOnboarding }) => {
+      if (showOnboarding) {
         // Use setTimeout to avoid synchronous state update during render
         setTimeout(() => setShowOnboarding(true), 800);
       }
-    } catch { /* silent */ }
+    });
   }, [user?.id, user?.agencyId, user?.role, onboarded]);
 
   // Handle ?claim=TOKEN — auto-import walk-in reservation when QR is scanned externally
@@ -881,6 +890,7 @@ export default function Home() {
       'customer-notifications': t('notifications') + ' - BLASTI',
       'customer-favorites': t('favorites') + ' - BLASTI',
       'customer-search': t('search') + ' - BLASTI',
+      'customer-reservation': t('reservationTitle') + ' - BLASTI',
       'customer-analytics': t('myAnalytics.nav.title') + ' - BLASTI',
       'customer-support': t('supportDesk') + ' - BLASTI',
       'agency-dashboard': t('dashboard') + ' - BLASTI',
@@ -1329,6 +1339,10 @@ export default function Home() {
           open={showOnboarding}
           user={user}
           onComplete={async (prefs) => {
+            // 0.6.129 — the dialog's choices are ENFORCED: they persist to
+            // the account and drive the notification router / reminder jobs
+            // until changed from the settings pages (customer settings + the
+            // agency account-preferences card).
             try {
               const res = await apiFetch('/api/user/profile', {
                 method: 'PATCH',
@@ -1337,6 +1351,8 @@ export default function Home() {
                   ...(prefs.language ? { language: prefs.language } : {}),
                   ...(prefs.reminderMinutes != null ? { reminderMinutes: prefs.reminderMinutes } : {}),
                   ...(prefs.smsNotificationsEnabled != null ? { smsNotificationsEnabled: prefs.smsNotificationsEnabled } : {}),
+                  ...(prefs.notificationPref ? { notificationPref: prefs.notificationPref } : {}),
+                  ...(prefs.notificationPreferences ? { notificationPreferences: prefs.notificationPreferences } : {}),
                 }),
               });
               if (res.ok) {
@@ -1345,14 +1361,25 @@ export default function Home() {
             } catch {
               // silent
             }
+            // Apply the language choice instantly (pre-login store + authed
+            // store + server row — applyAccountLanguage is idempotent with
+            // the PATCH above).
+            if (prefs.language) {
+              void applyAccountLanguage(prefs.language);
+            }
+            // Mark THIS device onboarded — the server-side per-device gate
+            // keeps the dialog silent on this device from now on.
+            await completeDeviceOnboarding();
             setOnboarded(true);
-            try { localStorage.setItem('blasti-show-onboarding', 'true'); } catch { /* silent */ }
             setShowOnboarding(false);
           }}
           onSkip={() => {
-            setShowOnboarding(false);
+            // Skipping still marks the device seen — the dialog is a
+            // first-session experience; the account keeps its defaults and
+            // every setting remains editable from the settings pages.
+            void completeDeviceOnboarding();
             setOnboarded(true);
-            try { localStorage.setItem('blasti-show-onboarding', 'true'); } catch { /* silent */ }
+            setShowOnboarding(false);
             toast.info(t('onboardingSkipped'));
           }}
         />

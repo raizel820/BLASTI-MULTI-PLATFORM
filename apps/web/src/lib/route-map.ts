@@ -16,6 +16,8 @@ export const viewToUrl: Record<ViewName, string> = {
   'customer-favorites': '/customer/favorites',
   // Task 86: dedicated full-screen customer search.
   'customer-search': '/customer/search',
+  // 0.6.128: dedicated reservation page (service list → reserve now / more settings).
+  'customer-reservation': '/customer/reservation',
   'customer-settings': '/customer/settings',
   'customer-agency-profile': '/customer/agency-profile',
   'customer-branch-profile': '/customer/branch-profile',

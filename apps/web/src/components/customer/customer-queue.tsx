@@ -63,6 +63,7 @@ import {
   ArrowDown,
   MapPin,
   History,
+  QrCode,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -85,6 +86,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { QueueTurnAlert } from '@/components/customer/queue/QueueTurnAlert';
 import { QueueRatingDialog } from '@/components/customer/queue/QueueRatingDialog';
+import { CustomerQrPass } from '@/components/customer/customer-qr-pass';
 import { QueueEmptyState } from '@/components/customer/queue/QueueEmptyState';
 
 interface Reservation {
@@ -147,6 +149,10 @@ export function CustomerQueue() {
   const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
   const [confettiKey, setConfettiKey] = useState(0);
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
+  // 0.6.130 — QR pass on the ticket card (M08a media fix: the ticket detail
+  // QR was designed but never wired — the orphaned CustomerQrPass dialog is
+  // now reachable from every active WAITING ticket card).
+  const [qrPassResId, setQrPassResId] = useState<string | null>(null);
   const [cancelResId, setCancelResId] = useState<string | null>(null);
   const [userRating, setUserRating] = useState<Record<string, number>>({});
   const [submittingRating, setSubmittingRating] = useState<string | null>(null);
@@ -1025,9 +1031,18 @@ export function CustomerQueue() {
                 </div>
               )}
 
-              {/* Actions: Postpone + Cancel (WAITING only) */}
+              {/* Actions: QR pass + Postpone + Cancel (WAITING only) */}
               {res.status === 'WAITING' && (
                 <div className="flex gap-2 mt-3">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="w-11 h-10 flex-shrink-0 rounded-xl border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 px-0 gap-0"
+                    aria-label={t('qrShowPass') || 'QR Pass'}
+                    onClick={() => setQrPassResId(res.id)}
+                  >
+                    <QrCode className="h-4 w-4" />
+                  </Button>
                   <Button
                     variant="outline"
                     size="sm"
@@ -1237,6 +1252,28 @@ export function CustomerQueue() {
         onSubmit={handleDialogSubmitRating}
         submitting={submittingRating === ratingTargetId}
       />
+
+      {/* ── 9. QR Pass dialog (ticket detail QR — M08a fix) ── */}
+      {(() => {
+        const qrRes = reservations.find((r) => r.id === qrPassResId) ?? null;
+        if (!qrRes) return null;
+        return (
+          <CustomerQrPass
+            open={qrPassResId === qrRes.id}
+            onOpenChange={(o) => { if (!o) setQrPassResId(null); }}
+            reservationId={qrRes.id}
+            displayNumber={qrRes.queueNumber || `#${qrRes.position}`}
+            agencyName={qrRes.agencyName}
+            agencyNameAr={qrRes.agencyNameAr}
+            agencyNameFr={qrRes.agencyNameFr}
+            serviceName={qrRes.serviceName}
+            serviceNameAr={qrRes.serviceNameAr}
+            serviceNameFr={qrRes.serviceNameFr}
+            position={qrRes.position}
+            status={qrRes.status}
+          />
+        );
+      })()}
     </div>
   );
 }

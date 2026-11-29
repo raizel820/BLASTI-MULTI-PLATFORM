@@ -20,9 +20,17 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Printer, Download, Link2, Loader2, Eye } from 'lucide-react';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Printer, Download, Link2, Loader2, Eye, Languages } from 'lucide-react';
 import { toast } from 'sonner';
 import { useLanguage } from '@/hooks/use-language';
+import { languageNames, type Language } from '@/i18n';
 import {
   fetchInvoiceQr,
   fetchLogoDataUrl,
@@ -46,6 +54,15 @@ export function InvoicePreviewDialog({ invoice, open, onOpenChange }: InvoicePre
   const [assets, setAssets] = useState<InvoiceDocumentAssets | null>(null);
   const [loading, setLoading] = useState(false);
   const [actionBusy, setActionBusy] = useState<'print' | 'download' | null>(null);
+  // 0.6.128 — DOCUMENT LANGUAGE SELECTOR (user request: "whenever a user,
+  // admin, agency owner try to generate an invoice, there is a selector to
+  // select generated file language"). Independent from the UI language;
+  // resets to the UI language each time the dialog opens.
+  const [docLang, setDocLang] = useState<Language>(lang);
+
+  useEffect(() => {
+    if (open) setDocLang(lang);
+  }, [open, lang]);
 
   useEffect(() => {
     if (!open || !invoice) return;
@@ -78,14 +95,14 @@ export function InvoicePreviewDialog({ invoice, open, onOpenChange }: InvoicePre
 
   const srcDoc = useMemo(() => {
     if (!invoice || !assets) return '';
-    return buildInvoiceHtml(invoice, { lang, assets });
-  }, [invoice, assets, lang]);
+    return buildInvoiceHtml(invoice, { lang: docLang, assets });
+  }, [invoice, assets, docLang]);
 
   const handlePrint = async () => {
     if (!invoice || !assets) return;
     setActionBusy('print');
     try {
-      const result = await printOrDownloadInvoice(invoice, assets, lang, 'print');
+      const result = await printOrDownloadInvoice(invoice, assets, docLang, 'print');
       if (!result.ok && result.message) toast.error(result.message);
     } catch {
       toast.error(t('billingPrint'));
@@ -98,7 +115,7 @@ export function InvoicePreviewDialog({ invoice, open, onOpenChange }: InvoicePre
     if (!invoice || !assets) return;
     setActionBusy('download');
     try {
-      const result = await printOrDownloadInvoice(invoice, assets, lang, 'download');
+      const result = await printOrDownloadInvoice(invoice, assets, docLang, 'download');
       if (result.ok) {
         if (result.message) toast.success(t('billingPdfSaved', { path: result.message }));
         else toast.success(t('billingDownloadPdf'));
@@ -170,6 +187,30 @@ export function InvoicePreviewDialog({ invoice, open, onOpenChange }: InvoicePre
         </div>
 
         <div className="flex flex-wrap items-center gap-2 px-4 sm:px-6 py-3 border-t bg-background">
+          {/* 0.6.128 — document language selector (preview + print + download
+              all render in the chosen language; RTL follows automatically). */}
+          <div className="flex items-center gap-2 me-auto">
+            <Languages className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+            <Select value={docLang} onValueChange={(v) => setDocLang(v as Language)}>
+              <SelectTrigger
+                size="sm"
+                className="h-9 min-h-[36px] w-[150px] rounded-lg text-xs"
+                aria-label={t('billingDocumentLanguage')}
+              >
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="text-muted-foreground hidden sm:inline">{t('billingDocumentLanguage')}:</span>
+                  <SelectValue />
+                </span>
+              </SelectTrigger>
+              <SelectContent>
+                {(Object.keys(languageNames) as Language[]).map((l) => (
+                  <SelectItem key={l} value={l}>
+                    {languageNames[l]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
           <Button
             onClick={handleDownload}
             disabled={loading || actionBusy !== null}

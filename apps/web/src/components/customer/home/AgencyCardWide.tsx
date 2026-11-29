@@ -1,24 +1,35 @@
 'use client';
 
 /**
- * AgencyCardWide — full-width detail card rendered inside the home section
- * swipers (nearby agencies, past visits, search results).
+ * AgencyCardWide — full-width detail card rendered inside the search section
+ * swipers (search results, nearby agencies, past visits).
  *
- * Field request: the compact 2-col cards hid too much — the customer asked
- * for "all its details" with cards allowed to be full phone width, swapped
- * via a swiper. Every affordance of AgencyCard is preserved (favorite heart,
- * quick-join, inactive-subscription badge, sponsored ring/badge, status dot,
- * view profile) and the hidden details are now visible: category label,
- * working hours, agency code, two-line address, distance, waiting count,
- * estimated wait and rating.
+ * 0.6.128 — RESERVATION-CARD REDESIGN (user field request):
+ *   - the card carries the customer's decision basics: current status
+ *     (open/closed — now combining the queue flag, the queue pause, the
+ *     working-days CSV and the working-hours window), the approximate time
+ *     to serve all current reservations (server ETA range when available,
+ *     client estimate otherwise), agency name, category, specialties.
+ *   - TWO explicit buttons: "view profile page" (labeled — the old bare
+ *     (i) icon button was invisible to users) and "reserve now" which opens
+ *     the dedicated reservation page (service list + reservation-now vs
+ *     more-settings with pinned date/time).
+ * Every affordance is preserved: favorite heart, sponsored ring/badge,
+ * inactive-subscription badge, distance chip, rating, agency code.
  */
 import { motion } from 'framer-motion';
-import { Building2, Clock, Heart, Info, Loader2, MapPin, Navigation, Star, Users, Zap } from 'lucide-react';
+import {
+  Building2, Clock, Heart, Loader2, MapPin, Navigation, Star, Users, Zap,
+} from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { AgencyRatingDisplay } from '@/components/shared/agency-rating-display';
 import { formatDistance } from '@/lib/geo';
+import { getProxiedUrl } from '@/lib/utils';
 import type { TranslationKeys } from '@/i18n';
-import { categoryKeys, getCategoryLabel, getAgencyName, isOpenNow, type AgencyListItem } from './types';
+import {
+  categoryKeys, getCategoryLabel, getAgencyName, getCardQueueStatus, getCardEtaRange,
+  type AgencyListItem,
+} from './types';
 
 interface AgencyCardWideProps {
   agency: AgencyListItem;
@@ -29,11 +40,21 @@ interface AgencyCardWideProps {
   t: (key: TranslationKeys, params?: Record<string, string>) => string;
   onSelect: (agency: AgencyListItem) => void;
   onToggleFavorite: (e: React.MouseEvent, agencyId: string) => void;
-  onQuickJoin: (agencyId: string) => void;
-  /** Task 81-b — optional “view agency profile” entry (Info icon, does not select the card). */
+  /** 0.6.128 — the card's primary action: open the DEDICATED reservation page
+   *  (service list → reservation-now / more-settings). Replaces the old
+   *  quick-join handoff. */
+  onReserve: (agency: AgencyListItem) => void;
+  /** Labeled "profile page" button (was a bare Info icon). */
   onViewProfile?: (agency: AgencyListItem) => void;
   /** Task 82 — estimated straight-line distance in km (null → chip not rendered). */
   distanceKm?: number | null;
+}
+
+/** Localized specialty name for the chips row. */
+function specialtyLabel(spec: { nameEn: string; nameAr?: string | null; nameFr?: string | null }, lang: string): string {
+  if (lang === 'ar' && spec.nameAr) return spec.nameAr;
+  if (lang === 'fr' && spec.nameFr) return spec.nameFr;
+  return spec.nameEn;
 }
 
 export function AgencyCardWide({
@@ -45,22 +66,25 @@ export function AgencyCardWide({
   t,
   onSelect,
   onToggleFavorite,
-  onQuickJoin,
+  onReserve,
   onViewProfile,
   distanceKm,
 }: AgencyCardWideProps) {
-  const queueStatus = agency.isQueueOpen && !agency.isPaused ? 'open' : agency.isPaused ? 'paused' : 'closed';
+  const queueStatus = getCardQueueStatus(agency);
   const CatIcon = categoryKeys.find((c) => c.value === agency.category.toUpperCase())?.icon ?? Building2;
-  const estWaitMin = Math.max(1, Math.round(agency.waitingCount * (agency.avgServiceTime || 10) * 0.75));
-  const estWaitMax = Math.round(agency.waitingCount * (agency.avgServiceTime || 10) * 1.3);
+  const eta = getCardEtaRange(agency);
   const isActiveSub = agency.subscriptionStatus === 'ACTIVE';
   const showRating = (agency.reviewCount ?? 0) > 0 && (agency.averageRating ?? 0) > 0;
+  const reserveEnabled = isActiveSub && queueStatus === 'open';
+  const specialties = (agency.specialties ?? []).slice(0, 3);
 
-  // Working hours live status: real "open now" check when hours exist, the
-  // queue flag otherwise (isOpenNow returns null when hours are absent).
-  const hoursOpen = agency.workingHoursStart && agency.workingHoursEnd
-    ? isOpenNow(agency.workingHoursStart, agency.workingHoursEnd)
-    : null;
+  const statusLabel = agency.isPaused
+    ? t('paused')
+    : queueStatus === 'open'
+      ? t('openNow')
+      : queueStatus === 'closed' && agency.isQueueOpen
+        ? t('closedToday')
+        : t('closed');
 
   return (
     <motion.div
@@ -79,11 +103,19 @@ export function AgencyCardWide({
       )}
 
       <div className="p-4">
-        {/* Row 1: icon + name + category/status */}
+        {/* Row 1: logo + name + category/status */}
         <div className="flex items-start gap-3">
-          <span className="h-11 w-11 rounded-xl bg-emerald-100 dark:bg-emerald-900/40 flex items-center justify-center flex-shrink-0">
-            <CatIcon className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
-          </span>
+          {agency.logoUrl ? (
+            <img
+              src={getProxiedUrl(agency.logoUrl)}
+              alt={getAgencyName(agency, lang)}
+              className="h-11 w-11 rounded-xl object-cover border border-border flex-shrink-0"
+            />
+          ) : (
+            <span className="h-11 w-11 rounded-xl bg-emerald-100 dark:bg-emerald-900/40 flex items-center justify-center flex-shrink-0">
+              <CatIcon className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+            </span>
+          )}
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-1.5">
               <h3 className="text-[15px] font-bold text-foreground truncate leading-tight">
@@ -109,7 +141,7 @@ export function AgencyCardWide({
               )}
             </div>
           </div>
-          {/* Status column: dot + label + optional hours-open check */}
+          {/* Status column: dot + label + hours when open */}
           <span className="flex flex-col items-end gap-1 flex-shrink-0">
             <span className="flex items-center gap-1">
               <span className={`h-2 w-2 rounded-full flex-shrink-0 ${
@@ -122,10 +154,10 @@ export function AgencyCardWide({
                     ? 'text-yellow-600 dark:text-yellow-400'
                     : 'text-red-600 dark:text-red-400'
               }`}>
-                {agency.isPaused ? t('paused') : agency.isQueueOpen ? t('openNow') : t('closed')}
+                {statusLabel}
               </span>
             </span>
-            {typeof hoursOpen === 'boolean' && hoursOpen && !agency.isPaused && (
+            {queueStatus === 'open' && agency.workingHoursStart && agency.workingHoursEnd && (
               <span className="text-[9px] text-emerald-600/80 dark:text-emerald-400/80 flex items-center gap-0.5">
                 <Clock className="h-2.5 w-2.5" />
                 {agency.workingHoursStart}–{agency.workingHoursEnd}
@@ -165,9 +197,9 @@ export function AgencyCardWide({
           {queueStatus === 'open' && (
             <span className="flex items-center gap-1 text-[10px] text-teal-700 dark:text-teal-400 bg-teal-50 dark:bg-teal-900/20 rounded-full px-2 py-1">
               <Clock className="h-3 w-3" />
-              {estWaitMin < estWaitMax
-                ? t('estWaitRange').replace('{min}', String(estWaitMin)).replace('{max}', String(estWaitMax))
-                : `~${estWaitMin} ${t('min')}`}
+              {eta.min < eta.max
+                ? t('estWaitRange').replace('{min}', String(eta.min)).replace('{max}', String(eta.max))
+                : `~${eta.min} ${t('min')}`}
             </span>
           )}
           {showRating && (
@@ -180,22 +212,37 @@ export function AgencyCardWide({
           )}
         </div>
 
-        {/* Row 4: actions */}
+        {/* Row 3.5: specialty chips (category specialty, when available) */}
+        {specialties.length > 0 && (
+          <div className="mt-2 flex items-center gap-1.5 flex-wrap">
+            {specialties.map((spec) => (
+              <span
+                key={spec.id}
+                className="text-[9px] font-medium text-violet-700 dark:text-violet-300 bg-violet-50 dark:bg-violet-900/20 rounded-full px-2 py-0.5 border border-violet-200/60 dark:border-violet-800/40"
+              >
+                {specialtyLabel(spec, lang)}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {/* Row 4: TWO explicit actions — profile page + reserve now */}
         <div className="mt-3 pt-3 border-t border-border/70 flex items-center justify-between gap-2">
-          <span className="flex items-center gap-1 min-w-0">
+          <span className="flex items-center gap-1.5 min-w-0">
             {onViewProfile && (
               <button
                 onClick={(e) => { e.stopPropagation(); onViewProfile(agency); }}
-                className="h-8 w-8 rounded-full flex items-center justify-center hover:bg-emerald-50 dark:hover:bg-emerald-900/20 transition-colors"
+                className="h-8 px-3 rounded-full flex items-center gap-1.5 text-[11px] font-semibold border border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 bg-emerald-50/60 dark:bg-emerald-900/20 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors"
                 aria-label={t('viewProfile')}
               >
-                <Info className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                <Building2 className="h-3.5 w-3.5" />
+                {t('viewProfile')}
               </button>
             )}
             <button
               onClick={(e) => onToggleFavorite(e, agency.id)}
               disabled={toggling}
-              className="h-8 w-8 rounded-full flex items-center justify-center hover:bg-red-50 dark:hover:bg-red-900/10 transition-colors"
+              className="h-8 w-8 rounded-full flex items-center justify-center hover:bg-red-50 dark:hover:bg-red-900/10 transition-colors flex-shrink-0"
               aria-label={t('favorites')}
             >
               {toggling ? (
@@ -208,16 +255,16 @@ export function AgencyCardWide({
             </button>
           </span>
           <button
-            onClick={(e) => { e.stopPropagation(); if (isActiveSub && agency.isQueueOpen && !agency.isPaused) onQuickJoin(agency.id); }}
-            disabled={!isActiveSub || !agency.isQueueOpen || agency.isPaused}
-            className={`h-8 px-3.5 rounded-full flex items-center gap-1.5 text-[11px] font-semibold transition-colors ${
-              !isActiveSub || !agency.isQueueOpen || agency.isPaused
+            onClick={(e) => { e.stopPropagation(); if (reserveEnabled) onReserve(agency); }}
+            disabled={!reserveEnabled}
+            className={`h-9 px-4 rounded-full flex items-center gap-1.5 text-[12px] font-bold transition-colors flex-shrink-0 ${
+              !reserveEnabled
                 ? 'bg-gray-200 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed'
-                : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm'
+                : 'bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white shadow-sm'
             }`}
           >
-            <Zap className="h-3 w-3" />
-            {!isActiveSub ? t('inactiveAgency') : queueStatus === 'open' ? t('joinQueue') : t('closed')}
+            <Zap className="h-3.5 w-3.5" />
+            {!isActiveSub ? t('inactiveAgency') : queueStatus === 'open' ? t('reserveNow') : t('closed')}
           </button>
         </div>
       </div>

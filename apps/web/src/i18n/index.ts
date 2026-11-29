@@ -1,7 +1,39 @@
 import ar from './ar';
-import type { TranslationKeys } from './ar';
+import type { TranslationKeys as ArTranslationKeys } from './ar';
+import { splitAdditionsByLanguage } from './06128-additions';
+import { splitAdditions06129ByLanguage } from './06129-additions';
 
-export type { TranslationKeys };
+// 0.6.128 — the reservation-redesign/language-controls release ships its 16
+// new strings as a standalone additions module (see 06128-additions.ts —
+// merged into every dictionary below). The TranslationKeys union is extended
+// with them so every t('reserveNow')-style call type-checks while the three
+// large dictionary files stay untouched.
+// 0.6.129 — same pattern for the first-session welcome dialog strings
+// (06129-additions.ts): the release train must stay pushable through the
+// GitHub contents API, which replaces whole files only — the ~300KB
+// dictionaries cannot be round-tripped.
+const ADDITIONS_06128 = splitAdditionsByLanguage();
+const ADDITIONS_06129 = splitAdditions06129ByLanguage();
+const ADDITIONS = {
+  ar: { ...ADDITIONS_06128.ar, ...ADDITIONS_06129.ar },
+  fr: { ...ADDITIONS_06128.fr, ...ADDITIONS_06129.fr },
+  en: { ...ADDITIONS_06128.en, ...ADDITIONS_06129.en },
+};
+
+export type TranslationKeys = ArTranslationKeys
+  | 'reserveNow' | 'reservationTitle' | 'moreSettings' | 'reserveScheduled'
+  | 'noTimeNote' | 'reservationPinNote' | 'timeInPastNote' | 'branchQueueNote'
+  | 'closedToday' | 'loginRequired' | 'kioskPrintCustomer' | 'kioskPrintWait'
+  | 'billingDocumentLanguage' | 'maps.tapForDirections'
+  // 0.6.129 — first-session welcome dialog + account preferences
+  | 'onboardingChannelTitle' | 'onboardingChannelDesc'
+  | 'notifChannelAppOnly' | 'notifChannelAppOnlyDesc'
+  | 'notifChannelSms' | 'notifChannelSmsDesc'
+  | 'notifChannelWhatsapp' | 'notifChannelWhatsappDesc'
+  | 'notifChannelBoth' | 'notifChannelBothDesc'
+  | 'onboardingAlertsTitle' | 'onboardingAlertsDesc' | 'queueEventsTitle'
+  | 'ownerAccountPrefsTitle' | 'ownerAccountPrefsDesc';
+
 export type Language = 'ar' | 'fr' | 'en';
 
 // 0.6.127 perf — BUNDLE: all three dictionaries (~880KB of TS source) used
@@ -11,7 +43,9 @@ export type Language = 'ar' | 'fr' | 'en';
 // load as on-demand chunks (kicked at boot from use-language for the stored
 // preference) and are cached here. `translations` keeps its old shape via a
 // Proxy that falls back to Arabic until the active dictionary lands.
-const dictionaries: Partial<Record<Language, Record<TranslationKeys, string>>> = { ar };
+const dictionaries: Partial<Record<Language, Record<TranslationKeys, string>>> = {
+  ar: { ...ADDITIONS.ar, ...ar } as Record<TranslationKeys, string>,
+};
 
 export const translations: Record<Language, Record<TranslationKeys, string>> = new Proxy(
   dictionaries as Record<Language, Record<TranslationKeys, string>>,
@@ -23,8 +57,13 @@ export const translations: Record<Language, Record<TranslationKeys, string>> = n
 ) as Record<Language, Record<TranslationKeys, string>>;
 
 /** Register a lazily-loaded dictionary (called from use-language). */
-export function setDictionary(lang: Language, dict: Record<TranslationKeys, string>): void {
-  dictionaries[lang] = dict;
+export function setDictionary(lang: Language, dict: Record<ArTranslationKeys, string>): void {
+  // Re-merge the 0.6.128 additions: a lazily-arriving en/fr chunk replaces
+  // the Proxy-fallback entry and must not drop the additions keys.
+  dictionaries[lang] = {
+    ...(ADDITIONS[lang] as Partial<Record<TranslationKeys, string>>),
+    ...dict,
+  } as Record<TranslationKeys, string>;
 }
 
 export const languageNames: Record<Language, string> = {

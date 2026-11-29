@@ -90,6 +90,11 @@ import { StaffPermissionsEditor, parsePermissions } from '@/components/shared/st
 import { apiFetch } from '@/lib/api-fetch';
 // Task 2-c-2 — manual full data resync (shared: web + Capacitor mobile + Electron desktop).
 import { FullResyncButton } from '@/components/shared/full-resync-button';
+// 0.6.129 — ACCOUNT preferences (language, notification channel, turn-alert
+// reminder + SMS) for the signed-in owner/staff account: the personal
+// settings the first-session welcome dialog configures had no settings-page
+// surface for agency accounts until now.
+import { OwnerAccountPreferences } from '@/components/agency/owner-account-preferences';
 
 interface AgencyService {
   id: string;
@@ -955,6 +960,11 @@ export function AgencySettings() {
         {/* Immutable account UID — always visible at the top, one-tap copy */}
         {user?.uid ? <AccountUidChip uid={user.uid} compact /> : null}
       </div>
+
+      {/* 0.6.129 — personal ACCOUNT preferences (language / notification
+          channel / turn alerts). Agency-operational settings live in the
+          sections below; these rows govern the signed-in account itself. */}
+      <OwnerAccountPreferences />
 
       {/* Collapsible Settings Sections */}
       {SECTIONS.map((section, sectionIdx) => {

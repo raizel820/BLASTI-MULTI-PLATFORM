@@ -98,6 +98,10 @@ import {
   removeDeviceToken,
   loadDeviceId,
   saveDeviceId,
+  // 0.6.128 — printed ticket follows the kiosk mode language: localized
+  // ticket-name getters (formatClockTime/Date already imported above).
+  getLocalizedTicketAgencyName,
+  getLocalizedTicketServiceName,
 } from './kiosk/kiosk-types';
 import { useCategoryTermScope } from '@/hooks/use-category-terms';
 
@@ -1179,14 +1183,27 @@ export function DeviceKiosk() {
       // and fall back to the agency default printer when none is assigned.
       deviceId: deviceId || undefined,
       ticket: {
-        agencyName: ticket.agencyName,
-        branchName: ticket.branchName || undefined,
+        // 0.6.128 — LANGUAGE FOLLOWS THE KIOSK MODE: entity names use the
+        // localized variants the join API returns, and the label/date lines
+        // render in the kiosk's current UI language — the printed receipt now
+        // matches what the kiosk screen shows (Arabic/French/English).
+        agencyName: getLocalizedTicketAgencyName(ticket, lang),
+        branchName: (lang === 'ar' && ticket.branchNameAr)
+          ? ticket.branchNameAr
+          : (lang === 'fr' && ticket.branchNameFr)
+            ? ticket.branchNameFr
+            : (ticket.branchName || undefined),
         ticketNumber: ticket.ticketNumber,
         lines: [
-          ticket.serviceName || '',
-          ticket.customerName ? `Customer: ${ticket.customerName}` : '',
-          ticket.joinedAt ? new Date(ticket.joinedAt).toLocaleString('en-GB') : '',
-          `Wait: ~${ticket.estimatedWaitMinutes} min`,
+          getLocalizedTicketServiceName(ticket, lang),
+          ticket.customerName ? `${t('kioskPrintCustomer')}: ${ticket.customerName}` : '',
+          ticket.joinedAt
+            ? (() => {
+              const joined = new Date(ticket.joinedAt);
+              return `${formatClockDate(joined, lang)} ${formatClockTime(joined, lang)}`;
+            })()
+            : '',
+          t('kioskPrintWait', { min: String(ticket.estimatedWaitMinutes ?? 0) }),
         ].filter(Boolean),
         // 0.6.110 — phone-reachable claim base on the ESC-POS receipt QR.
         qrData: ticket.importToken ? await buildClaimUrl(ticket.importToken) : undefined,

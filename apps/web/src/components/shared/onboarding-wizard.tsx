@@ -1,6 +1,33 @@
 'use client';
 
-import { useState } from 'react';
+/**
+ * 0.6.129 — first-session welcome dialog, rebuilt around the account-type
+ * split the user asked for:
+ *
+ *  1. APPEARS ONLY ONCE PER DEVICE — the page.tsx trigger asks the server
+ *     (lib/onboarding-device.ts → DeviceRegistration.onboardingCompletedAt),
+ *     so this runs on the first session after the account is created or the
+ *     first time the account is opened on a new device, and never again on
+ *     the same device.
+ *
+ *  2. DIVERGES PER ACCOUNT TYPE — each role gets the steps ITS account needs:
+ *       CUSTOMER      welcome → language → notification CHANNEL → turn ALERTS
+ *                     (reminder minutes + SMS + per-event switches) → tips
+ *       AGENCY_OWNER  welcome → language → channel → alerts → agency-setup
+ *                     guide → owner tips
+ *       AGENCY_STAFF  same as the customer flow (staff accounts receive the
+ *                     same notification kinds)
+ *       SUPER_ADMIN   short welcome → language (no queue-facing settings)
+ *
+ *  3. SETTINGS ARE ENFORCED — every choice is persisted to the account via
+ *     PATCH /api/user/profile (language, notificationPref, reminderMinutes,
+ *     smsNotificationsEnabled, notificationPreferences) by the host
+ *     (page.tsx) and applied to the running session; they stay effective
+ *     until the user changes them from the settings pages (customer settings
+ *     page + the agency account-preferences card).
+ */
+
+import { useEffect, useMemo, useState } from 'react';
 import { useAppStore, type UserRole } from '@/store/use-app-store';
 import { useLanguage } from '@/hooks/use-language';
 import {
@@ -11,13 +38,14 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
 import {
   Globe,
   Bell,
   Smartphone,
   MessageSquare,
+  Phone,
   Sparkles,
   Check,
   ArrowRight,
@@ -28,9 +56,21 @@ import {
   ShieldCheck,
   ListOrdered,
   Building2,
+  Clock,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { toast } from 'sonner';
+import { apiFetch } from '@/lib/api-fetch';
+import type { TranslationKeys } from '@/i18n';
+
+type NotificationPrefValue = 'APP_ONLY' | 'SMS' | 'WHATSAPP' | 'BOTH';
+
+export interface OnboardingPreferences {
+  language?: string;
+  reminderMinutes?: number;
+  smsNotificationsEnabled?: boolean;
+  notificationPref?: NotificationPrefValue;
+  notificationPreferences?: Record<string, boolean>;
+}
 
 interface OnboardingProps {
   open: boolean;
@@ -41,9 +81,29 @@ interface OnboardingProps {
     role: UserRole;
     language?: string;
   };
-  onComplete: (preferences: { language?: string; reminderMinutes?: number; smsNotificationsEnabled?: boolean }) => void;
+  onComplete: (preferences: OnboardingPreferences) => void;
   onSkip: () => void;
 }
+
+type StepId = 'welcome' | 'language' | 'channel' | 'alerts' | 'agencySetup' | 'ownerTips' | 'customerTips';
+
+const NOTIF_CHANNEL_OPTIONS: Array<{
+  value: NotificationPrefValue;
+  labelKey: TranslationKeys;
+  descKey: TranslationKeys;
+  icon: typeof Bell;
+}> = [
+  { value: 'APP_ONLY', labelKey: 'notifChannelAppOnly', descKey: 'notifChannelAppOnlyDesc', icon: Smartphone },
+  { value: 'SMS', labelKey: 'notifChannelSms', descKey: 'notifChannelSmsDesc', icon: MessageSquare },
+  { value: 'WHATSAPP', labelKey: 'notifChannelWhatsapp', descKey: 'notifChannelWhatsappDesc', icon: Phone },
+  { value: 'BOTH', labelKey: 'notifChannelBoth', descKey: 'notifChannelBothDesc', icon: Bell },
+];
+
+const QUEUE_EVENT_TOGGLES: Array<{ key: 'queue_called' | 'turn_approaching' | 'completed'; labelKey: TranslationKeys }> = [
+  { key: 'queue_called', labelKey: 'queueCalledNotif' },
+  { key: 'turn_approaching', labelKey: 'turnApproachingNotif' },
+  { key: 'completed', labelKey: 'completedNotif' },
+];
 
 export function OnboardingWizard({ open, user, onComplete, onSkip }: OnboardingProps) {
   const { t } = useLanguage();
@@ -51,6 +111,45 @@ export function OnboardingWizard({ open, user, onComplete, onSkip }: OnboardingP
   const [selectedLang, setSelectedLang] = useState(user.language || 'ar');
   const [reminderMinutes, setReminderMinutes] = useState(10);
   const [smsEnabled, setSmsEnabled] = useState(true);
+  const [notifPref, setNotifPref] = useState<NotificationPrefValue>('APP_ONLY');
+  const [eventPrefs, setEventPrefs] = useState<Record<string, boolean>>({
+    queue_called: true,
+    turn_approaching: true,
+    completed: true,
+  });
+
+  // 0.6.129 — prefill the account's CURRENT settings so the dialog shows
+  // where the account actually stands (e.g. re-firing on a new device must
+  // not silently reset choices the user made on another device).
+  useEffect(() => {
+    if (!open || !user.id) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await apiFetch(`/api/user/profile?userId=${user.id}`);
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        if (cancelled) return;
+        if (typeof data.reminderMinutes === 'number') setReminderMinutes(data.reminderMinutes);
+        if (typeof data.smsNotificationsEnabled === 'boolean') setSmsEnabled(data.smsNotificationsEnabled);
+        if (['APP_ONLY', 'SMS', 'WHATSAPP', 'BOTH'].includes(data.notificationPref)) {
+          setNotifPref(data.notificationPref as NotificationPrefValue);
+        }
+        if (data.notificationPreferences) {
+          const parsed =
+            typeof data.notificationPreferences === 'string'
+              ? JSON.parse(data.notificationPreferences)
+              : data.notificationPreferences;
+          if (parsed && typeof parsed === 'object') {
+            setEventPrefs((prev) => ({ ...prev, ...parsed }));
+          }
+        }
+      } catch {
+        /* defaults stay */
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [open, user.id]);
 
   // Task 31-A: welcome + setup copy customized per account type. SUPER_ADMIN
   // keeps the generic welcome/setup keys (no role-specific entries exist).
@@ -65,10 +164,32 @@ export function OnboardingWizard({ open, user, onComplete, onSkip }: OnboardingP
         : user.role === 'AGENCY_STAFF' ? 'setupDescStaff'
           : 'setupAccountDesc';
 
-  const totalSteps = user.role === 'SUPER_ADMIN' ? 2 : user.role === 'CUSTOMER' ? 3 : user.role === 'AGENCY_OWNER' ? 4 : 3;
+  // 0.6.129 — the step PLAN is the per-account divergence: each role gets the
+  // steps its account needs (see the header comment for the full map).
+  const steps: StepId[] = useMemo(() => {
+    switch (user.role) {
+      case 'SUPER_ADMIN':
+        return ['welcome', 'language'];
+      case 'AGENCY_OWNER':
+        return ['welcome', 'language', 'channel', 'alerts', 'agencySetup', 'ownerTips'];
+      case 'AGENCY_STAFF':
+        return ['welcome', 'language', 'channel', 'alerts', 'customerTips'];
+      default:
+        return ['welcome', 'language', 'channel', 'alerts', 'customerTips'];
+    }
+  }, [user.role]);
+
+  const totalSteps = steps.length;
+  const currentStep = steps[Math.min(step, totalSteps - 1)];
 
   const handleFinish = () => {
-    onComplete({ language: selectedLang, reminderMinutes, smsNotificationsEnabled: smsEnabled });
+    onComplete({
+      language: selectedLang,
+      reminderMinutes,
+      smsNotificationsEnabled: smsEnabled,
+      notificationPref: notifPref,
+      notificationPreferences: eventPrefs,
+    });
   };
 
   const handleNext = () => {
@@ -121,7 +242,7 @@ export function OnboardingWizard({ open, user, onComplete, onSkip }: OnboardingP
 
           <AnimatePresence mode="wait" custom={direction}>
             <motion.div
-              key={step}
+              key={currentStep}
               custom={direction}
               variants={slideVariants}
               initial="enter"
@@ -129,8 +250,8 @@ export function OnboardingWizard({ open, user, onComplete, onSkip }: OnboardingP
               exit="exit"
               transition={{ duration: 0.25, ease: 'easeInOut' }}
             >
-              {/* Step 0: Welcome */}
-              {step === 0 && (
+              {/* ── Welcome ── */}
+              {currentStep === 'welcome' && (
                 <div className="space-y-4">
                   <div className="flex items-center gap-3 mb-2">
                     <div className="h-16 w-16 rounded-2xl overflow-hidden shadow-lg shadow-emerald-500/20">
@@ -143,13 +264,13 @@ export function OnboardingWizard({ open, user, onComplete, onSkip }: OnboardingP
                   </div>
                   <div className="bg-gradient-to-br from-emerald-50 to-teal-50 dark:from-emerald-900/20 dark:to-teal-900/20 rounded-xl p-4">
                     <p className="text-sm text-emerald-800 dark:text-emerald-300 font-medium">
-                      👋 {t('helloUser', { name: user.fullName || user.username })}!
+                      {t('helloUser', { name: user.fullName || user.username })}!
                     </p>
                     <p className="text-sm text-muted-foreground mt-1">
                       {t(setupDescKey)}
                     </p>
                     <p className="text-xs text-muted-foreground mt-2">
-                      @{user.username} · {user.role === 'SUPER_ADMIN' ? t('superAdmin') : user.role === 'AGENCY_OWNER' ? t('agencyOwner') : user.role === 'AGENCY_STAFF' ? t('agencyStaff') : t('customer' as any)}
+                      @{user.username} · {user.role === 'SUPER_ADMIN' ? t('superAdmin') : user.role === 'AGENCY_OWNER' ? t('agencyOwner') : user.role === 'AGENCY_STAFF' ? t('agencyStaff') : t('customer')}
                     </p>
                   </div>
                   {user.role === 'SUPER_ADMIN' && (
@@ -163,8 +284,8 @@ export function OnboardingWizard({ open, user, onComplete, onSkip }: OnboardingP
                 </div>
               )}
 
-              {/* Step 1: Language */}
-              {step === 1 && (
+              {/* ── Language ── */}
+              {currentStep === 'language' && (
                 <div className="space-y-4">
                   <div className="flex items-center gap-3 mb-2">
                     <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-teal-100 to-teal-200 dark:from-teal-900/40 dark:to-teal-800/40 flex items-center justify-center">
@@ -209,15 +330,63 @@ export function OnboardingWizard({ open, user, onComplete, onSkip }: OnboardingP
                 </div>
               )}
 
-              {/* Step 2: Notifications */}
-              {step === 2 && (
+              {/* ── Notification channel (role-customized setting) ── */}
+              {currentStep === 'channel' && (
                 <div className="space-y-4">
                   <div className="flex items-center gap-3 mb-2">
                     <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-emerald-100 to-emerald-200 dark:from-emerald-900/40 dark:to-emerald-800/40 flex items-center justify-center">
                       <Bell className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
                     </div>
                     <div>
-                      <h2 className="text-lg font-bold text-foreground">{t('setupNotifications')}</h2>
+                      <h2 className="text-lg font-bold text-foreground">{t('onboardingChannelTitle')}</h2>
+                      <p className="text-xs text-muted-foreground">{t('onboardingChannelDesc')}</p>
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    {NOTIF_CHANNEL_OPTIONS.map((option) => {
+                      const Icon = option.icon;
+                      const isSelected = notifPref === option.value;
+                      return (
+                        <button
+                          key={option.value}
+                          onClick={() => setNotifPref(option.value)}
+                          className={`w-full flex items-center gap-3 p-3 rounded-xl border-2 transition-all duration-200 text-start ${
+                            isSelected
+                              ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-900/20 shadow-sm'
+                              : 'border-transparent bg-gray-50/60 dark:bg-gray-900/40 hover:bg-gray-100 dark:hover:bg-gray-900/70'
+                          }`}
+                        >
+                          <div className={`h-10 w-10 rounded-xl flex items-center justify-center flex-shrink-0 ${
+                            isSelected
+                              ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-600 dark:text-emerald-400'
+                              : 'bg-gray-100 dark:bg-gray-800 text-muted-foreground'
+                          }`}>
+                            <Icon className="h-5 w-5" />
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-sm font-medium text-foreground">{t(option.labelKey)}</p>
+                            <p className="text-xs text-muted-foreground">{t(option.descKey)}</p>
+                          </div>
+                          {isSelected && (
+                            <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400 flex-shrink-0" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* ── Turn alerts (role-customized settings) ── */}
+              {currentStep === 'alerts' && (
+                <div className="space-y-4">
+                  <div className="flex items-center gap-3 mb-2">
+                    <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-amber-100 to-amber-200 dark:from-amber-900/40 dark:to-amber-800/40 flex items-center justify-center">
+                      <Clock className="h-5 w-5 text-amber-600 dark:text-amber-400" />
+                    </div>
+                    <div>
+                      <h2 className="text-lg font-bold text-foreground">{t('onboardingAlertsTitle')}</h2>
+                      <p className="text-xs text-muted-foreground">{t('onboardingAlertsDesc')}</p>
                     </div>
                   </div>
 
@@ -270,11 +439,45 @@ export function OnboardingWizard({ open, user, onComplete, onSkip }: OnboardingP
                       />
                     </button>
                   </div>
+
+                  {/* Per-event switches — CUSTOMER accounts decide which queue
+                      events notify them (mirrors the settings page block). */}
+                  {user.role === 'CUSTOMER' && (
+                    <div className="space-y-2">
+                      <Label className="text-sm font-medium text-foreground">{t('queueEventsTitle')}</Label>
+                      {QUEUE_EVENT_TOGGLES.map((event) => {
+                        const enabled = eventPrefs[event.key] !== false;
+                        return (
+                          <div
+                            key={event.key}
+                            className={`flex items-center justify-between p-3 rounded-xl border transition-colors ${
+                              enabled
+                                ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-900/20'
+                                : 'border-transparent bg-gray-50 dark:bg-gray-900/50'
+                            }`}
+                          >
+                            <div className="min-w-0 pe-2">
+                              <p className={`text-sm font-medium ${enabled ? 'text-foreground' : 'text-muted-foreground'}`}>
+                                {t(event.labelKey)}
+                              </p>
+                            </div>
+                            <Switch
+                              checked={enabled}
+                              onCheckedChange={(checked) =>
+                                setEventPrefs((prev) => ({ ...prev, [event.key]: checked }))
+                              }
+                              aria-label={t(event.labelKey)}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
 
-              {/* Step 3: Create Agency (for AGENCY_OWNER only) */}
-              {step === 3 && user.role === 'AGENCY_OWNER' && (
+              {/* ── Agency setup guide (AGENCY_OWNER) ── */}
+              {currentStep === 'agencySetup' && (
                 <div className="space-y-4">
                   <div className="flex items-center gap-3 mb-2">
                     <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-emerald-100 to-teal-100 dark:from-emerald-900/40 dark:to-teal-800/40 flex items-center justify-center">
@@ -312,8 +515,8 @@ export function OnboardingWizard({ open, user, onComplete, onSkip }: OnboardingP
                 </div>
               )}
 
-              {/* Step 4: Tips (for AGENCY_OWNER) */}
-              {step === 4 && user.role === 'AGENCY_OWNER' && (
+              {/* ── Owner tips ── */}
+              {currentStep === 'ownerTips' && (
                 <div className="space-y-4">
                   <div className="flex items-center gap-3 mb-2">
                     <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-teal-100 to-teal-200 dark:from-teal-900/40 dark:to-teal-800/40 flex items-center justify-center">
@@ -347,8 +550,8 @@ export function OnboardingWizard({ open, user, onComplete, onSkip }: OnboardingP
                 </div>
               )}
 
-              {/* Step 3: Tips (for customer/staff) */}
-              {step === 3 && user.role !== 'AGENCY_OWNER' && user.role !== 'SUPER_ADMIN' && (
+              {/* ── Customer / staff tips ── */}
+              {currentStep === 'customerTips' && (
                 <div className="space-y-4">
                   <div className="flex items-center gap-3 mb-2">
                     <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-emerald-100 to-emerald-200 dark:from-emerald-900/40 dark:to-emerald-800/40 flex items-center justify-center">

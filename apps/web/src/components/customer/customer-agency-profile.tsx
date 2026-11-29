@@ -687,6 +687,9 @@ export function CustomerAgencyProfile() {
                 // Task 82 — customers always get directions from the agency
                 // profile, regardless of the super-admin maps config.
                 alwaysAllowDirections
+                // 0.6.128 — customer request: tapping the map itself opens
+                // Google Maps directions (app deep-link).
+                directionsOnTap
                 height={220}
               />
             ) : (

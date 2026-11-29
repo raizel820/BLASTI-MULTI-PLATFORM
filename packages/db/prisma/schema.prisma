@@ -1555,6 +1555,15 @@ model DeviceRegistration {
   deviceId           String   // Unique device identifier
   deviceFingerprint  String?  // Browser/device fingerprint for verification
   appVersion         String?
+  /// 0.6.129 — per-device new-user welcome-dialog state. Set when the user
+  /// completes (or dismisses) the first-session onboarding ON THIS DEVICE.
+  /// The dialog fires only on devices WITHOUT this marker: the first session
+  /// after account creation (no device rows exist for the account yet) or the
+  /// first sign-in on a new device (unknown deviceId). Same-device revisits —
+  /// reloads, re-logins and localStorage-wipe recovery via deviceFingerprint
+  /// matching — stay silent. Cloud-owned; the desktop mirror carries the
+  /// column only for client parity (never queried locally).
+  onboardingCompletedAt DateTime?
   lastActiveAt       DateTime @default(now())
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt

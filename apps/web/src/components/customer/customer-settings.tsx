@@ -116,6 +116,13 @@ export function CustomerSettings() {
   });
   const [notifSaving, setNotifSaving] = useState(false);
 
+  // 0.6.129 — turn-alert fields (reminder minutes + SMS toggle): the same
+  // settings the first-session welcome dialog configures and enforces;
+  // editable here so the account stays in control after the first session.
+  const [alertReminder, setAlertReminder] = useState(10);
+  const [alertSms, setAlertSms] = useState(true);
+  const [alertSaving, setAlertSaving] = useState(false);
+
   // Language
   const [selectedLang, setSelectedLang] = useState<Language>(lang);
 
@@ -153,7 +160,13 @@ export function CustomerSettings() {
 
   /** Apply a profile payload (fresh or cached) to the local state. */
   const applyProfile = (
-    data: { fullName?: string; phoneNumber?: string; notificationPreferences?: unknown } | null,
+    data: {
+      fullName?: string;
+      phoneNumber?: string;
+      notificationPreferences?: unknown;
+      reminderMinutes?: number;
+      smsNotificationsEnabled?: boolean;
+    } | null,
   ) => {
     if (!data) return;
     if (data.notificationPreferences) {
@@ -165,6 +178,9 @@ export function CustomerSettings() {
     }
     if (data.phoneNumber) setPhoneNumber(data.phoneNumber);
     if (data.fullName) setFullName(data.fullName);
+    // 0.6.129 — turn-alert fields ride the same profile payload.
+    if (typeof data.reminderMinutes === 'number') setAlertReminder(data.reminderMinutes);
+    if (typeof data.smsNotificationsEnabled === 'boolean') setAlertSms(data.smsNotificationsEnabled);
   };
 
   /**
@@ -277,6 +293,34 @@ export function CustomerSettings() {
       toast.error(t('error'));
     } finally {
       setNotifSaving(false);
+    }
+  };
+
+  // 0.6.129 — persist the turn-alert settings (same fields the welcome
+  // dialog writes: User.reminderMinutes + User.smsNotificationsEnabled).
+  const handleSaveAlerts = async () => {
+    if (!user?.id) return;
+    setAlertSaving(true);
+    try {
+      const res = await apiFetch('/api/user/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: user.id,
+          reminderMinutes: alertReminder,
+          smsNotificationsEnabled: alertSms,
+        }),
+      });
+      if (res.ok) {
+        toast.success(t('success'));
+      } else {
+        const data = await res.json().catch(() => null);
+        toast.error(data?.error || t('error'));
+      }
+    } catch {
+      toast.error(t('error'));
+    } finally {
+      setAlertSaving(false);
     }
   };
 
@@ -643,6 +687,60 @@ export function CustomerSettings() {
             {/* Channel preference (APP_ONLY / SMS / WHATSAPP / BOTH) — preserved component */}
             <div className="p-4 border-t border-border/60">
               <NotificationPrefs />
+            </div>
+
+            {/* 0.6.129 — turn-alert settings (reminder minutes + SMS toggle):
+                the same settings the first-session welcome dialog enforces,
+                editable here so the account stays in control. */}
+            <div className="p-4 border-t border-border/60 space-y-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs text-muted-foreground flex items-center gap-1.5">
+                  <Clock className="h-3.5 w-3.5" />
+                  {t('reminderTime')}
+                </Label>
+                <Select
+                  value={String(alertReminder)}
+                  onValueChange={(val) => setAlertReminder(Number(val))}
+                >
+                  <SelectTrigger className="h-11">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="5">5 {t('minutes')}</SelectItem>
+                    <SelectItem value="10">10 {t('minutes')}</SelectItem>
+                    <SelectItem value="15">15 {t('minutes')}</SelectItem>
+                    <SelectItem value="20">20 {t('minutes')}</SelectItem>
+                    <SelectItem value="30">30 {t('minutes')}</SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="text-[11px] text-muted-foreground mt-1">{t('reminderMinutesDesc')}</p>
+              </div>
+
+              <div className="flex items-center justify-between p-3.5 rounded-xl bg-gray-50 dark:bg-gray-800/30">
+                <div className="flex items-center gap-3 flex-1 min-w-0">
+                  <div className="h-10 w-10 rounded-xl bg-emerald-100 dark:bg-emerald-900/30 flex items-center justify-center flex-shrink-0">
+                    <BellRing className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-foreground">{t('smsNotifToggle')}</p>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">{t('smsNotifToggleDesc')}</p>
+                  </div>
+                </div>
+                <Switch
+                  checked={alertSms}
+                  onCheckedChange={setAlertSms}
+                  aria-label={t('smsNotifToggle')}
+                />
+              </div>
+
+              <Button
+                className="w-full h-10 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl"
+                onClick={handleSaveAlerts}
+                disabled={alertSaving}
+              >
+                {alertSaving ? <Loader2 className="h-4 w-4 animate-spin me-2" /> : <Check className="h-4 w-4 me-2" />}
+                {t('save')}
+              </Button>
             </div>
           </div>
         </motion.section>

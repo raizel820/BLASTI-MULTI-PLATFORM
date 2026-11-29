@@ -26,7 +26,7 @@ ensure_web() {
 ensure_pg() {
   ss -tln 2>/dev/null | grep -q ':5432' && return 0
   echo "$(date +%T) [keeper] restarting pg" >> /home/z/my-project/keeper.log
-  ( cd /home/z/pg-embedded && nohup bun boot-pg.mjs >> /home/z/pg-embedded/boot.log 2>&1 & )
+  ( cd /home/z/my-project/.pg-embedded && nohup bun boot-pg.mjs >> /home/z/my-project/.pg-embedded/boot.log 2>&1 & )
   return 0
 }
 

@@ -682,6 +682,23 @@ export const deviceRegistrationSchema = z.object({
   deviceFingerprint: z.string().max(200).optional(),
 })
 
+// ─── New-user onboarding (0.6.129) ──────────────────────────────────────────
+// First-session / new-device gate for the welcome dialog. The client sends
+// its persisted deviceId (localStorage UUID) plus the lightweight browser
+// fingerprint, so a wiped localStorage on the SAME physical device can be
+// recognized through an already-completed row instead of re-triggering the
+// dialog.
+export const onboardingStatusSchema = z.object({
+  deviceId: z.string().min(1, 'Device ID is required').max(200),
+  deviceFingerprint: z.string().max(200).optional(),
+})
+
+export const onboardingCompleteSchema = z.object({
+  deviceId: z.string().min(1, 'Device ID is required').max(200),
+  deviceFingerprint: z.string().max(200).optional(),
+  platform: z.enum(['web', 'electron', 'android', 'ios']).optional(),
+})
+
 // ─── Subscription Plan (Admin) ──────────────────────────────────────────────
 
 export const createSubscriptionPlanSchema = z.object({

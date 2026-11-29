@@ -603,6 +603,8 @@ export function CustomerBranchProfile() {
                 // super-admin maps config; the button deep-links to the
                 // canonical google.com/maps/dir builder inside the shared map.
                 alwaysAllowDirections
+                // 0.6.128 — tapping the map itself opens Google Maps directions.
+                directionsOnTap
                 height={220}
               />
             ) : (

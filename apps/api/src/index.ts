@@ -255,6 +255,14 @@ const BUILTIN_CORS_ORIGINS = [
   // are fixed and local to the user's machine — always safe to allow.
   'http://127.0.0.1:3080',
   'http://localhost:3080',
+  // 0.6.129 — the WEB DEV origin. The browser talks to the cloud API
+  // DIRECTLY (no rewrite proxy), so `bun run dev` on a fresh clone sends
+  // cross-origin requests from http://localhost:3000 (and 127.0.0.1:3000).
+  // The CSWSH allowlist above already defaulted to localhost:3000 — the REST
+  // allowlist silently missed it, so every browser call died at CORS
+  // ("Failed to fetch") on a fresh environment. Loopback-only — always safe.
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
   // 0.6.36 — PRODUCTION DOMAIN, hardcoded so the API keeps accepting the
   // production origins even when the VPS env (CORS_ORIGIN/ALLOWED_ORIGINS)
   // is missing or stale. https://blastidz.online is the canonical origin

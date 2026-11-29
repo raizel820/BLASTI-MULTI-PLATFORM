@@ -62,7 +62,7 @@ export function CustomerQrPass({
   status,
 }: CustomerQrPassProps) {
   const { t, lang } = useLanguage();
-  const { session } = useAppStore();
+  const sessionToken = useAppStore((s) => s.sessionToken);
   const [tokenData, setTokenData] = useState<QrTokenData | null>(null);
   const [qrSvgUrl, setQrSvgUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -85,7 +85,7 @@ export function CustomerQrPass({
 
   // Generate token when dialog opens
   useEffect(() => {
-    if (open && !prevOpenRef.current && reservationId && session?.token) {
+    if (open && !prevOpenRef.current && reservationId && sessionToken) {
       setLoading(true);
       const doGenerate = async () => {
         try {
@@ -93,7 +93,7 @@ export function CustomerQrPass({
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
-              'Authorization': `Bearer ${session.token}`,
+              'Authorization': `Bearer ${sessionToken}`,
             },
             body: JSON.stringify({ reservationId }),
           });
@@ -121,17 +121,17 @@ export function CustomerQrPass({
       }, 0);
     }
     prevOpenRef.current = open;
-  }, [open, reservationId, session?.token, t]);
+  }, [open, reservationId, sessionToken, t]);
 
   // Fetch QR code SVG when token is available
   useEffect(() => {
-    if (!tokenData?.token || !session?.token) return;
+    if (!tokenData?.token || !sessionToken) return;
 
     let revoked = false;
     const fetchQr = async () => {
       try {
         const res = await apiFetch(`/api/qr/import/${reservationId}?XTransformPort=3003`, {
-          headers: { 'Authorization': `Bearer ${session.token}` },
+          headers: { 'Authorization': `Bearer ${sessionToken}` },
         });
         if (res.ok && !revoked) {
           const svg = await res.text();
@@ -149,7 +149,7 @@ export function CustomerQrPass({
       revoked = true;
       if (qrSvgUrl) URL.revokeObjectURL(qrSvgUrl);
     };
-  }, [tokenData, reservationId, session?.token]);
+  }, [tokenData, reservationId, sessionToken]);
 
   // Countdown timer
   useEffect(() => {
@@ -179,14 +179,14 @@ export function CustomerQrPass({
   };
 
   const handleRefresh = async () => {
-    if (!session?.token || !reservationId) return;
+    if (!sessionToken || !reservationId) return;
     setLoading(true);
     try {
       const res = await apiFetch('/api/qr-claim/generate?XTransformPort=3003', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${session.token}`,
+          'Authorization': `Bearer ${sessionToken}`,
         },
         body: JSON.stringify({ reservationId }),
       });

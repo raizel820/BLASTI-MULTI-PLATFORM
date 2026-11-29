@@ -440,6 +440,16 @@ function isPrivateLanHost(h: string): boolean {
  */
 function isLocalWebHost(): boolean {
   if (isServerSide()) return false;
+  // Sandbox gateway override (0.6.130): when the web app runs behind a
+  // single-port gateway (Caddy) that forwards /api/*?XTransformPort=3003 to
+  // the cloud API, direct cross-origin sockets to :3003 are unnecessary —
+  // and in some sandbox network setups the long-lived keep-alive connections
+  // they use go stale (server answers, response never reaches the browser).
+  // NEXT_PUBLIC_FORCE_GATEWAY=1 forces relative-URL gateway routing for every
+  // runtime surface regardless of hostname. Normal machines never set it.
+  if (typeof process !== 'undefined' && process.env?.NEXT_PUBLIC_FORCE_GATEWAY === '1') {
+    return false;
+  }
   const h = window.location.hostname;
   if (h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h === '0.0.0.0') return true;
   return isPrivateLanHost(h);

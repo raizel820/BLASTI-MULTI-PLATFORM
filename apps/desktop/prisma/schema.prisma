@@ -995,6 +995,9 @@ model DeviceRegistration {
   deviceId           String   // Unique device identifier
   deviceFingerprint  String?  // Browser/device fingerprint for verification
   appVersion         String?
+  // 0.6.129 — cloud-owned per-device onboarding marker (client parity only;
+  // the first-session dialog gate runs entirely on the cloud API).
+  onboardingCompletedAt DateTime?
   lastActiveAt       DateTime @default(now())
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
