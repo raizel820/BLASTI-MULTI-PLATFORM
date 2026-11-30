@@ -148,13 +148,9 @@ const AdminBackupManager = lazyNamed(() => import('@/components/admin/admin-back
 // Shared (eagerly imported — lightweight)
 import { AgencyAuthorityGate } from '@/components/agency/agency-authority-gate';
 import { ErrorBoundary } from '@/components/shared/error-boundary';
-import { LanguageSwitcher } from '@/components/shared/language-switcher';
-import { ThemeToggle } from '@/components/shared/theme-toggle';
-import { PlatformSwitcher } from '@/components/shared/platform-switcher';
-import { PlatformBadge } from '@/components/shared/platform-badge';
-import { ConnectionStatus, ConnectionDot, onCloudStatusChange } from '@/components/shared/connection-status';
+import { ConnectionStatus, onCloudStatusChange } from '@/components/shared/connection-status';
 import { OfflineDiagnosisPanel } from '@/components/shared/offline-diagnosis-panel';
-import { BlastiSkeleton, BlastiSkeletonCompact } from '@/components/shared/blasti-skeleton';
+import { BlastiSkeleton } from '@/components/shared/blasti-skeleton';
 import { BootGate } from '@/components/shared/boot-gate';
 import { PostLoginSyncGate } from '@/components/shared/post-login-sync-gate';
 // Task 81 — biometric app-open lock + remember-me session keeper.
@@ -162,11 +158,12 @@ import { BiometricAppLock } from '@/components/shared/biometric-app-lock';
 import { startSessionKeeper, SESSION_EXPIRED_EVENT } from '@/lib/session-keeper';
 import { initPaymentDeepLinkRouting } from '@/lib/payment-deep-link';
 import { usePlatform } from '@/hooks/use-platform';
-import { Button } from '@/components/ui/button';
+import { AppHeader } from '@/components/platform/app-header';
 
 // Shared (lazy loaded — heavy components that are conditionally rendered)
 const OnboardingWizard = lazyNamed(() => import('@/components/shared/onboarding-wizard'), 'OnboardingWizard');
-const NotificationCenter = lazyNamed(() => import('@/components/shared/NotificationCenter'), 'NotificationCenter');
+// NotificationCenter is lazy-loaded INSIDE AppHeader (0.6.131 redesign) —
+// the warmViews preloader below still pulls the same chunk.
 // Chargily (EDAHABIA / CIB) payment result — full-screen, role-agnostic,
 // self-handles the logged-out case (no role gate below).
 const PaymentResult = lazyNamed(() => import('@/components/shared/payment-result'), 'PaymentResult');
@@ -264,7 +261,6 @@ import { CustomerNavigation, useCustomerNavPosition } from '@/components/platfor
 import { AdaptiveAgencySidebar, AdaptiveAdminSidebar } from '@/components/platform/adaptive-sidebar';
 
 import {
-  Menu,
   X,
   AlertTriangle,
 } from 'lucide-react';
@@ -1183,44 +1179,11 @@ export default function Home() {
         {/* Connection status banner — shows when offline */}
         <ConnectionStatus />
 
-        {/* Top bar for agency/admin */}
-        {/* 0.6.51 — sticky offset respects the notch safe area (viewport-fit=cover) */}
+        {/* Top bar for agency/admin — 0.6.131 modern redesign (app-header.tsx).
+            0.6.51 sticky offset respects the notch safe area (viewport-fit=cover);
+            the design tokens are shared with the customer navigation + bell. */}
         {(isAgency || isAdmin) && (
-          <header className="sticky top-[env(safe-area-inset-top,0px)] z-30 h-16 bg-white/80 dark:bg-gray-950/80 backdrop-blur-xl border-b border-border flex items-center justify-between px-4 overflow-x-clip">
-            <Button variant="ghost" size="icon" className="lg:hidden h-10 w-10 flex-shrink-0" onClick={toggleSidebar}>
-              <Menu className="h-5 w-5" />
-            </Button>
-            {/* max-w + overflow-x: on narrow phones the icon controls used to
-                exceed the viewport and force page-wide horizontal overflow
-                (Task 54-b mobile audit) — the strip scrolls instead.
-                0.6.47: the header ALSO carries overflow-x-clip because the
-                RTL overflow of this strip leaked ~27px into the document
-                scroll area, and phone browsers "zoomed out to fit" — the
-                whole dashboard rendered tiny (field report: agency account
-                corrupted / components too small on mobile).
-                0.6.47: the connection dot now sits in its own bordered chip
-                with a divider — a bare green dot right next to the bell read
-                as a detached notification dot ("the bell dot is far from the
-                bell" field report). */}
-            <div className="flex items-center gap-2 ms-auto min-w-0 max-w-[calc(100vw-5.5rem)] overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              <span
-                className="flex-shrink-0 flex items-center justify-center h-7 w-7 rounded-full border border-border/70 bg-background/60"
-              >
-                <ConnectionDot />
-              </span>
-              <span className="flex-shrink-0 h-5 w-px bg-border/70" aria-hidden="true" />
-              {/* One-bell rule (field report): agency/admin get exactly ONE bell —
-                  the rich NotificationCenter panel. The small NotificationBadge
-                  popover was a duplicate bell next to it. */}
-              <Suspense fallback={<BlastiSkeletonCompact />}>
-                <NotificationCenter />
-              </Suspense>
-              <PlatformSwitcher />
-              <PlatformBadge />
-              <LanguageSwitcher />
-              <ThemeToggle />
-            </div>
-          </header>
+          <AppHeader onMenu={toggleSidebar} userId={user?.id} />
         )}
 
         {/* Customer navigation — platform-adaptive: Electron gets top tab bar, others get slim top strip + bottom nav.

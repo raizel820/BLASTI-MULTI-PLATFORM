@@ -140,7 +140,10 @@ const createDeviceSchema = z.object({
   port: z.number().int().min(1).max(65535).optional(),
   autoDiscovery: z.boolean().default(true),
   screenLayout: z.enum(SCREEN_LAYOUT_VALUES, { message: 'Invalid screen layout' }).default('QUEUE_BOARD'),
-  branchId: z.string().optional(),
+  // 0.6.131 — the manager's "no branch" sends explicit null (device-manager
+  // submitForm: `branchId: form.branchId || null`); optional alone rejected it
+  // and EVERY branch-less device creation 400'd ("Invalid input").
+  branchId: z.string().nullable().optional(),
   displaySettings: z.record(z.any()).default({}),
   printerConfig: z.record(z.any()).default({}),
   serviceFilter: z.string().default(''),
@@ -246,6 +249,7 @@ const DEVICE_SELECT = {
   deviceFingerprint: true,
   appVersion: true,
   autoDiscovery: true,
+  isDefaultDisplay: true,
   displaySettings: true,
   printerConfig: true,
   screenLayout: true,
@@ -3394,6 +3398,13 @@ app.post('/:id/refresh', async (c) => {
 
 app.post('/:id/cast', async (c) => {
   try {
+    // 0.6.131 — Hono matches THIS param route before the static
+    // /discovery/cast (it is registered earlier), so a cast request for a
+    // DISCOVERED TV (path id='discovery') landed here and 404'd. Delegate to
+    // the real discovered-TV cast handler.
+    if (c.req.param('id') === 'discovery') {
+      return handleDiscoveryCast(c)
+    }
     const user = await requireAuth(c)
     if (!user.agencyId) {
       return c.json({ success: false, error: 'No agency assigned' }, 403)
@@ -5499,6 +5510,164 @@ app.delete('/discovery/default-printer', async (c) => {
   }
 })
 
+// ─── Default TV (per-agency / per-branch preferred casting display) ─────────
+//
+// 0.6.131 — cloud parity of the desktop local-api default-tv routes: exactly
+// ONE AgencyDevice row (type TV/DISPLAY) carries `isDefaultDisplay` per
+// agency — or per BRANCH when the rows are branch-scoped (each branch can
+// pin its own waiting-room screen). Resolves branch-preferred → agency-wide.
+
+/**
+ * Resolve the default TV row for an agency: the flagged TV of the given
+ * branch first (when branchId is provided), then any flagged TV of the
+ * agency. Returns the full row or null.
+ */
+async function resolveDefaultTv(agencyId: string, branchId?: string | null) {
+  if (branchId) {
+    const branchTv = await db.agencyDevice.findFirst({
+      where: { agencyId, type: { in: ['TV', 'DISPLAY'] }, isDefaultDisplay: true, branchId },
+      orderBy: { updatedAt: 'desc' },
+    }).catch(() => null)
+    if (branchTv) return branchTv
+  }
+  return db.agencyDevice.findFirst({
+    where: { agencyId, type: { in: ['TV', 'DISPLAY'] }, isDefaultDisplay: true },
+    orderBy: { updatedAt: 'desc' },
+  }).catch(() => null)
+}
+
+const setDefaultTvSchema = z.object({
+  deviceId: z.string().max(100).optional(),
+  ip: z.string().max(50).optional(),
+  branchId: z.string().max(100).optional(),
+})
+
+// POST /discovery/default-tv — flag a registered TV as the agency's (or
+// branch's) default casting display. Idempotent; re-flagging moves the flag.
+app.post('/discovery/default-tv', async (c) => {
+  try {
+    const user = await requireAuth(c)
+    if (!user.agencyId) {
+      return c.json({ success: false, error: 'No agency assigned' }, 403)
+    }
+    const body = await c.req.json().catch(() => ({}))
+    const validation = setDefaultTvSchema.safeParse(body)
+    if (!validation.success) {
+      return c.json({ success: false, error: 'Invalid input', details: validation.error.issues }, 400)
+    }
+    const { deviceId, ip, branchId: bodyBranchId } = validation.data
+    if (!deviceId && !ip) {
+      return c.json({ success: false, error: 'deviceId or ip is required' }, 400)
+    }
+    const target = deviceId
+      ? await db.agencyDevice.findFirst({
+          where: { id: deviceId, agencyId: user.agencyId, type: { in: ['TV', 'DISPLAY'] } },
+        }).catch(() => null)
+      : await db.agencyDevice.findFirst({
+          where: { agencyId: user.agencyId, type: { in: ['TV', 'DISPLAY'] }, ipAddress: ip },
+        }).catch(() => null)
+    if (!target) {
+      return c.json({ success: false, error: 'TV not found — save/register it first' }, 404)
+    }
+    // Scope: a branch-pinned TV unsets only its own branch's flag; a
+    // branch-less (agency-wide) TV unsets every flag of the agency.
+    const scope = target.branchId || bodyBranchId || null
+    await db.agencyDevice.updateMany({
+      where: {
+        agencyId: user.agencyId,
+        type: { in: ['TV', 'DISPLAY'] },
+        isDefaultDisplay: true,
+        ...(scope ? { branchId: scope } : {}),
+      },
+      data: { isDefaultDisplay: false },
+    })
+    const defaultTv = await db.agencyDevice.update({
+      where: { id: target.id },
+      data: { isDefaultDisplay: true },
+    }).catch(() => null)
+    if (!defaultTv) {
+      return c.json({ success: false, error: 'Failed to set default TV' }, 500)
+    }
+    // 0.6.131 — parity with the desktop local-api route: broadcast the flag
+    // change so every open device manager updates its default-TV star
+    // instantly (no polling delay).
+    emitAgencyDeviceEvent('agency-device:updated', user.agencyId, {
+      deviceId: defaultTv.id,
+      deviceName: defaultTv.name,
+      isDefaultDisplay: true,
+      defaultTvScope: scope || 'agency',
+    })
+    return c.json({ success: true, defaultTv, scope: scope || 'agency' })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
+  }
+})
+
+// GET /discovery/default-tv — branch-preferred resolution (kiosk/TV lookup
+// allowed via agencyId query, same contract as GET /discovery/default-printer)
+app.get('/discovery/default-tv', async (c) => {
+  try {
+    let agencyId: string | undefined = c.req.query('agencyId')
+    if (!agencyId) {
+      try {
+        const user = await requireAuth(c)
+        agencyId = user.agencyId || undefined
+      } catch {
+        return c.json({ success: false, error: 'agencyId required' }, 400)
+      }
+    }
+    if (!agencyId) {
+      return c.json({ success: false, error: 'agencyId required' }, 400)
+    }
+    const branchId = c.req.query('branchId') || null
+    const defaultTv = await resolveDefaultTv(agencyId, branchId)
+    return c.json({ success: true, defaultTv: defaultTv || null })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
+  }
+})
+
+// DELETE /discovery/default-tv — clear the default-TV flag (agency-wide, or
+// a single branch with ?branchId=)
+app.delete('/discovery/default-tv', async (c) => {
+  try {
+    const user = await requireAuth(c)
+    if (!user.agencyId) {
+      return c.json({ success: false, error: 'No agency assigned' }, 403)
+    }
+    const branchId = c.req.query('branchId') || null
+    const clearedScope = {
+      agencyId: user.agencyId,
+      type: { in: ['TV', 'DISPLAY'] },
+      isDefaultDisplay: true,
+      ...(branchId ? { branchId } : {}),
+    }
+    const previouslyFlagged = await db.agencyDevice.findMany({
+      where: clearedScope,
+      select: { id: true, name: true },
+      take: 5,
+    })
+    const result = await db.agencyDevice.updateMany({
+      where: clearedScope,
+      data: { isDefaultDisplay: false },
+    })
+    // 0.6.131 — parity broadcast (desktop emits the same event on clear).
+    if (previouslyFlagged.length > 0) {
+      emitAgencyDeviceEvent('agency-device:updated', user.agencyId, {
+        deviceId: previouslyFlagged[0].id,
+        deviceName: previouslyFlagged[0].name,
+        isDefaultDisplay: false,
+      })
+    }
+    return c.json({ success: true, cleared: result.count })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
+  }
+})
+
 // ─── Cast to TV ─────────────────────────────────────────────────────────────
 
 // Task 5-a — the old inline implementation POSTed plain HTTP to Samsung's
@@ -5585,17 +5754,33 @@ async function buildCastTarget(agencyId: string, ip: string, fields: {
 //     frontend (opened in a new tab / used by Chromecast or HDMI)
 // Response shape preserved: { success, message?, tvBoardUrl?, error? }
 // (+ castKind/protocol additively, same as the desktop implementation).
-app.post('/discovery/cast', async (c) => {
+// 0.6.131 — defined as a NAMED handler: Hono matches the earlier-registered
+// PARAM route `/:id/cast` before this STATIC `/discovery/cast`, so discovered-TV
+// casts (id='discovery') were answered by the registered-TV route with a 404
+// "Device not found". `/:id/cast` now delegates (guard below).
+const handleDiscoveryCast = async (c) => {
   try {
     const user = await requireAuth(c)
     if (!user.agencyId) {
       return c.json({ success: false, error: 'No agency assigned' }, 403)
     }
     const body = await c.req.json()
-    const ip = String(body.ip || '')
+    let ip = String(body.ip || '')
     const port = Number(body.port) || 0
-    const tvName = String(body.name || 'BLASTI TV')
+    let tvName = String(body.name || 'BLASTI TV')
     const protocol = normalizeCastProtocol(body.protocol ? String(body.protocol) : undefined)
+
+    // ── 0.6.131 — ONE-CLICK "CAST TO DEFAULT TV" (desktop parity) ──
+    // { useDefault: true } with no ip resolves the agency's (or branch's)
+    // flagged default TV row and casts to it.
+    if (body.useDefault === true && !ip) {
+      const defaultTv = await resolveDefaultTv(user.agencyId, typeof body.branchId === 'string' && body.branchId ? body.branchId : null)
+      if (!defaultTv) {
+        return c.json({ success: false, error: 'No default TV set — pick "Set as default screen" on a TV first' }, 404)
+      }
+      ip = defaultTv.ipAddress || ''
+      if (defaultTv.name) tvName = defaultTv.name
+    }
 
     if (!ip) {
       return c.json({ success: false, error: 'IP required' }, 400)
@@ -5754,7 +5939,9 @@ app.post('/discovery/cast', async (c) => {
     const err = authErrorResponse(error)
     return c.json({ success: err.success, error: err.error }, err.status as any)
   }
-})
+}
+
+app.post('/discovery/cast', handleDiscoveryCast)
 
 // Per-protocol cast endpoints the cast dialog calls on desktop (cloud parity —
 // Task 5-a). Same request/response contract as apps/desktop/local-api.

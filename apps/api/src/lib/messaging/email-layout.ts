@@ -33,6 +33,8 @@
  */
 
 import { existsSync, readFileSync } from 'fs'
+import { dirname, resolve } from 'path'
+import { fileURLToPath } from 'url'
 import { db } from '@blasti/db'
 
 const APP_NAME = 'BLASTI'
@@ -77,6 +79,47 @@ export interface EmailAttachment {
   content_id?: string
 }
 
+let cachedAppLogoPath: string | null | undefined
+
+/**
+ * 0.6.131 — ROBUST logo-asset resolution.
+ *
+ * The historic single candidate (src/lib/messaging → ../../../assets) only
+ * works when this module runs from SOURCE. Once the api is bundled/transpiled
+ * (dist layout) or started from a different CWD, `import.meta.url` points at
+ * the built file and the relative hop lands nowhere — getAppLogoAttachment()
+ * then returned null and every email degraded to the empty-placeholder /
+ * wordmark header. Resolution now walks BOTH import-meta-relative and
+ * CWD-relative candidates so the real PNG is found wherever the server runs
+ * from (tsx source, dist build, packaged api).
+ */
+export function resolveAppLogoPath(): string | null {
+  if (cachedAppLogoPath !== undefined) return cachedAppLogoPath
+  const moduleDir = (() => {
+    try { return dirname(fileURLToPath(import.meta.url)) } catch { return '' }
+  })()
+  const candidates = [
+    // 1. source layout: src/lib/messaging → apps/api/assets/branding
+    moduleDir ? resolve(moduleDir, '../../../assets/branding/logo.png') : '',
+    // 2. dist layouts: dist/lib/messaging (or dist root) → packaged assets
+    moduleDir ? resolve(moduleDir, '../../assets/branding/logo.png') : '',
+    moduleDir ? resolve(moduleDir, '../assets/branding/logo.png') : '',
+    // 3. cwd-relative: api started from apps/api or the monorepo root
+    resolve(process.cwd(), 'assets/branding/logo.png'),
+    resolve(process.cwd(), 'apps/api/assets/branding/logo.png'),
+  ]
+  for (const candidate of candidates) {
+    try {
+      if (candidate && existsSync(candidate)) {
+        cachedAppLogoPath = candidate
+        return candidate
+      }
+    } catch { /* keep walking */ }
+  }
+  cachedAppLogoPath = null
+  return null
+}
+
 let cachedAppLogoAttachment: EmailAttachment | null | undefined
 
 /**
@@ -88,10 +131,10 @@ let cachedAppLogoAttachment: EmailAttachment | null | undefined
 export function getAppLogoAttachment(): EmailAttachment | null {
   if (cachedAppLogoAttachment !== undefined) return cachedAppLogoAttachment
   try {
-    // Resolved relative to this module (src/lib/messaging → api root/assets),
-    // same technique as routes/branding.ts.
-    const logoPath = new URL('../../../assets/branding/logo.png', import.meta.url).pathname
-    if (existsSync(logoPath)) {
+    // 0.6.131 — multi-candidate resolution (source / dist / cwd layouts),
+    // shared with routes/branding.ts which serves the same asset.
+    const logoPath = resolveAppLogoPath()
+    if (logoPath) {
       cachedAppLogoAttachment = {
         filename: 'blasti-logo.png',
         content: readFileSync(logoPath).toString('base64'),
@@ -104,6 +147,47 @@ export function getAppLogoAttachment(): EmailAttachment | null {
   }
   cachedAppLogoAttachment = null
   return null
+}
+
+let cachedAppLogoDataUri: string | null | undefined
+
+/**
+ * 0.6.131 — the REAL logo as a data: URI for BROWSER contexts.
+ *
+ * `cid:` references are a MIME concept — a browser (the admin Templates-tab
+ * preview iframe, srcDoc sandbox) cannot resolve them, which rendered every
+ * preview header as an EMPTY PLACEHOLDER even though real emails were fine.
+ * This returns the same logo.png inline as data:image/png;base64 so any
+ * browser-rendered HTML shows the actual logo. (Gmail strips data URIs in
+ * delivered mail — this helper is for PREVIEW rendering only, never the
+ * send path.)
+ */
+export function getAppLogoDataUri(): string | null {
+  if (cachedAppLogoDataUri !== undefined) return cachedAppLogoDataUri
+  try {
+    const logoPath = resolveAppLogoPath()
+    if (logoPath) {
+      cachedAppLogoDataUri = `data:image/png;base64,${readFileSync(logoPath).toString('base64')}`
+      return cachedAppLogoDataUri
+    }
+  } catch { /* fall through */ }
+  cachedAppLogoDataUri = null
+  return null
+}
+
+/**
+ * Make cid:-referenced inline images BROWSER-RENDERABLE. Used by every path
+ * that renders wrapped email HTML outside a MIME message (admin template
+ * preview): `cid:blasti-app-logo` → data-URI of the real logo (absolute URL
+ * of /api/branding/logo as fallback). Delivered emails keep the untouched
+ * cid reference + MIME attachment.
+ */
+export function forBrowserPreview(html: string): string {
+  if (!html || !html.includes(`cid:${APP_LOGO_CID}`)) return html
+  const dataUri = getAppLogoDataUri()
+  const src = dataUri ?? appLogoAbsoluteUrl()
+  if (!src) return html
+  return html.split(`cid:${APP_LOGO_CID}`).join(src)
 }
 
 export function isFullHtmlDocument(html: string): boolean {

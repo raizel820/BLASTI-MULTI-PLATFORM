@@ -72,11 +72,15 @@ export interface UseNotificationsReturn {
   hasMore: boolean;
   loadingMore: boolean;
   markingAllRead: boolean;
+  /** 0.6.131 — bulk-clear (delete every loaded notification) */
+  clearingAll: boolean;
   markAsRead: (id: string) => Promise<void>;
   markAllAsRead: () => Promise<void>;
   refetch: () => void;
   loadMore: () => void;
   deleteNotification: (id: string) => Promise<void>;
+  /** 0.6.131 — delete ALL loaded notifications (real clear, not mark-read) */
+  clearAll: () => Promise<void>;
 }
 
 export function useNotifications(userId?: string): UseNotificationsReturn {
@@ -87,6 +91,7 @@ export function useNotifications(userId?: string): UseNotificationsReturn {
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [markingAllRead, setMarkingAllRead] = useState(false);
+  const [clearingAll, setClearingAll] = useState(false);
   const { onNotification, onYourTurn, onTurnApproaching, joinCustomer } = useRealtime();
 
   // Keep a ref to notifications.length for the fetch callback
@@ -235,7 +240,9 @@ export function useNotifications(userId?: string): UseNotificationsReturn {
   }, [userId, joinCustomer]);
 
   // ─── Mark single notification as read ─────────────────────────────────
-  // FIX #15: Use PUT instead of PATCH to match local API route
+  // 0.6.131 — PATCH /:id is the one verb BOTH APIs implement (cloud route is
+  // PATCH-only; desktop local-api registers put+patch aliases). The previous
+  // PUT call silently reverted on the cloud (no PUT /:id route).
   const markAsRead = useCallback(async (id: string) => {
     // Optimistic update
     setNotifications(prev =>
@@ -243,7 +250,7 @@ export function useNotifications(userId?: string): UseNotificationsReturn {
     );
 
     try {
-      await apiClient.put(`/api/notifications/${id}`, { isRead: true });
+      await apiClient.patch(`/api/notifications/${id}`, { isRead: true });
     } catch {
       // Revert on failure
       setNotifications(prev =>
@@ -290,6 +297,32 @@ export function useNotifications(userId?: string): UseNotificationsReturn {
     }
   }, [fetchNotifications]);
 
+  // ─── Clear ALL loaded notifications (0.6.131) ───────────────────────
+  // The redesigned panel's "Clear all" previously called markAllAsRead
+  // (copy-paste bug — nothing was ever removed). Cloud + local APIs only
+  // expose per-item DELETE, so clear = optimistic removal + per-id DELETE.
+  const clearAll = useCallback(async () => {
+    if (notifications.length === 0 || clearingAll) return;
+    setClearingAll(true);
+    const ids = notifications.map(n => n.id);
+    // Optimistic: empty the list immediately
+    setNotifications([]);
+    try {
+      const results = await Promise.allSettled(
+        ids.map(id => apiClient.delete(`/api/notifications/${id}`)),
+      );
+      const anyFailed = results.some(r => r.status === 'rejected');
+      if (anyFailed) {
+        // Restore whatever the server still has
+        await fetchNotifications(false);
+      }
+    } catch {
+      await fetchNotifications(false);
+    } finally {
+      setClearingAll(false);
+    }
+  }, [notifications, clearingAll, fetchNotifications]);
+
   return {
     notifications,
     unreadCount,
@@ -299,10 +332,12 @@ export function useNotifications(userId?: string): UseNotificationsReturn {
     hasMore,
     loadingMore,
     markingAllRead,
+    clearingAll,
     markAsRead,
     markAllAsRead,
     refetch,
     loadMore,
     deleteNotification,
+    clearAll,
   };
 }

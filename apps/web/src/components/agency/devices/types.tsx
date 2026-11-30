@@ -24,6 +24,8 @@ export interface AgencyDevice {
   port?: number | null;
   pairingCode?: string | null;
   autoDiscovery: boolean;
+  /** 0.6.131 — the agency's (or branch's) DEFAULT casting display flag. */
+  isDefaultDisplay?: boolean;
   screenLayout: ScreenLayout;
   branchId?: string | null;
   displaySettings: string | Record<string, unknown>;

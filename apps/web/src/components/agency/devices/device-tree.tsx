@@ -40,11 +40,11 @@ import {
 } from '@/components/ui/select';
 import {
   Crown, Loader2, Monitor, MonitorSmartphone, Printer, Server,
-  Smartphone, Tv, Usb, Wifi, Check, X, Network, Hourglass, ChevronRight,
+  Smartphone, Tv, Usb, Wifi, Check, X, Network, Hourglass, ChevronRight, Star,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useLanguage } from '@/hooks/use-language';
-import { getLocalizedString } from './types';
+import { getLocalizedString, deviceApi } from './types';
 import type { AgencyDevice } from './types';
 
 interface PendingJoin {
@@ -145,6 +145,8 @@ export function DeviceTreeCard({
   const [verdictBusy, setVerdictBusy] = useState<string | null>(null);
   // 0.6.104 — per-kiosk default printer: PATCH-in-flight device id.
   const [kioskPrinterBusyId, setKioskPrinterBusyId] = useState<string | null>(null);
+  // 0.6.131 — default-TV set/clear in-flight device id (tree-row star).
+  const [defaultTvBusyId, setDefaultTvBusyId] = useState<string | null>(null);
   const registeredPrinters = printers ?? devices.filter((d) => d.type === 'PRINTER');
 
   const fetchTopology = useCallback(async () => {
@@ -244,6 +246,47 @@ export function DeviceTreeCard({
       ));
     } finally {
       setKioskPrinterBusyId(null);
+    }
+  }, [lang, onDeviceUpdated]);
+
+  // 0.6.131 — default-TV parity with the flat manager grid: a TV/DISPLAY row
+  // in the tree gets the same set/clear default-screen star (POST
+  // /discovery/default-tv when unset, DELETE when already the default). The
+  // desktop local-api and the cloud route share the same contract.
+  const saveDefaultTv = useCallback(async (dev: AgencyDevice, makeDefault: boolean) => {
+    setDefaultTvBusyId(dev.id);
+    try {
+      const res = await apiFetch(deviceApi('/discovery/default-tv'), {
+        method: makeDefault ? 'POST' : 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        ...(makeDefault ? { body: JSON.stringify({ deviceId: dev.id }) } : {}),
+      });
+      const data = await res.json().catch(() => null);
+      if (data?.success) {
+        toast.success(getLocalizedString(
+          makeDefault ? 'تم تعيين هذه الشاشة كالشاشة الافتراضية' : 'تمت إزالة علامة الشاشة الافتراضية',
+          makeDefault ? 'Écran défini comme écran par défaut' : 'Écran par défaut retiré',
+          makeDefault ? 'Default screen set' : 'Default screen removed',
+          lang,
+        ));
+        onDeviceUpdated?.();
+      } else {
+        toast.error(data?.error || getLocalizedString(
+          'فشل تحديث الشاشة الافتراضية',
+          'Échec de la mise à jour de l’écran par défaut',
+          'Failed to update the default screen',
+          lang,
+        ));
+      }
+    } catch {
+      toast.error(getLocalizedString(
+        'فشل تحديث الشاشة الافتراضية',
+        'Échec de la mise à jour de l’écran par défaut',
+        'Failed to update the default screen',
+        lang,
+      ));
+    } finally {
+      setDefaultTvBusyId(null);
     }
   }, [lang, onDeviceUpdated]);
 
@@ -414,6 +457,10 @@ export function DeviceTreeCard({
                   const kioskPrinter = kioskPrinterId
                     ? registeredPrinters.find((p) => p.id === kioskPrinterId) ?? null
                     : null;
+                  // 0.6.131 — TV/DISPLAY nodes get the default-screen tag +
+                  // star toggle (same surfaces as the manager grid cards).
+                  const isTvNode = dev.type === 'TV' || dev.type === 'DISPLAY';
+                  const isDefaultTvRow = isTvNode && dev.isDefaultDisplay === true;
                   return (
                   <div key={dev.id} className="flex items-center gap-2 text-xs">
                     <StatusDot online={dev.status === 'ONLINE'} status={dev.status} />
@@ -455,6 +502,28 @@ export function DeviceTreeCard({
                       <span className="text-[9px] text-amber-600 dark:text-amber-400 ms-auto shrink-0">
                         {t('dmKioskPrinterNoRegistered')}
                       </span>
+                    )}
+                    {isTvNode && isDefaultTvRow && (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-1.5 py-px text-[9px] text-amber-700 dark:bg-amber-950/40 dark:text-amber-400 shrink-0">
+                        <Star className="h-2.5 w-2.5 fill-current shrink-0" />
+                        {getLocalizedString('الشاشة الافتراضية', 'Écran par défaut', 'Default screen', lang)}
+                      </span>
+                    )}
+                    {isTvNode && (
+                      <Button
+                        size="sm"
+                        variant={isDefaultTvRow ? 'default' : 'outline'}
+                        className={`h-6 px-2 text-[10px] gap-1 ms-auto shrink-0 ${isDefaultTvRow ? 'bg-amber-500 hover:bg-amber-600 text-white' : ''}`}
+                        disabled={defaultTvBusyId === dev.id}
+                        onClick={() => saveDefaultTv(dev, !isDefaultTvRow)}
+                      >
+                        {defaultTvBusyId === dev.id
+                          ? <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                          : <Star className={`h-2.5 w-2.5 ${isDefaultTvRow ? 'fill-current' : ''}`} />}
+                        {isDefaultTvRow
+                          ? getLocalizedString('إزالة الافتراضية', 'Retirer par défaut', 'Unset default', lang)
+                          : getLocalizedString('تعيين كافتراضية', 'Définir par défaut', 'Set default', lang)}
+                      </Button>
                     )}
                   </div>
                   );

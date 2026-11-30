@@ -55,7 +55,7 @@ import {
   applyTemplateVars,
   TEMPLATE_CATALOG,
 } from '../lib/messaging/template-service'
-import { isFullHtmlDocument, wrapEmailHtml } from '../lib/messaging/email-layout'
+import { forBrowserPreview, isFullHtmlDocument, wrapEmailHtml } from '../lib/messaging/email-layout'
 
 const app = new Hono()
 
@@ -388,6 +388,14 @@ app.post('/templates/preview', async (c) => {
     // preview shows the final look (app logo header + agency-style footer).
     if (channel === 'EMAIL' && html && !isFullHtmlDocument(html)) {
       html = wrapEmailHtml({ bodyHtml: html, language })
+    }
+
+    // 0.6.131 — the delivered email references the logo as a MIME cid:
+    // attachment, which a BROWSER cannot resolve — the preview iframe used to
+    // show an EMPTY PLACEHOLDER in the header. Swap cid: → data-URI of the
+    // real logo.png for preview rendering only (the send path is untouched).
+    if (html) {
+      html = forBrowserPreview(html)
     }
 
     return c.json({

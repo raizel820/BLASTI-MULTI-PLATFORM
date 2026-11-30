@@ -1654,6 +1654,10 @@ model AgencyDevice {
   deviceToken     String?   @unique
   /// Auto-discovery enabled for this device
   autoDiscovery   Boolean   @default(true)
+  /// 0.6.131 — the agency's (or branch's) DEFAULT casting display: exactly one
+  /// TV/DISPLAY row per agency (per branch scope) carries the flag; the
+  /// "Cast to default TV" action and /discovery/default-tv resolve it.
+  isDefaultDisplay Boolean  @default(false)
   /// Display settings as JSON: fontSize, theme, language, showAds, showLogo, rotationSec, etc.
   displaySettings String    @default("{}")
   /// Printer configuration as JSON: paperSize, autoCut, copies, darkMode, logoUrl

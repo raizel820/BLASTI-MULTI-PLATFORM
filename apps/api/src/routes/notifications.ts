@@ -15,6 +15,13 @@ app.get('/', async (c) => {
     const unreadOnly = c.req.query('unreadOnly') === 'true'
     const type = c.req.query('type')
 
+    // 0.6.131 — honor the client's pagination params (the desktop local-api
+    // GET already does; the panel's load-more was a no-op server-side here).
+    const takeRaw = Number.parseInt(c.req.query('take') ?? '', 10)
+    const skipRaw = Number.parseInt(c.req.query('skip') ?? '', 10)
+    const take = Number.isFinite(takeRaw) && takeRaw > 0 ? Math.min(takeRaw, 100) : 50
+    const skip = Number.isFinite(skipRaw) && skipRaw > 0 ? Math.min(skipRaw, 10_000) : 0
+
     const where: Record<string, unknown> = { userId }
     if (unreadOnly) where.isRead = false
     if (type) {
@@ -23,7 +30,7 @@ app.get('/', async (c) => {
       else if (types.length > 1) where.type = { in: types }
     }
 
-    const notifications = await db.notification.findMany({ where, orderBy: { createdAt: 'desc' }, take: 50 })
+    const notifications = await db.notification.findMany({ where, orderBy: { createdAt: 'desc' }, take, skip })
     const unreadCount = await db.notification.count({ where: { userId, isRead: false } })
 
     return c.json({ success: true, notifications, unreadCount })

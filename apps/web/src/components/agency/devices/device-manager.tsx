@@ -45,7 +45,7 @@ import {
   Loader2, Tv, Printer, Plus, Settings, Square, CheckCheck, Wifi,
   AlertTriangle, RadioTower, Usb, X, Search, MonitorPlay, Trash2, Unplug,
   Plug, Send, Smartphone, Laptop, Router as RouterIcon, Cpu,
-  Cloud, CloudOff, ShieldX, Unlock,
+  Cloud, CloudOff, ShieldX, Unlock, Star,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useDiscoveryService } from '@/hooks/use-discovery-service';
@@ -158,6 +158,13 @@ export function DeviceManager() {
 
   const [savedTvIps, setSavedTvIps] = useState<Set<string>>(new Set());
   const [defaultPrinterIp, setDefaultPrinterIp] = useState<string | null>(null);
+  // 0.6.131 — default-TV flag: the registered TV row carrying isDefaultDisplay
+  // (exactly one per agency, or per branch when rows are branch-scoped).
+  // Derived from the devices list — no extra fetch, refreshes with it.
+  const defaultTvDevice = useMemo(
+    () => devices.find((d) => (d.type === 'TV' || d.type === 'DISPLAY') && d.isDefaultDisplay === true) ?? null,
+    [devices],
+  );
   const [busyDeviceId, setBusyDeviceId] = useState<string | null>(null);
   // 0.6.119 — TV cast screen template: which design a discovery-card cast
   // opens (rides the cast URL as &layout=… and persists on the TV row).
@@ -313,6 +320,9 @@ export function DeviceManager() {
       realtime.subscribe('device:status-changed', fetchDevicesDebounced),
       realtime.subscribe('device:online', fetchDevicesDebounced),
       realtime.subscribe('agency-device:connected', fetchDevicesDebounced),
+      // 0.6.131 — instant default-TV star sync across every open manager
+      // (set/clear broadcasts agency-device:updated from cloud + desktop).
+      realtime.subscribe('agency-device:updated', fetchDevicesDebounced),
     ];
     return () => unsubs.forEach((u) => u());
   }, [agencyId, fetchDevicesDebounced, realtime]);
@@ -896,6 +906,122 @@ export function DeviceManager() {
     } finally { setBusyDeviceId(null); }
   };
 
+  // ─── 0.6.131 — DEFAULT-TV flag (set / clear / cast-to-default) ───────────
+  // Mirrors the DefaultPrinter pattern: the flag lives on the registered TV
+  // row (isDefaultDisplay); POST /discovery/default-tv moves it, DELETE
+  // clears it, and POST /discovery/cast { useDefault: true } casts to the
+  // flagged TV in one click (direct CAST_URL or vendor protocols by IP).
+  const handleSetDefaultTvRegistered = async (device: AgencyDevice) => {
+    setBusyDeviceId(device.id);
+    try {
+      const res = await apiFetch(deviceApi('/discovery/default-tv'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deviceId: device.id }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success(getLocalizedString(
+          `"${device.name}" هي الآن الشاشة الافتراضية للبث`,
+          `« ${device.name} » est maintenant l'écran de diffusion par défaut`,
+          `"${device.name}" is now the default casting screen`,
+          lang,
+        ));
+        fetchDevices(true);
+      } else {
+        toast.error(data.error || getLocalizedString('فشل تعيين الشاشة الافتراضية', 'Échec de la définition', 'Failed to set default TV', lang));
+      }
+    } catch {
+      toast.error(getLocalizedString('حدث خطأ', 'Une erreur est survenue', 'An error occurred', lang));
+    } finally { setBusyDeviceId(null); }
+  };
+
+  // A DISCOVERED TV may not be registered yet: save it first (same upsert
+  // the Save button uses), then flag the created/updated row as default.
+  const handleSetDefaultTvDiscovered = async (device: RealDiscoveredDevice) => {
+    setBusyDeviceId(device.id);
+    try {
+      if (!savedTvIps.has(device.ip)) {
+        const saveRes = await apiFetch(deviceApi('/discovery/saved-tvs'), {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: device.name, nameAr: device.nameAr, nameFr: device.nameFr,
+            ip: device.ip, port: device.port, mac: device.mac,
+            manufacturer: device.manufacturer || device.macVendor, model: device.model,
+            ssdpLocation: device.ssdpLocation, mdnsService: device.mdnsService, source: device.source,
+            screenLayout: tvCastLayout,
+          }),
+        });
+        const saveData = await saveRes.json();
+        if (saveData.success) setSavedTvIps((prev) => new Set(prev).add(device.ip));
+      }
+      const res = await apiFetch(deviceApi('/discovery/default-tv'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ip: device.ip }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success(getLocalizedString(
+          `"${device.name}" هي الآن الشاشة الافتراضية للبث`,
+          `« ${device.name} » est maintenant l'écran de diffusion par défaut`,
+          `"${device.name}" is now the default casting screen`,
+          lang,
+        ));
+        fetchDevices(true);
+      } else {
+        toast.error(data.error || getLocalizedString('فشل تعيين الشاشة الافتراضية', 'Échec de la définition', 'Failed to set default TV', lang));
+      }
+    } catch {
+      toast.error(getLocalizedString('حدث خطأ', 'Une erreur est survenue', 'An error occurred', lang));
+    } finally { setBusyDeviceId(null); }
+  };
+
+  const handleClearDefaultTv = async () => {
+    if (!defaultTvDevice) return;
+    setBusyDeviceId(defaultTvDevice.id);
+    try {
+      const res = await apiFetch(deviceApi('/discovery/default-tv'), { method: 'DELETE' });
+      const data = await res.json().catch(() => null);
+      if (res.ok && (!data || data.success !== false)) {
+        toast.success(getLocalizedString('تم إلغاء الشاشة الافتراضية', 'Écran par défaut retiré', 'Default screen cleared', lang));
+        fetchDevices(true);
+      } else {
+        toast.error((data && data.error) || getLocalizedString('فشل الإلغاء', 'Échec', 'Failed', lang));
+      }
+    } catch {
+      toast.error(getLocalizedString('حدث خطأ', 'Une erreur est survenue', 'An error occurred', lang));
+    } finally { setBusyDeviceId(null); }
+  };
+
+  // ONE-CLICK cast to whatever TV the agency flagged as its default screen.
+  const handleCastDefaultTv = async () => {
+    setBusyDeviceId('__default_tv__');
+    try {
+      const res = await apiFetch(deviceApi('/discovery/cast'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ useDefault: true, screenLayout: tvCastLayout }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success(data.message || getLocalizedString(
+          'تم إرسال البث إلى الشاشة الافتراضية',
+          'Diffusion envoyée à l\'écran par défaut',
+          'Cast sent to the default screen',
+          lang,
+        ));
+        fetchDevices(true);
+      } else {
+        toast.error(data.message || data.error || getLocalizedString(
+          'فشل البث — لا توجد شاشة افتراضية محددة',
+          'Échec — aucun écran par défaut défini',
+          'Cast failed — no default screen set',
+          lang,
+        ));
+      }
+    } catch {
+      toast.error(getLocalizedString('حدث خطأ أثناء البث', 'Erreur de diffusion', 'Error casting', lang));
+    } finally { setBusyDeviceId(null); }
+  };
+
   // 0.6.96 — "Request pairing" straight from a scan-result card: a discovered
   // BLASTI card carries its self-announced fingerprint; the desktop matches
   // (or creates) the device record and sends the pairing request. 0.6.100 —
@@ -1409,6 +1535,24 @@ export function DeviceManager() {
                 <DropdownMenuContent align="end" className="w-64">
                   <DropdownMenuLabel>{getLocalizedString('بث مباشر — بلا متصفح', 'Diffusion directe — sans navigateur', 'Direct cast — no browser', lang)}</DropdownMenuLabel>
                   <DropdownMenuSeparator />
+                  {/* 0.6.131 — ONE-CLICK cast to the agency's default screen */}
+                  <DropdownMenuItem
+                    onClick={handleCastDefaultTv}
+                    disabled={!defaultTvDevice || busyDeviceId === '__default_tv__'}
+                  >
+                    {busyDeviceId === '__default_tv__'
+                      ? <Loader2 className="h-4 w-4 me-2 animate-spin" />
+                      : <Star className="h-4 w-4 me-2 text-amber-500 fill-amber-400" />}
+                    <div className="min-w-0">
+                      <div>{getLocalizedString('بث إلى الشاشة الافتراضية', 'Diffuser sur l\'écran par défaut', 'Cast to default TV', lang)}</div>
+                      <div className="text-xs text-muted-foreground truncate">
+                        {defaultTvDevice
+                          ? getLocalizedName(defaultTvDevice, lang)
+                          : getLocalizedString('لم يتم تعيين شاشة افتراضية بعد', 'Aucun écran par défaut défini', 'No default screen set yet', lang)}
+                      </div>
+                    </div>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
                   <DropdownMenuItem onClick={handleHdmi}>
                     <Cable className="h-4 w-4 me-2" />
                     <div>
@@ -1710,6 +1854,8 @@ export function DeviceManager() {
                             savedAsDevice={(() => { const k = printerDeviceKey(d); return !!k && savedPrinterKeys.has(k); })()}
                             onSaveTv={() => handleSaveTv(d)}
                             onCast={() => handleCastTv(d)}
+                            isDefaultTv={!!defaultTvDevice && defaultTvDevice.ipAddress === d.ip}
+                            onSetDefaultTv={() => handleSetDefaultTvDiscovered(d)}
                             onPair={() => handlePairByIdentity(d)}
                             pairRequested={pairRequestedIds.has(d.id)}
                             pairDelivery={pairDeliveryById[d.id]}
@@ -1747,6 +1893,8 @@ export function DeviceManager() {
                             savedAsDevice={(() => { const k = printerDeviceKey(d); return !!k && savedPrinterKeys.has(k); })()}
                             onSaveTv={() => handleSaveTv(d)}
                             onCast={() => handleCastTv(d)}
+                            isDefaultTv={!!defaultTvDevice && defaultTvDevice.ipAddress === d.ip}
+                            onSetDefaultTv={() => handleSetDefaultTvDiscovered(d)}
                             onPair={() => handlePairByIdentity(d)}
                             pairRequested={pairRequestedIds.has(d.id)}
                             pairDelivery={pairDeliveryById[d.id]}
@@ -1859,6 +2007,8 @@ export function DeviceManager() {
                 lang={lang}
                 busy={busyDeviceId === device.id}
                 printers={registeredPrinters}
+                isDefaultTv={device.isDefaultDisplay === true}
+                onSetDefaultTv={() => (device.isDefaultDisplay ? handleClearDefaultTv() : handleSetDefaultTvRegistered(device))}
                 onSetDefaultPrinter={(printerId) => handleSetKioskDefaultPrinter(device, printerId)}
                 onQuickRefresh={() => sendCommand(device, 'REFRESH')}
                 onPreview={() => setTvPreviewDevice(device)}
@@ -1965,7 +2115,7 @@ export function DeviceManager() {
 // ─── Connected device card ──────────────────────────────────────────────────
 
 function ManagerDeviceCard({
-  device, lang, busy, printers, onSetDefaultPrinter,
+  device, lang, busy, printers, isDefaultTv, onSetDefaultTv, onSetDefaultPrinter,
   onQuickRefresh, onPreview, onCast, onCredentials, onEdit, onPair, onUnpair, onCommand,
   onToggleEnable, onDelete,
 }: {
@@ -1974,6 +2124,10 @@ function ManagerDeviceCard({
   busy: boolean;
   /** 0.6.104 — agency's registered printers (per-kiosk default selector). */
   printers: AgencyDevice[];
+  /** 0.6.131 — this TV is the agency's default casting display. */
+  isDefaultTv: boolean;
+  /** 0.6.131 — toggle the default-TV flag (set when off / clear when on). */
+  onSetDefaultTv: () => void;
   /** 0.6.104 — persist the kiosk default-printer assignment ('' = agency default). */
   onSetDefaultPrinter: (printerId: string) => void;
   onQuickRefresh: () => void;
@@ -2035,6 +2189,21 @@ function ManagerDeviceCard({
                   <QrCode className="h-4 w-4 me-2" />
                   {getLocalizedString('رمز الربط', 'Code de jumelage', 'Pairing code', lang)}
                 </DropdownMenuItem>
+                {/* 0.6.131 — default casting display (TV cards only): the star
+                    moves the flag; the starred TV is what "Cast to default TV"
+                    targets. */}
+                {isTvLike && (
+                  <DropdownMenuItem
+                    onClick={onSetDefaultTv}
+                    disabled={busy}
+                    className={isDefaultTv ? 'text-amber-600 dark:text-amber-400' : ''}
+                  >
+                    <Star className={`h-4 w-4 me-2 ${isDefaultTv ? 'fill-amber-400 text-amber-500' : ''}`} />
+                    {isDefaultTv
+                      ? getLocalizedString('إلغاء الشاشة الافتراضية', 'Retirer écran par défaut', 'Remove default screen', lang)
+                      : getLocalizedString('تعيين كشاشة افتراضية', 'Définir écran par défaut', 'Set as default screen', lang)}
+                  </DropdownMenuItem>
+                )}
                 {device.status !== 'DISABLED' ? (
                   <DropdownMenuItem onClick={onToggleEnable}>
                     <X className="h-4 w-4 me-2" />
@@ -2116,6 +2285,16 @@ function ManagerDeviceCard({
                 {getLocalizedLabel(layoutCfg, lang)}
               </span>
             )}
+            {/* 0.6.131 — default casting display badge on TV cards */}
+            {isTvLike && isDefaultTv && (
+              <span
+                className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-1.5 py-0.5 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400"
+                title={getLocalizedString('الشاشة الافتراضية لبث اللوحة', 'Écran de diffusion par défaut', 'Default casting screen', lang)}
+              >
+                <Star className="h-3 w-3 fill-amber-400 text-amber-500" />
+                {getLocalizedString('افتراضية', 'par défaut', 'default', lang)}
+              </span>
+            )}
             {/* 0.6.104 — current default-printer assignment on kiosk cards */}
             {isKiosk && (
               <span className="inline-flex items-center gap-1 rounded-md bg-sky-100 px-1.5 py-0.5 text-sky-700 dark:bg-sky-950/40 dark:text-sky-400 max-w-full">
@@ -2174,6 +2353,24 @@ function ManagerDeviceCard({
                   <ExternalLink className="h-3 w-3" />
                   {getLocalizedString('معاينة', 'Aperçu', 'Preview', lang)}
                 </Button>
+                {/* 0.6.131 — one-click default-screen flag right on the card */}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className={`h-7 gap-1 text-xs ${
+                    isDefaultTv
+                      ? 'border-amber-300/60 bg-amber-50 text-amber-700 hover:bg-amber-100 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-400 dark:hover:bg-amber-950/50'
+                      : 'text-muted-foreground hover:text-amber-600 dark:hover:text-amber-400'
+                  }`}
+                  disabled={busy}
+                  onClick={onSetDefaultTv}
+                  title={isDefaultTv
+                    ? getLocalizedString('إلغاء الشاشة الافتراضية', 'Retirer écran par défaut', 'Remove default screen', lang)
+                    : getLocalizedString('تعيين كشاشة افتراضية', 'Définir écran par défaut', 'Set as default screen', lang)}
+                >
+                  {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Star className={`h-3 w-3 ${isDefaultTv ? 'fill-amber-400 text-amber-500' : ''}`} />}
+                  {getLocalizedString('افتراضية', 'Défaut', 'Default', lang)}
+                </Button>
                 {/* 0.6.96 — direct cast: the TV's BLASTI board app navigates to
                     the board (CAST_URL command) — no browser, no Chromecast tab. */}
                 {onCast && (
@@ -2223,7 +2420,7 @@ function DiscoveredTypeIcon({ device }: { device: RealDiscoveredDevice }) {
 }
 
 function DiscoveredCard({
-  device, lang, busy, tvSaved, isDefaultPrinter,
+  device, lang, busy, tvSaved, isDefaultPrinter, isDefaultTv, onSetDefaultTv,
   connecting, connectVerified, printingTest, pairRequested, pairDelivery,
   registeredPeripheral, savedAsDevice,
   onSaveTv, onCast, onPair, onSavePrinter, onSavePrinterAsDevice, onRegisterPeripheral, onTestPrinter, onPrintTest, onConnect, onDismiss,
@@ -2233,6 +2430,10 @@ function DiscoveredCard({
   busy: boolean;
   tvSaved: boolean;
   isDefaultPrinter: boolean;
+  /** 0.6.131 — this discovered TV is the agency's default casting display. */
+  isDefaultTv?: boolean;
+  /** 0.6.131 — flag this discovered TV as the default casting display. */
+  onSetDefaultTv?: () => void;
   connecting: boolean;
   connectVerified: 'verified' | 'failed' | undefined;
   printingTest: boolean;
@@ -2389,6 +2590,7 @@ function DiscoveredCard({
           {' · '}
           <SourceIcon className="inline h-3 w-3" /> {sourceCfg?.labelEn ?? device.source}
           {isDefaultPrinter ? ` · ${getLocalizedString('افتراضية', 'défaut', 'default', lang)}` : ''}
+          {isTv && isDefaultTv ? ` · ${getLocalizedString('الشاشة الافتراضية', 'écran par défaut', 'default screen', lang)}` : ''}
         </div>
       </div>
       <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
@@ -2421,6 +2623,29 @@ function DiscoveredCard({
               <Button variant="outline" size="sm" className="h-7 text-xs" onClick={onSaveTv}>
                 {getLocalizedString('حفظ', 'Enregistrer', 'Save', lang)}
               </Button>
+            )}
+            {/* 0.6.131 — DEFAULT-TV flag on discovered TV cards: available as
+                soon as the TV is saved/registered (the flag lives on the
+                registered row); a starred card shows "default ✓" instead. */}
+            {isDefaultTv ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-1 text-[10px] font-medium text-amber-700 dark:bg-amber-950/40 dark:text-amber-400">
+                <Star className="h-3 w-3 fill-amber-400 text-amber-500" />
+                {getLocalizedString('افتراضية ✓', 'par défaut ✓', 'default ✓', lang)}
+              </span>
+            ) : (
+              tvSaved && onSetDefaultTv && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 gap-1 text-xs text-amber-600 hover:bg-amber-50 dark:text-amber-400 dark:hover:bg-amber-950/30"
+                  disabled={busy}
+                  onClick={onSetDefaultTv}
+                  title={getLocalizedString('تعيين كشاشة افتراضية للبث', 'Définir comme écran de diffusion par défaut', 'Set as default casting screen', lang)}
+                >
+                  <Star className="h-3 w-3" />
+                  {getLocalizedString('افتراضية', 'Défaut', 'Default', lang)}
+                </Button>
+              )
             )}
             <Button variant="outline" size="sm" className="h-7 gap-1 text-xs" onClick={onCast}>
               <Cast className="h-3 w-3" />

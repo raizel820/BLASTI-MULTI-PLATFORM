@@ -134,6 +134,7 @@ const DEVICE_SELECT_FIELDS = {
   deviceFingerprint: true,
   appVersion: true,
   autoDiscovery: true,
+  isDefaultDisplay: true,
   displaySettings: true,
   printerConfig: true,
   screenLayout: true,
@@ -2124,6 +2125,133 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
     }
   })
 
+  // ═══ Default TV (per-agency / per-branch preferred casting display) ═══════
+  //
+  // 0.6.131 — mirrors the DefaultPrinter pattern: exactly ONE AgencyDevice
+  // row (type TV/DISPLAY) carries `isDefaultDisplay` per agency — or per
+  // BRANCH when the device rows are branch-scoped (each branch can pin its
+  // own waiting-room screen). The flag lives on the registered TV row itself,
+  // so:
+  //   - the manager's device list already carries it (no extra fetch),
+  //   - GET /discovery/default-tv resolves branch-preferred → agency-wide,
+  //   - POST /discovery/cast { useDefault: true } casts to it in one click.
+
+  /**
+   * Resolve the default TV row for an agency: the flagged TV of the given
+   * branch first (when branchId is provided), then any flagged TV of the
+   * agency. Returns the full row or null.
+   */
+  const resolveDefaultTv = async (db2, agencyIdForLookup, branchId) => {
+    if (branchId) {
+      const branchTv = await db2.agencyDevice.findFirst({
+        where: { agencyId: agencyIdForLookup, type: { in: ['TV', 'DISPLAY'] }, isDefaultDisplay: true, branchId },
+        orderBy: { updatedAt: 'desc' },
+      }).catch(() => null)
+      if (branchTv) return branchTv
+    }
+    return db2.agencyDevice.findFirst({
+      where: { agencyId: agencyIdForLookup, type: { in: ['TV', 'DISPLAY'] }, isDefaultDisplay: true },
+      orderBy: { updatedAt: 'desc' },
+    }).catch(() => null)
+  }
+
+  app.post('/api/agency-devices/discovery/default-tv', authMiddleware, async (c) => {
+    const db = c.get('db')
+    const agencyId = requireAgencyId(c)
+    if (!agencyId) return
+    try {
+      const body = await c.req.json().catch(() => ({}))
+      const deviceId = typeof body.deviceId === 'string' ? body.deviceId : null
+      const ip = typeof body.ip === 'string' && body.ip.trim() ? body.ip.trim() : null
+      if (!deviceId && !ip) {
+        return c.json({ success: false, error: 'deviceId or ip is required' }, 400)
+      }
+      // Resolve the target TV row (registered rows only — the flag lives there)
+      const target = deviceId
+        ? await db.agencyDevice.findFirst({
+            where: { id: deviceId, agencyId, type: { in: ['TV', 'DISPLAY'] } },
+          }).catch(() => null)
+        : await db.agencyDevice.findFirst({
+            where: { agencyId, type: { in: ['TV', 'DISPLAY'] }, ipAddress: ip },
+          }).catch(() => null)
+      if (!target) {
+        return c.json({ success: false, error: 'TV not found — save/register it first' }, 404)
+      }
+      // Scope: a branch-pinned TV unsets only its own branch's flag; a
+      // branch-less (agency-wide) TV unsets every flag of the agency.
+      const scope = target.branchId || (typeof body.branchId === 'string' && body.branchId ? body.branchId : null)
+      await db.agencyDevice.updateMany({
+        where: {
+          agencyId,
+          type: { in: ['TV', 'DISPLAY'] },
+          isDefaultDisplay: true,
+          ...(scope ? { branchId: scope } : {}),
+        },
+        data: { isDefaultDisplay: false },
+      })
+      const defaultTv = await db.agencyDevice.update({
+        where: { id: target.id },
+        data: { isDefaultDisplay: true },
+      }).catch(() => null)
+      if (!defaultTv) return c.json({ success: false, error: 'Failed to set default TV' }, 500)
+      try {
+        broadcastSafe('agency-device:updated', { agencyId, deviceId: defaultTv.id })
+      } catch { /* non-fatal */ }
+      if (diagLog) diagLog(`AGENCY-DEVICE default-tv SET: ${defaultTv.name} (${defaultTv.ipAddress || 'no-ip'}) scope=${scope || 'agency'}`)
+      return c.json({ success: true, defaultTv, scope: scope || 'agency' })
+    } catch (err) {
+      if (diagLog) diagLog('AGENCY-DEVICE default-tv POST error: ' + (err && err.message))
+      return c.json({ success: false, error: 'Failed to set default TV' }, 500)
+    }
+  })
+
+  // GET /discovery/default-tv — branch-preferred resolution (kiosk/TV lookup
+  // allowed via agencyId query, same contract as GET /discovery/default-printer)
+  app.get('/api/agency-devices/discovery/default-tv', defaultPrinterAuth, async (c) => {
+    const db = c.get('db')
+    let agencyId = c.req.query('agencyId')
+    if (!agencyId) {
+      const user = c.get('user')
+      agencyId = user && user.agencyId ? user.agencyId : null
+      if (!agencyId) {
+        return c.json({ success: false, error: 'agencyId required' }, 400)
+      }
+    }
+    try {
+      const branchId = typeof c.req.query('branchId') === 'string' && c.req.query('branchId') ? c.req.query('branchId') : null
+      const defaultTv = await resolveDefaultTv(db, agencyId, branchId)
+      return c.json({ success: true, defaultTv: defaultTv || null })
+    } catch (err) {
+      if (diagLog) diagLog('AGENCY-DEVICE default-tv GET error: ' + (err && err.message))
+      return c.json({ success: false, error: 'Failed to load default TV' }, 500)
+    }
+  })
+
+  app.delete('/api/agency-devices/discovery/default-tv', authMiddleware, async (c) => {
+    const db = c.get('db')
+    const agencyId = requireAgencyId(c)
+    if (!agencyId) return
+    try {
+      const branchId = typeof c.req.query('branchId') === 'string' && c.req.query('branchId') ? c.req.query('branchId') : null
+      const result = await db.agencyDevice.updateMany({
+        where: {
+          agencyId,
+          type: { in: ['TV', 'DISPLAY'] },
+          isDefaultDisplay: true,
+          ...(branchId ? { branchId } : {}),
+        },
+        data: { isDefaultDisplay: false },
+      })
+      try {
+        broadcastSafe('agency-device:updated', { agencyId })
+      } catch { /* non-fatal */ }
+      return c.json({ success: true, cleared: result && result.count != null ? result.count : 0 })
+    } catch (err) {
+      if (diagLog) diagLog('AGENCY-DEVICE default-tv DELETE error: ' + (err && err.message))
+      return c.json({ success: false, error: 'Failed to clear default TV' }, 500)
+    }
+  })
+
   // ═══ Cast to TV ══════════════════════════════════════════════════════════
 
   // 0.6.119 — template support: the board URL carries &layout=<urlParam> so a
@@ -2190,13 +2318,27 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
         return c.json({ success: false, error: 'No agency assigned' }, 403)
       }
       const body = await c.req.json().catch(() => ({}))
-      const ip = String(body.ip || '')
+      let ip = String(body.ip || '')
       const port = Number(body.port) || 0
       const manufacturer = String(body.manufacturer || '')
       const ssdpLocation = String(body.ssdpLocation || '')
       const mdnsService = String(body.mdnsService || '')
       const protocol = body.protocol ? String(body.protocol) : null
-      const deviceId = body.deviceId ? String(body.deviceId) : null
+      let deviceId = body.deviceId ? String(body.deviceId) : null
+
+      // ── 0.6.131 — ONE-CLICK "CAST TO DEFAULT TV" ── the manager sends
+      // { useDefault: true } (no ip/deviceId): resolve the agency's (or
+      // branch's) flagged default TV row and cast to it. A registered TV
+      // resolves to the direct CAST_URL path; a vendor-protocol TV falls
+      // through to the Samsung/LG/DLNA/CASTv2/Roku chain by its IP.
+      if (body.useDefault === true && !ip && !deviceId) {
+        const defaultTv = await resolveDefaultTv(db, user.agencyId, typeof body.branchId === 'string' && body.branchId ? body.branchId : null)
+        if (!defaultTv) {
+          return c.json({ success: false, error: 'No default TV set — pick "Set as default screen" on a TV first' }, 404)
+        }
+        deviceId = defaultTv.id
+        ip = defaultTv.ipAddress || ''
+      }
 
       if (!ip && !deviceId) {
         return c.json({ success: false, error: 'IP required' }, 400)

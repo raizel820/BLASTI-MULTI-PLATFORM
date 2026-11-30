@@ -1,17 +1,42 @@
 'use client';
 
+/**
+ * NotificationCenter — agency/admin notification bell + slide-out panel
+ * (0.6.131 complete redesign).
+ *
+ * Design system shared with the customer platform (notification-bell.tsx +
+ * customer-notifications.tsx): glass tiles, gradient type icons, spring
+ * physics, sticky date groups, hover row actions.
+ *
+ * What changed vs the previous build:
+ *   - TRILINGUAL copy (ar/fr/en) — the old panel hardcoded Arabic
+ *   - "Clear all" actually CLEARS (the old button called markAllAsRead)
+ *   - All / Unread filter chips
+ *   - per-row hover actions: mark-read + delete
+ *   - Escape closes + body scroll lock while open
+ *   - the trigger is the shared NotificationBell (same design everywhere)
+ *
+ * Data contract unchanged: useNotifications() (+ optional userId for the
+ * realtime room).
+ */
+
 import { useState, useCallback, useMemo, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Skeleton } from '@/components/ui/skeleton';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useLanguage } from '@/hooks/use-language';
+import { isRTL } from '@/i18n';
 import { useNotifications } from '@/hooks/use-notifications';
+import { NotificationBell } from '@/components/shared/notification-bell';
 import type { Notification } from '@/hooks/use-notifications';
 import {
   Bell,
   X,
   CheckCheck,
+  Check,
   Trash2,
   Ticket,
   Users,
@@ -21,21 +46,74 @@ import {
   Loader2,
   ChevronDown,
   AlertCircle,
-  WifiOff,
+  Inbox,
   CheckCircle2,
   AlertTriangle,
   Info,
   Sparkles,
 } from 'lucide-react';
 
+// ─── Trilingual copy ───────────────────────────────────────────────────────
+
+type Lang = 'ar' | 'fr' | 'en';
+
+const COPY = {
+  title: { ar: 'الإشعارات', fr: 'Notifications', en: 'Notifications' },
+  unreadSuffix: { ar: 'غير مقروء', fr: 'non lues', en: 'unread' },
+  filterAll: { ar: 'الكل', fr: 'Toutes', en: 'All' },
+  filterUnread: { ar: 'غير مقروءة', fr: 'Non lues', en: 'Unread' },
+  refresh: { ar: 'تحديث', fr: 'Actualiser', en: 'Refresh' },
+  close: { ar: 'إغلاق', fr: 'Fermer', en: 'Close' },
+  markAllRead: { ar: 'قراءة الكل', fr: 'Tout marquer comme lu', en: 'Mark all read' },
+  marking: { ar: 'جارٍ التحديث...', fr: 'Mise à jour...', en: 'Updating...' },
+  clearAll: { ar: 'مسح الكل', fr: 'Tout effacer', en: 'Clear all' },
+  clearing: { ar: 'جارٍ المسح...', fr: 'Suppression...', en: 'Clearing...' },
+  emptyTitle: { ar: 'لا توجد إشعارات', fr: 'Aucune notification', en: 'No notifications' },
+  emptyBody: {
+    ar: 'ستظهر الإشعارات الجديدة هنا عند وصولها',
+    fr: 'Les nouvelles notifications apparaîtront ici',
+    en: 'New notifications will appear here',
+  },
+  emptyFiltered: {
+    ar: 'كل الإشعارات مقروءة — أحسنت!',
+    fr: 'Tout est lu — bien joué !',
+    en: "You're all caught up!",
+  },
+  retry: { ar: 'إعادة المحاولة', fr: 'Réessayer', en: 'Retry' },
+  loadMore: { ar: 'تحميل المزيد', fr: 'Charger plus', en: 'Load more' },
+  loading: { ar: 'جارٍ التحميل...', fr: 'Chargement...', en: 'Loading...' },
+  today: { ar: 'اليوم', fr: "Aujourd'hui", en: 'Today' },
+  yesterday: { ar: 'أمس', fr: 'Hier', en: 'Yesterday' },
+  earlier: { ar: 'أقدم', fr: 'Plus tôt', en: 'Earlier' },
+  now: { ar: 'الآن', fr: "à l'instant", en: 'now' },
+  minAgo: { ar: 'د', fr: 'min', en: 'm' },
+  hourAgo: { ar: 'س', fr: 'h', en: 'h' },
+  dayAgo: { ar: 'ي', fr: 'j', en: 'd' },
+  footerHint: {
+    ar: 'انقر على الإشعار لتحديده كمقروء',
+    fr: 'Cliquez pour marquer comme lu',
+    en: 'Click a notification to mark it read',
+  },
+  offline: { ar: 'غير متصل', fr: 'Hors ligne', en: 'Offline' },
+  markRead: { ar: 'تحديد كمقروء', fr: 'Marquer comme lu', en: 'Mark read' },
+  remove: { ar: 'حذف', fr: 'Supprimer', en: 'Delete' },
+  bellLabel: { ar: 'الإشعارات', fr: 'Notifications', en: 'Notifications' },
+} as const;
+
+const t3 = (lang: string, key: keyof typeof COPY): string => {
+  const l: Lang = lang === 'fr' ? 'fr' : lang === 'ar' ? 'ar' : 'en';
+  return COPY[key][l];
+};
+
 // ─── Time formatting ──────────────────────────────────────────────────────
 
-function formatTimeAgo(date: Date): string {
+function formatTimeAgo(date: Date, lang: string): string {
   const diff = Math.floor((Date.now() - date.getTime()) / 1000);
-  if (diff < 60) return 'الآن';
-  if (diff < 3600) return `منذ ${Math.floor(diff / 60)} دقيقة`;
-  if (diff < 86400) return `منذ ${Math.floor(diff / 3600)} ساعة`;
-  return `منذ ${Math.floor(diff / 86400)} يوم`;
+  const l: Lang = lang === 'fr' ? 'fr' : lang === 'ar' ? 'ar' : 'en';
+  if (diff < 60) return COPY.now[l];
+  if (diff < 3600) return `${Math.floor(diff / 60)}${COPY.minAgo[l]}`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}${COPY.hourAgo[l]}`;
+  return `${Math.floor(diff / 86400)}${COPY.dayAgo[l]}`;
 }
 
 // ─── Date Grouping ─────────────────────────────────────────────────────────
@@ -53,7 +131,10 @@ function getDateGroup(date: Date): DateGroup {
   return 'earlier';
 }
 
-function groupNotificationsByDate(notifs: Notification[]): { group: DateGroup; label: string; items: Notification[] }[] {
+function groupNotificationsByDate(
+  notifs: Notification[],
+  lang: string,
+): { group: DateGroup; label: string; items: Notification[] }[] {
   const groups = new Map<DateGroup, Notification[]>();
 
   for (const n of notifs) {
@@ -63,9 +144,9 @@ function groupNotificationsByDate(notifs: Notification[]): { group: DateGroup; l
   }
 
   const labelMap: Record<DateGroup, string> = {
-    today: 'اليوم',
-    yesterday: 'أمس',
-    earlier: 'أقدم',
+    today: t3(lang, 'today'),
+    yesterday: t3(lang, 'yesterday'),
+    earlier: t3(lang, 'earlier'),
   };
 
   const order: DateGroup[] = ['today', 'yesterday', 'earlier'];
@@ -80,49 +161,49 @@ function NotificationIcon({ type }: { type: Notification['type'] }) {
   switch (type) {
     case 'turn':
       return (
-        <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-emerald-400 to-teal-500 flex items-center justify-center shadow-md shadow-emerald-500/20 flex-shrink-0">
+        <div className="h-10 w-10 rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-500 flex items-center justify-center shadow-md shadow-emerald-500/20 flex-shrink-0">
           <BellRing className="h-5 w-5 text-white" />
         </div>
       );
     case 'queue':
       return (
-        <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-teal-400 to-cyan-500 flex items-center justify-center shadow-md shadow-teal-500/20 flex-shrink-0">
+        <div className="h-10 w-10 rounded-2xl bg-gradient-to-br from-teal-400 to-cyan-500 flex items-center justify-center shadow-md shadow-teal-500/20 flex-shrink-0">
           <Ticket className="h-5 w-5 text-white" />
         </div>
       );
     case 'success':
       return (
-        <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-emerald-400 to-emerald-600 flex items-center justify-center shadow-md shadow-emerald-500/20 flex-shrink-0">
+        <div className="h-10 w-10 rounded-2xl bg-gradient-to-br from-emerald-400 to-emerald-600 flex items-center justify-center shadow-md shadow-emerald-500/20 flex-shrink-0">
           <CheckCircle2 className="h-5 w-5 text-white" />
         </div>
       );
     case 'warning':
       return (
-        <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-amber-400 to-amber-600 flex items-center justify-center shadow-md shadow-amber-500/20 flex-shrink-0">
+        <div className="h-10 w-10 rounded-2xl bg-gradient-to-br from-amber-400 to-amber-600 flex items-center justify-center shadow-md shadow-amber-500/20 flex-shrink-0">
           <AlertTriangle className="h-5 w-5 text-white" />
         </div>
       );
     case 'error':
       return (
-        <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-rose-400 to-rose-600 flex items-center justify-center shadow-md shadow-rose-500/20 flex-shrink-0">
+        <div className="h-10 w-10 rounded-2xl bg-gradient-to-br from-rose-400 to-rose-600 flex items-center justify-center shadow-md shadow-rose-500/20 flex-shrink-0">
           <AlertCircle className="h-5 w-5 text-white" />
         </div>
       );
     case 'info':
       return (
-        <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-cyan-400 to-cyan-600 flex items-center justify-center shadow-md shadow-cyan-500/20 flex-shrink-0">
+        <div className="h-10 w-10 rounded-2xl bg-gradient-to-br from-cyan-400 to-cyan-600 flex items-center justify-center shadow-md shadow-cyan-500/20 flex-shrink-0">
           <Info className="h-5 w-5 text-white" />
         </div>
       );
     case 'system':
       return (
-        <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-cyan-400 to-emerald-500 flex items-center justify-center shadow-md shadow-cyan-500/20 flex-shrink-0">
+        <div className="h-10 w-10 rounded-2xl bg-gradient-to-br from-cyan-400 to-emerald-500 flex items-center justify-center shadow-md shadow-cyan-500/20 flex-shrink-0">
           <Megaphone className="h-5 w-5 text-white" />
         </div>
       );
     default:
       return (
-        <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-gray-300 to-gray-400 flex items-center justify-center shadow-md flex-shrink-0">
+        <div className="h-10 w-10 rounded-2xl bg-gradient-to-br from-gray-300 to-gray-400 flex items-center justify-center shadow-md flex-shrink-0">
           <Users className="h-5 w-5 text-white" />
         </div>
       );
@@ -145,15 +226,15 @@ function StatusDot({ type, read }: { type: Notification['type']; read: boolean }
   const color = colors[type] || colors.system;
   return (
     <div className="relative flex-shrink-0">
-      <div className={`h-2.5 w-2.5 rounded-full ${color} shadow-sm`} />
-      <div className={`absolute inset-0 h-2.5 w-2.5 rounded-full ${color} animate-ping opacity-40`} />
+      <div className={`h-2 w-2 rounded-full ${color} shadow-sm`} />
+      <div className={`absolute inset-0 h-2 w-2 rounded-full ${color} animate-ping opacity-40`} />
     </div>
   );
 }
 
 // ─── Empty State ───────────────────────────────────────────────────────────
 
-function EmptyState() {
+function EmptyState({ filtered, lang }: { filtered: boolean; lang: string }) {
   return (
     <motion.div
       initial={{ opacity: 0, y: 20 }}
@@ -169,7 +250,11 @@ function EmptyState() {
           className="relative"
         >
           <div className="h-24 w-24 rounded-3xl bg-gradient-to-br from-emerald-100 to-teal-100 dark:from-emerald-900/30 dark:to-teal-900/30 flex items-center justify-center shadow-xl shadow-emerald-500/10">
-            <Bell className="h-10 w-10 text-emerald-500 dark:text-emerald-400" />
+            {filtered ? (
+              <CheckCircle2 className="h-10 w-10 text-emerald-500 dark:text-emerald-400" />
+            ) : (
+              <Bell className="h-10 w-10 text-emerald-500 dark:text-emerald-400" />
+            )}
           </div>
         </motion.div>
 
@@ -195,8 +280,14 @@ function EmptyState() {
         />
       </div>
 
-      <p className="text-base font-bold text-foreground mb-1.5">لا توجد إشعارات</p>
-      <p className="text-sm text-muted-foreground max-w-[220px] leading-relaxed">ستظهر الإشعارات الجديدة هنا عند وصولها</p>
+      <p className="text-base font-bold text-foreground mb-1.5">
+        {filtered ? t3(lang, 'emptyFiltered') : t3(lang, 'emptyTitle')}
+      </p>
+      {!filtered && (
+        <p className="text-sm text-muted-foreground max-w-[220px] leading-relaxed">
+          {t3(lang, 'emptyBody')}
+        </p>
+      )}
 
       {/* Decorative dots */}
       <div className="flex items-center gap-1.5 mt-4">
@@ -219,7 +310,7 @@ function NotificationSkeleton() {
   return (
     <div className="px-5 py-4">
       <div className="flex items-start gap-3">
-        <Skeleton className="h-10 w-10 rounded-xl flex-shrink-0" />
+        <Skeleton className="h-10 w-10 rounded-2xl flex-shrink-0" />
         <div className="flex-1 space-y-2">
           <Skeleton className="h-4 w-3/4" />
           <Skeleton className="h-3 w-full" />
@@ -234,13 +325,42 @@ function NotificationSkeleton() {
 
 function DateGroupHeader({ label, count }: { label: string; count: number }) {
   return (
-    <div className="sticky top-0 z-10 px-5 py-2 bg-white/95 dark:bg-gray-950/95 backdrop-blur-sm border-b border-border/30">
+    <div className="sticky top-0 z-10 px-5 py-2 bg-background/95 backdrop-blur-sm border-b border-border/30">
       <div className="flex items-center gap-2">
         <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wide">{label}</span>
         <span className="text-[9px] text-muted-foreground bg-emerald-50 dark:bg-emerald-900/20 px-1.5 py-0.5 rounded-full font-medium">{count}</span>
         <div className="flex-1 h-px bg-gradient-to-l from-transparent via-border/40 to-transparent" />
       </div>
     </div>
+  );
+}
+
+// ─── Filter chips (All / Unread) ───────────────────────────────────────────
+
+function FilterChip({
+  active,
+  label,
+  count,
+  onClick,
+}: {
+  active: boolean;
+  label: string;
+  count: number;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`relative inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold transition-all duration-200 ${
+        active
+          ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow-sm shadow-emerald-500/30'
+          : 'bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground'
+      }`}
+    >
+      {label}
+      <span className={`tabular-nums ${active ? 'opacity-85' : 'opacity-60'}`}>{count}</span>
+    </button>
   );
 }
 
@@ -254,7 +374,11 @@ interface NotificationCenterProps {
 }
 
 export function NotificationCenter({ className, userId }: NotificationCenterProps) {
+  const { lang } = useLanguage();
+  const rtl = isRTL(lang);
   const [isOpen, setIsOpen] = useState(false);
+  // 0.6.131 — All / Unread filter chips
+  const [filter, setFilter] = useState<'all' | 'unread'>('all');
 
   // 0.6.77 — self-close when the view swaps underneath us (setView fires
   // blasti:view-changed). The panel renders a fixed full-viewport backdrop
@@ -266,6 +390,24 @@ export function NotificationCenter({ className, userId }: NotificationCenterProp
     return () => window.removeEventListener('blasti:view-changed', closePanel);
   }, []);
 
+  // 0.6.131 — Escape closes the panel
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen]);
+
+  // 0.6.131 — body scroll lock while the panel is open
+  useEffect(() => {
+    if (!isOpen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = prev; };
+  }, [isOpen]);
+
   const {
     notifications,
     unreadCount,
@@ -275,14 +417,24 @@ export function NotificationCenter({ className, userId }: NotificationCenterProp
     hasMore,
     loadingMore,
     markingAllRead,
+    clearingAll,
     markAsRead,
     markAllAsRead,
     refetch,
     loadMore,
+    deleteNotification,
+    clearAll,
   } = useNotifications(userId);
 
-  // ─── Grouped notifications ──────────────────────────────────────────────
-  const groupedNotifications = useMemo(() => groupNotificationsByDate(notifications), [notifications]);
+  // ─── Filtered + grouped notifications ───────────────────────────────────
+  const visibleNotifications = useMemo(
+    () => (filter === 'unread' ? notifications.filter(n => !n.read) : notifications),
+    [notifications, filter],
+  );
+  const groupedNotifications = useMemo(
+    () => groupNotificationsByDate(visibleNotifications, lang),
+    [visibleNotifications, lang],
+  );
 
   // ─── Handle notification click ──────────────────────────────────────────
   const handleNotificationClick = useCallback(async (id: string, read: boolean) => {
@@ -291,48 +443,37 @@ export function NotificationCenter({ className, userId }: NotificationCenterProp
     }
   }, [markAsRead]);
 
+  // ─── Handle row delete ──────────────────────────────────────────────────
+  const handleRowDelete = useCallback(async (id: string) => {
+    await deleteNotification(id);
+  }, [deleteNotification]);
+
+  // 0.6.131 — the backdrop + slide-out panel render through a PORTAL on
+  // document.body. The bell trigger sits inside AppHeader, which is wrapped
+  // in framer-motion (a residual transform) + backdrop-blur — a transformed
+  // ancestor turns `position: fixed` descendants into header-relative boxes
+  // (browser-verified regression: the panel collapsed to a 56px strip).
+  // Portaling escapes every ancestor containing-block on every platform.
+  const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    setPortalTarget(document.body);
+  }, []);
+
   return (
     <>
-      {/* Bell Icon Button with Badge */}
+      {/* Bell Icon Button — shared modern trigger */}
       <div className={className}>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="relative h-10 w-10 rounded-full hover:bg-emerald-50 dark:hover:bg-emerald-900/20 transition-colors"
+        <NotificationBell
+          unreadCount={unreadCount}
           onClick={() => setIsOpen(true)}
-          aria-label="الإشعارات"
-        >
-          <div className="relative">
-            <Bell className="h-5 w-5 text-muted-foreground" />
-            {/* 0.6.47: the pulse ring used to render ON TOP of the count badge
-                (same anchor, later in DOM) — with unread > 0 the badge looked
-                duplicated / blurry. The pulse now renders FIRST and sits
-                behind the badge (badge z-10). */}
-            {unreadCount > 0 && (
-              <motion.span
-                className="absolute -top-2 -end-2 h-5 min-w-5 rounded-full bg-emerald-400"
-                animate={{ scale: [1, 1.6, 1], opacity: [0.5, 0, 0.5] }}
-                transition={{ duration: 2, repeat: Infinity, ease: 'easeInOut' }}
-              />
-            )}
-            <AnimatePresence>
-              {unreadCount > 0 && (
-                <motion.span
-                  initial={{ scale: 0 }}
-                  animate={{ scale: 1 }}
-                  exit={{ scale: 0 }}
-                  transition={{ type: 'spring', stiffness: 400, damping: 20 }}
-                  className="absolute -top-2 -end-2 z-10 h-5 min-w-5 px-1 flex items-center justify-center rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 text-white text-[10px] font-bold shadow-lg shadow-emerald-500/30"
-                >
-                  {unreadCount > 99 ? '99+' : unreadCount}
-                </motion.span>
-              )}
-            </AnimatePresence>
-          </div>
-        </Button>
+          label={t3(lang, 'bellLabel')}
+        />
       </div>
 
-      {/* Backdrop */}
+      {/* Backdrop + slide-out panel — PORTALED to document.body (see note
+          above: a transformed/blurred ancestor traps position:fixed). */}
+      {portalTarget && createPortal(
+        <>
       <AnimatePresence>
         {isOpen && (
           <motion.div
@@ -346,65 +487,118 @@ export function NotificationCenter({ className, userId }: NotificationCenterProp
         )}
       </AnimatePresence>
 
-      {/* Slide-out Panel - Enhanced with spring physics */}
+      {/* Slide-out Panel — spring physics, glass surfaces */}
       <AnimatePresence>
         {isOpen && (
           <motion.div
-            initial={{ x: '100%', opacity: 0 }}
+            role="dialog"
+            aria-label={t3(lang, 'title')}
+            initial={{ x: rtl ? '-100%' : '100%', opacity: 0 }}
             animate={{ x: 0, opacity: 1 }}
-            exit={{ x: '100%', opacity: 0 }}
+            exit={{ x: rtl ? '-100%' : '100%', opacity: 0 }}
             transition={{ type: 'spring', stiffness: 260, damping: 28, mass: 0.8 }}
-            className="fixed top-0 end-0 bottom-0 z-[9999] w-full max-w-md bg-white dark:bg-gray-950 shadow-2xl shadow-emerald-500/5 border-s border-border/50 flex flex-col"
+            className="fixed top-0 end-0 bottom-0 z-[9999] w-full max-w-md bg-background shadow-2xl shadow-emerald-500/5 border-s border-border/50 flex flex-col"
           >
-            {/* Header */}
-            <div className="flex items-center justify-between px-5 py-4 border-b border-border/50 bg-gradient-to-l from-emerald-50/50 via-teal-50/30 to-cyan-50/20 dark:from-emerald-950/20 dark:via-teal-950/10 dark:to-cyan-950/5">
-              <div className="flex items-center gap-3">
-                <motion.div
-                  className="h-9 w-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-500 flex items-center justify-center shadow-md shadow-emerald-500/20"
-                  whileHover={{ rotate: [0, -10, 10, 0] }}
-                  transition={{ duration: 0.4 }}
-                >
-                  <Bell className="h-4 w-4 text-white" />
-                </motion.div>
-                <div>
-                  <h2 className="text-base font-bold text-foreground">الإشعارات</h2>
+            {/* Header — brand tile + counts + controls */}
+            <div className="relative overflow-hidden px-5 py-4 border-b border-border/50">
+              {/* soft gradient wash */}
+              <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-emerald-500/10 via-teal-500/5 to-transparent dark:from-emerald-500/10 dark:via-teal-500/5" aria-hidden="true" />
+              <div className="relative flex items-center justify-between gap-2">
+                <div className="flex items-center gap-3 min-w-0">
+                  <motion.div
+                    className="h-10 w-10 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-500 flex items-center justify-center shadow-md shadow-emerald-500/25"
+                    whileHover={{ rotate: [0, -10, 10, 0] }}
+                    transition={{ duration: 0.4 }}
+                  >
+                    <Bell className="h-5 w-5 text-white" />
+                  </motion.div>
+                  <div className="min-w-0">
+                    <h2 className="text-base font-bold text-foreground leading-tight">{t3(lang, 'title')}</h2>
+                    <p className="text-[11px] text-muted-foreground">
+                      {unreadCount > 0
+                        ? `${unreadCount} ${t3(lang, 'unreadSuffix')}`
+                        : t3(lang, 'emptyFiltered')}
+                    </p>
+                  </div>
                   {unreadCount > 0 && (
-                    <motion.p
-                      key={unreadCount}
-                      initial={{ y: -5, opacity: 0 }}
-                      animate={{ y: 0, opacity: 1 }}
-                      className="text-[10px] text-muted-foreground"
-                    >
-                      {unreadCount} غير مقروء
-                    </motion.p>
+                    <Badge className="bg-gradient-to-r from-emerald-500 to-teal-500 text-white text-[10px] px-2 py-0.5 border-0 shadow-sm shadow-emerald-500/20">
+                      {unreadCount > 99 ? '99+' : unreadCount}
+                    </Badge>
                   )}
                 </div>
-                {unreadCount > 0 && (
-                  <Badge className="bg-gradient-to-r from-emerald-500 to-teal-500 text-white text-[9px] px-2 py-0.5 border-0 shadow-sm shadow-emerald-500/20">
-                    {unreadCount}
-                  </Badge>
-                )}
+                <div className="flex items-center gap-1">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-9 w-9 rounded-xl hover:bg-emerald-50 dark:hover:bg-emerald-900/20 transition-colors"
+                    onClick={refetch}
+                    disabled={refreshing}
+                    aria-label={t3(lang, 'refresh')}
+                  >
+                    <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-9 w-9 rounded-xl hover:bg-muted transition-colors"
+                    onClick={() => setIsOpen(false)}
+                    aria-label={t3(lang, 'close')}
+                  >
+                    <X className="h-4 w-4" />
+                  </Button>
+                </div>
               </div>
-              <div className="flex items-center gap-1">
-                {/* Refresh Button */}
+
+              {/* Filter chips + bulk actions */}
+              <div className="relative mt-3 flex items-center gap-2">
+                <FilterChip
+                  active={filter === 'all'}
+                  label={t3(lang, 'filterAll')}
+                  count={notifications.length}
+                  onClick={() => setFilter('all')}
+                />
+                <FilterChip
+                  active={filter === 'unread'}
+                  label={t3(lang, 'filterUnread')}
+                  count={unreadCount}
+                  onClick={() => setFilter('unread')}
+                />
+                <div className="flex-1" />
                 <Button
                   variant="ghost"
-                  size="icon"
-                  className="h-8 w-8 rounded-full hover:bg-emerald-50 dark:hover:bg-emerald-900/20 transition-colors"
-                  onClick={refetch}
-                  disabled={refreshing}
-                  aria-label="تحديث"
+                  size="sm"
+                  className="h-7 px-2.5 text-[11px] gap-1 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 rounded-lg disabled:opacity-40"
+                  onClick={markAllAsRead}
+                  disabled={unreadCount === 0 || markingAllRead}
+                  title={t3(lang, 'markAllRead')}
                 >
-                  <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
+                  <motion.span
+                    animate={markingAllRead ? { rotate: [0, 360] } : {}}
+                    transition={{ duration: 0.6, repeat: markingAllRead ? Infinity : 0, ease: 'linear' }}
+                    className="inline-flex"
+                  >
+                    <CheckCheck className="h-3.5 w-3.5" />
+                  </motion.span>
+                  <span className="hidden sm:inline">
+                    {markingAllRead ? t3(lang, 'marking') : t3(lang, 'markAllRead')}
+                  </span>
                 </Button>
                 <Button
                   variant="ghost"
-                  size="icon"
-                  className="h-8 w-8 rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
-                  onClick={() => setIsOpen(false)}
-                  aria-label="إغلاق"
+                  size="sm"
+                  className="h-7 px-2.5 text-[11px] gap-1 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-900/20 rounded-lg disabled:opacity-40"
+                  onClick={clearAll}
+                  disabled={notifications.length === 0 || clearingAll}
+                  title={t3(lang, 'clearAll')}
                 >
-                  <X className="h-4 w-4" />
+                  {clearingAll ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Trash2 className="h-3.5 w-3.5" />
+                  )}
+                  <span className="hidden sm:inline">
+                    {clearingAll ? t3(lang, 'clearing') : t3(lang, 'clearAll')}
+                  </span>
                 </Button>
               </div>
             </div>
@@ -424,42 +618,9 @@ export function NotificationCenter({ className, userId }: NotificationCenterProp
                   className="h-6 px-2 text-[10px] text-red-600 hover:bg-red-100 dark:hover:bg-red-900/30 rounded-md"
                   onClick={refetch}
                 >
-                  إعادة المحاولة
+                  {t3(lang, 'retry')}
                 </Button>
               </motion.div>
-            )}
-
-            {/* Action Buttons */}
-            {notifications.length > 0 && !loading && (
-              <div className="flex items-center gap-2 px-5 py-2.5 border-b border-border/30">
-                <motion.div whileTap={{ scale: 0.95 }}>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 px-3 text-[11px] gap-1.5 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 rounded-lg disabled:opacity-50"
-                    onClick={markAllAsRead}
-                    disabled={unreadCount === 0 || markingAllRead}
-                  >
-                    <motion.div
-                      animate={markingAllRead ? { rotate: [0, 360] } : {}}
-                      transition={{ duration: 0.6, repeat: markingAllRead ? Infinity : 0, ease: 'linear' }}
-                    >
-                      <CheckCheck className="h-3.5 w-3.5" />
-                    </motion.div>
-                    {markingAllRead ? 'جارٍ التحديث...' : 'قراءة الكل'}
-                  </Button>
-                </motion.div>
-                <div className="flex-1" />
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 px-3 text-[11px] gap-1.5 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-900/20 rounded-lg"
-                  onClick={markAllAsRead}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  مسح الكل
-                </Button>
-              </div>
             )}
 
             {/* Notification List */}
@@ -470,8 +631,8 @@ export function NotificationCenter({ className, userId }: NotificationCenterProp
                     <NotificationSkeleton key={i} />
                   ))}
                 </div>
-              ) : notifications.length === 0 ? (
-                <EmptyState />
+              ) : visibleNotifications.length === 0 ? (
+                <EmptyState filtered={filter === 'unread' && notifications.length > 0} lang={lang} />
               ) : (
                 <ScrollArea className="h-full">
                   {groupedNotifications.map((group, gIdx) => (
@@ -483,24 +644,20 @@ export function NotificationCenter({ className, userId }: NotificationCenterProp
                           return (
                             <motion.div
                               key={notif.id}
-                              initial={{ opacity: 0, x: 30, scale: 0.98 }}
-                              animate={{ opacity: 1, x: 0, scale: 1 }}
+                              layout="position"
+                              initial={{ opacity: 0, x: rtl ? -24 : 24 }}
+                              animate={{ opacity: 1, x: 0 }}
+                              exit={{ opacity: 0, height: 0 }}
                               transition={{
-                                delay: Math.min(globalIdx * 0.04, 0.5),
+                                delay: Math.min(globalIdx * 0.03, 0.4),
                                 type: 'spring',
-                                stiffness: 220,
-                                damping: 22,
+                                stiffness: 240,
+                                damping: 24,
                               }}
-                              whileHover={{
-                                backgroundColor: notif.read
-                                  ? 'rgba(16, 185, 129, 0.04)'
-                                  : 'rgba(16, 185, 129, 0.08)',
-                                scale: 1.005,
-                              }}
-                              className={`relative px-5 py-4 transition-colors duration-200 cursor-pointer ${
+                              className={`group/row relative px-5 py-4 transition-colors duration-200 cursor-pointer ${
                                 !notif.read
-                                  ? 'bg-gradient-to-l from-emerald-50/40 via-teal-50/20 to-transparent dark:from-emerald-950/10 dark:via-teal-950/5'
-                                  : ''
+                                  ? 'bg-gradient-to-r from-emerald-50/50 via-teal-50/20 to-transparent dark:from-emerald-950/15 dark:via-teal-950/5 rtl:bg-gradient-to-l'
+                                  : 'hover:bg-muted/40'
                               }`}
                               onClick={() => handleNotificationClick(notif.id, notif.read)}
                             >
@@ -512,13 +669,13 @@ export function NotificationCenter({ className, userId }: NotificationCenterProp
                                     animate={{ scaleY: 1 }}
                                     exit={{ scaleY: 0, opacity: 0 }}
                                     transition={{ duration: 0.3 }}
-                                    className="absolute top-1 bottom-1 start-0 w-1 bg-gradient-to-b from-emerald-400 to-teal-500 rounded-e-full origin-center"
+                                    className="absolute top-1.5 bottom-1.5 start-0 w-1 bg-gradient-to-b from-emerald-400 to-teal-500 rounded-e-full origin-center"
                                   />
                                 )}
                               </AnimatePresence>
                               <div className="flex items-start gap-3">
                                 <motion.div
-                                  whileHover={{ scale: 1.1, rotate: -5 }}
+                                  whileHover={{ scale: 1.08, rotate: -4 }}
                                   transition={{ type: 'spring', stiffness: 400, damping: 20 }}
                                 >
                                   <NotificationIcon type={notif.type} />
@@ -531,7 +688,36 @@ export function NotificationCenter({ className, userId }: NotificationCenterProp
                                     <StatusDot type={notif.type} read={notif.read} />
                                   </div>
                                   <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">{notif.body}</p>
-                                  <p className="text-[10px] text-muted-foreground/60 mt-1.5">{formatTimeAgo(notif.time)}</p>
+                                  <div className="flex items-center gap-2 mt-1.5">
+                                    <p className="text-[10px] text-muted-foreground/70 tabular-nums">
+                                      {formatTimeAgo(notif.time, lang)}
+                                    </p>
+                                    {/* 0.6.131 — row actions (appear on hover,
+                                        always visible on touch via group-hover
+                                        fallback: opacity transitions) */}
+                                    <div className="flex items-center gap-0.5 opacity-0 group-hover/row:opacity-100 focus-within:opacity-100 max-md:opacity-70 transition-opacity">
+                                      {!notif.read && (
+                                        <button
+                                          type="button"
+                                          onClick={(e) => { e.stopPropagation(); handleNotificationClick(notif.id, notif.read); }}
+                                          className="h-6 w-6 inline-flex items-center justify-center rounded-md text-emerald-600 hover:bg-emerald-100 dark:hover:bg-emerald-900/30 transition-colors"
+                                          title={t3(lang, 'markRead')}
+                                          aria-label={t3(lang, 'markRead')}
+                                        >
+                                          <Check className="h-3.5 w-3.5" />
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={(e) => { e.stopPropagation(); handleRowDelete(notif.id); }}
+                                        className="h-6 w-6 inline-flex items-center justify-center rounded-md text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-900/30 transition-colors"
+                                        title={t3(lang, 'remove')}
+                                        aria-label={t3(lang, 'remove')}
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                      </button>
+                                    </div>
+                                  </div>
                                 </div>
                               </div>
                             </motion.div>
@@ -542,7 +728,7 @@ export function NotificationCenter({ className, userId }: NotificationCenterProp
                   ))}
 
                   {/* Load More Button */}
-                  {hasMore && (
+                  {hasMore && filter === 'all' && (
                     <div className="px-5 py-3 flex justify-center">
                       <Button
                         variant="ghost"
@@ -554,12 +740,12 @@ export function NotificationCenter({ className, userId }: NotificationCenterProp
                         {loadingMore ? (
                           <>
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            جارٍ التحميل...
+                            {t3(lang, 'loading')}
                           </>
                         ) : (
                           <>
                             <ChevronDown className="h-3.5 w-3.5" />
-                            تحميل المزيد
+                            {t3(lang, 'loadMore')}
                           </>
                         )}
                       </Button>
@@ -573,16 +759,17 @@ export function NotificationCenter({ className, userId }: NotificationCenterProp
             </div>
 
             {/* Footer */}
-            {notifications.length > 0 && !loading && (
-              <div className="border-t border-border/50 px-5 py-3 bg-gray-50/50 dark:bg-gray-900/50">
+            {visibleNotifications.length > 0 && !loading && (
+              <div className="border-t border-border/50 px-5 py-3 bg-muted/30">
                 <div className="flex items-center justify-between">
-                  <p className="text-[10px] text-muted-foreground">
-                    انقر على الإشعارات لتحديد كمقروء · بلاصتي
+                  <p className="text-[10px] text-muted-foreground flex items-center gap-1.5">
+                    <Inbox className="h-3 w-3" />
+                    {t3(lang, 'footerHint')}
                   </p>
                   {error && (
                     <div className="flex items-center gap-1 text-[10px] text-amber-600 dark:text-amber-400">
-                      <WifiOff className="h-3 w-3" />
-                      غير متصل
+                      <AlertCircle className="h-3 w-3" />
+                      {t3(lang, 'offline')}
                     </div>
                   )}
                 </div>
@@ -591,6 +778,9 @@ export function NotificationCenter({ className, userId }: NotificationCenterProp
           </motion.div>
         )}
       </AnimatePresence>
+        </>,
+        portalTarget,
+      )}
     </>
   );
 }
