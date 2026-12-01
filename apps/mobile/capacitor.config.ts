@@ -7,7 +7,9 @@
  * Key details:
  *   - webDir points to the Next.js static export output (requires `output: 'export'` in next.config.ts)
  *   - In development, the server.url overrides webDir to load from the dev server
- *   - appId follows reverse-DNS convention: com.blasti.mobile
+ *   - appId follows reverse-DNS convention: com.blasti.dz (0.6.139 —
+ *     migrated from com.blasti.mobile to match the new Firebase project
+ *     blasti-1190a registration and the Google Play listing)
  *   - Plugins are configured to match the native-bridge.ts expectations on the web side
  *
  * Usage:
@@ -20,7 +22,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 const isDev = !!process.env.CAPACITOR_SERVER_URL;
 
 const config: CapacitorConfig = {
-  appId: 'com.blasti.mobile',
+  appId: 'com.blasti.dz',
   appName: 'BLASTI',
 
   // ─── Web Directory ───────────────────────────────────────────────────────────

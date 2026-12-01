@@ -1,4 +1,4 @@
-package com.blasti.mobile;
+package com.blasti.dz;
 
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -34,7 +34,7 @@ import android.os.VibratorManager;
 public class BlastiNotificationDismissReceiver extends BroadcastReceiver {
 
     /** Action carried by the explicit "Stop" notification action button. */
-    static final String ACTION_STOP_TURN_ALERT = "com.blasti.mobile.STOP_TURN_ALERT";
+    static final String ACTION_STOP_TURN_ALERT = "com.blasti.dz.STOP_TURN_ALERT";
 
     /** Notification id extra so the receiver can cancel the right one. */
     static final String EXTRA_NOTIFICATION_ID = "notificationId";

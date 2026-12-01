@@ -271,7 +271,7 @@ export const blastiNativePlugin: BlastiNativePlugin = {
       };
     } catch (error) {
       console.error('[BlastiNativePlugin] getAppInfo failed:', error);
-      return { version: '0.0.0', build: '0', id: 'com.blasti.mobile' };
+      return { version: '0.0.0', build: '0', id: 'com.blasti.dz' };
     }
   },
 

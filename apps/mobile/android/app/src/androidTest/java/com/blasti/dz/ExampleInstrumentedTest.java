@@ -1,4 +1,4 @@
-package com.blasti.mobile;
+package com.blasti.dz;
 
 import static org.junit.Assert.*;
 
@@ -21,6 +21,6 @@ public class ExampleInstrumentedTest {
         // Context of the app under test.
         Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
 
-        assertEquals("com.blasti.mobile", appContext.getPackageName());
+        assertEquals("com.blasti.dz", appContext.getPackageName());
     }
 }

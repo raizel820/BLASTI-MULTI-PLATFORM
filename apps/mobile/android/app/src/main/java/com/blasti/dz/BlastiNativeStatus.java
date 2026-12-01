@@ -1,4 +1,4 @@
-package com.blasti.mobile;
+package com.blasti.dz;
 
 import android.app.Activity;
 import android.content.Context;

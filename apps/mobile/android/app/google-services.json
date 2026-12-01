@@ -7,9 +7,9 @@
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:525851302866:android:7fa0bd216571afaa1e460b",
+        "mobilesdk_app_id": "1:525851302866:android:3a6f026a8b1a77481e460b",
         "android_client_info": {
-          "package_name": "com.blasti.mobile"
+          "package_name": "com.blasti.dz"
         }
       },
       "oauth_client": [],

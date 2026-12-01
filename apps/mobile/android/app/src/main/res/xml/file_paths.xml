@@ -3,7 +3,7 @@
     <external-path name="my_images" path="." />
     <cache-path name="my_cache_images" path="." />
     <!-- App-update delivery: update APKs land in
-         Android/data/com.blasti.mobile/files/Download (DownloadManager) and
+         Android/data/com.blasti.dz/files/Download (DownloadManager) and
          are shared to the system package installer via this FileProvider. -->
     <external-files-path name="update_apks" path="Download/" />
     <files-path name="internal_files" path="." />

@@ -62,6 +62,27 @@
  *       MEMORY here and passed to Gradle as env vars — the JSON on disk no
  *       longer holds plaintext passwords.
  *
+ * 0.6.138 — ARM64 AAPT2 FIX + SIGNED-ARTIFACT VERIFICATION + SIGNING FIXES:
+ *   build-1796118899501 (v0.6.137) failed on the ARM64 VPS at
+ *   :app:mergeReleaseResources — Google Maven ships AAPT2 for Linux as an
+ *   x86_64-only ELF, the kernel refuses to exec it ("Syntax error: word
+ *   unexpected") and the AAPT2 daemon dies. gradle.js now makes the OFFICIAL
+ *   x86_64 aapt2 runnable on ARM64 hosts: a native aarch64 aapt2 at
+ *   <sdk>/aapt2-arm64/aapt2 is used when placed, an OS binfmt handler is
+ *   detected, otherwise qemu-user-static + the x86_64 glibc runtime are
+ *   AUTO-PROVISIONED and a wrapper is passed to Gradle as
+ *   -Pandroid.aapt2FromMavenOverride. Also:
+ *     • every RELEASE artifact is signature-verified before exit 0 (AAB via
+ *       keytool -printcert -jarfile, APK via apksigner verify) — an unsigned
+ *       artifact now FAILS the build instead of being registered,
+ *     • the uploaded keystore is opened with keytool BEFORE the Gradle run
+ *       (wrong password/alias = one log line, not a 40-minute dead build),
+ *     • keystore hygiene: 0600 on the key file, its config and master key,
+ *     • app/build.gradle: bare String(...) calls that made Groovy silently
+ *       IGNORE the uploaded signing config are fixed — the uploaded key now
+ *       really signs release builds (that JSON was logged "present but
+ *       unreadable" in build-1796118899501).
+ *
  * 0.6.135 — EDITION GATE (Google Play Payments policy):
  *   The AAB (Play) and the release APK (website) are now DIFFERENT products:
  *     • bundle*  (AAB)   → requires the PLAY edition export (in-app payments
@@ -80,7 +101,7 @@
  */
 'use strict';
 
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
@@ -461,8 +482,12 @@ function signingMasterKey() {
   const envKey = (process.env.BLASTI_SIGNING_MASTER_KEY || '').trim();
   if (/^[0-9a-fA-F]{64}$/.test(envKey)) return Buffer.from(envKey, 'hex');
   try {
-    const raw = fs.readFileSync(path.join(os.homedir(), '.blasti', 'signing-master.key'), 'utf8').trim();
-    if (/^[0-9a-fA-F]{64}$/.test(raw)) return Buffer.from(raw, 'hex');
+    const masterPath = path.join(os.homedir(), '.blasti', 'signing-master.key');
+    const raw = fs.readFileSync(masterPath, 'utf8').trim();
+    if (/^[0-9a-fA-F]{64}$/.test(raw)) {
+      try { fs.chmodSync(masterPath, 0o600); } catch { /* best-effort hardening */ }
+      return Buffer.from(raw, 'hex');
+    }
   } catch { /* no master key yet */ }
   return null;
 }
@@ -505,6 +530,11 @@ function injectSigningEnvFromConfig() {
   const storeAbs = path.resolve(androidDir, String(cfg.storeFile));
   if (!fs.existsSync(storeAbs)) return;
 
+  // 0.6.138 — keystore hygiene (defense in depth): the key material and its
+  // machine-local config must never be group/world readable.
+  try { fs.chmodSync(storeAbs, 0o600); } catch { /* best effort */ }
+  try { fs.chmodSync(cfgPath, 0o600); } catch { /* best effort */ }
+
   const storePassEnc = typeof cfg.storePasswordEnc === 'string' ? cfg.storePasswordEnc : '';
   const keyPassEnc = typeof cfg.keyPasswordEnc === 'string' ? cfg.keyPasswordEnc : '';
   const legacyPlain = typeof cfg.storePassword === 'string' && cfg.storePassword.length > 0;
@@ -530,6 +560,19 @@ function reportBundle(variant, version) {
     return;
   }
   const aab = bundles.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
+
+  // 0.6.138 — prove the release AAB really is signed BEFORE gradle.js can
+  // exit 0 (an ignored signing config used to produce unsigned artifacts).
+  if (variant === 'release') {
+    const sig = verifyReleaseSignature('aab', aab);
+    if (sig.ok) {
+      console.log(`  Signature: VERIFIED via ${sig.tool}.`);
+    } else {
+      verificationFailed = true;
+      console.error(`  UNSIGNED/invalid release AAB — ${sig.tool} failed${sig.detail ? ` (${sig.detail})` : ''}.`);
+      console.error('  The build is failed so an unsigned bundle can never be registered or distributed.');
+    }
+  }
 
   let finalPath = aab;
   try {
@@ -568,6 +611,18 @@ function reportVariant(variant, version) {
   }
   // Newest (largest mtime) wins — Gradle may keep multiple outputs.
   const apk = apks.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
+
+  // 0.6.138 — same proof for the release APK (v1/v2/v3 via apksigner).
+  if (variant === 'release') {
+    const sig = verifyReleaseSignature('apk', apk);
+    if (sig.ok) {
+      console.log(`  Signature: VERIFIED via ${sig.tool}.`);
+    } else {
+      verificationFailed = true;
+      console.error(`  UNSIGNED/invalid release APK — ${sig.tool} failed${sig.detail ? ` (${sig.detail})` : ''}.`);
+      console.error('  The build is failed so an unsigned APK can never be registered or distributed.');
+    }
+  }
 
   let finalPath = apk;
   try {
@@ -688,6 +743,345 @@ function verifyExportEdition() {
   }
 }
 
+// ─── ARM64 (aarch64) AAPT2 compatibility (0.6.138) ───────────────────────
+// build-1796118899501 (v0.6.137) died at :app:mergeReleaseResources on the
+// ARM64 VPS with:
+//   "AAPT2 aapt2-8.13.0-…-linux Daemon #0: Daemon startup failed"
+//   "…/aapt2: 1: Syntax error: word unexpected (expecting \")\")"
+// ROOT CAUSE: Google's Maven ships AAPT2 for the `linux` classifier as an
+// x86_64 ELF ONLY. The VPS is ARM64 (aarch64) — the kernel refuses to exec
+// it, the shell tries to parse the binary as a script, and the AAPT2 daemon
+// dies. Google publishes no official aarch64 AAPT2, so this script makes the
+// OFFICIAL x86_64 binary runnable on ARM64, trying in order:
+//   1. a native aarch64 AAPT2 pre-placed at <sdk>/aapt2-arm64/aapt2,
+//   2. an x86_64 AAPT2 that already executes (binfmt_misc + qemu registered),
+//   3. AUTO-PROVISION: install qemu-user-static + the x86_64 glibc runtime
+//      (libc6:amd64/libstdc++6:amd64, cross-package fallback) and pass Gradle
+//      -Pandroid.aapt2FromMavenOverride=<wrapper> — a tiny sh wrapper that
+//      exec's qemu-x86_64(-static) with the official Maven AAPT2 (exact AGP
+//      version, extracted with the JDK's jar tool) or the build-tools aapt2.
+// Everything provisioned lives OUTSIDE the repo (inside the Android SDK dir)
+// and every candidate is proven with a real `aapt2 version` run BEFORE Gradle
+// starts. Signing material is never touched.
+
+let verificationFailed = false;
+let resolvedJavaHome = null;
+let resolvedSdkDir = null;
+
+/** Run a tool synchronously; never throws — callers inspect status/output. */
+function runTool(cmd, toolArgs, opts = {}) {
+  try {
+    return spawnSync(cmd, toolArgs, {
+      encoding: 'utf8',
+      timeout: 120000,
+      maxBuffer: 16 * 1024 * 1024,
+      ...opts,
+    });
+  } catch (err) {
+    return { status: -1, stdout: '', stderr: String((err && err.message) || err), error: err };
+  }
+}
+
+function detectHostArch() {
+  const r = runTool('uname', ['-m'], { timeout: 5000 });
+  const m = (r.stdout || '').trim();
+  if (m) return m; // aarch64 | x86_64 | armv7l | …
+  return process.arch === 'arm64' ? 'aarch64' : process.arch;
+}
+
+/** `aapt2 version` — the universal "this binary actually runs here" probe. */
+function canExecuteTool(file) {
+  if (!file || !fs.existsSync(file)) return false;
+  const r = runTool(file, ['version']);
+  return r.status === 0;
+}
+
+/** Numeric-aware build-tools version compare ("35.0.0" > "9.0.0"). */
+function newerVersionDir(a, b) {
+  const pa = path.basename(a).split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = path.basename(b).split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pb[i] || 0) - (pa[i] || 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+/** Newest <sdk>/build-tools/[version]/aapt2 or apksigner (highest version first). */
+function newestBuildToolsBinary(sdk, name) {
+  const dirs = listDirs(path.join(sdk, 'build-tools'), '').sort(newerVersionDir);
+  for (const dir of dirs) {
+    const bin = path.join(dir, name);
+    if (fs.existsSync(bin)) return bin;
+  }
+  return null;
+}
+
+function gradleUserHome() {
+  return process.env.GRADLE_USER_HOME || path.join(os.homedir(), '.gradle');
+}
+
+/** Newest Google Maven AAPT2 jar (exact AGP version) in the Gradle cache. */
+function newestMavenAapt2Jar() {
+  const base = path.join(
+    gradleUserHome(),
+    'caches', 'modules-2', 'files-2.1',
+    'com.android.tools.build', 'aapt2',
+  );
+  const jars = [];
+  findArtifacts(base, '.jar', jars);
+  const linux = jars.filter((j) => /aapt2-[\d.]+-\d+-linux\.jar$/.test(path.basename(j)));
+  if (linux.length === 0) return null;
+  return linux.sort((a, b) => {
+    try { return fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs; } catch { return 0; }
+  })[0];
+}
+
+/** Extract the x86_64 aapt2 binary from the Maven jar (JDK jar tool). */
+function extractMavenAapt2(jarPath, javaHome, sdk) {
+  const destDir = path.join(sdk, 'aapt2-x86_64');
+  try {
+    fs.rmSync(destDir, { recursive: true, force: true });
+    fs.mkdirSync(destDir, { recursive: true });
+  } catch { return null; }
+  const jarTool = path.join(javaHome, 'bin', isWindows ? 'jar.exe' : 'jar');
+  const r = runTool(jarTool, ['xf', jarPath], { cwd: destDir, timeout: 120000 });
+  const bin = path.join(destDir, 'aapt2');
+  if (r.status !== 0 || !fs.existsSync(bin)) return null;
+  try { fs.chmodSync(bin, 0o755); } catch { /* best effort */ }
+  return bin;
+}
+
+function findQemuX64() {
+  for (const name of ['qemu-x86_64-static', 'qemu-x86_64']) {
+    const r = runTool('which', [name], { timeout: 5000 });
+    const p = (r.stdout || '').trim().split('\n')[0];
+    if (p && fs.existsSync(p)) return p;
+  }
+  for (const p of ['/usr/bin/qemu-x86_64-static', '/usr/bin/qemu-x86_64', '/usr/local/bin/qemu-x86_64-static']) {
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
+/** Where the x86_64 glibc loader lives: '' = system paths, or a -L sysroot. */
+function x64LoaderPrefix() {
+  if (fs.existsSync('/lib64/ld-linux-x86-64.so.2')) return '';                                           // multiarch
+  if (fs.existsSync('/usr/x86_64-linux-gnu/lib/ld-linux-x86-64.so.2')) return '/usr/x86_64-linux-gnu'; // cross packages
+  return null; // missing
+}
+
+function runningAsRoot() {
+  return process.platform !== 'win32' && typeof process.getuid === 'function' && process.getuid() === 0;
+}
+
+/** Best-effort `apt-get install` with one `apt-get update` retry (root only). */
+function aptInstall(pkgs) {
+  const env = { ...process.env, DEBIAN_FRONTEND: 'noninteractive' };
+  let r = runTool('apt-get', ['install', '-y', ...pkgs], { env, timeout: 600000 });
+  if (r.status !== 0) {
+    runTool('apt-get', ['update'], { env, timeout: 600000 });
+    r = runTool('apt-get', ['install', '-y', ...pkgs], { env, timeout: 600000 });
+  }
+  return r.status === 0;
+}
+
+/** Make x86_64 ELF binaries runnable through qemu-user. null = impossible. */
+function ensureX64Runtime() {
+  let qemu = findQemuX64();
+  let prefix = x64LoaderPrefix();
+  if (qemu && prefix !== null) return { qemu, prefix };
+
+  if (!runningAsRoot()) {
+    warn('qemu-user and/or the x86_64 runtime libraries are missing and this is not a root shell — cannot auto-provision.');
+    return null;
+  }
+
+  if (!qemu) {
+    log('Installing qemu-user-static (runs the official x86_64 AAPT2 on this ARM64 server)…');
+    aptInstall(['qemu-user-static']);
+    qemu = findQemuX64();
+  }
+
+  if (prefix === null) {
+    // Preferred: Debian/Ubuntu multiarch — the x86_64 loader + libs land at
+    // their standard paths (/lib64/ld-linux-x86-64.so.2, /usr/lib/x86_64-linux-gnu).
+    const foreign = runTool('dpkg', ['--print-foreign-architectures'], { timeout: 30000 });
+    if (!(foreign.stdout || '').includes('amd64')) {
+      runTool('dpkg', ['--add-architecture', 'amd64'], { timeout: 30000 });
+    }
+    log('Installing the x86_64 runtime libraries (libc6:amd64, libstdc++6:amd64)…');
+    aptInstall(['libc6:amd64', 'libstdc++6:amd64']);
+    if (fs.existsSync('/lib64/ld-linux-x86-64.so.2')) {
+      prefix = '';
+    } else {
+      // Fallback: cross-toolchain packages under /usr/x86_64-linux-gnu/lib.
+      aptInstall(['libc6-amd64-cross', 'libstdc++6-amd64-cross']);
+      if (fs.existsSync('/usr/x86_64-linux-gnu/lib/ld-linux-x86-64.so.2')) {
+        prefix = '/usr/x86_64-linux-gnu';
+      }
+    }
+  }
+
+  if (!qemu || prefix === null) return null;
+  return { qemu, prefix };
+}
+
+/** Tiny sh wrapper — AGP exec's this as THE aapt2; it routes into qemu. */
+function writeAapt2Wrapper(wrapperPath, qemu, realAapt2, prefix) {
+  const envPart = prefix ? `LD_LIBRARY_PATH=${prefix}/lib ` : '';
+  const qemuArgs = prefix ? `-L ${prefix} ` : '';
+  const script = [
+    '#!/bin/sh',
+    '# BLASTI helper (scripts/gradle.js 0.6.138): runs the OFFICIAL x86_64 AAPT2',
+    '# from Google Maven on an ARM64 host through qemu-user. Regenerated per build.',
+    `${envPart}exec '${qemu}' ${qemuArgs}-cpu max '${realAapt2}' "$@"`,
+    '',
+  ].join('\n');
+  fs.mkdirSync(path.dirname(wrapperPath), { recursive: true });
+  fs.writeFileSync(wrapperPath, script);
+  fs.chmodSync(wrapperPath, 0o755);
+}
+
+/**
+ * ARM64 resolution entry point:
+ *   null   → nothing needed (x86_64 host, macOS/Windows, or binfmt already
+ *            runs the x86_64 AAPT2),
+ *   a path → pass as -Pandroid.aapt2FromMavenOverride=<path>.
+ * Dies with a precise fix when the host is aarch64 (Linux) and AAPT2 cannot
+ * be made runnable — the Gradle build would fail at :merge*Resources anyway.
+ */
+function resolveAapt2OverrideForHost(javaHome, sdk) {
+  if (isWindows || process.platform === 'darwin') return null; // AGP ships native/universal AAPT2 there
+  const arch = detectHostArch();
+  if (arch !== 'aarch64') return null; // x86_64 and everything else — untouched
+
+  log('ARM64 (aarch64) build host — Google Maven ships AAPT2 for Linux as an x86_64-only ELF.');
+  const wrapper = path.join(sdk, 'aapt2-x86_64-emul', 'aapt2');
+
+  // 1. Pre-placed native aarch64 AAPT2 (server-local escape hatch).
+  const native = path.join(sdk, 'aapt2-arm64', 'aapt2');
+  if (fs.existsSync(native)) {
+    if (canExecuteTool(native)) {
+      log(`Using the native ARM64 AAPT2: ${native}`);
+      return native;
+    }
+    warn(`${native} exists but does not execute — falling back to emulation.`);
+  }
+
+  // 2. Already able to run x86_64 binaries (binfmt_misc + qemu registered)?
+  const buildToolsAapt2 = newestBuildToolsBinary(sdk, 'aapt2');
+  if (buildToolsAapt2 && canExecuteTool(buildToolsAapt2)) {
+    log('x86_64 AAPT2 executes natively (binfmt_misc active) — no override needed.');
+    return null;
+  }
+
+  // 3. Wrapper provisioned by an earlier pass and still working → reuse it.
+  if (fs.existsSync(wrapper) && canExecuteTool(wrapper)) {
+    log(`AAPT2 qemu-user wrapper already provisioned: ${wrapper}`);
+    return wrapper;
+  }
+
+  // 4. Provision qemu-user + the x86_64 runtime, then wrap the OFFICIAL
+  //    aapt2 — the exact Google Maven binary when cached, else build-tools.
+  const runtime = ensureX64Runtime();
+  if (!runtime) {
+    die(
+      'AAPT2 cannot run on this ARM64 host and the automatic qemu-user provisioning failed.\n' +
+      '  Google Maven ships aapt2 for Linux as an x86_64 ELF only; without a fix the Gradle build\n' +
+      '  WILL fail at :app:mergeReleaseResources ("AAPT2 … Daemon startup failed").\n' +
+      '  Fix as root (one line):\n' +
+      '    dpkg --add-architecture amd64 && apt-get update && apt-get install -y qemu-user-static libc6:amd64 libstdc++6:amd64\n' +
+      '  …or place a native aarch64 AAPT2 binary at:\n' +
+      `    ${native}`
+    );
+  }
+
+  const candidates = [];
+  const mavenJar = newestMavenAapt2Jar();
+  if (mavenJar) {
+    const bin = extractMavenAapt2(mavenJar, javaHome, sdk);
+    if (bin) candidates.push({ bin, why: `official Google Maven aapt2 ${path.basename(mavenJar, '.jar')} (exact AGP version)` });
+  }
+  if (buildToolsAapt2) {
+    candidates.push({ bin: buildToolsAapt2, why: `SDK build-tools aapt2 (${path.basename(path.dirname(buildToolsAapt2))})` });
+  }
+  for (const candidate of candidates) {
+    writeAapt2Wrapper(wrapper, runtime.qemu, candidate.bin, runtime.prefix);
+    if (canExecuteTool(wrapper)) {
+      log(`AAPT2 emulation ready: ${wrapper}`);
+      log(`  wraps ${candidate.why}`);
+      log(`  via ${runtime.qemu}${runtime.prefix ? ` (sysroot ${runtime.prefix})` : ''} — verified with a real "aapt2 version" run.`);
+      return wrapper;
+    }
+  }
+
+  die(
+    `qemu-user is present but the wrapped AAPT2 still refuses to run (${wrapper}).\n` +
+    '  The x86_64 runtime libraries (glibc/libstdc++ for amd64) are probably incomplete.\n' +
+    '  Fix as root:  apt-get install -y libc6:amd64 libstdc++6:amd64  …then rebuild.'
+  );
+}
+
+// ─── Signed-artifact verification (0.6.138) ────────────────────────────
+// "Gradle exited 0" is NOT proof the artifact is signed — a silently ignored
+// signing config (exactly what the bare String(...) bug in app/build.gradle
+// caused) still produces an AAB/APK that Android refuses to install and Play
+// Console rejects. Every RELEASE artifact is now verified with the signature
+// tools before gradle.js may exit 0:
+//   AAB → keytool -printcert -jarfile (AABs carry JAR/v1 signatures),
+//   APK → apksigner verify (v1/v2/v3 aware — jarsigner only sees v1).
+// A failed verification FAILS THE BUILD so an unsigned artifact can never be
+// registered in Public Apps Settings or downloaded by users.
+
+function verifyReleaseSignature(kind, file) {
+  if (kind === 'apk') {
+    const apksigner = resolvedSdkDir ? newestBuildToolsBinary(resolvedSdkDir, 'apksigner') : null;
+    if (apksigner) {
+      const r = runTool(apksigner, ['verify', '--print-certs', file], { timeout: 180000 });
+      if (r.status === 0) return { ok: true, tool: 'apksigner verify' };
+      const detail = ((r.stderr || '') + (r.stdout || '')).trim().split('\n').slice(0, 2).join(' — ');
+      return { ok: false, tool: 'apksigner verify', detail: detail || `exit ${r.status}` };
+    }
+  }
+  const kt = path.join(resolvedJavaHome || '', 'bin', isWindows ? 'keytool.exe' : 'keytool');
+  const r = runTool(kt, ['-printcert', '-jarfile', file], { timeout: 120000 });
+  if (r.status === 0) return { ok: true, tool: 'keytool -printcert -jarfile' };
+  const detail = ((r.stderr || '') + (r.stdout || '')).trim().split('\n').slice(0, 2).join(' — ');
+  return { ok: false, tool: 'keytool -printcert -jarfile', detail: detail || `exit ${r.status}` };
+}
+
+// ─── Uploaded-keystore precheck (0.6.138) ───────────────────────────────
+// The App-Signing page validates keys at upload time, but the server build
+// should never burn a 40-minute Gradle run on a keystore/password/alias
+// mismatch either. When the UPLOADED key signs this build, ONE keytool -list
+// call proves the keystore + password + alias all work BEFORE Gradle starts.
+function verifyUploadedKeystore(javaHome) {
+  const cfgPath = path.join(androidDir, 'blasti-release-signing.json');
+  let cfg = null;
+  try { cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')); } catch { return; }
+  if (!cfg || !cfg.storeFile) return;
+  const storeAbs = path.resolve(androidDir, String(cfg.storeFile));
+  if (!fs.existsSync(storeAbs)) return;
+  const storePass = process.env.BLASTI_KEYSTORE_PASSWORD;
+  if (!storePass) return; // no decrypted env — the Gradle-side warning covers it
+  const alias = String(cfg.keyAlias || 'blasti');
+  const kt = path.join(javaHome, 'bin', isWindows ? 'keytool.exe' : 'keytool');
+  const cmdArgs = ['-list', '-keystore', storeAbs, '-storepass', storePass, '-alias', alias];
+  if (cfg.storeType) cmdArgs.push('-storetype', String(cfg.storeType));
+  const r = runTool(kt, cmdArgs, { timeout: 60000 });
+  if (r.status !== 0) {
+    const detail = ((r.stderr || '') + (r.stdout || '')).trim().split('\n').slice(0, 2).join(' — ');
+    die(
+      `The UPLOADED signing keystore cannot be opened with its stored password/alias ("${alias}").\n` +
+      `  keytool: ${detail || `exit ${r.status}`}\n` +
+      '  Fix: re-upload the keystore + passwords in Public Apps Settings → App Signing.\n' +
+      '  (Failing BEFORE Gradle so no 40-minute build is wasted on a broken key.)'
+    );
+  }
+  log(`Uploaded keystore verified with keytool — password + alias "${alias}" valid.`);
+}
+
 // ─── Run Gradle ──────────────────────────────────────────────────────────────
 
 // Version sync FIRST — build.gradle always matches apps/mobile/package.json
@@ -718,15 +1112,28 @@ if (!javaHome) {
 }
 // 0.6.137 — keytool PRECHECK (JRE-only installs have java but no keytool).
 assertKeytool(javaHome);
-ensureSdk();
+const sdkDir = ensureSdk();
+resolvedJavaHome = javaHome;
+resolvedSdkDir = sdkDir;
 
 // 0.6.137 — when the uploaded signing config carries ENCRYPTED passwords,
 // decrypt them in memory and hand them to Gradle as env vars (the JSON on
 // disk holds no plaintext anymore). Plain-text/legacy configs are untouched.
 injectSigningEnvFromConfig();
 
+// 0.6.138 — fail FAST on a bad uploaded keystore (one keytool call instead of
+// a 40-minute Gradle run that dies at :validateSigningRelease).
+verifyUploadedKeystore(javaHome);
+
+// 0.6.138 — ARM64 hosts: make Google's x86_64-only AAPT2 runnable BEFORE
+// Gradle starts (native aarch64 binary → OS binfmt → qemu-user wrapper).
+const aapt2Override = resolveAapt2OverrideForHost(javaHome, sdkDir);
+const gradleArgs = aapt2Override
+  ? [`-Pandroid.aapt2FromMavenOverride=${aapt2Override}`, ...args]
+  : args;
+
 console.log(`[gradle] cd ${androidDir}`);
-console.log(`[gradle] ${isWindows ? 'gradlew.bat' : './gradlew'} ${args.join(' ')}`);
+console.log(`[gradle] ${isWindows ? 'gradlew.bat' : './gradlew'} ${gradleArgs.join(' ')}`);
 
 // Windows requires shell:true so gradlew.bat resolves. Node warns (DEP0190)
 // when an args ARRAY is combined with shell:true, so on Windows we join the
@@ -734,8 +1141,8 @@ console.log(`[gradle] ${isWindows ? 'gradlew.bat' : './gradlew'} ${args.join(' '
 // (the constant launcher name and gradle task names — no spaces, no user
 // input), so the "unescaped arguments" concern does not apply.
 const child = spawn(
-  isWindows ? [launcher, ...args].join(' ') : launcher,
-  isWindows ? [] : args,
+  isWindows ? [launcher, ...gradleArgs].join(' ') : launcher,
+  isWindows ? [] : gradleArgs,
   {
     cwd: androidDir,
     stdio: 'inherit',
@@ -755,6 +1162,10 @@ child.on('exit', (code) => {
   }
   if (code === 0 && args.some((a) => typeof a === 'string' && a.startsWith('bundle'))) {
     reportBundles();
+  }
+  if (verificationFailed) {
+    console.error('[gradle] UNSIGNED release artifact detected — exiting 1 so the release builder never registers it.');
+    process.exit(1);
   }
   process.exit(code === null ? 1 : code);
 });
