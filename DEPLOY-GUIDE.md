@@ -661,7 +661,87 @@ systemctl restart blasti-api blasti-web
 
 ---
 
-## Part 13 — Cost & sizing notes
+## Part 13 — Signed Android releases on the VPS (AAB + APK)
+
+The release pair — the **Google Play AAB** (payments stripped, Play policy)
+and the **release APK** (full edition, distributed from the website) — is
+built AND signed **on the VPS**, never on GitHub. The signing key uploaded in
+Admin → Public Apps Settings → App Signing lives only on the server; it and
+its passwords never travel through GitHub.
+
+**First-time setup — one command on the VPS** (a bare server ships with no
+JDK and no Android SDK; `keytool` comes INSIDE the JDK):
+
+```bash
+bash /opt/blasti/scripts/setup-android-build-env.sh
+```
+
+Idempotent — safe to re-run. It installs (with a no-root fallback into
+`~/.blasti/`):
+
+- a **JDK 21** (via `apt`/`dnf` when possible, otherwise an Eclipse Temurin
+  tarball) → provides `java`, `javac` AND `keytool`. **JDK 21 is the BLASTI
+  standard and it STAYS** — if you installed JDK 21 manually (as the admin
+  did), the script DETECTS it and keeps it (supported range: 17–24; Gradle
+  8.14.3 runs on 17–24, AGP 8.13 requires 17+). Among several valid JDKs the
+  newest wins, so a manual 21 is never shadowed by an older 17. A JRE-only
+  install is REJECTED (it has no keytool — the build fails in one line).
+- the **Android SDK** (cmdline-tools + platform-tools + android-36 +
+  build-tools, licenses accepted),
+- `/opt/blasti/.android-env.json` — the toolchain path map every BLASTI
+  process (API prechecks, `scripts/gradle.js`, keystore verification) reads
+  when the environment has no `JAVA_HOME`/`ANDROID_HOME` (systemd has none).
+
+Then, in the admin UI: **Public Apps Settings → App Signing** — the Java /
+Android SDK / keytool prechecks turn green, **Verify stored key** becomes
+available for any key uploaded before the JDK existed, and **Build on
+server** runs the full two-pass build (play edition → AAB, direct edition →
+signed APK, same key for both). The **Platform Settings → VPS Server** page
+also shows the live build-toolchain state (JDK version + path, keytool,
+Android SDK packages) plus every installed package/kit/tool on the server.
+
+**Signing-key security (0.6.137 audit hardening):** the uploaded keystore and
+its credentials are stored with defense-in-depth — no plaintext secrets on
+the box:
+
+- **Passwords encrypted at rest** — `blasti-release-signing.json` carries
+  only AES-256-GCM ciphertext (`enc:v1:…`). The decryption master key lives
+  OUTSIDE the repo at `~/.blasti/signing-master.key` (0600; override with
+  `BLASTI_SIGNING_MASTER_KEY`). Older 0.6.133 plaintext configs are migrated
+  automatically on first access.
+- **Key material outside the repo** — the keystore lives in
+  `~/.blasti/signing/` (0700 dir, 0600 file), so repo zips, backups and
+  source exports can never carry it away. Legacy repo-stored copies are
+  relocated automatically.
+- **Build-time plaintext exists only in memory** — the build route and
+  `scripts/gradle.js` decrypt the passwords and pass them to Gradle as env
+  vars for that process only.
+- **Permissions enforced on every access** — 0700/0600 everywhere; the
+  App Signing page shows the live audit panel (encryption, location, master
+  key source, permissions) so the state is always visible.
+- **Secrets never leave the server** — GET responses carry presence flags
+  only; GitHub/CI receive nothing (unchanged since 0.6.134).
+
+**Update messages (0.6.137):** the update message shown to users for EVERY
+kind of update is written in Admin → Public Apps Settings → **Update
+Messages** (EN/AR/FR, placeholders `{version}` `{commit}` `{run}`
+`{platform}` `{date}`): the installer release notes (app), the differential
+patch message (delta) and the default push-campaign message (push). When a
+template is configured it REPLACES the CI's hardcoded "Automated build from
+commit xxx (run #N)" notes; empty kinds keep the old behaviour.
+
+**Disk hygiene (automatic):** after EVERY build — success, failure or cancel
+— the pipeline garbage-collects the workspace: the web export, all Gradle
+outputs/intermediates and the repo-root artifact copies are deleted; only the
+**signed AAB/APK** (stored under `storage/app-versions/`), the **last 10
+build logs** and the **Gradle caches** are kept. Escape hatches:
+`BLASTI_BUILD_KEEP_WORKSPACE=1` keeps everything for debugging;
+`BLASTI_BUILD_CLEAN_GRADLE_CACHE=1` also wipes `~/.gradle` (makes the next
+build slow again).
+
+---
+
+## Part 14 — Cost & sizing notes
 
 | Plan / shape | RAM/vCPU | Verdict |
 |---|---|---|

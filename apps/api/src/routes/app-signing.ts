@@ -3,14 +3,30 @@ import type { Context } from 'hono'
 import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
-import { spawnSync } from 'child_process'
 import { fileURLToPath } from 'url'
 import { requireAdmin, authErrorResponse } from '../lib/auth'
 import { auditLog } from '../lib/audit'
+import { setupEnvCommand } from '../lib/android-env'
+import {
+  androidProjectDir,
+  configPath,
+  readSigningConfig,
+  writeSigningConfig,
+  removeSigningMaterial,
+  updateVerificationState,
+  resolveSigningSource,
+  verifyKeystore,
+  keytoolBinary,
+  detectStoreType,
+  signingSecurityStatus,
+  KEY_EXTENSIONS,
+  MAX_KEY_BYTES,
+  type KeytoolResult,
+} from '../lib/signing-config'
 
 /**
  * app-signing — release signing-key management for the Android build
- * (0.6.133, Public Apps Settings → App Signing).
+ * (0.6.133, hardened 0.6.137 — Public Apps Settings → App Signing).
  * ─────────────────────────────────────────────────────────────────────────────
  *
  * WHY THIS ROUTE EXISTS
@@ -25,205 +41,80 @@ import { auditLog } from '../lib/audit'
  *
  * CONTRACT WITH THE BUILD (app/build.gradle):
  *
- *   Keystore file  → <android>/uploaded-signing/release-key.<jks|keystore|p12>
- *   Config         → <android>/blasti-release-signing.json
- *     { storeFile, storeType, storePassword, keyAlias, keyPassword,
- *       originalName, sha256, verified, updatedAt }
+ *   Keystore file  → ~/.blasti/signing/release-key.<jks|keystore|p12>  (0600,
+ *                     OUTSIDE the repo — see lib/signing-config.ts)
+ *   Config         → <android>/blasti-release-signing.json (0600)
+ *     v2: { storeFile(ABSOLUTE), storeType, keyAlias, originalName,
+ *           sha256, verified, updatedAt, storePasswordEnc, keyPasswordEnc }
+ *     — storePassword/keyPassword are AES-256-GCM CIPHERTEXT ("enc:v1:…");
+ *       the master key lives at ~/.blasti/signing-master.key (0600). The
+ *       build route + scripts/gradle.js decrypt IN MEMORY and hand the
+ *       secrets to Gradle as env vars; the JSON on disk has no plaintext.
+ *     Legacy v1 configs (plaintext storePassword/keyPassword, repo-stored
+ *     keystore) are MIGRATED to this layout automatically on first access.
  *
  * build.gradle resolves the RELEASE signing source in priority order:
  * uploaded key (this route) > CI env vars (BLASTI_KEYSTORE_PATH) >
  * stable committed keystore. bundleRelease (AAB) and assembleRelease (APK)
- * both consume it. This file + the keystore are GITIGNORED.
+ * both consume it. The config and the key are GITIGNORED / machine-local —
+ * they never leave the build machine by git.
  *
- * SECURITY
- *   • GET never returns passwords — only presence flags + non-secret metadata.
- *   • POST/DELETE require an admin session (deploy-token is deliberately NOT
- *     accepted here — replacing the signing key is a secret-management op).
- *   • Every accepted/removed key is written to the audit log.
+ * SECURITY (audit findings → fixes, all implemented in lib/signing-config.ts)
+ *   • Passwords ENCRYPTED at rest (AES-256-GCM + machine master key) — a
+ *     leaked file or backup no longer yields the signing credentials.
+ *   • Keystore + master key stored OUTSIDE the repo (~/.blasti/signing) so
+ *     repo zips/backups/exports cannot carry them away.
+ *   • Permissions enforced on every access: 0700 dir, 0600 files.
+ *   • GET never returns passwords — only presence flags + non-secret metadata
+ *     (fingerprint, alias, sizes, the security-audit block).
+ *   • POST/DELETE/verify require an admin session (deploy-token is
+ *     deliberately NOT accepted — replacing the signing key is a
+ *     secret-management op).
+ *   • Every accepted/removed/verified key is written to the audit log.
  */
 
 const app = new Hono()
 
-// ─── Build-machine paths ────────────────────────────────────────────────────
-// The API runs from apps/api/src/routes — the monorepo root is four levels
-// up. BLASTI_ANDROID_DIR overrides for non-standard checkouts (same env var
-// idea as BLASTI_STORAGE_DIR).
-
-function androidProjectDir(): string {
-  const fromEnv = (process.env.BLASTI_ANDROID_DIR || '').trim()
+function repoRootDir(): string {
+  const fromEnv = (process.env.BLASTI_REPO_ROOT || '').trim()
   if (fromEnv) return path.resolve(fromEnv)
-  const here = path.dirname(fileURLToPath(import.meta.url))
   // here = <repo>/apps/api/src/routes → four levels up = <repo> root
-  return path.resolve(here, '..', '..', '..', '..', 'apps', 'mobile', 'android')
-}
-
-const KEY_DIR_NAME = 'uploaded-signing'
-const CONFIG_NAME = 'blasti-release-signing.json'
-const KEY_EXTENSIONS = ['.jks', '.keystore', '.p12']
-const MAX_KEY_BYTES = 10 * 1024 * 1024 // keystores are KB-sized; 10 MB is generous
-
-function configPath(): string {
-  return path.join(androidProjectDir(), CONFIG_NAME)
-}
-
-function keyDir(): string {
-  return path.join(androidProjectDir(), KEY_DIR_NAME)
-}
-
-/** Keystore container type from magic bytes — no keytool needed. */
-function detectStoreType(buffer: Buffer): 'PKCS12' | 'JKS' {
-  // JKS starts with the magic 0xFEEDFEED; PKCS12 is DER → ASN.1 SEQUENCE (0x30 0x82 …)
-  if (buffer.length >= 4 && buffer[0] === 0xfe && buffer[1] === 0xed && buffer[2] === 0xfe && buffer[3] === 0xed) {
-    return 'JKS'
-  }
-  return 'PKCS12'
-}
-
-// ─── keytool verification (available wherever a JDK is) ─────────────────────
-
-interface KeytoolResult {
-  available: boolean
-  ok: boolean
-  /** Honest failure reason for the admin UI (wrong password / alias missing / corrupt file). */
-  error?: string
-  sha256?: string
-}
-
-function keytoolBinary(): string | null {
-  const javaHome = process.env.JAVA_HOME
-  if (javaHome) {
-    const candidate = path.join(javaHome, 'bin', process.platform === 'win32' ? 'keytool.exe' : 'keytool')
-    if (fs.existsSync(candidate)) return candidate
-  }
-  const probe = spawnSync(process.platform === 'win32' ? 'where' : 'which', ['keytool'], { encoding: 'utf8' })
-  if (probe.status === 0) {
-    const first = String(probe.stdout || '').split(/\r?\n/)[0]?.trim()
-    if (first) return first
-  }
-  return null
-}
-
-function verifyKeystore(
-  filePath: string,
-  storeType: string,
-  storePassword: string,
-  keyAlias: string,
-  keyPassword: string,
-): KeytoolResult {
-  const tool = keytoolBinary()
-  if (!tool) return { available: false, ok: false }
-
-  const run = (args: string[]) =>
-    spawnSync(tool, args, {
-      encoding: 'utf8',
-      timeout: 30_000,
-      windowsHide: true,
-    })
-
-  // 1. The keystore password itself.
-  const list = run([
-    '-list', '-v',
-    '-keystore', filePath,
-    '-storetype', storeType,
-    '-storepass', storePassword,
-  ])
-  if (list.error) return { available: true, ok: false, error: `keytool failed to run: ${list.error.message}` }
-  if (list.status !== 0) {
-    const out = `${list.stderr || ''}\n${list.stdout || ''}`
-    if (/password/i.test(out)) return { available: true, ok: false, error: 'Keystore password is incorrect.' }
-    return { available: true, ok: false, error: 'The file is not a valid keystore (or is corrupt).' }
-  }
-
-  // 2. The alias must exist AND its private key must be retrievable with the
-  //    key password (the JVM checks both together in one listing pass).
-  const aliasList = run([
-    '-list', '-v',
-    '-keystore', filePath,
-    '-storetype', storeType,
-    '-storepass', storePassword,
-    '-alias', keyAlias,
-    '-keypass', keyPassword,
-  ])
-  if (aliasList.status !== 0) {
-    const out = `${aliasList.stderr || ''}\n${aliasList.stdout || ''}`
-    if (/password/i.test(out)) {
-      return { available: true, ok: false, error: 'Key password is incorrect for this alias.' }
-    }
-    return { available: true, ok: false, error: `Alias "${keyAlias}" was not found in this keystore.` }
-  }
-
-  const combined = `${list.stdout || ''}\n${aliasList.stdout || ''}`
-  const fp = /SHA256:\s*([0-9A-F:]{40,})/i.exec(combined)
-  return { available: true, ok: true, sha256: fp ? fp[1].trim() : undefined }
+  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..')
 }
 
 // ─── Shared status builder ──────────────────────────────────────────────────
 
-interface StoredSigningConfig {
-  storeFile: string
-  storeType: string
-  storePassword: string
-  keyAlias: string
-  keyPassword: string
-  originalName?: string
-  sha256?: string
-  verified?: boolean
-  updatedAt?: string
-}
-
-function readConfig(): StoredSigningConfig | null {
-  try {
-    const raw = JSON.parse(fs.readFileSync(configPath(), 'utf8')) as Partial<StoredSigningConfig>
-    const keyFile = raw.storeFile ? path.resolve(androidProjectDir(), String(raw.storeFile)) : null
-    if (!keyFile || !fs.existsSync(keyFile)) return null
-    return {
-      storeFile: String(raw.storeFile),
-      storeType: String(raw.storeType || 'PKCS12'),
-      storePassword: String(raw.storePassword || ''),
-      keyAlias: String(raw.keyAlias || 'blasti'),
-      keyPassword: String(raw.keyPassword || raw.storePassword || ''),
-      originalName: raw.originalName ? String(raw.originalName) : path.basename(keyFile),
-      sha256: raw.sha256 ? String(raw.sha256) : undefined,
-      verified: typeof raw.verified === 'boolean' ? raw.verified : undefined,
-      updatedAt: raw.updatedAt ? String(raw.updatedAt) : undefined,
-    }
-  } catch {
-    return null
-  }
-}
-
-/** Which signing source the NEXT release build resolves to (build.gradle priority). */
-function resolveBuildSource(): 'uploaded' | 'env' | 'stable' | 'none' {
-  if (readConfig()) return 'uploaded'
-  const envPath = (process.env.BLASTI_KEYSTORE_PATH || '').trim()
-  if (envPath && process.env.BLASTI_KEYSTORE_PASSWORD && fs.existsSync(envPath)) return 'env'
-  if (fs.existsSync(path.join(androidProjectDir(), 'app', 'blasti-signing.p12'))) return 'stable'
-  return 'none'
-}
-
 function statusPayload() {
-  const cfg = readConfig()
-  const keyFile = cfg ? path.resolve(androidProjectDir(), cfg.storeFile) : null
+  const res = readSigningConfig()
+  const security = signingSecurityStatus()
   return {
-    configured: !!cfg,
-    signing: cfg
+    configured: !!res,
+    signing: res
       ? {
-          fileName: cfg.originalName,
-          storedAs: path.basename(keyFile || ''),
-          fileSize: keyFile ? fs.statSync(keyFile).size : null,
-          storeType: cfg.storeType,
-          keyAlias: cfg.keyAlias,
+          fileName: res.config.originalName || path.basename(res.keystorePath),
+          storedAs: path.basename(res.keystorePath),
+          fileSize: (() => { try { return fs.statSync(res.keystorePath).size } catch { return null } })(),
+          storeType: res.config.storeType,
+          keyAlias: res.config.keyAlias,
           // presence flags only — secrets NEVER leave the server
-          storePasswordSet: cfg.storePassword.length > 0,
-          keyPasswordSet: cfg.keyPassword.length > 0,
-          sha256: cfg.sha256 || null,
-          verified: cfg.verified ?? null,
-          updatedAt: cfg.updatedAt || null,
+          storePasswordSet: res.secrets.storePassword.length > 0,
+          keyPasswordSet: res.secrets.keyPassword.length > 0,
+          sha256: res.config.sha256 || null,
+          verified: res.config.verified ?? null,
+          updatedAt: res.config.updatedAt || null,
         }
       : null,
-    buildSource: resolveBuildSource(),
+    buildSource: resolveSigningSource(),
     stableKeyPresent: fs.existsSync(path.join(androidProjectDir(), 'app', 'blasti-signing.p12')),
     keytoolAvailable: !!keytoolBinary(),
+    // 0.6.136 — exact one-command fix shown in the UI when keytool (i.e. the
+    // JDK) is missing on this server.
+    setupHint: setupEnvCommand(repoRootDir()),
+    // 0.6.137 — SECURITY AUDIT BLOCK (honest state of the hardened store):
+    // encryption-at-rest, keystore location, master-key source, permissions.
+    security,
+    // Non-fatal migration warnings (e.g. "plaintext upgraded to encrypted").
+    migrationWarnings: res?.warnings ?? [],
   }
 }
 
@@ -280,36 +171,28 @@ app.post('/', async (c: Context) => {
 
     // Verify BEFORE writing anything the build could pick up — a wrong
     // password must be rejected here, not explode during a later bundleRelease.
-    const verification = verifyKeystoreInMemory(buffer, ext, storeType, storePassword, keyAlias, keyPassword)
+    const verification = verifyKeystoreBuffer(buffer, ext, storeType, storePassword, keyAlias, keyPassword)
     if (verification.available && !verification.ok) {
       return c.json({ success: false, error: verification.error || 'Keystore verification failed' }, 400)
     }
 
-    // Persist: fixed keystore filename keeps the dir clean across re-uploads;
-    // config is written atomically (tmp + rename) so a build racing the save
-    // can never read a half-written JSON.
-    const dir = keyDir()
-    fs.mkdirSync(dir, { recursive: true })
-    const storedName = `release-key${ext}`
-    const storedPath = path.join(dir, storedName)
-    fs.writeFileSync(storedPath, buffer)
-
-    const config: StoredSigningConfig = {
-      // Relative to the ANDROID project dir — portable across clone locations.
-      storeFile: `${KEY_DIR_NAME}/${storedName}`,
+    // Persist through the hardened lib: keystore → ~/.blasti/signing (0600),
+    // passwords → AES-256-GCM ciphertext in the v2 config (0600).
+    const sha256 = verification.sha256 || crypto.createHash('sha256').update(buffer).digest('hex')
+    const written = writeSigningConfig({
+      keystoreBuffer: buffer,
+      extension: ext,
       storeType,
       storePassword,
       keyAlias,
       keyPassword,
       originalName,
-      sha256: verification.sha256 || crypto.createHash('sha256').update(buffer).digest('hex'),
+      sha256,
       verified: verification.ok,
-      updatedAt: new Date().toISOString(),
+    })
+    if (!written.ok) {
+      return c.json({ success: false, error: `Could not store the signing key: ${written.error}` }, 500)
     }
-    const cfgPath = configPath()
-    const tmpPath = `${cfgPath}.tmp`
-    fs.writeFileSync(tmpPath, JSON.stringify(config, null, 2))
-    fs.renameSync(tmpPath, cfgPath)
 
     try {
       await auditLog.userAction({
@@ -323,6 +206,8 @@ app.post('/', async (c: Context) => {
           storeType,
           keyAlias,
           verified: verification.ok,
+          encryptedAtRest: !written.degraded,
+          storedOutsideRepo: !written.degraded,
         },
       })
     } catch { /* audit is best-effort */ }
@@ -330,8 +215,79 @@ app.post('/', async (c: Context) => {
     return c.json({
       success: true,
       message: verification.ok
-        ? 'Signing key saved and verified — the next release AAB/APK build will be signed with it.'
-        : 'Signing key saved (keytool not available on the server — credentials could not be pre-verified).',
+        ? (written.degraded
+          ? 'Signing key saved and verified (degraded storage: master key unavailable — credentials kept with 0600 permissions).'
+          : 'Signing key saved and verified — encrypted at rest, stored outside the repo; the next release AAB/APK build will be signed with it.')
+        : (written.degraded
+          ? 'Signing key saved (keytool not available on the server — credentials could not be pre-verified; degraded storage: 0600 only).'
+          : 'Signing key saved, encrypted at rest (keytool not available on the server — credentials could not be pre-verified).'),
+      ...statusPayload(),
+    })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as never)
+  }
+})
+
+app.post('/verify', async (c: Context) => {
+  let sessionUserId = ''
+  try {
+    const session = await requireAdmin(c)
+    sessionUserId = session?.id || ''
+
+    const res = readSigningConfig()
+    if (!res) {
+      return c.json({ success: false, error: 'No signing key is configured — upload one first.' }, 400)
+    }
+
+    const tool = keytoolBinary()
+    if (!tool) {
+      return c.json(
+        {
+          success: false,
+          error: `keytool is not available on this server — it ships INSIDE a JDK (the VPS standard is JDK 21), so install one first: ${setupEnvCommand(repoRootDir())}`,
+        },
+        400,
+      )
+    }
+
+    // keytool needs a real file on disk — verify via a temp file, always cleaned up.
+    const keyFile = res.keystorePath
+    const tmp = path.join(path.dirname(keyFile), `.verify-${Date.now()}${path.extname(keyFile) || '.jks'}`)
+    fs.writeFileSync(tmp, fs.readFileSync(keyFile), { mode: 0o600 })
+    let verification: KeytoolResult
+    try {
+      verification = verifyKeystore(tmp, res.config.storeType, res.secrets.storePassword, res.config.keyAlias, res.secrets.keyPassword || res.secrets.storePassword)
+    } finally {
+      try { fs.rmSync(tmp, { force: true }) } catch { /* best-effort */ }
+    }
+
+    if (!verification.ok) {
+      // Persist the honest state — a key that just failed verification must
+      // not keep displaying as verified.
+      updateVerificationState(false)
+      return c.json({ success: false, error: verification.error || 'Keystore verification failed.', ...statusPayload() }, 400)
+    }
+
+    updateVerificationState(true, verification.sha256)
+
+    try {
+      await auditLog.userAction({
+        userId: sessionUserId,
+        action: 'SETTINGS_UPDATE',
+        entityType: 'QUEUE_SETTINGS',
+        entityId: 'app-signing',
+        details: {
+          action: 'app-signing-key-verified',
+          keyAlias: res.config.keyAlias,
+          storeType: res.config.storeType,
+        },
+      })
+    } catch { /* audit is best-effort */ }
+
+    return c.json({
+      success: true,
+      message: 'Signing key verified — the stored credentials open it and the fingerprint was captured.',
       ...statusPayload(),
     })
   } catch (error: unknown) {
@@ -346,13 +302,11 @@ app.delete('/', async (c: Context) => {
     const session = await requireAdmin(c)
     sessionUserId = session?.id || ''
 
-    const hadConfig = !!readConfig()
-    // Remove both artifacts + any stale tmp file. Deleting when nothing is
-    // configured still succeeds (idempotent) so a UI glitch can never wedge
-    // the admin out of the "reset" button.
-    try { fs.rmSync(configPath(), { force: true }) } catch { /* best-effort */ }
-    try { fs.rmSync(`${configPath()}.tmp`, { force: true }) } catch { /* best-effort */ }
-    try { fs.rmSync(keyDir(), { recursive: true, force: true }) } catch { /* best-effort */ }
+    const hadConfig = !!readSigningConfig()
+    // Remove config + hardened keystore + any legacy copies (idempotent —
+    // deleting when nothing is configured still succeeds so a UI glitch can
+    // never wedge the admin out of the "reset" button).
+    removeSigningMaterial()
 
     if (hadConfig) {
       try {
@@ -369,7 +323,7 @@ app.delete('/', async (c: Context) => {
     return c.json({
       success: true,
       message: hadConfig
-        ? 'Signing key removed — release builds fall back to the stable distribution key.'
+        ? 'Signing key removed (keystore + encrypted credentials wiped) — release builds fall back to the stable distribution key.'
         : 'No signing key was configured.',
       ...statusPayload(),
     })
@@ -380,7 +334,7 @@ app.delete('/', async (c: Context) => {
 })
 
 /** keytool needs a real file on disk — verify via a temp file, always cleaned up. */
-function verifyKeystoreInMemory(
+function verifyKeystoreBuffer(
   buffer: Buffer,
   ext: string,
   storeType: string,
@@ -390,13 +344,15 @@ function verifyKeystoreInMemory(
 ): KeytoolResult {
   const tool = keytoolBinary()
   if (!tool) return { available: false, ok: false }
-  const tmp = path.join(keyDir(), `.verify-${Date.now()}${ext}`)
-  fs.mkdirSync(path.dirname(tmp), { recursive: true })
-  fs.writeFileSync(tmp, buffer)
+  // Temp file lives NEXT TO the (0700) hardened dir — never inside the repo
+  // and never world-readable.
+  const tmpPath = path.resolve(path.join(configPath(), '..', `.verify-${Date.now()}${ext}`))
+  fs.mkdirSync(path.dirname(tmpPath), { recursive: true })
+  fs.writeFileSync(tmpPath, buffer, { mode: 0o600 })
   try {
-    return verifyKeystore(tmp, storeType, storePassword, keyAlias, keyPassword)
+    return verifyKeystore(tmpPath, storeType, storePassword, keyAlias, keyPassword)
   } finally {
-    try { fs.rmSync(tmp, { force: true }) } catch { /* best-effort */ }
+    try { fs.rmSync(tmpPath, { force: true }) } catch { /* best-effort */ }
   }
 }
 

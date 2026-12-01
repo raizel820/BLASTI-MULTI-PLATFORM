@@ -90,6 +90,20 @@ interface SigningStatus {
   buildSource: 'uploaded' | 'env' | 'stable' | 'none';
   stableKeyPresent: boolean;
   keytoolAvailable: boolean;
+  /** 0.6.136 — exact one-command fix when keytool (i.e. the JDK) is missing. */
+  setupHint: string;
+  /** 0.6.137 — security audit block (hardened key storage state). */
+  security?: {
+    encryptedAtRest: boolean;
+    keystoreOutsideRepo: boolean;
+    keystoreDir: string;
+    masterKeySource: 'env' | 'file' | 'none';
+    masterKeyPath: string;
+    permissions: { keystore: string | null; config: string | null; masterKey: string | null };
+    warnings: string[];
+  };
+  /** 0.6.137 — non-fatal migration notes (e.g. plaintext → encrypted). */
+  migrationWarnings?: string[];
 }
 
 /** 0.6.134 — GET /api/app-builds payload (server-side release builder). */
@@ -124,9 +138,12 @@ interface BuildStatusPayload {
     signingVerified: boolean | null;
     javaAvailable: boolean;
     sdkAvailable: boolean;
+    keytoolAvailable: boolean;
     gradleWrapperAvailable: boolean;
     repoRoot: string;
     mobileVersion: string | null;
+    /** Exact one-command fix when java/sdk/keytool are missing (0.6.136). */
+    setupHint: string;
   };
 }
 
@@ -263,6 +280,32 @@ export function SigningTab() {
     } finally {
       setRemoving(false);
       setConfirmRemove(false);
+    }
+  }, [fetchStatus, t]);
+
+  // ── 0.6.136 — re-verify the STORED key (POST /api/app-signing/verify) ──
+  // Covers the "key was uploaded before the server had a JDK" case: once
+  // keytool exists (JDK installed via the setup script), one click checks
+  // the stored credentials and captures the certificate fingerprint.
+  const [verifyingKey, setVerifyingKey] = useState(false);
+
+  const verifyStoredKey = useCallback(async () => {
+    setVerifyingKey(true);
+    try {
+      const res = await apiFetch('/api/app-signing/verify', { method: 'POST', timeout: 60_000 });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
+        toast.success(t('signingVerifyOk'), { description: data.message });
+      } else {
+        toast.error(t('signingVerifyFailed'), { description: data?.error || `HTTP ${res.status}` });
+      }
+      await fetchStatus(true);
+    } catch (err) {
+      toast.error(t('signingVerifyFailed'), {
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setVerifyingKey(false);
     }
   }, [fetchStatus, t]);
 
@@ -465,6 +508,68 @@ export function SigningTab() {
                     <span>{t('signingNextBuildNote')}</span>
                   </div>
 
+                  {/* 0.6.137 — SECURITY AUDIT PANEL: honest state of the hardened
+                      store — encryption at rest, keystore location, master key,
+                      permissions. Rendered when the API provides the block. */}
+                  {status.security && (
+                    <div className="rounded-xl border p-3 space-y-2">
+                      <p className="text-xs font-semibold flex items-center gap-1.5">
+                        <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+                        {t('signingSecTitle')}
+                      </p>
+                      <ul className="space-y-1.5 text-xs">
+                        <li className="flex items-start gap-2">
+                          {status.security.encryptedAtRest ? (
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 mt-0.5" />
+                          ) : (
+                            <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-600 mt-0.5" />
+                          )}
+                          <span className={status.security.encryptedAtRest ? 'text-muted-foreground' : 'text-amber-700 dark:text-amber-400'}>
+                            {status.security.encryptedAtRest ? t('signingSecEncrypted') : t('signingSecNotEncrypted')}
+                          </span>
+                        </li>
+                        <li className="flex items-start gap-2">
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 mt-0.5" />
+                          <span className="text-muted-foreground">
+                            {t('signingSecOutsideRepo')}
+                            {status.security.keystoreOutsideRepo && status.security.keystoreDir && (
+                              <span className="font-mono text-[10px] ms-1" dir="ltr">({status.security.keystoreDir})</span>
+                            )}
+                          </span>
+                        </li>
+                        <li className="flex items-start gap-2">
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 mt-0.5" />
+                          <span className="text-muted-foreground">
+                            {t('signingSecMasterKey')}:{' '}
+                            {status.security.masterKeySource === 'env'
+                              ? t('signingSecMasterKeyEnv')
+                              : status.security.masterKeySource === 'file'
+                                ? t('signingSecMasterKeyFile')
+                                : <span className="text-amber-700 dark:text-amber-400">{t('signingSecMasterKeyMissing')}</span>}
+                          </span>
+                        </li>
+                        <li className="flex items-start gap-2">
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 mt-0.5" />
+                          <span className="text-muted-foreground">
+                            {t('signingSecPermissions')}
+                            {(status.security.permissions.keystore || status.security.permissions.config) && (
+                              <span className="font-mono text-[10px] ms-1" dir="ltr">
+                                (key {status.security.permissions.keystore ?? '—'} · cfg {status.security.permissions.config ?? '—'})
+                              </span>
+                            )}
+                          </span>
+                        </li>
+                      </ul>
+                      {(status.migrationWarnings?.length ?? 0) > 0 && (
+                        <div className="rounded-lg bg-amber-500/10 p-2 space-y-1">
+                          {status.migrationWarnings!.map((w, i) => (
+                            <p key={i} className="text-[11px] text-amber-700 dark:text-amber-400 break-words" dir="ltr">{w}</p>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <div className="flex flex-wrap items-center gap-2">
                     <Button
                       size="sm"
@@ -475,6 +580,25 @@ export function SigningTab() {
                       <Upload className="h-3.5 w-3.5" />
                       {t('signingReplaceBtn')}
                     </Button>
+                    {/* 0.6.136 — the key may have been saved while the server
+                        had no JDK (keytool), i.e. saved unverified. Once the
+                        JDK exists, one click verifies the stored credentials. */}
+                    {status.signing.verified !== true && status.keytoolAvailable && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-9 text-xs"
+                        onClick={verifyStoredKey}
+                        disabled={verifyingKey}
+                      >
+                        {verifyingKey ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <ShieldCheck className="h-3.5 w-3.5" />
+                        )}
+                        {t('signingVerifyNowBtn')}
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       variant="destructive"
@@ -672,6 +796,7 @@ export function SigningTab() {
               {precheckRow(t('buildPrecheckSigning'), pre.signingSource !== 'none', <KeyRound className="h-3 w-3" />)}
               {precheckRow(t('buildPrecheckJava'), pre.javaAvailable, <Coffee className="h-3 w-3" />)}
               {precheckRow(t('buildPrecheckSdk'), pre.sdkAvailable, <Layers className="h-3 w-3" />)}
+              {precheckRow(t('buildPrecheckKeytool'), pre.keytoolAvailable, <ShieldCheck className="h-3 w-3" />)}
               {precheckRow(t('buildPrecheckGradle'), pre.gradleWrapperAvailable, <Terminal className="h-3 w-3" />)}
               {pre.mobileVersion && (
                 <div className="flex items-center justify-between gap-2 text-xs">
@@ -682,6 +807,28 @@ export function SigningTab() {
                   <span className="font-mono" dir="ltr">v{pre.mobileVersion}</span>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* 0.6.136 — environment-fix hint: names the ONE command that turns
+              a bare VPS into a build machine (JDK 17 → java + keytool, Android
+              SDK, .android-env.json wiring). Shown whenever any toolchain
+              precheck is red so the admin never has to guess from a failed
+              Gradle log again. */}
+          {pre && (!pre.javaAvailable || !pre.sdkAvailable || !pre.keytoolAvailable) && (
+            <div className="flex gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
+              <div className="min-w-0 space-y-2">
+                <p className="text-xs font-medium text-amber-700 dark:text-amber-500">{t('buildEnvFixTitle')}</p>
+                <p className="text-xs leading-relaxed text-muted-foreground">{t('buildEnvFixDesc')}</p>
+                <pre
+                  className="overflow-x-auto rounded-lg bg-muted px-2.5 py-1.5 font-mono text-[11px] text-foreground"
+                  dir="ltr"
+                >
+                  {pre.setupHint}
+                </pre>
+                <p className="text-[11px] leading-relaxed text-muted-foreground">{t('buildEnvFixRefresh')}</p>
+              </div>
             </div>
           )}
 

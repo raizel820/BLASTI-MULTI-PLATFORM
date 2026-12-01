@@ -11,8 +11,11 @@
  *   2. App Signing — release keystore upload for the generated AAB/APK (0.6.133)
  *   3. Versions    — AppVersion records CRUD (create/edit/activate/delete)
  *   4. Update Pusher — version pushes with real delivery stats
- *   5. Devices     — install telemetry (stats, by-version, timeline, devices)
- *   6. Compatibility — API level gates
+ *   5. Update Messages — admin-edited update messages for ALL update kinds
+ *                        (app / delta / push) — replaces the CI's hardcoded
+ *                        "Automated build from commit …" (0.6.137)
+ *   6. Devices     — install telemetry (stats, by-version, timeline, devices)
+ *   7. Compatibility — API level gates
  *
  * CONTRACT: lazily imported by app/page.tsx as
  *   import('@/components/admin/admin-app-settings'), 'AdminAppSettings'
@@ -30,6 +33,7 @@ import { VersionsTab } from './public-app/versions-tab';
 import { PusherTab } from './public-app/pusher-tab';
 import { DevicesTab } from './public-app/devices-tab';
 import { CompatTab } from './public-app/compat-tab';
+import { UpdateMessagesTab } from './public-app/update-messages-tab';
 
 export function AdminAppSettings() {
   const { t } = useLanguage();
@@ -95,6 +99,9 @@ export function AdminAppSettings() {
           <TabsTrigger value="pusher" className="text-xs sm:text-sm min-h-[36px] px-3">
             {t('publicAppTabPusher')}
           </TabsTrigger>
+          <TabsTrigger value="update-messages" className="text-xs sm:text-sm min-h-[36px] px-3">
+            {t('publicAppTabUpdateMessages')}
+          </TabsTrigger>
           <TabsTrigger value="devices" className="text-xs sm:text-sm min-h-[36px] px-3">
             {t('publicAppTabDevices')}
           </TabsTrigger>
@@ -114,6 +121,9 @@ export function AdminAppSettings() {
         </TabsContent>
         <TabsContent value="pusher" className="mt-3">
           <PusherTab />
+        </TabsContent>
+        <TabsContent value="update-messages" className="mt-3">
+          <UpdateMessagesTab />
         </TabsContent>
         <TabsContent value="devices" className="mt-3">
           <DevicesTab />

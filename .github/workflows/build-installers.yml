@@ -347,6 +347,8 @@ jobs:
               --version "$ver" \
               --api-url "$BLASTI_API_URL" \
               --token "$BLASTI_DEPLOY_TOKEN" \
+              --commit "$GITHUB_SHA" \
+              --run-number "$GITHUB_RUN_NUMBER" \
               --notes "Automated build from commit ${GITHUB_SHA::7} (run #${GITHUB_RUN_NUMBER})" \
               ${REF_ARGS}
           }

@@ -73,6 +73,10 @@ export function PusherTab() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  /** 0.6.137 — the DEFAULT PUSH MESSAGE configured in Public Apps Settings →
+   * Update Messages: an EMPTY message field now falls back to it server-side. */
+  const [defaultPushMessage, setDefaultPushMessage] = useState<NotesValue | null>(null);
+
   // Form state
   const [platform, setPlatform] = useState<InstallerPlatform>('windows');
   const [appVersionId, setAppVersionId] = useState<string>('');
@@ -125,6 +129,21 @@ export function PusherTab() {
     fetchAll();
   }, [fetchAll]);
 
+  // 0.6.137 — load the configured push template once (best-effort; an older
+  // server or an empty config simply leaves the fallback off).
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await apiFetch('/api/app-versions/update-messages');
+        const data = await res.json().catch(() => null);
+        const tpl = data?.templates?.push;
+        if (data?.success && tpl && (tpl.en || tpl.ar || tpl.fr)) {
+          setDefaultPushMessage({ en: tpl.en || '', ar: tpl.ar || '', fr: tpl.fr || '' });
+        }
+      } catch { /* optional feature — ignore */ }
+    })();
+  }, []);
+
   /** Installer rows of the selected platform — the LAST TEN UPLOADED first
    * (API orders createdAt desc). Includes the active one and older versions:
    * devices still on old builds must be pushable. */
@@ -150,7 +169,10 @@ export function PusherTab() {
       toast.error(t('publicAppPushNoVersions'));
       return;
     }
-    if (!notes.en.trim() && !notes.ar.trim() && !notes.fr.trim()) {
+    // 0.6.137 — an EMPTY message is fine when a DEFAULT PUSH MESSAGE is
+    // configured (Public Apps Settings → Update Messages): the server fills
+    // it in with {version}/{platform}/{date} interpolated.
+    if (!notes.en.trim() && !notes.ar.trim() && !notes.fr.trim() && !defaultPushMessage) {
       toast.error(t('publicAppPushMessageRequired'));
       return;
     }
@@ -201,7 +223,7 @@ export function PusherTab() {
     } finally {
       setSending(false);
     }
-  }, [appVersionId, notes, platform, pushType, fetchAll, t]);
+  }, [appVersionId, notes, platform, pushType, fetchAll, t, defaultPushMessage]);
 
   const cancelPush = useCallback(
     async (push: PushRow) => {
@@ -419,6 +441,23 @@ export function PusherTab() {
             onChange={setNotes}
             disabled={sending}
           />
+
+          {/* 0.6.137 — default push message hint + insert button */}
+          {defaultPushMessage && (
+            <div className="rounded-lg border border-dashed bg-muted/30 p-2.5 flex items-center justify-between gap-2 flex-wrap">
+              <p className="text-[11px] text-muted-foreground">{t('publicAppPushDefaultHint')}</p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 text-[11px]"
+                disabled={sending}
+                onClick={() => setNotes({ ...defaultPushMessage })}
+              >
+                {t('publicAppPushDefaultInsert')}
+              </Button>
+            </div>
+          )}
 
           <div className="flex justify-end">
             <Button className="h-10" onClick={() => void sendPush()} disabled={sending || !appVersionId}>

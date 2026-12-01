@@ -34,12 +34,19 @@ def blastiKeystoreConfigured = blastiKeystorePath != null && !blastiKeystorePath
 
 // ─── UPLOADED RELEASE KEY (0.6.133 — Public Apps Settings → App Signing) ────
 // The admin can upload a signing keystore + its passwords from the cloud
-// admin UI (POST /api/app-signing). The API stores the keystore under
-// android/uploaded-signing/ and writes blasti-release-signing.json next to
-// this build file describing it:
-//   { "storeFile": "uploaded-signing/<name>", "storeType": "PKCS12"|"JKS"|"",
-//     "storePassword": "...", "keyAlias": "...", "keyPassword": "...",
-//     "originalName": "...", "sha256": "…", "updatedAt": "…" }
+// admin UI (POST /api/app-signing). Since 0.6.137 the API stores the key
+// OUTSIDE the repo (~/.blasti/signing/release-key.<ext>, 0600) and its
+// passwords AES-256-GCM-ENCRYPTED in blasti-release-signing.json
+// (storePasswordEnc/keyPasswordEnc — "enc:v1:…"). build.gradle therefore
+// reads ONLY the plaintext password fields when present (legacy v1 config);
+// for the v2 encrypted format the API build route and scripts/gradle.js
+// decrypt IN MEMORY and pass BLASTI_KEYSTORE_PASSWORD / BLASTI_KEY_PASSWORD
+// — this signingConfig falls back to them so the JSON on disk never needs
+// plaintext secrets. The config and the key path are GITIGNORED / machine-
+// local — they never travel by git.
+//   legacy v1 (local dev): { "storeFile": "uploaded-signing/<name>",
+//     "storeType": "PKCS12"|"JKS", "storePassword": "...", "keyAlias": "...",
+//     "keyPassword": "...", "originalName": "...", "sha256": "…", "updatedAt": "…" }
 // PRIORITY (release buildType): uploaded key > CI env vars > stable keystore.
 // The admin explicitly chose their key in the UI, so it outranks the
 // machine-local env/stable sources. bundleRelease (AAB) and assembleRelease
@@ -73,8 +80,8 @@ android {
         applicationId "com.blasti.mobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 6135
-        versionName "0.6.135"
+        versionCode 6137
+        versionName "0.6.137"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -101,12 +108,30 @@ android {
             }
         }
         if (uploadedSigningConfigured) {
+            // 0.6.137 — passwords resolve v2-encrypted-config → env fallback:
+            //   1. plaintext JSON fields (legacy v1 config, local dev),
+            //   2. env vars injected by routes/app-builds.ts or scripts/gradle.js
+            //      after decrypting the AES-256-GCM ciphertext in memory,
+            //   3. empty (a real Gradle signing failure with a clear message —
+            //      e.g. when someone runs ./gradlew directly on the VPS without
+            //      the supported runners that inject the env).
+            def uploadedStorePass = String(uploadedSigning.storePassword ?: '') ?: ''
+            if (uploadedStorePass.trim().isEmpty()) {
+                uploadedStorePass = System.getenv("BLASTI_KEYSTORE_PASSWORD") ?: ''
+            }
+            def uploadedKeyPass = String(uploadedSigning.keyPassword ?: '') ?: ''
+            if (uploadedKeyPass.trim().isEmpty()) {
+                uploadedKeyPass = System.getenv("BLASTI_KEY_PASSWORD") ?: uploadedStorePass
+            }
+            if (uploadedStorePass.trim().isEmpty()) {
+                logger.warn("UPLOADED signing key has no resolvable password (v2 encrypted config without the injected env, or empty fields) — release artifacts will fail to sign. Run the build via the server builder or scripts/gradle.js.")
+            }
             blastiUploaded {
                 storeFile uploadedKeystoreFile
                 storeType String(uploadedSigning.storeType ?: 'PKCS12')
-                storePassword String(uploadedSigning.storePassword ?: '')
+                storePassword uploadedStorePass
                 keyAlias String(uploadedSigning.keyAlias ?: 'blasti')
-                keyPassword String(uploadedSigning.keyPassword ?: uploadedSigning.storePassword ?: '')
+                keyPassword uploadedKeyPass
             }
         }
     }

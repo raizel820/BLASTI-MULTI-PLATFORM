@@ -62,6 +62,10 @@ apps/web/public/blasti-edition.json
 # Gradle release build reads. PRIVATE material — never committed.
 apps/mobile/android/blasti-release-signing.json
 apps/mobile/android/uploaded-signing/
+# 0.6.136 — machine-specific Android build-toolchain paths (JDK + SDK),
+# written by scripts/setup-android-build-env.sh. PATHS ONLY — no secrets —
+# but generated per server, so never committed.
+.android-env.json
 
 # typescript
 *.tsbuildinfo
@@ -128,7 +132,6 @@ apps/desktop/prisma/generated/
 # Build artifacts — APKs come from GitHub Actions CI, never from git
 *.apk
 *.aab
-*.jks
 
 # Runtime file storage (dev default: apps/api/uploads — VPS sets BLASTI_STORAGE_DIR)
 apps/api/uploads/

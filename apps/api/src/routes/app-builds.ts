@@ -11,6 +11,13 @@ import { db } from '@blasti/db'
 import { requireAdmin, authErrorResponse } from '../lib/auth'
 import { auditLog } from '../lib/audit'
 import { STORAGE_ROOT } from '../lib/storage'
+import { resolveJavaHome, resolveAndroidSdk, resolveKeytool, setupEnvCommand } from '../lib/android-env'
+import {
+  readSigningConfig,
+  resolveSigningSource,
+  signingBuildEnv,
+} from '../lib/signing-config'
+import { applyUpdateMessageNotes } from '../lib/update-messages'
 
 /**
  * app-builds — SERVER-SIDE RELEASE BUILDER (0.6.134, Public Apps Settings →
@@ -122,17 +129,12 @@ function versionCodeFrom(version: string): number {
   return Number(maj) * 1_000_000 + Number(min) * 1_000 + Number(pat)
 }
 
-/** Which signing source gradle resolves (same priority as app/build.gradle). */
-function resolveSigningSource(): 'uploaded' | 'stable' | 'none' {
-  const androidDir = androidProjectDir()
-  try {
-    const cfg = JSON.parse(fs.readFileSync(path.join(androidDir, 'blasti-release-signing.json'), 'utf8')) as {
-      storeFile?: string
-    }
-    if (cfg?.storeFile && fs.existsSync(path.resolve(androidDir, String(cfg.storeFile)))) return 'uploaded'
-  } catch { /* no config */ }
-  if (fs.existsSync(path.join(androidDir, 'app', 'blasti-signing.p12'))) return 'stable'
-  return 'none'
+/** Which signing source gradle resolves (build.gradle priority — lib-shared). */
+function resolveSigningSourceSafe(): 'uploaded' | 'stable' | 'none' {
+  const source = resolveSigningSource()
+  // The lib can also see the CI env source; the server builder only accepts
+  // uploaded/stable (a CI env key on the VPS would be an accident).
+  return source === 'env' ? 'none' : source
 }
 
 // ─── Environment prechecks (displayed in the UI, checked before starting) ───
@@ -142,77 +144,33 @@ interface Prechecks {
   signingVerified: boolean | null
   javaAvailable: boolean
   sdkAvailable: boolean
+  keytoolAvailable: boolean
   gradleWrapperAvailable: boolean
   repoRoot: string
   mobileVersion: string | null
-}
-
-function looksLikeSdk(dir: string | undefined): boolean {
-  if (!dir) return false
-  try {
-    return ['platform-tools', 'platforms', 'build-tools'].some((sub) =>
-      fs.existsSync(path.join(dir, sub)),
-    )
-  } catch { return false }
-}
-
-function javaLooksAvailable(): boolean {
-  const javaHome = process.env.JAVA_HOME
-  if (javaHome) {
-    try { fs.accessSync(path.join(javaHome, 'bin', 'java'), fs.constants.X_OK) } catch { /* fall through */ }
-    try {
-      if (fs.existsSync(path.join(javaHome, 'bin', 'java'))) return true
-    } catch { /* fall through */ }
-  }
-  // Common Linux JVM locations (the VPS is Linux; other platforms best-effort)
-  try {
-    const jvmRoots = ['/usr/lib/jvm']
-    for (const root of jvmRoots) {
-      if (!fs.existsSync(root)) continue
-      for (const entry of fs.readdirSync(root)) {
-        if (fs.existsSync(path.join(root, entry, 'bin', 'java'))) return true
-      }
-    }
-  } catch { /* ignore */ }
-  return false
-}
-
-function sdkLooksAvailable(): boolean {
-  if (looksLikeSdk(process.env.ANDROID_HOME)) return true
-  if (looksLikeSdk(process.env.ANDROID_SDK_ROOT)) return true
-  // local.properties written by a previous build/Android Studio wins next.
-  try {
-    const props = fs.readFileSync(path.join(androidProjectDir(), 'local.properties'), 'utf8')
-    const m = /sdk\.dir\s*=\s*(.+)/.exec(props)
-    if (m && looksLikeSdk(m[1].trim().replace(/\\\\/g, '\\'))) return true
-  } catch { /* no local.properties */ }
-  try {
-    const home = os.homedir()
-    return looksLikeSdk(path.join(home, 'Android', 'Sdk'))
-      || looksLikeSdk('/opt/android-sdk')
-      || looksLikeSdk('/usr/local/android-sdk')
-  } catch { return false }
+  /** Exact one-command fix when java/sdk/keytool are missing (0.6.136). */
+  setupHint: string
 }
 
 function prechecks(): Prechecks {
-  const signingSource = resolveSigningSource()
+  const signingSource = resolveSigningSourceSafe()
   let signingVerified: boolean | null = null
   if (signingSource === 'uploaded') {
     try {
-      const cfg = JSON.parse(
-        fs.readFileSync(path.join(androidProjectDir(), 'blasti-release-signing.json'), 'utf8'),
-      ) as { verified?: boolean }
-      signingVerified = typeof cfg.verified === 'boolean' ? cfg.verified : null
+      signingVerified = readSigningConfig()?.config.verified ?? null
     } catch { /* keep null */ }
   }
+  const root = repoRoot()
   return {
     signingSource,
     signingVerified,
-    javaAvailable: javaLooksAvailable(),
-    sdkAvailable: sdkLooksAvailable(),
+    javaAvailable: !!resolveJavaHome(root),
+    sdkAvailable: !!resolveAndroidSdk(androidProjectDir(), root),
+    keytoolAvailable: !!resolveKeytool(root),
     gradleWrapperAvailable: fs.existsSync(path.join(androidProjectDir(), 'gradlew')),
-    repoRoot: repoRoot(),
+    repoRoot: root,
     mobileVersion: mobileVersion(),
+    setupHint: setupEnvCommand(root),
   }
 }
 
@@ -392,10 +350,22 @@ async function registerArtifact(
   fs.writeFileSync(targetPath, buffer)
 
   const versionCode = versionCodeFrom(version)
-  const notes =
+  // 0.6.137 — the release notes honor the ADMIN-EDITED update-message
+  // templates (Public Apps Settings → Update Messages) with {version}
+  // {platform} {date} interpolated; when no template is configured the
+  // informative edition-specific default below is used (unchanged behaviour).
+  const providedNotes =
     platform === 'android-bundle'
       ? `Server-built Google Play bundle (AAB) — PLAY edition: in-app payments stripped per Google Play policy (users pay via the website APK / desktop / web app). Signed with the configured app-signing key by build ${job.id}.`
       : `Server-built release APK — FULL edition: in-app payments enabled (the distribution users pay through). Signed with the SAME key as the matching AAB (build ${job.id}). Delta updates apply once activated.`
+  const notesResult = await applyUpdateMessageNotes({
+    kind: 'app',
+    provided: { en: providedNotes },
+    vars: { version, platform, date: new Date().toISOString().slice(0, 10) },
+  })
+  const notes = notesResult.en
+  const notesAr = notesResult.applied && notesResult.ar ? notesResult.ar : undefined
+  const notesFr = notesResult.applied && notesResult.fr ? notesResult.fr : undefined
 
   // Upsert: a re-build of the same platform+version replaces the draft's
   // binary metadata instead of failing on the unique (platform, version).
@@ -424,6 +394,8 @@ async function registerArtifact(
         version,
         versionCode,
         releaseNotes: notes,
+        ...(notesAr !== undefined ? { releaseNotesAr: notesAr } : {}),
+        ...(notesFr !== undefined ? { releaseNotesFr: notesFr } : {}),
         isPublished: false, // draft — the admin activates in the Installers tab
         ...data,
       },
@@ -445,11 +417,119 @@ async function registerArtifact(
   }
 }
 
+// ─── Post-build garbage collection (0.6.136) ────────────────────────────────
+// After EVERY job — success, failure or cancel — the build workspace is
+// cleaned so the server keeps ONLY what it needs:
+//   KEPT:   the signed AAB/APK (copied into <storage>/app-versions/ at
+//           registration), the build log (last 10), the Gradle user cache
+//           (~/.gradle — wiped only on explicit request), the toolchain.
+//   REMOVED: the static web export (out/), every Gradle output/intermediate
+//           (app/build, build, .gradle), and the repo-root
+//           BLASTI-v*-release.{aab,apk} copies (on success they are already
+//           in the installer store; on failure they are stale partials).
+// Escape hatches: BLASTI_BUILD_KEEP_WORKSPACE=1 keeps everything (debug),
+// BLASTI_BUILD_CLEAN_GRADLE_CACHE=1 additionally wipes ~/.gradle.
+
+const KEEP_BUILD_LOGS = 10
+
+function dirSizeBytes(target: string): number {
+  let total = 0
+  const walk = (p: string) => {
+    try {
+      const st = fs.statSync(p)
+      if (st.isFile()) total += st.size
+      else if (st.isDirectory()) for (const e of fs.readdirSync(p)) walk(path.join(p, e))
+    } catch { /* vanished mid-walk — fine */ }
+  }
+  walk(target)
+  return total
+}
+
+function fmtSize(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${bytes} B`
+}
+
+function removePath(job: BuildJob, target: string, label: string): void {
+  try {
+    if (!fs.existsSync(target)) return
+    const size = dirSizeBytes(target)
+    fs.rmSync(target, { recursive: true, force: true })
+    pushLog(job, `[cleanup] removed ${label} (${fmtSize(size)})`)
+  } catch (err) {
+    pushLog(job, `[cleanup] could not remove ${label}: ${String((err as Error).message).slice(0, 200)}`)
+  }
+}
+
+function cleanupBuildWorkspace(job: BuildJob): void {
+  if (String(process.env.BLASTI_BUILD_KEEP_WORKSPACE || '').trim() === '1') {
+    pushLog(job, '[cleanup] BLASTI_BUILD_KEEP_WORKSPACE=1 — workspace left in place for inspection.')
+    return
+  }
+  pushLog(job, '[cleanup] post-build garbage collection — keeping only the signed artifacts, the build log and Gradle caches.')
+
+  const root = repoRoot()
+  const androidDir = androidProjectDir()
+
+  // 1. Static web export — regenerated from scratch on the next build pass.
+  removePath(job, path.join(root, 'apps', 'web', 'out'), 'apps/web/out (static export)')
+
+  // 2. Gradle outputs + intermediates for BOTH the app and root projects.
+  removePath(job, path.join(androidDir, 'app', 'build'), 'android app/build (outputs + intermediates)')
+  removePath(job, path.join(androidDir, 'build'), 'android build/')
+  removePath(job, path.join(androidDir, '.gradle'), 'android .gradle/ (project state)')
+
+  // 3. Repo-root friendly-named copies written by scripts/gradle.js. On a
+  //    successful run they are ALREADY copied into <storage>/app-versions/;
+  //    on a failure they are stale partials that could poison the next run's
+  //    artifact lookup — either way they are garbage now.
+  try {
+    for (const name of fs.readdirSync(root)) {
+      if (/^BLASTI-v\d+\.\d+\.\d+.*-release\.(aab|apk)$/.test(name)) {
+        removePath(job, path.join(root, name), `repo-root ${name}`)
+      }
+    }
+  } catch { /* readdir failed — nothing to sweep */ }
+
+  // 4. Optional: wipe the Gradle user cache (dists + dependency caches,
+  //    hundreds of MB) when disk pressure demands it. Default KEPT — it is
+  //    what makes the second build much faster than the first.
+  if (String(process.env.BLASTI_BUILD_CLEAN_GRADLE_CACHE || '').trim() === '1') {
+    removePath(job, path.join(os.homedir(), '.gradle'), '~/.gradle (Gradle user cache)')
+  }
+
+  // 5. Trim old build logs — keep the newest KEEP_BUILD_LOGS.
+  try {
+    const logs = fs.readdirSync(LOG_DIR)
+      .filter((f) => f.endsWith('.log'))
+      .map((f) => ({ name: f, full: path.join(LOG_DIR, f), mtime: fs.statSync(path.join(LOG_DIR, f)).mtimeMs }))
+      .sort((a, b) => b.mtime - a.mtime)
+    for (const stale of logs.slice(KEEP_BUILD_LOGS)) {
+      try { fs.rmSync(stale.full, { force: true }) } catch { /* best-effort */ }
+    }
+    if (logs.length > KEEP_BUILD_LOGS) {
+      pushLog(job, `[cleanup] trimmed ${logs.length - KEEP_BUILD_LOGS} old build log(s) — kept the newest ${KEEP_BUILD_LOGS}.`)
+    }
+  } catch { /* log dir missing — nothing to trim */ }
+
+  pushLog(job, '[cleanup] done — signed artifacts live in storage/app-versions/ (Installers tab); everything else was reclaimed.')
+}
+
 // ─── The build pipeline ─────────────────────────────────────────────────────
 
 async function runBuildJob(job: BuildJob): Promise<void> {
   const root = repoRoot()
   const androidDir = androidProjectDir()
+
+  // Resolved ONCE before the passes: when the UPLOADED key signs the build,
+  // its passwords are ENCRYPTED at rest (v2 config) — they are decrypted IN
+  // MEMORY here and injected as env vars for the Gradle processes only; the
+  // plaintext never touches the disk (build.gradle falls back to the env
+  // when the JSON has no plaintext password fields).
+  const signingSource = resolveSigningSourceSafe()
+  const signingEnv = signingSource === 'uploaded' ? (signingBuildEnv() ?? {}) : {}
 
   /** One edition pass: web export (edition baked) → cap sync → one Gradle task. */
   async function editionPass(
@@ -489,15 +569,18 @@ async function runBuildJob(job: BuildJob): Promise<void> {
     // syncs versionName/versionCode from apps/mobile/package.json, verifies
     // the baked edition marker (refuses a mismatch), and reports the active
     // signing key. The SAME signingConfig applies to both passes.
-    const gradle = await runStep(job, 'gradle', [bunBin(), path.join(root, 'scripts', 'gradle.js'), gradleTask], androidDir)
+    if (signingSource === 'uploaded' && signingEnv.BLASTI_KEYSTORE_PASSWORD) {
+      pushLog(job, '[security] uploaded-key passwords decrypted in memory → Gradle env for this process only (never written back to disk in plaintext).')
+    }
+    const gradle = await runStep(job, 'gradle', [bunBin(), path.join(root, 'scripts', 'gradle.js'), gradleTask], androidDir, signingEnv)
     if (gradle.code !== 0) throw new Error(`Gradle ${gradleTask} failed (pass ${pass}, edition ${edition}, exit ${gradle.code}) — see the build log.`)
   }
 
   try {
-    // 1. Precheck — never start an UNSIGNED release build.
+    // 1. Precheck — never start an UNSIGNED release build, and never burn a
+    //    minutes-long web export on a server that cannot run Gradle anyway.
     job.step = 'precheck'
-    const signing = resolveSigningSource()
-    if (signing === 'none') {
+    if (signingSource === 'none') {
       throw new Error(
         'No signing key resolves on this server (no uploaded key, no stable keystore) — refusing to build an UNSIGNED release. Upload a signing key in Public Apps Settings → App Signing first.',
       )
@@ -507,7 +590,24 @@ async function runBuildJob(job: BuildJob): Promise<void> {
     if (!fs.existsSync(path.join(androidDir, 'gradlew'))) {
       throw new Error(`Gradle wrapper missing at ${path.join(androidDir, 'gradlew')}.`)
     }
-    job.signingSource = signing
+    // 0.6.136 — toolchain gate. A bare VPS has no JDK (→ no keytool either)
+    // and no Android SDK; failing HERE costs one log line instead of a
+    // wasted web export followed by "[gradle] No JDK found." at minute 3.
+    const skipEnvCheck = String(process.env.BLASTI_BUILD_SKIP_ENV_CHECK || '').trim() === '1'
+    if (!skipEnvCheck) {
+      const hint = setupEnvCommand(root)
+      if (!resolveJavaHome(root)) {
+        throw new Error(
+          `No JDK 17+ on this server — Gradle cannot run (keytool comes WITH the JDK). Fix in one command: ${hint}`,
+        )
+      }
+      if (!resolveAndroidSdk(androidDir, root)) {
+        throw new Error(
+          `No Android SDK on this server — Gradle cannot compile. Fix in one command: ${hint}`,
+        )
+      }
+    }
+    job.signingSource = signingSource
 
     // 2. PASS 1/2 — PLAY edition export → AAB (Google Play upload format).
     await editionPass(1, 'play', 'bundleRelease')
@@ -570,6 +670,11 @@ async function runBuildJob(job: BuildJob): Promise<void> {
         },
       })
     } catch { /* audit is best-effort */ }
+  } finally {
+    // 0.6.136 — garbage-collect after EVERY outcome (success, failure or
+    // cancel): the server keeps only the signed AAB/APK (already in the
+    // installer store), the build log and the Gradle caches.
+    try { cleanupBuildWorkspace(job) } catch { /* cleanup never fails the job */ }
   }
 }
 
@@ -604,6 +709,22 @@ app.post('/', async (c: Context) => {
     }
     if (!pre.mobileVersion) {
       return c.json({ success: false, error: 'Could not read the mobile app version (apps/mobile/package.json).' }, 400)
+    }
+    // 0.6.136 — refuse to even queue a build the server cannot run: a bare
+    // VPS without a JDK/Android SDK would otherwise burn a web export and
+    // die in Gradle minutes later. The message carries the one-command fix.
+    const skipEnvCheck = String(process.env.BLASTI_BUILD_SKIP_ENV_CHECK || '').trim() === '1'
+    if (!skipEnvCheck && (!pre.javaAvailable || !pre.sdkAvailable)) {
+      const missing = !pre.javaAvailable
+        ? `No JDK 17+ on this server (keytool comes WITH the JDK — installing the JDK fixes both)`
+        : `No Android SDK on this server`
+      return c.json(
+        {
+          success: false,
+          error: `${missing}. Fix in one command on the VPS: ${pre.setupHint}  (or set BLASTI_BUILD_SKIP_ENV_CHECK=1 to try anyway).`,
+        },
+        400,
+      )
     }
 
     fs.mkdirSync(LOG_DIR, { recursive: true })

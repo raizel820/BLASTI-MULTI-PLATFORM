@@ -30,6 +30,38 @@
  *     stable distribution keystore) so "was this AAB signed, and with
  *     which key?" always has an obvious answer in the build output.
  *
+ * 0.6.136 — VPS TOOLCHAIN BOOTSTRAP + POST-BUILD CLEANUP:
+ *   A bare VPS has no JDK (→ no keytool either — keytool SHIPS INSIDE the
+ *   JDK) and no Android SDK, so the server-side release builder died with
+ *   "No JDK found." at build-1796111598988. Two fixes:
+ *     1. `bash scripts/setup-android-build-env.sh` (new) installs JDK 17 +
+ *        the Android SDK with a no-root fallback and writes
+ *        <repoRoot>/.android-env.json — a PATHS-ONLY resolution file this
+ *        script (and the API prechecks + keytool verification) read FIRST
+ *        when the environment does not already carry JAVA_HOME/ANDROID_HOME
+ *        (systemd services have no login shell env). JDK candidates are now
+ *        version-aware: AGP 8.13 needs 17+, so an old Java 8 no longer
+ *        satisfies the check; every failure message names the exact fix.
+ *     2. The server-side builder (app-builds.ts) garbage-collects the build
+ *        workspace after EVERY job — success, failure or cancel — keeping
+ *        only the signed AAB/APK (already copied into the installer store),
+ *        the build log and the Gradle caches.
+ *
+ * 0.6.137 — JDK 21 + KEYTOOL PRECHECK + SIGNING SECRETS ENCRYPTED AT REST:
+ *   The admin installed JDK 21 on the VPS — that is the RIGHT version and it
+ *   STAYS: Gradle 8.14.3 runs on Java 17–24 and AGP 8.13.0 requires 17+, so
+ *   21 is fully supported (keytool ships INSIDE it — the keystore checker the
+ *   App-Signing page needs). Changes:
+ *     • the detected JDK's major version is probed (release marker) and
+ *       logged; anything 17–24 is accepted, <17 is rejected, >24 warns,
+ *     • an explicit keytool PRECHECK runs before Gradle starts (a JRE-only
+ *       install has java but no keytool — the build fails with one line
+ *       instead of a cryptic signing error),
+ *     • when the uploaded signing config carries ENCRYPTED passwords
+ *       (enc:v1:… — written by the API since 0.6.137), they are decrypted IN
+ *       MEMORY here and passed to Gradle as env vars — the JSON on disk no
+ *       longer holds plaintext passwords.
+ *
  * 0.6.135 — EDITION GATE (Google Play Payments policy):
  *   The AAB (Play) and the release APK (website) are now DIFFERENT products:
  *     • bundle*  (AAB)   → requires the PLAY edition export (in-app payments
@@ -49,6 +81,7 @@
 'use strict';
 
 const { spawn } = require('child_process');
+const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -91,6 +124,11 @@ if (!isWindows) {
 // ─── Java (JAVA_HOME) detection ──────────────────────────────────────────────
 // Gradle needs a JDK. Android Studio ships a private one (jbr) — prefer it so
 // users who installed Android Studio never have to configure anything.
+// 0.6.136: when the environment carries no JAVA_HOME (systemd services,
+// cron — no login shell), the PATHS-ONLY .android-env.json written by
+// scripts/setup-android-build-env.sh is consulted next. JDK candidates are
+// version-ranked: AGP 8.13 requires 17+, so a Java 8 in /usr/lib/jvm is
+// picked only as a very last resort (and warned about).
 
 function isJavaHome(dir) {
   if (!dir) return false;
@@ -98,6 +136,55 @@ function isJavaHome(dir) {
     const bin = path.join(dir, 'bin');
     return fs.existsSync(path.join(bin, isWindows ? 'java.exe' : 'java'));
   } catch { return false; }
+}
+
+/** AGP 8.13 needs JDK 17+ — probe the `release` marker (JAVA_VERSION="17.x"). */
+function isJdk17Plus(dir) {
+  try {
+    const rel = fs.readFileSync(path.join(dir, 'release'), 'utf8');
+    const m = rel.match(/JAVA_VERSION="(\d+)/);
+    if (m) return Number(m[1]) >= 17;
+  } catch { /* no marker — treat as unknown */ }
+  return null; // unknown
+}
+
+/** Major JDK version from the release marker (21 for JDK 21) — null when unknown. */
+function jdkMajorVersion(dir) {
+  try {
+    const rel = fs.readFileSync(path.join(dir, 'release'), 'utf8');
+    const m = rel.match(/JAVA_VERSION="(\d+)/);
+    if (m) return Number(m[1]);
+  } catch { /* no marker */ }
+  return null;
+}
+
+/**
+ * keytool PRECHECK (0.6.137): the keystore checker the App-Signing page and
+ * the signing verification rely on ships INSIDE the JDK. A JRE-only install
+ * has bin/java but no bin/keytool — catch that in one line before Gradle
+ * burns minutes and dies with a cryptic signing error instead.
+ */
+function assertKeytool(javaHome) {
+  const kt = path.join(javaHome, 'bin', isWindows ? 'keytool.exe' : 'keytool');
+  if (fs.existsSync(kt)) {
+    log(`keytool available: ${kt}`);
+    return;
+  }
+  die(
+    `keytool is NOT available in the detected JDK at ${javaHome}.\n` +
+    '  keytool ships INSIDE a full JDK — this looks like a JRE-only install.\n' +
+    '  Fix it in ONE command:  bash scripts/setup-android-build-env.sh\n' +
+    '  (or install a full JDK 17–24 — e.g. `apt install openjdk-21-jdk-headless` —\n' +
+    '   and set JAVA_HOME to it).'
+  );
+}
+
+/** PATHS-ONLY resolution file written by scripts/setup-android-build-env.sh. */
+function readAndroidEnvFile() {
+  try {
+    const data = JSON.parse(fs.readFileSync(path.join(ROOT, '.android-env.json'), 'utf8'));
+    return data && typeof data === 'object' ? data : null;
+  } catch { return null; }
 }
 
 function listDirs(base, prefix) {
@@ -116,6 +203,12 @@ function detectJavaHome() {
     return process.env.JAVA_HOME;
   }
 
+  const envFile = readAndroidEnvFile();
+  if (envFile && isJavaHome(envFile.javaHome)) {
+    log(`Using JAVA_HOME from .android-env.json (scripts/setup-android-build-env.sh): ${envFile.javaHome}`);
+    return String(envFile.javaHome);
+  }
+
   const candidates = [];
   if (isWindows) {
     candidates.push(
@@ -131,14 +224,44 @@ function detectJavaHome() {
     candidates.push(...listDirs('/Library/Java/JavaVirtualMachines', 'jdk')
       .map((d) => path.join(d, 'Contents', 'Home')));
   } else {
-    candidates.push(...listDirs('/usr/lib/jvm', 'android-studio'));
-    candidates.push(...listDirs('/usr/lib/jvm', 'java-'));
+    // 17+ JDKs first — AGP 8.13 refuses older ones, so they must outrank
+    // any cohabiting Java 8/11 in the same directories.
+    candidates.push(
+      ...listDirs('/usr/lib/jvm', 'java-'),
+      ...listDirs('/usr/lib/jvm', 'jdk'),
+      ...listDirs('/usr/lib/jvm', 'android-studio'),
+      ...listDirs('/opt/java', 'jdk'),
+      ...listDirs('/usr/java', 'jdk'),
+      ...listDirs(path.join(os.homedir(), '.blasti', 'jdk'), 'jdk'),
+      ...listDirs(path.join(os.homedir(), '.sdkman', 'candidates', 'java'), 'current'),
+      ...listDirs(path.join(os.homedir(), '.sdkman', 'candidates', 'java'), '17'),
+      ...listDirs(path.join(os.homedir(), '.sdkman', 'candidates', 'java'), '21'),
+      '/opt/android-studio/jbr',
+      '/usr/local/android-studio/jbr',
+      ...listDirs('/usr/lib/jvm', 'java-1') // debian alt-name links, last
+    );
   }
 
-  const found = candidates.find((c) => c && isJavaHome(c));
-  if (!found) return null;
-  log(`Detected Java at: ${found}`);
-  return found;
+  const valid = candidates.filter((c) => c && isJavaHome(c));
+  const modern = valid.filter((c) => isJdk17Plus(c) === true);
+  const unknown = valid.filter((c) => isJdk17Plus(c) === null);
+  const chosen = modern[0] || unknown[0] || null;
+  if (!chosen) return null;
+  if (!modern.length && unknown.length) {
+    warn(`No JDK 17+ was found — using ${chosen}. AGP 8.13 requires JDK 17+; an older Java WILL fail the build. Fix: bash scripts/setup-android-build-env.sh`);
+  }
+  // 0.6.137 — log the exact JDK version so "which Java will this build use?"
+  // is answered in the build log itself (JDK 17–24 supported: Gradle 8.14.3
+  // runs on 17–24, AGP 8.13 requires 17+; the VPS standard is JDK 21).
+  const major = jdkMajorVersion(chosen);
+  if (major !== null && major < 17) {
+    warn(`Detected JDK ${major} at ${chosen} — AGP 8.13 requires JDK 17+; this Java WILL fail the build.`);
+  } else if (major !== null && major > 24) {
+    warn(`Detected JDK ${major} at ${chosen} — supported range for Gradle 8.14 is 17–24; a newer Java may fail unexpectedly.`);
+  } else {
+    log(`Detected JDK ${major !== null ? major : '(version unknown)'} at: ${chosen}`);
+  }
+  return chosen;
 }
 
 // ─── Android SDK detection (+ local.properties) ──────────────────────────────
@@ -167,6 +290,13 @@ function detectSdkDir() {
   if (looksLikeSdk(process.env.ANDROID_HOME)) return process.env.ANDROID_HOME;
   if (looksLikeSdk(process.env.ANDROID_SDK_ROOT)) return process.env.ANDROID_SDK_ROOT;
 
+  // 0.6.136 — PATHS-ONLY env file written by scripts/setup-android-build-env.sh.
+  const envFile = readAndroidEnvFile();
+  if (envFile && looksLikeSdk(envFile.androidHome)) {
+    log(`Using Android SDK from .android-env.json (scripts/setup-android-build-env.sh): ${envFile.androidHome}`);
+    return String(envFile.androidHome);
+  }
+
   const candidates = [];
   if (isWindows) {
     candidates.push(path.join(process.env.LOCALAPPDATA || '', 'Android', 'Sdk'));
@@ -175,6 +305,10 @@ function detectSdkDir() {
     candidates.push(path.join(os.homedir(), 'Library', 'Android', 'sdk'));
   } else {
     candidates.push(path.join(os.homedir(), 'Android', 'Sdk'));
+    // 0.6.136 — the setup script's default install location + server conventions.
+    candidates.push(path.join(os.homedir(), '.blasti', 'android-sdk'));
+    candidates.push('/opt/android-sdk');
+    candidates.push('/usr/local/android-sdk');
   }
 
   return candidates.find((c) => c && looksLikeSdk(c)) || null;
@@ -185,9 +319,10 @@ function ensureSdk() {
   if (!sdk) {
     die(
       'Android SDK not found.\n' +
-      '  Install Android Studio (https://developer.android.com/studio) — it bundles the SDK —\n' +
-      '  or set the ANDROID_HOME environment variable to your SDK folder\n' +
-      '  (default Windows location: %LOCALAPPDATA%\\Android\\Sdk).'
+      '  Fix it in ONE command:  bash scripts/setup-android-build-env.sh\n' +
+      '  (installs cmdline-tools + platform-tools + android-36 + build-tools into\n' +
+      '   ~/.blasti/android-sdk — no root required), or set ANDROID_HOME to an\n' +
+      '   existing SDK folder.'
     );
   }
   if (!looksLikeSdk(process.env.ANDROID_HOME) && !looksLikeSdk(process.env.ANDROID_SDK_ROOT)) {
@@ -310,6 +445,80 @@ function signingReport() {
     } else {
       console.log('    release → ⚠ UNSIGNED (no signing source at all) — Play Console will reject it');
     }
+  }
+}
+
+// ─── Signing secrets: encrypted-at-rest support (0.6.137) ────────────────────
+// The API (apps/api/src/lib/signing-config.ts) stores the uploaded keystore's
+// passwords AES-256-GCM-ENCRYPTED inside blasti-release-signing.json
+// ("enc:v1:<iv>:<ciphertext>:<tag>" — the master key lives OUTSIDE the repo
+// at ~/.blasti/signing-master.key, 0600). Gradle's JsonSlurper can only read
+// PLAINTEXT, so this script decrypts IN MEMORY and passes the secrets as
+// env vars (build.gradle's uploaded signingConfig falls back to them when
+// the JSON has no plaintext password fields). Same wire format, same master
+// key precedence as the API — the two implementations MUST stay in sync.
+function signingMasterKey() {
+  const envKey = (process.env.BLASTI_SIGNING_MASTER_KEY || '').trim();
+  if (/^[0-9a-fA-F]{64}$/.test(envKey)) return Buffer.from(envKey, 'hex');
+  try {
+    const raw = fs.readFileSync(path.join(os.homedir(), '.blasti', 'signing-master.key'), 'utf8').trim();
+    if (/^[0-9a-fA-F]{64}$/.test(raw)) return Buffer.from(raw, 'hex');
+  } catch { /* no master key yet */ }
+  return null;
+}
+
+function decryptSigningSecret(payload) {
+  if (typeof payload !== 'string' || !payload.startsWith('enc:v1:')) return null;
+  const parts = payload.split(':'); // enc | v1 | iv | ciphertext | tag
+  if (parts.length !== 5) return null;
+  const key = signingMasterKey();
+  if (!key) {
+    warn('Signing passwords are ENCRYPTED in blasti-release-signing.json but no master key was found (~/.blasti/signing-master.key or BLASTI_SIGNING_MASTER_KEY) — the release build cannot sign with the uploaded key.');
+    return null;
+  }
+  try {
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(parts[2], 'base64'));
+    decipher.setAuthTag(Buffer.from(parts[4], 'base64'));
+    const plain = Buffer.concat([decipher.update(Buffer.from(parts[3], 'base64')), decipher.final()]);
+    return plain.toString('utf8');
+  } catch {
+    warn('Could not decrypt the signing passwords (wrong/corrupt master key?) — the uploaded key cannot sign this build.');
+    return null;
+  }
+}
+
+/**
+ * When the uploaded signing config has no PLAINTEXT passwords (v2 encrypted
+ * format), resolve them in memory and export the env vars build.gradle's
+ * uploaded signingConfig falls back to. Never logs the secret values.
+ */
+function injectSigningEnvFromConfig() {
+  // CI env vars already set → build.gradle priority keeps the uploaded
+  // storeFile; passwords fall back to env ONLY when the JSON lacks them, so
+  // an explicit CI key still wins on machines where both exist.
+  const envReady = process.env.BLASTI_KEYSTORE_PATH && process.env.BLASTI_KEYSTORE_PASSWORD
+    && fs.existsSync(String(process.env.BLASTI_KEYSTORE_PATH));
+  const cfgPath = path.join(androidDir, 'blasti-release-signing.json');
+  let cfg = null;
+  try { cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')); } catch { return; }
+  if (!cfg || !cfg.storeFile) return;
+  const storeAbs = path.resolve(androidDir, String(cfg.storeFile));
+  if (!fs.existsSync(storeAbs)) return;
+
+  const storePassEnc = typeof cfg.storePasswordEnc === 'string' ? cfg.storePasswordEnc : '';
+  const keyPassEnc = typeof cfg.keyPasswordEnc === 'string' ? cfg.keyPasswordEnc : '';
+  const legacyPlain = typeof cfg.storePassword === 'string' && cfg.storePassword.length > 0;
+  if (legacyPlain || (!storePassEnc && !keyPassEnc)) return; // v1 plaintext (build.gradle reads it) or metadata-only
+
+  const storePassword = decryptSigningSecret(storePassEnc);
+  const keyPassword = decryptSigningSecret(keyPassEnc) || storePassword;
+  if (!storePassword) return;
+  if (!envReady) {
+    process.env.BLASTI_KEYSTORE_PATH = storeAbs;
+    process.env.BLASTI_KEYSTORE_PASSWORD = storePassword;
+    process.env.BLASTI_KEY_ALIAS = String(cfg.keyAlias || 'blasti');
+    process.env.BLASTI_KEY_PASSWORD = keyPassword;
+    log('Signing passwords decrypted in memory → passed to Gradle via env (never written back to disk in plaintext).');
   }
 }
 
@@ -499,12 +708,22 @@ signingReport();
 const javaHome = detectJavaHome();
 if (!javaHome) {
   die(
-    'No JDK found.\n' +
-    '  Install Android Studio (its bundled Java is detected automatically)\n' +
-    '  or install a JDK 17+ and set JAVA_HOME.'
+    'No JDK found (keytool comes WITH the JDK — installing the JDK fixes both).\n' +
+    '  Fix it in ONE command:  bash scripts/setup-android-build-env.sh\n' +
+    '  (installs a JDK 21 — via apt/dnf when possible, otherwise a user-local\n' +
+    '   Eclipse Temurin tarball, no root required — then records it in\n' +
+    '   .android-env.json so every BLASTI process finds it), or install a\n' +
+    '   full JDK 17–24 (JDK 21 recommended) manually and set JAVA_HOME.'
   );
 }
+// 0.6.137 — keytool PRECHECK (JRE-only installs have java but no keytool).
+assertKeytool(javaHome);
 ensureSdk();
+
+// 0.6.137 — when the uploaded signing config carries ENCRYPTED passwords,
+// decrypt them in memory and hand them to Gradle as env vars (the JSON on
+// disk holds no plaintext anymore). Plain-text/legacy configs are untouched.
+injectSigningEnvFromConfig();
 
 console.log(`[gradle] cd ${androidDir}`);
 console.log(`[gradle] ${isWindows ? 'gradlew.bat' : './gradlew'} ${args.join(' ')}`);

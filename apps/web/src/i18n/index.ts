@@ -4,6 +4,8 @@ import { splitAdditionsByLanguage } from './06128-additions';
 import { splitAdditions06129ByLanguage } from './06129-additions';
 import { splitAdditions06133ByLanguage } from './06133-additions';
 import { splitAdditions06134ByLanguage } from './06134-additions';
+import { splitAdditions06136ByLanguage } from './06136-additions';
+import { splitAdditions06137ByLanguage } from './06137-additions';
 
 // 0.6.128 — the reservation-redesign/language-controls release ships its 16
 // new strings as a standalone additions module (see 06128-additions.ts —
@@ -18,14 +20,22 @@ import { splitAdditions06134ByLanguage } from './06134-additions';
 // (06133-additions.ts).
 // 0.6.134 — same pattern for the server-side release-build section
 // (06134-additions.ts): AAB + release APK pair built and signed ON THE VPS.
+// 0.6.136 — same pattern for the VPS build-environment bootstrap strings
+// (06136-additions.ts): JDK/keytool/SDK precheck row, env-fix hint card and
+// the verify-stored-key button.
+// 0.6.137 — same pattern for the Update Messages tab, the signing-key
+// security audit panel and the push-default-message hint
+// (06137-additions.ts).
 const ADDITIONS_06128 = splitAdditionsByLanguage();
 const ADDITIONS_06129 = splitAdditions06129ByLanguage();
 const ADDITIONS_06133 = splitAdditions06133ByLanguage();
 const ADDITIONS_06134 = splitAdditions06134ByLanguage();
+const ADDITIONS_06136 = splitAdditions06136ByLanguage();
+const ADDITIONS_06137 = splitAdditions06137ByLanguage();
 const ADDITIONS = {
-  ar: { ...ADDITIONS_06128.ar, ...ADDITIONS_06129.ar, ...ADDITIONS_06133.ar, ...ADDITIONS_06134.ar },
-  fr: { ...ADDITIONS_06128.fr, ...ADDITIONS_06129.fr, ...ADDITIONS_06133.fr, ...ADDITIONS_06134.fr },
-  en: { ...ADDITIONS_06128.en, ...ADDITIONS_06129.en, ...ADDITIONS_06133.en, ...ADDITIONS_06134.en },
+  ar: { ...ADDITIONS_06128.ar, ...ADDITIONS_06129.ar, ...ADDITIONS_06133.ar, ...ADDITIONS_06134.ar, ...ADDITIONS_06136.ar, ...ADDITIONS_06137.ar },
+  fr: { ...ADDITIONS_06128.fr, ...ADDITIONS_06129.fr, ...ADDITIONS_06133.fr, ...ADDITIONS_06134.fr, ...ADDITIONS_06136.fr, ...ADDITIONS_06137.fr },
+  en: { ...ADDITIONS_06128.en, ...ADDITIONS_06129.en, ...ADDITIONS_06133.en, ...ADDITIONS_06134.en, ...ADDITIONS_06136.en, ...ADDITIONS_06137.en },
 };
 
 export type TranslationKeys = ArTranslationKeys
@@ -64,7 +74,26 @@ export type TranslationKeys = ArTranslationKeys
   | 'buildStepQueued' | 'buildStepPrecheck' | 'buildStepWebExport' | 'buildStepCapSync'
   | 'buildStepGradle' | 'buildStepRegister' | 'buildStepDone'
   | 'buildLogTitle' | 'buildArtifactsTitle' | 'buildDraftNote' | 'buildAabNote'
-  | 'buildApkNote' | 'buildSameKeyNote';
+  | 'buildApkNote' | 'buildSameKeyNote'
+  // 0.6.136 — VPS build-environment bootstrap (JDK/keytool/SDK)
+  | 'buildPrecheckKeytool' | 'buildEnvFixTitle' | 'buildEnvFixDesc'
+  | 'buildEnvFixRefresh' | 'signingVerifyNowBtn' | 'signingVerifyOk'
+  | 'signingVerifyFailed'
+  // 0.6.137 — Update Messages tab + signing security audit + push default
+  | 'publicAppTabUpdateMessages' | 'updateMsgTitle' | 'updateMsgDesc'
+  | 'updateMsgConfiguredCount' | 'updateMsgConfigured' | 'updateMsgNotConfigured'
+  | 'updateMsgPlaceholdersTitle' | 'updateMsgPlaceholdersHint'
+  | 'updateMsgKindApp' | 'updateMsgKindAppDesc'
+  | 'updateMsgKindDelta' | 'updateMsgKindDeltaDesc'
+  | 'updateMsgKindPush' | 'updateMsgKindPushDesc'
+  | 'updateMsgPlaceholderEn' | 'updateMsgPlaceholderAr' | 'updateMsgPlaceholderFr'
+  | 'updateMsgPreview' | 'updateMsgSave' | 'updateMsgSaved' | 'updateMsgSaveHint'
+  | 'updateMsgReset' | 'updateMsgResetHint'
+  | 'updateMsgLoadFailed' | 'updateMsgSaveFailed'
+  | 'publicAppPushDefaultHint' | 'publicAppPushDefaultInsert'
+  | 'signingSecTitle' | 'signingSecEncrypted' | 'signingSecNotEncrypted'
+  | 'signingSecOutsideRepo' | 'signingSecMasterKey' | 'signingSecMasterKeyFile'
+  | 'signingSecMasterKeyEnv' | 'signingSecMasterKeyMissing' | 'signingSecPermissions';
 
 export type Language = 'ar' | 'fr' | 'en';
 

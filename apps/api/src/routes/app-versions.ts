@@ -25,6 +25,20 @@ const API_VERSION = (
 ).version ?? 'unknown'
 // API Compatibility Map (0.6.31) — app↔server capability matrix
 import { evaluateCompatibility, seedDefaultGates, CURRENT_SERVER_API_LEVEL, MIN_SUPPORTED_API_LEVEL } from '../lib/api-compat'
+// 0.6.137 — admin-edited update messages (Public Apps Settings → Update
+// Messages): replaces the CI's hardcoded "Automated build from commit …".
+import {
+  loadUpdateMessageTemplates,
+  saveUpdateMessageTemplates,
+  sanitizeTemplates,
+  applyUpdateMessageNotes,
+  pickLocalized,
+  interpolateTemplate,
+  UPDATE_MESSAGE_KINDS,
+  UPDATE_MESSAGE_PLACEHOLDERS,
+  type UpdateMessageKind,
+  type UpdateMessageVars,
+} from '../lib/update-messages'
 
 // Speed round (0.6.65) — disk-read chunk size for every binary download
 // (full installers + delta patches). 512KB chunks: fewer read syscalls per
@@ -474,6 +488,32 @@ app.get('/check', async (c) => {
       fileName: updateAvailable ? (latestVersion?.fileName ?? '') : '',
       isPatch: updateAvailable ? (latestVersion?.isPatch ?? false) : false,
       minAppVersion: updateAvailable ? (latestVersion?.minAppVersion ?? '') : '',
+      // 0.6.137 — ADMIN-EDITED UPDATE MESSAGES: per-language templates from
+      // Public Apps Settings (absent on older servers → clients keep using
+      // releaseNotes). The client update dialog prefers `delta` when a
+      // differential chain is offered above.
+      updateMessages: await (async () => {
+        try {
+          const templates = await loadUpdateMessageTemplates()
+          if (!templates.app && !templates.delta && !templates.push) return undefined
+          const vars: UpdateMessageVars = {
+            version: latestVersion?.version ?? '',
+            platform,
+            date: new Date().toISOString().slice(0, 10),
+          }
+          const out: Record<string, { en: string; ar: string; fr: string }> = {}
+          for (const kind of ['app', 'delta', 'push'] as UpdateMessageKind[]) {
+            const tpl = templates[kind]
+            if (!tpl) continue
+            out[kind] = {
+              en: interpolateTemplate(pickLocalized(tpl, 'en'), vars),
+              ar: interpolateTemplate(pickLocalized(tpl, 'ar'), vars),
+              fr: interpolateTemplate(pickLocalized(tpl, 'fr'), vars),
+            }
+          }
+          return Object.keys(out).length > 0 ? out : undefined
+        } catch { return undefined }
+      })(),
       // Differential update offer (null/absent on older servers → full install)
       delta,
       // 0.6.52 — WHY the offer above is null (empty string when a chain IS
@@ -493,6 +533,68 @@ app.get('/check', async (c) => {
     })
   } catch (error: unknown) {
     return c.json({ success: false, error: 'Update check failed' }, 500)
+  }
+})
+
+// ─── GET/PUT /app-versions/update-messages — admin-edited update messages ──
+//
+// THE END OF "Automated build from commit xxx (run #N)" (0.6.137): the
+// message users see for EVERY kind of update is now written here, in the
+// admin panel, in all three languages, instead of being hardcoded in CI:
+//   app   → installer release notes (applied at publish/upload/build time,
+//            every client's update dialog renders it unchanged),
+//   delta → shown when the update arrives as a differential patch (exposed
+//            via /check → updateMessages.delta),
+//   push  → default message for a pushed-update campaign (used when the
+//            admin sends a push without typing one).
+// Placeholders: {version} {commit} {run} {platform} {date}.
+// An EMPTY kind = not configured = the previous behaviour (CI notes pass
+// through), so configuring is purely additive.
+
+app.get('/update-messages', async (c) => {
+  try {
+    await requireAdmin(c)
+    const templates = await loadUpdateMessageTemplates()
+    return c.json({
+      success: true,
+      templates,
+      kinds: UPDATE_MESSAGE_KINDS,
+      placeholders: UPDATE_MESSAGE_PLACEHOLDERS,
+      // Sample interpolation so the admin sees the final text before saving.
+      preview: {
+        app: interpolateTemplate(pickLocalized(templates.app, 'en'), {
+          version: '0.6.137', commit: 'abc1234', run: '42', platform: 'android', date: new Date().toISOString().slice(0, 10),
+        }),
+      },
+    })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
+  }
+})
+
+app.put('/update-messages', async (c) => {
+  try {
+    await requireAdmin(c)
+    const body = await c.req.json().catch(() => null)
+    const templates = sanitizeTemplates(body)
+    await saveUpdateMessageTemplates(templates)
+    try {
+      await auditLog.userAction({
+        userId: '',
+        action: 'SETTINGS_UPDATE',
+        entityType: 'QUEUE_SETTINGS',
+        entityId: 'update-messages',
+        details: {
+          action: 'update-messages-saved',
+          kinds: Object.keys(templates),
+        },
+      })
+    } catch { /* audit is best-effort */ }
+    return c.json({ success: true, templates })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
   }
 })
 
@@ -708,12 +810,26 @@ app.post('/upload', async (c) => {
       const notes = String(formData.get('releaseNotes') ?? '')
       const apiLevelRaw = formData.get('apiLevel')
       const serverOnlyRaw = String(formData.get('serverOnly') ?? '')
+      // 0.6.137 — CI now sends --commit/--run-number (sourceCommit/sourceRun
+      // form fields). When the admin configured an APP update-message
+      // template (Public Apps Settings → Update Messages) it REPLACES the
+      // hardcoded "Automated build from commit …" notes; placeholders
+      // {version} {commit} {run} {platform} {date} are interpolated.
+      const sourceCommit = String(formData.get('sourceCommit') ?? '').trim()
+      const sourceRun = String(formData.get('sourceRun') ?? '').trim()
+      const notesResult = await applyUpdateMessageNotes({
+        kind: 'app',
+        provided: { en: notes.slice(0, 2000) },
+        vars: { version, commit: sourceCommit, run: sourceRun, platform, date: new Date().toISOString().slice(0, 10) },
+      })
       appVersion = await db.appVersion.create({
         data: {
           platform,
           version,
           versionCode,
-          releaseNotes: notes.slice(0, 2000),
+          releaseNotes: notesResult.en.slice(0, 2000),
+          ...(notesResult.ar ? { releaseNotesAr: notesResult.ar.slice(0, 2000) } : {}),
+          ...(notesResult.fr ? { releaseNotesFr: notesResult.fr.slice(0, 2000) } : {}),
           isPublished: false, // CI uploads land as drafts — an admin activates them
           // API Compatibility Map (0.6.31) — CI stamps the build's API level;
           // serverOnly=1 marks releases installed apps can skip entirely.

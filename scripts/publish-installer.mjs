@@ -58,6 +58,13 @@ let apiUrl = rawApiUrl;
 const token = args.token || process.env.BLASTI_DEPLOY_TOKEN || process.env.DEPLOY_TOKEN || '';
 const notes = String(args.notes ?? '');
 const versionCode = Number.parseInt(String(args['version-code'] ?? '0'), 10) || 0;
+// 0.6.137 — build metadata for the SERVER-EDITED update messages: the admin
+// writes the update message in Public Apps Settings → Update Messages with
+// {commit}/{run} placeholders; these fields let the server interpolate them.
+// The server applies its configured template INSTEAD of --notes when one is
+// configured (empty templates keep the --notes fallback behaviour).
+const sourceCommit = String(args.commit ?? process.env.BLASTI_SOURCE_COMMIT ?? '').trim();
+const sourceRun = String(args['run-number'] ?? process.env.BLASTI_SOURCE_RUN ?? '').trim();
 
 const fail = (msg) => {
   console.error(`[publish] FAIL: ${msg}`);
@@ -125,6 +132,8 @@ try {
   form.append('create', '1');
   if (versionCode > 0) form.append('versionCode', String(versionCode));
   if (notes) form.append('releaseNotes', notes.slice(0, 2000));
+  if (sourceCommit) form.append('sourceCommit', sourceCommit);
+  if (sourceRun) form.append('sourceRun', sourceRun);
 
   // Large binaries: give the transfer time (APKs ~50 MB, desktop 80-120 MB).
   const res = await fetch(

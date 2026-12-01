@@ -194,6 +194,16 @@ export function AppUpdateManager() {
       return info.pushMessage;
     }
     if (!info) return '';
+    // 0.6.137 — DELTA TEMPLATE: when the update arrives as a differential
+    // patch and the admin configured a DELTA update message (Public Apps
+    // Settings → Update Messages), it is shown instead of the installer's
+    // release notes. Absent template / older server → releaseNotes as before.
+    if (info.delta && info.updateMessages?.delta) {
+      const dm = info.updateMessages.delta;
+      if (lang === 'ar' && dm.ar) return dm.ar;
+      if (lang === 'fr' && dm.fr) return dm.fr;
+      if (dm.en) return dm.en;
+    }
     if (lang === 'ar' && info.releaseNotesAr) return info.releaseNotesAr;
     if (lang === 'fr' && info.releaseNotesFr) return info.releaseNotesFr;
     return info.releaseNotes || '';
