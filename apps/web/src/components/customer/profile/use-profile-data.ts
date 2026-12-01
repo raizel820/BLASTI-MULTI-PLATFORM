@@ -8,6 +8,7 @@ import type { Language } from '@/i18n';
 import { updateDocumentDirection } from '@/store/use-app-store';
 import { mergeSessionUser, markLocalAvatarMutation, markLocalLanguageMutation } from '@/lib/user-store-refresh';
 import { mirrorNotifPrefs } from '@/lib/notification-channel';
+import { IN_APP_PAYMENTS_ENABLED, PAYMENTS_DISABLED_MESSAGE } from '@/lib/app-edition';
 import type {
   NotifPrefs,
   QueueStats,
@@ -379,6 +380,13 @@ export function useProfileData() {
   };
 
   const handlePurchaseSms = async (packId: string) => {
+    // 0.6.135 — play edition: the manual (receipt-verification) purchase is a
+    // payment flow — blocked at the source. The wallet UI hides the pack
+    // buttons; this guard keeps the request unreachable regardless.
+    if (!IN_APP_PAYMENTS_ENABLED) {
+      toast.error(PAYMENTS_DISABLED_MESSAGE);
+      return;
+    }
     if (!user?.id) return;
     if (smsPurchasing) { toast.error(t('smsAlreadyPurchasing')); return; }
     setSmsPurchasing(true);

@@ -6,6 +6,9 @@ import { validateBody, createReservationSchema, updateReservationStatusSchema, r
 import { emitQueueEvent, emitReservationEvent, emitNotificationEvent, emitKioskEvent, emitAgencyEvent } from '../lib/realtime-emit'
 import type { QueueEventType } from '../lib/realtime-emit'
 import { calculateETA, getEffectiveServiceTime, filterImmediateServiceWindow } from '../lib/eta-calculator'
+// 0.6.134 — walk-in joins take their initial estimate from the v2 engine
+// (the same brain that pushes 'eta:update'); scheduled joins stay legacy.
+import { etaForJoin } from '../lib/eta-engine'
 import type { ETAResult } from '../lib/eta-calculator'
 import { z } from 'zod'
 import { recordSyncChange, recordSyncChangeNow } from '../lib/sync-helpers'
@@ -152,52 +155,69 @@ app.post('/', async (c) => {
     if (targetDate) { waitWhere.reservedDate = targetDate } else { waitWhere.reservedDate = null }
     const waitingCount = await db.reservation.count({ where: waitWhere })
 
-    // ── Unified ETA: use the same advanced engine as the mobile app ──
-    const sevenDaysAgoForCreate = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
-    const recentCompletedForCreate = await db.reservation.findMany({
-      where: {
-        agencyId,
-        status: 'COMPLETED',
-        calledAt: { not: null },
-        completedAt: { gte: sevenDaysAgoForCreate },
-      },
-      select: { calledAt: true, completedAt: true, joinedAt: true },
-      take: 200,
-    })
-    const effectiveForCreate = getEffectiveServiceTime(recentCompletedForCreate, agency.averageServiceTime)
-    // P2-10 — owner-set per-service duration is the authoritative estimate:
-    // it overrides the 7-day history (thin/noisy for young services).
-    if (service.durationMinutes != null && service.durationMinutes > 0) {
-      effectiveForCreate.avgMinutes = service.durationMinutes
+    // ── ETA (0.6.134) — ONE ENGINE EVERYWHERE ────────────────────────────────
+    // Walk-in (join-now) tickets get their initial estimate from the SAME v2
+    // engine that pushes 'eta:update' to displays/mobiles/kiosks, so the
+    // number on the ticket and the number on every screen share one brain.
+    // etaForJoin degrades to the legacy closed-form internally (never throws)
+    // — a cold engine can never break a join.
+    // Scheduled (fixed-time / future-date) joins keep the date-bucketed
+    // legacy estimate: the simulation models TODAY's live queue, which is the
+    // wrong domain for a ticket booked into another day/slot bucket.
+    const scheduledJoin = !!targetDate || !!preferredTime
+    let estimatedWait: number
+    if (scheduledJoin) {
+      const sevenDaysAgoForCreate = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
+      const recentCompletedForCreate = await db.reservation.findMany({
+        where: {
+          agencyId,
+          status: 'COMPLETED',
+          calledAt: { not: null },
+          completedAt: { gte: sevenDaysAgoForCreate },
+        },
+        select: { calledAt: true, completedAt: true, joinedAt: true },
+        take: 200,
+      })
+      const effectiveForCreate = getEffectiveServiceTime(recentCompletedForCreate, agency.averageServiceTime)
+      // P2-10 — owner-set per-service duration is the authoritative estimate:
+      // it overrides the 7-day history (thin/noisy for young services).
+      if (service.durationMinutes != null && service.durationMinutes > 0) {
+        effectiveForCreate.avgMinutes = service.durationMinutes
+      }
+      const fortyFiveForCreate = new Date(Date.now() - 45 * 60 * 1000)
+      // r21-7 — "active counter" = CONTROL heartbeat within 45min OR the legacy
+      // staffId occupation mirror within 45min (pre-r21-7 data keeps working).
+      const activeCountersForCreate = await db.counter.count({
+        where: {
+          isActive: true,
+          branch: { agencyId, isActive: true },
+          OR: [
+            { controlHeartbeatAt: { gte: fortyFiveForCreate } },
+            { staffId: { not: null }, updatedAt: { gte: fortyFiveForCreate } },
+          ],
+        },
+      })
+      // Task 24: queueSettings is a LIST relation — use the first row (the code
+      // above already guards with queueSettings[0].isPaused); the old
+      // `agency.queueSettings?.isPaused` read a property off an array → always
+      // undefined → the join ETA never accounted for a paused queue.
+      const qsForCreate = agency.queueSettings?.[0]
+      const isPausedForCreate = qsForCreate?.isPaused ?? false
+      const etaForCreate = calculateETA({
+        peopleAhead: waitingCount,
+        avgServiceTimeMinutes: effectiveForCreate.avgMinutes,
+        activeCounters: activeCountersForCreate || 1,
+        historicalVarianceFactor: effectiveForCreate.varianceFactor,
+        isPaused: isPausedForCreate,
+        historicalSampleSize: effectiveForCreate.sampleSize,
+      })
+      estimatedWait = etaForCreate.estimatedMaxMinutes
+    } else {
+      // Walk-in join — v2 engine (probabilistic online authority; deterministic
+      // ladder when stats are cold; legacy fallback on any internal failure).
+      const joinEta = await etaForJoin(agencyId, resolvedServiceId)
+      estimatedWait = Math.max(1, joinEta.estimatedMaxMinutes)
     }
-    const fortyFiveForCreate = new Date(Date.now() - 45 * 60 * 1000)
-    // r21-7 — "active counter" = CONTROL heartbeat within 45min OR the legacy
-    // staffId occupation mirror within 45min (pre-r21-7 data keeps working).
-    const activeCountersForCreate = await db.counter.count({
-      where: {
-        isActive: true,
-        branch: { agencyId, isActive: true },
-        OR: [
-          { controlHeartbeatAt: { gte: fortyFiveForCreate } },
-          { staffId: { not: null }, updatedAt: { gte: fortyFiveForCreate } },
-        ],
-      },
-    })
-    // Task 24: queueSettings is a LIST relation — use the first row (the code
-    // above already guards with queueSettings[0].isPaused); the old
-    // `agency.queueSettings?.isPaused` read a property off an array → always
-    // undefined → the join ETA never accounted for a paused queue.
-    const qsForCreate = agency.queueSettings?.[0]
-    const isPausedForCreate = qsForCreate?.isPaused ?? false
-    const etaForCreate = calculateETA({
-      peopleAhead: waitingCount,
-      avgServiceTimeMinutes: effectiveForCreate.avgMinutes,
-      activeCounters: activeCountersForCreate || 1,
-      historicalVarianceFactor: effectiveForCreate.varianceFactor,
-      isPaused: isPausedForCreate,
-      historicalSampleSize: effectiveForCreate.sampleSize,
-    })
-    const estimatedWait = etaForCreate.estimatedMaxMinutes
 
     const reservation = await db.$transaction(async (tx) => {
       const dupCheck = await tx.reservation.findFirst({ where: duplicateWhere })

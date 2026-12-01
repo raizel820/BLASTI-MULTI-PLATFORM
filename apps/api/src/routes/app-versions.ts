@@ -95,7 +95,12 @@ function safeEqual(a: string, b: string): boolean {
 const createAppVersionSchema = z.object({
   // 'android-debug' = debug-keystore APK channel (installable on any device
   // without signing secrets) — admin-internal, never served to update checks.
-  platform: z.enum(['android', 'android-debug', 'ios', 'electron', 'windows', 'mac', 'linux']),
+  // 0.6.134 — 'android-bundle' = the Play-Store AAB upload artifact. It is
+  // NOT an installable channel: no update check ever serves it (the mobile
+  // app queries only android / android-debug) and it is deliberately NOT in
+  // APK_PLATFORMS → activating an AAB never generates delta patches (Google
+  // Play builds its own deltas from the bundle).
+  platform: z.enum(['android', 'android-bundle', 'android-debug', 'ios', 'electron', 'windows', 'mac', 'linux']),
   version: z.string().min(1).max(50).regex(/^\d+\.\d+\.\d+/, 'Version must be semver (e.g. 1.2.3)'),
   versionCode: z.number().int().min(0).default(0),
   releaseNotes: z.string().default(''),
@@ -148,6 +153,8 @@ const PLATFORM_GROUP: Record<string, 'desktop' | 'mobile'> = {
   mac: 'desktop',
   linux: 'desktop',
   android: 'mobile',
+  // 0.6.134 — AAB (Play upload format) lives in the same mobile group as APKs.
+  'android-bundle': 'mobile',
   'android-debug': 'mobile',
   ios: 'mobile',
 }
@@ -181,7 +188,9 @@ function resolveBinaryPath(storageKey: string): string | null {
 //   delta      delta-<platform>-<from>-to-<to>-<ts>.patch     (delta generator)
 //
 // 'android-debug' is tested before 'android' (longer prefix wins) so a debug
-// name can never be swallowed by the plain-android pattern. Files matching NO
+// name can never be swallowed by the plain-android pattern. 0.6.134 —
+// 'android-bundle' is tested before both (even longer prefix) so AAB files
+// classify as the Play-upload platform, not as release APKs. Files matching NO
 // convention fall through to the TOLERANT parser below — the bucket also
 // holds RAW artifacts pushed before the naming convention existed (CI copies
 // like "BLASTI-Setup-0.6.30.exe", "BLASTI-v0.6.30-debug.apk", "*.blockmap")
@@ -192,7 +201,7 @@ function resolveBinaryPath(storageKey: string): string | null {
 // landed in the admin storage views as "unknown platform" (120 of 163 files
 // once); without the tolerant half, every pre-convention installer did.
 
-const PLATFORMS_DESC = ['android-debug', 'android', 'ios', 'electron', 'windows', 'mac', 'linux']
+const PLATFORMS_DESC = ['android-bundle', 'android-debug', 'android', 'ios', 'electron', 'windows', 'mac', 'linux']
 
 export interface BucketFileClass {
   kind: 'installer' | 'ref' | 'delta'
@@ -227,6 +236,7 @@ const LOOSE_DELTA_RE = /^delta-([a-z-]+?)-(\d{1,2}\.\d{1,2}\.\d{1,2})-to-(\d{1,2
 
 /** Platform from a name TOKEN (checked before extensions; most specific first). */
 const PLATFORM_TOKENS: Array<[RegExp, string]> = [
+  [/android-bundle|[^a-z]aab/, 'android-bundle'],
   [/android-debug/, 'android-debug'],
   [/android|[^a-z]apk|[^a-z]apk$/, 'android'],
   [/(^|[^a-z])ios($|[^a-z])|[^a-z]ipa/, 'ios'],
@@ -239,6 +249,7 @@ const PLATFORM_TOKENS: Array<[RegExp, string]> = [
 /** Platform from the file EXTENSION (raw installer artifacts). */
 const PLATFORM_EXTS: Array<[RegExp, string]> = [
   [/\.apk$/, 'android'],
+  [/\.aab$/, 'android-bundle'],
   [/\.ipa$/, 'ios'],
   [/\.exe$|\.msi$/, 'windows'],
   [/\.dmg$|\.pkg$|\.app\.zip$|\.mac\.zip$/, 'mac'],
@@ -365,7 +376,10 @@ app.get('/latest', async (c) => {
   try {
     await requireAdmin(c)
 
-    const platforms = ['android', 'android-debug', 'ios', 'electron', 'windows', 'mac', 'linux'] as const
+    // 0.6.134 — android-bundle (the Play-only AAB) is included for the admin
+    // dashboard; the PUBLIC /public/active list deliberately omits it because
+    // an AAB is never a sideload download.
+    const platforms = ['android', 'android-bundle', 'android-debug', 'ios', 'electron', 'windows', 'mac', 'linux'] as const
     const latest: Record<string, any> = {}
 
     for (const platform of platforms) {
@@ -662,7 +676,7 @@ app.post('/upload', async (c) => {
       return c.json({ success: false, error: 'Platform and version are required' }, 400)
     }
 
-    if (!['android', 'android-debug', 'ios', 'electron', 'windows', 'mac', 'linux'].includes(platform)) {
+    if (!['android', 'android-bundle', 'android-debug', 'ios', 'electron', 'windows', 'mac', 'linux'].includes(platform)) {
       return c.json({ success: false, error: 'Invalid platform' }, 400)
     }
     if (!/^\d+\.\d+\.\d+/.test(version)) {
@@ -1774,7 +1788,7 @@ app.delete('/:id', async (c) => {
 // always exactly what the execute call deletes.
 
 const cleanupBodySchema = z.object({
-  platform: z.enum(['android', 'android-debug', 'ios', 'electron', 'windows', 'mac', 'linux']),
+  platform: z.enum(['android', 'android-bundle', 'android-debug', 'ios', 'electron', 'windows', 'mac', 'linux']),
   version: z.string().regex(/^\d+\.\d+\.\d+/, 'Version must be semver (e.g. 1.2.3)'),
   scope: z.enum(['this', 'with-previous']),
 })

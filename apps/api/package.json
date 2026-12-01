@@ -1,6 +1,6 @@
 {
   "name": "@blasti/api",
-  "version": "0.6.132",
+  "version": "0.6.135",
   "private": true,
   "main": "src/index.ts",
   "scripts": {
@@ -11,6 +11,7 @@
     "@blasti/binary-delta": "workspace:*",
     "@blasti/core": "workspace:*",
     "@blasti/db": "workspace:*",
+    "@blasti/eta-core": "workspace:*",
     "@hono/node-server": "^1.14.0",
     "firebase-admin": "^12",
     "hono": "^4.7.0",

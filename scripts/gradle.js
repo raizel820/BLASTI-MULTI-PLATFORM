@@ -19,6 +19,32 @@
  *   • On success, copies the APK to the repo root as
  *       BLASTI-v<versionName>-<variant>.apk
  *     and prints the full path + install instructions.
+ *
+ * 0.6.133 — ANDROID APP BUNDLE (AAB) support:
+ *   • `node scripts/gradle.js bundleRelease` (also bundleDebug) builds the
+ *     signed Android App Bundle — the Play-Store upload format.
+ *   • On success the AAB is copied to the repo root as
+ *       BLASTI-v<versionName>-<variant>.aab
+ *   • Before every build the ACTIVE SIGNING KEY is reported (uploaded key
+ *     from Public Apps Settings → App Signing, CI env override, or the
+ *     stable distribution keystore) so "was this AAB signed, and with
+ *     which key?" always has an obvious answer in the build output.
+ *
+ * 0.6.135 — EDITION GATE (Google Play Payments policy):
+ *   The AAB (Play) and the release APK (website) are now DIFFERENT products:
+ *     • bundle*  (AAB)   → requires the PLAY edition export (in-app payments
+ *                          stripped: no checkout dialog, no purchase CTAs, no
+ *                          external payment links — subscriptions/SMS/hardware
+ *                          become read-only).
+ *     • assembleRelease (APK) → requires the DIRECT edition export (payments
+ *                          fully enabled — this is the distribution users pay
+ *                          through).
+ *   gradle.js verifies apps/web/out/blasti-edition.json (baked by
+ *   next.config.ts on every web build) and REFUSES to start a Gradle run when
+ *   edition and task disagree. bundle* + assemble* in ONE invocation is no
+ *   longer possible — build the pair via `bun run mobile:release:pair` /
+ *   `build:android:pair` (two exports) or the server-side builder, which
+ *   runs the two passes automatically.
  */
 'use strict';
 
@@ -231,15 +257,97 @@ function syncGradleVersionFromPackage() {
   }
 }
 
-function findApks(dir, out) {
+function findArtifacts(dir, ext, out) {
   try {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) findApks(full, out);
-      else if (entry.name.endsWith('.apk')) out.push(full);
+      if (entry.isDirectory()) findArtifacts(full, ext, out);
+      else if (entry.name.endsWith(ext)) out.push(full);
     }
   } catch { /* output dir may not exist */ }
   return out;
+}
+
+function findApks(dir, out) {
+  return findArtifacts(dir, '.apk', out);
+}
+
+// ─── Active signing-key report (0.6.133) ───────────────────────────────────
+// Mirrors the EXACT priority app/build.gradle applies:
+//   1. uploaded key  — Public Apps Settings → App Signing
+//                      (apps/mobile/android/blasti-release-signing.json)
+//   2. CI env        — BLASTI_KEYSTORE_PATH + BLASTI_KEYSTORE_PASSWORD
+//   3. stable key    — the committed distribution keystore
+//   (none of them    → release artifacts come out UNSIGNED)
+function signingReport() {
+  const releaseOnly = args.some((a) => a === 'bundleRelease' || a === 'assembleRelease');
+  const debugIncluded = args.some((a) => a === 'bundleDebug' || a === 'assembleDebug');
+  if (!releaseOnly && !debugIncluded) return;
+
+  const cfgPath = path.join(androidDir, 'blasti-release-signing.json');
+  let uploaded = null;
+  try {
+    const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+    if (cfg && cfg.storeFile && fs.existsSync(path.resolve(androidDir, cfg.storeFile))) uploaded = cfg;
+  } catch { /* no config / unreadable */ }
+
+  const env = process.env.BLASTI_KEYSTORE_PATH;
+  const envOk = env && env.trim() && process.env.BLASTI_KEYSTORE_PASSWORD && fs.existsSync(env);
+  const stable = fs.existsSync(path.join(androidDir, 'app', 'blasti-signing.p12'));
+
+  console.log('  Signing key:');
+  if (debugIncluded) {
+    console.log(`    debug   → ${stable ? 'blasti-signing.p12 (stable distribution key — updates install in place)' : 'unsigned'}`);
+  }
+  if (releaseOnly) {
+    if (uploaded) {
+      console.log(`    release → UPLOADED key "${uploaded.originalName || path.basename(String(uploaded.storeFile))}" (alias: ${uploaded.keyAlias || 'blasti'})`);
+      console.log('              set from Public Apps Settings → App Signing');
+    } else if (envOk) {
+      console.log(`    release → CI env keystore ${env} (alias: ${process.env.BLASTI_KEY_ALIAS || 'blasti'})`);
+    } else if (stable) {
+      console.log('    release → blasti-signing.p12 (stable distribution key — no uploaded key configured)');
+    } else {
+      console.log('    release → ⚠ UNSIGNED (no signing source at all) — Play Console will reject it');
+    }
+  }
+}
+
+function reportBundle(variant, version) {
+  const outDir = path.join(androidDir, 'app', 'build', 'outputs', 'bundle', variant);
+  const bundles = findArtifacts(outDir, '.aab', []);
+  if (bundles.length === 0) {
+    warn(`Build succeeded but no ${variant} AAB was found under ${outDir}`);
+    return;
+  }
+  const aab = bundles.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
+
+  let finalPath = aab;
+  try {
+    const friendly = path.join(ROOT, `BLASTI-v${version}-${variant}.aab`);
+    fs.copyFileSync(aab, friendly);
+    finalPath = friendly;
+  } catch (err) {
+    warn(`Could not copy AAB to the repo root (${err.message}) — using the original path.`);
+  }
+
+  console.log('');
+  console.log('══════════════════════════════════════════════════════════');
+  console.log(`  ✅ BLASTI ${variant.toUpperCase()} AAB built successfully!`);
+  console.log('');
+  console.log(`  ${finalPath}`);
+  console.log('');
+  // 0.6.135 — the AAB is ALWAYS the play edition (verified pre-build); state
+  // it explicitly so the Play Console upload can't be confused with the APK.
+  console.log('  EDITION: PLAY — in-app payments stripped (Google Play policy).');
+  console.log('  Users of this bundle pay via the website APK / desktop / web app.');
+  console.log('  The Android App Bundle is the Google Play upload format —');
+  console.log('  upload it in the Play Console (or distribute it manually;');
+  console.log('  sideloading an AAB needs bundletool: build-apks + install-apks).');
+  console.log('  It can also be attached to the matching version from');
+  console.log('  Admin → Public Apps Settings → Installers (Upload).');
+  console.log('══════════════════════════════════════════════════════════');
+  console.log('');
 }
 
 function reportVariant(variant, version) {
@@ -268,10 +376,19 @@ function reportVariant(variant, version) {
   console.log(`  ${finalPath}`);
   console.log('');
   if (variant === 'release') {
-    console.log('  ⚠️  This RELEASE APK is UNSIGNED (no keystore configured) —');
-    console.log('     Android will refuse to install it. Use the debug APK');
-    console.log('     (`bun run mobile:apk:debug`) for on-device testing, or add');
-    console.log('     a signingConfig to apps/mobile/android/app/build.gradle.');
+    const stable = fs.existsSync(path.join(androidDir, 'app', 'blasti-signing.p12'));
+    const uploaded = (() => {
+      try {
+        const cfg = JSON.parse(fs.readFileSync(path.join(androidDir, 'blasti-release-signing.json'), 'utf8'));
+        return !!(cfg && cfg.storeFile && fs.existsSync(path.resolve(androidDir, String(cfg.storeFile))));
+      } catch { return false; }
+    })();
+    if (!stable && !uploaded && !(process.env.BLASTI_KEYSTORE_PATH || '').trim()) {
+      console.log('  ⚠️  This RELEASE APK is UNSIGNED (no keystore configured) —');
+      console.log('     Android will refuse to install it. Upload a signing key in');
+      console.log('     Admin → Public Apps Settings → App Signing, or use the');
+      console.log('     debug APK (`bun run mobile:apk:debug`) for on-device testing.');
+    }
   } else {
     console.log('  Install it on your phone — pick one:');
     console.log('    1. Copy the APK file to your phone (USB / cloud / chat)');
@@ -297,6 +414,71 @@ function reportApk() {
   for (const variant of variants) reportVariant(variant, version);
 }
 
+function reportBundles() {
+  const variants = [];
+  if (args.includes('bundleDebug')) variants.push('debug');
+  if (args.includes('bundleRelease')) variants.push('release');
+
+  const version = readVersionName();
+  for (const variant of variants) reportBundle(variant, version);
+}
+
+// ─── Export edition gate (0.6.135 — Google Play policy) ────────────────────
+// next.config.ts bakes apps/web/out/blasti-edition.json on EVERY web build:
+//   { edition: 'play' | 'direct', inAppPaymentsEnabled, version, generatedAt }
+//   'play'   → Google Play AAB — payment UI/functions/links stripped.
+//   'direct' → website APK / desktop / web — payments fully available.
+// The AAB and the release APK are now DIFFERENT products and can never be
+// built from the same export: bundle*/AAB requires the play edition,
+// assembleRelease requires the direct edition. If the current export carries
+// the wrong edition the build REFUSES here with the exact fix — silently
+// shipping a payments-enabled AAB to Play (policy rejection) or a
+// payments-stripped APK to the website (users with no way to pay) is the
+// failure mode this gate exists to prevent.
+function readExportEdition() {
+  const marker = path.join(ROOT, 'apps', 'web', 'out', 'blasti-edition.json');
+  try {
+    const data = JSON.parse(fs.readFileSync(marker, 'utf8'));
+    if (data && (data.edition === 'play' || data.edition === 'direct')) return data.edition;
+  } catch { /* missing marker (old export / out/ wiped) → null */ }
+  return null;
+}
+
+function verifyExportEdition() {
+  const wantsPlay = args.includes('bundleRelease') || args.includes('bundleDebug');
+  const wantsDirectRelease = args.includes('assembleRelease');
+  const wantsDebugApk = args.includes('assembleDebug');
+  // Debug APK: local testing only — never distributed, no policy constraint.
+  if (!wantsPlay && !wantsDirectRelease) return;
+
+  const edition = readExportEdition();
+  const required = wantsPlay ? 'play' : 'direct';
+  const tasks = wantsPlay
+    ? 'bundle* (the AAB / Google Play artifact)'
+    : 'assembleRelease (the website-distributed release APK)';
+
+  if (edition !== required) {
+    const found = edition
+      ? `the current apps/web/out export is the "${edition}" edition`
+      : 'no edition marker was found in apps/web/out (stale or non-editioned export)';
+    const fix = wantsPlay
+      ? 'bun run mobile:aab:release   (play edition → AAB)'
+      : 'bun run mobile:apk:release   (direct/full edition → release APK)';
+    die(
+      `EXPORT EDITION MISMATCH — refusing to build.\n` +
+      `  ${tasks} requires the "${required}" edition, but ${found}.\n` +
+      `  Why: the Google Play AAB ships with in-app payments STRIPPED (Play\n` +
+      `  policy), while the website release APK keeps payments ENABLED — they\n` +
+      `  are built from two different web exports, never one.\n` +
+      `  Fix: run:  ${fix}`
+    );
+  }
+  console.log(`[gradle] Export edition verified: "${edition}" (${edition === 'play' ? 'Google Play — in-app payments stripped' : 'full edition — in-app payments enabled'}).`);
+  if (wantsDebugApk && edition === 'play') {
+    warn('assembleDebug is running on the PLAY edition export — this debug APK has payments stripped too (fine for UI testing, not for payment testing).');
+  }
+}
+
 // ─── Run Gradle ──────────────────────────────────────────────────────────────
 
 // Version sync FIRST — build.gradle always matches apps/mobile/package.json
@@ -304,6 +486,15 @@ function reportApk() {
 // name"). Runs before the JDK/SDK checks so the version fixup is applied
 // even when the build environment itself is incomplete.
 syncGradleVersionFromPackage();
+
+// Edition gate SECOND — the export must match the requested artifact type
+// BEFORE any minutes-long Gradle run starts (see readExportEdition above).
+verifyExportEdition();
+
+// Signing-key report BEFORE the JDK/SDK checks — the admin wants to know
+// which key signs the build even when the build environment itself is
+// incomplete (the SDK error below then explains what else to fix).
+signingReport();
 
 const javaHome = detectJavaHome();
 if (!javaHome) {
@@ -342,6 +533,9 @@ const child = spawn(
 child.on('exit', (code) => {
   if (code === 0 && args.some((a) => typeof a === 'string' && a.startsWith('assemble'))) {
     reportApk();
+  }
+  if (code === 0 && args.some((a) => typeof a === 'string' && a.startsWith('bundle'))) {
+    reportBundles();
   }
   process.exit(code === null ? 1 : code);
 });

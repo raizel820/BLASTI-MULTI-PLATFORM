@@ -40,6 +40,13 @@ const DELTA_DIR = path.join(STORAGE_ROOT, 'app-versions')
 export const MAX_CHAIN_HOPS = 5
 
 const DESKTOP_PLATFORMS = new Set(['windows', 'mac', 'linux', 'electron'])
+// Delta-capable Android channels — RELEASE APK + debug APK. 0.6.134:
+// 'android-bundle' (the Play-upload AAB) is deliberately NOT here → any
+// delta request for it returns { ok: false, reason: 'platform-unsupported' }
+// and activation never generates patches for it. That is BY DESIGN: an AAB
+// is only ever uploaded to Google Play, which builds and serves its own
+// device-targeted deltas from the bundle — sideload delta hops for AAB
+// would be meaningless (AABs are not even installable outside Play).
 const APK_PLATFORMS = new Set(['android', 'android-debug'])
 
 function deltaStorageKey(platform: string, from: string, to: string): string {

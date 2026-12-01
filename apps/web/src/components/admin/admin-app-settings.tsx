@@ -4,13 +4,15 @@
  * AdminAppSettings — rebuilt from scratch (Task 4-a).
  *
  * The old 2400-line monolith is gone. This file is now a thin shell: header
- * banner + AdminDeployStatus + a 4-tab body, one file per tab under
+ * banner + AdminDeployStatus + a tab body, one file per tab under
  * components/admin/public-app/:
  *
  *   1. Installers  — live disk tracker (storage-files, activate-file, upload)
- *   2. Versions    — AppVersion records CRUD (create/edit/activate/delete)
- *   3. Update Pusher — version pushes with real delivery stats
- *   4. Devices     — install telemetry (stats, by-version, timeline, devices)
+ *   2. App Signing — release keystore upload for the generated AAB/APK (0.6.133)
+ *   3. Versions    — AppVersion records CRUD (create/edit/activate/delete)
+ *   4. Update Pusher — version pushes with real delivery stats
+ *   5. Devices     — install telemetry (stats, by-version, timeline, devices)
+ *   6. Compatibility — API level gates
  *
  * CONTRACT: lazily imported by app/page.tsx as
  *   import('@/components/admin/admin-app-settings'), 'AdminAppSettings'
@@ -23,6 +25,7 @@ import { motion } from 'framer-motion';
 import { Package, Shield } from 'lucide-react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { InstallersTab } from './public-app/installers-tab';
+import { SigningTab } from './public-app/signing-tab';
 import { VersionsTab } from './public-app/versions-tab';
 import { PusherTab } from './public-app/pusher-tab';
 import { DevicesTab } from './public-app/devices-tab';
@@ -83,6 +86,9 @@ export function AdminAppSettings() {
           <TabsTrigger value="installers" className="text-xs sm:text-sm min-h-[36px] px-3">
             {t('publicAppTabInstallers')}
           </TabsTrigger>
+          <TabsTrigger value="signing" className="text-xs sm:text-sm min-h-[36px] px-3">
+            {t('publicAppTabSigning')}
+          </TabsTrigger>
           <TabsTrigger value="versions" className="text-xs sm:text-sm min-h-[36px] px-3">
             {t('publicAppTabVersions')}
           </TabsTrigger>
@@ -99,6 +105,9 @@ export function AdminAppSettings() {
 
         <TabsContent value="installers" className="mt-3">
           <InstallersTab />
+        </TabsContent>
+        <TabsContent value="signing" className="mt-3">
+          <SigningTab />
         </TabsContent>
         <TabsContent value="versions" className="mt-3">
           <VersionsTab />

@@ -1,6 +1,7 @@
 'use client'
 import { apiFetch } from '@/lib/api-fetch';;
 import { startChargilyCheckout, fetchPaymentSettings, type PublicPaymentSettings } from '@/lib/chargily-checkout';
+import { IN_APP_PAYMENTS_ENABLED } from '@/lib/app-edition';
 import { logTx } from '@/lib/remote-logger';
 import type { TranslationKeys } from '@/i18n';
 
@@ -2989,6 +2990,10 @@ export function AgencySubscription() {
   // branch; the dialog only closes on error (on success the page navigates to
   // the gateway and the payment-result view takes over on return).
   const handlePayOrder = async () => {
+    // 0.6.135 — play edition: hardware-order payment is stripped (Google Play
+    // Payments policy). The trigger buttons are hidden and this guard keeps
+    // the function unreachable even if something else sets the target.
+    if (!IN_APP_PAYMENTS_ENABLED) return;
     if (!payOrderTarget) return;
     setPayOrderSubmitting(true);
     // 0.6.81 — hardware "Pay now" chosen from the subscription page.
@@ -4081,14 +4086,37 @@ export function AgencySubscription() {
                         <div className="w-full h-11 rounded-xl bg-gray-50 dark:bg-gray-800/40 border border-dashed border-gray-300 dark:border-gray-700 flex items-center justify-center text-xs text-muted-foreground">
                           {lang === 'ar' ? 'تواصل مع المسؤول للتفعيل' : lang === 'fr' ? 'Contactez l\'admin pour activer' : 'Contact admin to activate'}
                         </div>
+                      ) : !IN_APP_PAYMENTS_ENABLED ? (
+                        // 0.6.135 — Google Play edition: paying for a plan is
+                        // stripped (Play Payments policy). The plan card stays
+                        // fully visible (price, features, comparison) — only
+                        // the purchase CTA is replaced by a muted, non-action
+                        // notice. No link, no external reference (policy-safe);
+                        // users pay from the website APK / desktop / web app.
+                        <div className="space-y-1.5">
+                          <Button
+                            className="w-full h-11 bg-gray-100 dark:bg-gray-800 text-muted-foreground hover:bg-gray-100 dark:hover:bg-gray-800 cursor-not-allowed rounded-xl"
+                            disabled
+                            title={t('paymentsUnavailablePlayDesc')}
+                          >
+                            <Info className="h-4 w-4 me-2" />
+                            {t('paymentsUnavailablePlay')}
+                          </Button>
+                          <p className="text-[10px] leading-snug text-muted-foreground text-center">
+                            {t('paymentsUnavailablePlayDesc')}
+                          </p>
+                        </div>
                       ) : (
                         <Button
                           className="w-full h-11 font-semibold rounded-xl shadow-lg bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white shadow-emerald-500/20 transition-all duration-300"
                           onClick={() => {
                             // Defense-in-depth: FREE is the built-in default
                             // tier and is never purchasable — never open the
-                            // payment flow for it.
+                            // payment flow for it. 0.6.135 — the play-edition
+                            // branch above makes this unreachable, but the
+                            // guard stays so the dialog can never open.
                             if (plan.name.toUpperCase() === 'FREE') return;
+                            if (!IN_APP_PAYMENTS_ENABLED) return;
                             setSelectedPlan(plan);
                             setShowPaymentDialog(true);
                           }}
@@ -4347,8 +4375,10 @@ export function AgencySubscription() {
                           <p className="text-[10px] text-muted-foreground">{t('perMonth')}</p>
                         )}
                         {/* Instant online payment for a pending UPFRONT order —
-                            only when the Chargily gateway is configured. */}
-                        {isPending && order.paymentModel === 'UPFRONT' && chargilyEnabled && (
+                            only when the Chargily gateway is configured.
+                            0.6.135 — hidden entirely on the Google Play edition
+                            (no in-app payment CTAs, Play Payments policy). */}
+                        {IN_APP_PAYMENTS_ENABLED && isPending && order.paymentModel === 'UPFRONT' && chargilyEnabled && (
                           <Button
                             type="button"
                             size="sm"
@@ -4671,15 +4701,18 @@ export function AgencySubscription() {
         </Card>
       </motion.div>
 
-      {/* ─── Payment Dialog (with optional hardware picker) ─── */}
-      <PaymentDialog
-        open={showPaymentDialog}
-        onOpenChange={setShowPaymentDialog}
-        selectedPlan={selectedPlan}
-        onSuccess={fetchSubscription}
-        hardware={hardwareProp}
-        chargilyEnabled={chargilyEnabled}
-      />
+      {/* ─── Payment Dialog (with optional hardware picker) ───
+          0.6.135 — never rendered on the Google Play edition. */}
+      {IN_APP_PAYMENTS_ENABLED && (
+        <PaymentDialog
+          open={showPaymentDialog}
+          onOpenChange={setShowPaymentDialog}
+          selectedPlan={selectedPlan}
+          onSuccess={fetchSubscription}
+          hardware={hardwareProp}
+          chargilyEnabled={chargilyEnabled}
+        />
+      )}
 
       {/* ─── 0.6.88 — Cancel-pending-payment confirmation (gateway-aware) ─── */}
       <AlertDialog
@@ -4726,7 +4759,10 @@ export function AgencySubscription() {
           root, outside the nested cards. ─── */}
       <InvoiceQrScannerDialog open={scannerOpen} onOpenChange={setScannerOpen} />
 
-      {/* ─── Pay Now Dialog (Chargily checkout for a pending UPFRONT hardware order) ─── */}
+      {/* ─── Pay Now Dialog (Chargily checkout for a pending UPFRONT hardware order) ───
+          0.6.135 — never rendered on the Google Play edition (no in-app
+          payment method chooser, Play Payments policy). */}
+      {IN_APP_PAYMENTS_ENABLED && (
       <Dialog
         open={!!payOrderTarget}
         onOpenChange={(o) => {
@@ -4777,6 +4813,7 @@ export function AgencySubscription() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      )}
 
       {/* ─── Cancel Subscription AlertDialog ─── */}
       <AlertDialog open={cancelDialogOpen} onOpenChange={setCancelDialogOpen}>

@@ -8119,6 +8119,50 @@ function createApp() {
       // position reassignment loop removed — position is not a schema field
 
       emitEvent('queue:completed', { agencyId, reservation })
+      // 0.6.134 — OFFLINE STATS RECORDING: feed the completed ACTIVE duration
+      // (calledAt → completedAt) into the local ServiceDurationStats mirror so
+      // the offline deterministic ETA engine (lib/eta-local.js, eta-core v2)
+      // self-learns on this desktop exactly like the cloud does. Fire-and-
+      // forget — a stats failure must never affect the business write.
+      try {
+        const etaLocal = require('./lib/eta-local')
+        const durationMinutes =
+          existing && existing.calledAt
+            ? (now.getTime() - new Date(existing.calledAt).getTime()) / 60000
+            : undefined
+        if (Number.isFinite(durationMinutes) && durationMinutes > 0) {
+          let staffId = null
+          if (reservation.counterId) {
+            try {
+              const counterRow = await db.counter.findUnique({
+                where: { id: reservation.counterId },
+                select: { staffId: true },
+              })
+              staffId = counterRow ? counterRow.staffId : null
+            } catch { /* staff tier optional */ }
+          }
+          // businessDefaultMinutes feeds the engine's hard-bounds gate — the
+          // agency average when readable, else the engine default (10).
+          let businessDefaultMinutes
+          try {
+            const agencyRow = await db.agency.findUnique({
+              where: { id: agencyId },
+              select: { averageServiceTime: true },
+            })
+            businessDefaultMinutes = agencyRow ? agencyRow.averageServiceTime : undefined
+          } catch { /* hard-bounds default kicks in */ }
+          etaLocal
+            .recordLocalCompletion(db, {
+              agencyId,
+              serviceId: reservation.serviceId,
+              staffId,
+              businessDefaultMinutes,
+              durationMinutes,
+              completedAt: now,
+            })
+            .catch(() => { /* best-effort */ })
+        }
+      } catch { /* stats recording must never break the completion */ }
       // 0.6.89 — QUEUE event: local completion (service time when calledAt
       // survived on the pre-read).
       require('./lib/queue-event').queueEvent(

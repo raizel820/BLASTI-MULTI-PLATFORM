@@ -14,6 +14,7 @@ import {
   Apple,
   Laptop,
   Globe,
+  Package,
   type LucideIcon,
 } from 'lucide-react';
 import type { InstallerPlatform } from '@/lib/admin-upload';
@@ -190,6 +191,9 @@ export const PLATFORM_META: {
   icon: LucideIcon;
 }[] = [
   { key: 'android', labelAr: 'أندرويد', labelEn: 'Android', icon: Smartphone },
+  // 0.6.134 — Play-upload AAB channel: never sideloaded, never in public
+  // update checks, no delta patches (Play builds its own from the bundle).
+  { key: 'android-bundle', labelAr: 'حزمة Play (AAB)', labelEn: 'Play Bundle (AAB)', icon: Package },
   // Debug-APK channel: debug-keystore build, installable on any device without
   // signing secrets. Kept OUT of public update checks — tester distribution only.
   { key: 'android-debug', labelAr: 'أندرويد (تجريبي)', labelEn: 'Android Debug', icon: Smartphone },

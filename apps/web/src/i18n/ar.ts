@@ -1242,6 +1242,8 @@ const ar = {
   stepReceipt: 'الإيصال',
   stepReview: 'مراجعة وتقديم',
   goToPayment: 'اشترك الآن',
+  paymentsUnavailablePlay: 'الدفع غير متاح في هذا الإصدار',
+  paymentsUnavailablePlayDesc: 'المدفوعات داخل التطبيق معطلة في إصدار Google Play من BLASTI. للدفع أو شحن رسائل SMS، استخدم تطبيق الويب BLASTI أو تطبيق سطح المكتب أو ملف APK من موقع BLASTI.',
   mostValue: 'الأفضل قيمة',
   planComparison: 'مقارنة الباقات',
   maxQueues: 'الحد الأقصى للطوابير',

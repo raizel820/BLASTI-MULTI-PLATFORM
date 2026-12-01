@@ -5,6 +5,9 @@ import { validateBody, kioskJoinSchema } from '../lib/validations'
 import { emitQueueEvent, emitKioskEvent } from '../lib/realtime-emit'
 import { enforceRateLimit, KIOSK_RATE_LIMIT, KIOSK_READ_RATE_LIMIT, isRateLimitError, rateLimitErrorResponse, recordSuccessfulRequest, recordFailedRequest } from '../lib/rate-limit'
 import { calculateETA, getEffectiveServiceTime, filterGhostTickets } from '../lib/eta-calculator'
+// 0.6.134 — kiosk walk-in joins take their initial estimate from the v2 engine
+// (same brain as the pushed 'eta:update' stream); display refreshes stay legacy.
+import { etaForJoin } from '../lib/eta-engine'
 import { recordSyncChange } from '../lib/sync-helpers'
 // Task 2-a — kiosk joins create reservations → invalidate cached public GETs
 // that expose reservation-derived numbers (/api/stats, /api/agencies).
@@ -55,45 +58,16 @@ app.post('/join', async (c) => {
     const activeCount = await db.reservation.count({ where: { agencyId, status: { in: ['WAITING', 'CALLED'] } } })
     if (activeCount >= agency.maxActiveReservations) return c.json({ success: false, error: 'Queue is full' }, 400)
 
-    const waitingCount = await db.reservation.count({ where: { agencyId, serviceId, status: 'WAITING' } })
+    // 0.6.134 — the waiting count now lives inside etaForJoin (peopleAhead);
+    // the join path no longer needs its own query.
 
-    // ── Unified ETA: use the same advanced engine as the mobile app ──
-    // Fetch historical data for accurate service time estimation
-    const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
-    const recentCompleted = await db.reservation.findMany({
-      where: {
-        agencyId,
-        status: 'COMPLETED',
-        calledAt: { not: null },
-        completedAt: { gte: sevenDaysAgo },
-      },
-      select: { calledAt: true, completedAt: true, joinedAt: true },
-      take: 200,
-    })
-    const effective = getEffectiveServiceTime(recentCompleted, agency.averageServiceTime)
-
-    // Count active non-stale counters (phantom counter protection)
-    const fortyFiveMinsAgo = new Date(Date.now() - 45 * 60 * 1000)
-    const activeCounters = await db.counter.count({
-      where: {
-        isActive: true,
-        staffId: { not: null },
-        branch: { agencyId, isActive: true },
-        updatedAt: { gte: fortyFiveMinsAgo },
-      },
-    })
-
-    const isPaused = agency.queueSettings.length > 0 ? agency.queueSettings[0].isPaused : false
-    const eta = calculateETA({
-      peopleAhead: waitingCount,
-      avgServiceTimeMinutes: effective.avgMinutes,
-      activeCounters: activeCounters || 1,
-      historicalVarianceFactor: effective.varianceFactor,
-      isPaused,
-      historicalSampleSize: effective.sampleSize,
-    })
+    // ── Unified ETA (0.6.134) — the v2 engine (same brain as the mobile app
+    // AND the pushed 'eta:update' stream) drives the kiosk join estimate.
+    // etaForJoin degrades internally to the legacy closed-form and never
+    // throws, so a cold/failed engine cannot break a kiosk dispensing.
+    const joinEta = await etaForJoin(agencyId, serviceId)
     // Use the max of the range as the single persisted estimate (matches mobile display)
-    const estimatedWait = eta.estimatedMaxMinutes
+    const estimatedWait = Math.max(1, joinEta.estimatedMaxMinutes)
 
     const reservation = await db.$transaction(async (tx) => {
       const cnt = await tx.reservation.count({ where: { agencyId, status: { in: ['WAITING', 'CALLED'] } } })

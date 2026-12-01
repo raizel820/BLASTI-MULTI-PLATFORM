@@ -29,6 +29,7 @@ import {
 } from '@/lib/chargily-checkout';
 import { viewToUrl } from '@/lib/route-map';
 import { logTx } from '@/lib/remote-logger';
+import { IN_APP_PAYMENTS_ENABLED } from '@/lib/app-edition';
 import {
   isValidPaymentReturnView,
   resolvePaymentReturnView,
@@ -887,7 +888,11 @@ export function PaymentResult() {
                     <Loader2 className="h-4 w-4" />
                     {t('refreshStatus')}
                   </Button>
-                  {data?.checkoutUrl && (
+                  {/* 0.6.135 — the "open the hosted checkout page" button is an
+                      out-of-app purchase CTA: hidden on the Google Play
+                      edition (the status itself stays visible — status views
+                      are read-only and policy-safe). */}
+                  {IN_APP_PAYMENTS_ENABLED && data?.checkoutUrl && (
                     <Button
                       variant="outline"
                       onClick={() => openCheckoutUrl(data.checkoutUrl as string)}

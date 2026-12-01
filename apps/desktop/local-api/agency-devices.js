@@ -47,6 +47,13 @@ const crypto = require('crypto')
 const net = require('net')
 const scanner = require('./lib/discovery-scanner')
 const castService = require('./lib/cast-service')
+// 0.6.134 — OFFLINE ETA ENGINE WIRING: the desktop's eta-core v2 adapter
+// (deterministic mode, 'local_offline') now drives the kiosk join + status
+// estimates instead of the naive people×avg math; completions feed the local
+// stats mirror (see index.js). Every call degrades internally, and the old
+// closed-form stays as the explicit fallback — offline ETAs get smarter
+// without ever becoming a new failure mode.
+const etaLocal = require('./lib/eta-local')
 // 0.6.106 — device-to-device pairing delivery: unicast the offer to the
 // discovered phone/tablet's own UDP pairing listener (:3082).
 const { sendPairingOfferUdp } = require('./lib/pairing-offer-udp')
@@ -4065,7 +4072,22 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
       }
 
       const waitingCount = await db.reservation.count({ where: { agencyId, serviceId, status: 'WAITING' } })
-      const estimatedWait = kioskSimpleEta(waitingCount, agency.averageServiceTime)
+      // 0.6.134 — offline ETA: the deterministic eta-core v2 engine (learned
+      // local stats → ladder → conditional survival) replaces the naive
+      // people×avg estimate; kioskSimpleEta stays the fallback whenever the
+      // engine is unavailable (bundle missing, cold DB, internal error).
+      let estimatedWait
+      try {
+        const localEta = await etaLocal.computeLocalEta(db, agencyId, { serviceId })
+        const svcEta = localEta && localEta.available
+          ? (localEta.services || []).find((s) => s.serviceId === serviceId)
+          : null
+        estimatedWait = (svcEta && Number.isFinite(svcEta.p90) && svcEta.p90 > 0)
+          ? Math.max(1, svcEta.p90)
+          : kioskSimpleEta(waitingCount, agency.averageServiceTime)
+      } catch {
+        estimatedWait = kioskSimpleEta(waitingCount, agency.averageServiceTime)
+      }
       const walkInName = (customerName && customerName.trim()) || 'Anonymous'
       const joinedAt = new Date()
 
@@ -4258,7 +4280,18 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
         queueStats: {
           waiting,
           currentServing: currentlyServingList.length > 0 ? currentlyServingList[0].ticketNumber : null,
-          estimatedWait: kioskSimpleEta(waiting, agency.averageServiceTime),
+          // 0.6.134 — engine-driven offline estimate (deterministic eta-core),
+          // naive closed-form fallback. Best-effort: a failure keeps the old math.
+          estimatedWait: await (async () => {
+            try {
+              const localEta = await etaLocal.computeLocalEta(db, agency.id, {})
+              if (localEta && localEta.available) {
+                const maxP90 = (localEta.services || []).reduce((acc, s) => Math.max(acc, Number.isFinite(s.p90) ? s.p90 : 0), 0)
+                if (maxP90 > 0) return Math.round(maxP90)
+              }
+            } catch { /* fall through to the closed-form */ }
+            return kioskSimpleEta(waiting, agency.averageServiceTime)
+          })(),
           currentlyServingList,
         },
         deviceId: device ? device.id : null,

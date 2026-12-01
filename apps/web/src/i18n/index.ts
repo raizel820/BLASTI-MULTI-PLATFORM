@@ -2,6 +2,8 @@ import ar from './ar';
 import type { TranslationKeys as ArTranslationKeys } from './ar';
 import { splitAdditionsByLanguage } from './06128-additions';
 import { splitAdditions06129ByLanguage } from './06129-additions';
+import { splitAdditions06133ByLanguage } from './06133-additions';
+import { splitAdditions06134ByLanguage } from './06134-additions';
 
 // 0.6.128 — the reservation-redesign/language-controls release ships its 16
 // new strings as a standalone additions module (see 06128-additions.ts —
@@ -12,12 +14,18 @@ import { splitAdditions06129ByLanguage } from './06129-additions';
 // (06129-additions.ts): the release train must stay pushable through the
 // GitHub contents API, which replaces whole files only — the ~300KB
 // dictionaries cannot be round-tripped.
+// 0.6.133 — same pattern for the App Signing section strings
+// (06133-additions.ts).
+// 0.6.134 — same pattern for the server-side release-build section
+// (06134-additions.ts): AAB + release APK pair built and signed ON THE VPS.
 const ADDITIONS_06128 = splitAdditionsByLanguage();
 const ADDITIONS_06129 = splitAdditions06129ByLanguage();
+const ADDITIONS_06133 = splitAdditions06133ByLanguage();
+const ADDITIONS_06134 = splitAdditions06134ByLanguage();
 const ADDITIONS = {
-  ar: { ...ADDITIONS_06128.ar, ...ADDITIONS_06129.ar },
-  fr: { ...ADDITIONS_06128.fr, ...ADDITIONS_06129.fr },
-  en: { ...ADDITIONS_06128.en, ...ADDITIONS_06129.en },
+  ar: { ...ADDITIONS_06128.ar, ...ADDITIONS_06129.ar, ...ADDITIONS_06133.ar, ...ADDITIONS_06134.ar },
+  fr: { ...ADDITIONS_06128.fr, ...ADDITIONS_06129.fr, ...ADDITIONS_06133.fr, ...ADDITIONS_06134.fr },
+  en: { ...ADDITIONS_06128.en, ...ADDITIONS_06129.en, ...ADDITIONS_06133.en, ...ADDITIONS_06134.en },
 };
 
 export type TranslationKeys = ArTranslationKeys
@@ -32,7 +40,31 @@ export type TranslationKeys = ArTranslationKeys
   | 'notifChannelWhatsapp' | 'notifChannelWhatsappDesc'
   | 'notifChannelBoth' | 'notifChannelBothDesc'
   | 'onboardingAlertsTitle' | 'onboardingAlertsDesc' | 'queueEventsTitle'
-  | 'ownerAccountPrefsTitle' | 'ownerAccountPrefsDesc';
+  | 'ownerAccountPrefsTitle' | 'ownerAccountPrefsDesc'
+  // 0.6.133 — Public Apps Settings → App Signing
+  | 'publicAppTabSigning' | 'signingTitle' | 'signingDesc' | 'signingStatusTitle'
+  | 'signingNotConfigured' | 'signingNotConfiguredDesc' | 'signingConfigured'
+  | 'signingNextBuildNote' | 'signingVerified' | 'signingNotVerified'
+  | 'signingUpdated' | 'signingFingerprint' | 'signingBuildSource'
+  | 'signingBuildSourceUploaded' | 'signingBuildSourceEnv' | 'signingBuildSourceStable'
+  | 'signingFileLabel' | 'signingFileAccept' | 'signingAliasLabel' | 'signingStoreTypeLabel'
+  | 'signingStoreTypeAuto' | 'signingStorePassLabel' | 'signingKeyPassLabel' | 'signingKeyPassHint'
+  | 'signingUploadBtn' | 'signingReplaceBtn' | 'signingRemoveBtn'
+  | 'signingMissingFields' | 'signingUploadDone' | 'signingUploadFailed' | 'signingVerifying'
+  | 'signingKeytoolHint' | 'signingRemoveConfirmTitle' | 'signingRemoveConfirmDesc'
+  | 'signingRemoveConfirmAction' | 'signingRemoved' | 'signingHowToTitle'
+  | 'signingHowToCmd' | 'signingHowToDesc' | 'signingHowToPublishDesc'
+  | 'signingWarnTitle' | 'signingWarnDesc'
+  // 0.6.134 — server-side release build (App Signing → Build on server)
+  | 'buildTitle' | 'buildDesc' | 'buildPrecheckTitle' | 'buildPrecheckSigning'
+  | 'buildPrecheckJava' | 'buildPrecheckSdk' | 'buildPrecheckGradle'
+  | 'buildPrecheckOk' | 'buildPrecheckMissing' | 'buildPrecheckBuildVersion'
+  | 'buildBtn' | 'buildBtnRunning' | 'buildCancelBtn' | 'buildStarted'
+  | 'buildConflict' | 'buildFailed' | 'buildSucceeded' | 'buildCancelled'
+  | 'buildStepQueued' | 'buildStepPrecheck' | 'buildStepWebExport' | 'buildStepCapSync'
+  | 'buildStepGradle' | 'buildStepRegister' | 'buildStepDone'
+  | 'buildLogTitle' | 'buildArtifactsTitle' | 'buildDraftNote' | 'buildAabNote'
+  | 'buildApkNote' | 'buildSameKeyNote';
 
 export type Language = 'ar' | 'fr' | 'en';
 

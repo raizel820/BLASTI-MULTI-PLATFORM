@@ -16,11 +16,12 @@
     },
     "apps/api": {
       "name": "@blasti/api",
-      "version": "0.6.121",
+      "version": "0.6.133",
       "dependencies": {
         "@blasti/binary-delta": "workspace:*",
         "@blasti/core": "workspace:*",
         "@blasti/db": "workspace:*",
+        "@blasti/eta-core": "workspace:*",
         "@hono/node-server": "^1.14.0",
         "firebase-admin": "^12",
         "hono": "^4.7.0",
@@ -37,9 +38,10 @@
     },
     "apps/desktop": {
       "name": "@blasti/desktop",
-      "version": "0.6.121",
+      "version": "0.6.133",
       "dependencies": {
         "@blasti/binary-delta": "workspace:*",
+        "@blasti/eta-core": "workspace:*",
         "@hono/node-server": "^2.0.12",
         "@prisma/client": "^6.11.1",
         "bcryptjs": "^2.4.3",
@@ -59,7 +61,7 @@
     },
     "apps/mobile": {
       "name": "@blasti/mobile",
-      "version": "0.6.121",
+      "version": "0.6.133",
       "dependencies": {
         "@capacitor/app": "^8.0.0",
         "@capacitor/camera": "^8.0.0",
@@ -82,7 +84,7 @@
     },
     "apps/web": {
       "name": "@blasti/web",
-      "version": "0.6.121",
+      "version": "0.6.133",
       "dependencies": {
         "@nozbe/watermelondb": "^0.28.0",
         "@radix-ui/react-alert-dialog": "^1.1.14",
@@ -155,6 +157,10 @@
         "prisma": "^6.11.1",
       },
     },
+    "packages/eta-core": {
+      "name": "@blasti/eta-core",
+      "version": "0.1.0",
+    },
   },
   "packages": {
     "@alloc/quick-lru": ["@alloc/quick-lru@5.2.0", "", {}, "sha512-UrcABB+4bUrFABwbluTIBErXwvbsU/V7TZWfmbgJfbkwiBuziS9gxdODUyuiecfdGQ85jglMW6juS3+z5TsKLw=="],
@@ -202,6 +208,8 @@
     "@blasti/db": ["@blasti/db@workspace:packages/db"],
 
     "@blasti/desktop": ["@blasti/desktop@workspace:apps/desktop"],
+
+    "@blasti/eta-core": ["@blasti/eta-core@workspace:packages/eta-core"],
 
     "@blasti/mobile": ["@blasti/mobile@workspace:apps/mobile"],
 

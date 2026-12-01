@@ -1,5 +1,5 @@
 import type { NextConfig } from "next";
-import { readFileSync } from "fs";
+import { readFileSync, writeFileSync, mkdirSync } from "fs";
 import { resolve } from "path";
 import { networkInterfaces } from "os";
 
@@ -60,6 +60,50 @@ const mobileReleaseEnv = readMobileReleaseEnv();
 // mobile file precedence; the `env:` key below re-asserts it for inlining.
 Object.assign(process.env, mobileReleaseEnv);
 
+// ─── 0.6.135 — BLASTI APP EDITION (Google Play policy) ──────────────
+// Resolution order: NEXT_PUBLIC_BLASTI_EDITION (explicit) > the mobile
+// release env file (just merged above) > BLASTI_EDITION (npm scripts use
+// the non-prefixed name) > 'direct' (full edition with payments).
+//   play   → Google Play AAB: every payment-starting surface is stripped.
+//   direct → website APK / desktop / web app: payments fully available.
+// scripts/gradle.js and apps/api app-builds.ts read the baked marker below
+// and REFUSE to produce release artifacts when edition and task disagree
+// (bundleRelease requires play, assembleRelease requires direct), so the
+// AAB/APK pair can never silently swap editions.
+const editionRaw = String(
+  process.env.NEXT_PUBLIC_BLASTI_EDITION ||
+  process.env.BLASTI_EDITION ||
+  "",
+).trim().toLowerCase();
+const BLASTI_EDITION = editionRaw === "play" ? "play" : "direct";
+process.env.NEXT_PUBLIC_BLASTI_EDITION = BLASTI_EDITION;
+
+// Bake a machine-readable marker INTO the export. `public/` is copied
+// verbatim into out/ (and from there into the Capacitor android assets by
+// `cap sync`), so every consumer reads the same truth:
+//   • scripts/gradle.js           → apps/web/out/blasti-edition.json
+//   • the mobile app at runtime   → GET /blasti-edition.json (own origin)
+//   • humans                      → open the file
+// The app-edition.ts module itself carries the compile-time constant —
+// this marker only exists so BUILD tooling can verify the export without
+// scanning minified JS. Gitignored; regenerated on every build.
+try {
+  mkdirSync(resolve(__dirname, "public"), { recursive: true });
+  writeFileSync(
+    resolve(__dirname, "public", "blasti-edition.json"),
+    JSON.stringify(
+      {
+        edition: BLASTI_EDITION,
+        inAppPaymentsEnabled: BLASTI_EDITION === "direct",
+        version: JSON.parse(readFileSync(resolve(__dirname, "package.json"), "utf8")).version,
+        generatedAt: new Date().toISOString(),
+      },
+      null,
+      2,
+    ) + "\n",
+  );
+} catch { /* read-only FS — build tooling falls back to a warning */ }
+
 // Task 41-b — phones/tablets on the same Wi-Fi open the dev server via this
 // machine's LAN IP (http://<pc-ip>:3000). Next.js 16 blocks cross-origin
 // requests to dev assets (/_next/*) for any origin not listed in
@@ -101,6 +145,10 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_BLASTI_VERSION: JSON.parse(
       readFileSync(resolve(__dirname, "package.json"), "utf8"),
     ).version as string,
+    // 0.6.135 — inlined into the client bundle (see the resolution block
+    // above): app-edition.ts compiles to a constant, so the Play bundle
+    // tree-shakes the payment code paths.
+    NEXT_PUBLIC_BLASTI_EDITION: BLASTI_EDITION,
   },
 
   reactStrictMode: true,

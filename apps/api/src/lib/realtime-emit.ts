@@ -30,6 +30,12 @@
  */
 
 import { recordDataUsage } from './data-usage'
+// 0.6.134 — ETA real-time wiring: every queue/reservation mutation event now
+// ALSO triggers the debounced ETA recompute + 'eta:update' broadcast (§6 of
+// the ETA Engine v2.0 spec). Previously scheduleEtaRecalculation was only
+// invoked by the 60-second overtime tick, so pushed ETAs could lag reality
+// by up to a minute after join/call/cancel bursts.
+import { scheduleEtaRecalculation } from './eta-broadcaster'
 
 const REALTIME_SERVICE_PORT = 3003
 // Prefer the env var (set in .env as REALTIME_SERVICE_URL); fall back to localhost
@@ -90,6 +96,11 @@ export type QueueEventType =
   | 'queue:resumed'
   | 'queue:position-changed'
   | 'queue:settings-updated'
+  // 0.6.134 — the ETA engine's versioned prediction broadcast (§6 of the ETA
+  // Engine v2.0 spec) rides the same agency-room channel. It is emitted by
+  // eta-broadcaster.ts through emitQueueEvent, so the union must admit it
+  // (this also fixes the long-standing tsc error on that call site).
+  | 'eta:update'
 
 export type ReservationEventType =
   | 'reservation:created'
@@ -202,6 +213,12 @@ export interface AdminEventPayload {
 /**
  * Emit a queue event to all clients in an agency room.
  * Used when queue state changes (call next, complete, join, pause, etc.)
+ *
+ * 0.6.134 — queue-mutation events additionally schedule the coalesced ETA
+ * recompute (250 ms debounce, in-flight guard, stale-output guard inside
+ * eta-broadcaster.ts) so every display/mobile/kiosk client receives an
+ * 'eta:update' push reflecting the new state within ~250 ms instead of
+ * waiting for the 60 s overtime tick.
  */
 export async function emitQueueEvent(
   type: QueueEventType,
@@ -209,6 +226,9 @@ export async function emitQueueEvent(
   data: Record<string, unknown> = {}
 ): Promise<boolean> {
   try {
+    // ETA-relevant mutations — every event except pure passthroughs. All of
+    // them change either the waiting set, counter availability or pause state.
+    scheduleEtaRecalculation(agencyId)
     const body = JSON.stringify({ type, agencyId, data })
     const response = await fetch(`${REALTIME_SERVICE_URL}/emit`, {
       method: 'POST',
@@ -226,6 +246,10 @@ export async function emitQueueEvent(
 
 /**
  * Emit a reservation event to the agency room and optionally to a specific customer.
+ *
+ * 0.6.134 — reservation create/update/cancel changes the scheduled-ticket set
+ * the simulation consumes (FIXED_TIME_LATER / FUTURE_DATE arrivals with
+ * attendance probabilities) — schedule the same coalesced ETA recompute.
  */
 export async function emitReservationEvent(
   type: ReservationEventType,
@@ -234,6 +258,7 @@ export async function emitReservationEvent(
   data: Record<string, unknown> = {}
 ): Promise<boolean> {
   try {
+    scheduleEtaRecalculation(agencyId)
     const body = JSON.stringify({ type, agencyId, userId, data })
     const response = await fetch(`${REALTIME_SERVICE_URL}/emit`, {
       method: 'POST',

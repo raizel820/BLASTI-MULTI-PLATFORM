@@ -7,9 +7,11 @@ import {
   CreditCard,
   Star,
   Loader2,
+  Info,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import type { ProfileSmsWalletProps } from './profile-types';
+import { IN_APP_PAYMENTS_ENABLED } from '@/lib/app-edition';
 
 const smsPacks = [
   { count: 20, price: 200 },
@@ -84,6 +86,20 @@ export function ProfileSmsWallet({
             </div>
           </div>
           <p className="text-sm font-medium text-foreground mb-3">{t('smsPacksTitle')}</p>
+          {!IN_APP_PAYMENTS_ENABLED ? (
+            /* 0.6.135 — Google Play edition: SMS top-up purchases are
+               stripped (Play Payments policy — SMS credit is a digital
+               good). The wallet stats above stay fully visible; only the
+               purchase grid is replaced by a muted, link-free notice.
+               Users top up from the website APK / desktop / web app. */
+            <div className="rounded-xl border border-dashed border-gray-300 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/40 p-4 text-center">
+              <Info className="h-5 w-5 text-muted-foreground mx-auto mb-2" />
+              <p className="text-xs font-medium text-foreground">{t('paymentsUnavailablePlay')}</p>
+              <p className="text-[10px] text-muted-foreground mt-1 leading-snug">
+                {t('paymentsUnavailablePlayDesc')}
+              </p>
+            </div>
+          ) : (
           <div className="grid grid-cols-2 gap-2">
             {smsPacks.map((pack) => {
               const packId = String(pack.count);
@@ -122,6 +138,7 @@ export function ProfileSmsWallet({
               );
             })}
           </div>
+          )}
         </CardContent>
       </Card>
     </motion.div>

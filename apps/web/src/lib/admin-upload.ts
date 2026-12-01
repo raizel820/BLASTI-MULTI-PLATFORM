@@ -40,6 +40,7 @@ import { apiFetch } from './api-fetch';
 
 export type InstallerPlatform =
   | 'android'
+  | 'android-bundle'
   | 'android-debug'
   | 'ios'
   | 'electron'
@@ -49,6 +50,7 @@ export type InstallerPlatform =
 
 export const INSTALLER_PLATFORMS: InstallerPlatform[] = [
   'android',
+  'android-bundle',
   'android-debug',
   'ios',
   'electron',
@@ -60,6 +62,10 @@ export const INSTALLER_PLATFORMS: InstallerPlatform[] = [
 /** Valid installer extensions per platform (used by the picker hint + detection). */
 const EXT_PLATFORM_MAP: Record<string, InstallerPlatform> = {
   apk: 'android',
+  // 0.6.134 — the Android App Bundle (Play upload format) is its OWN
+  // platform channel: Play-upload only, no sideload downloads, no delta
+  // patches (Play builds its own device-targeted deltas from the bundle).
+  aab: 'android-bundle',
   ipa: 'ios',
   exe: 'windows',
   msi: 'windows',
@@ -111,6 +117,9 @@ export function detectInstallerMeta(fileName: string): DetectedInstallerMeta {
   }
 
   if (!platform && ext === 'apk' && lower.includes('debug')) platform = 'android-debug';
+  // 0.6.134 — "android-bundle" in the name (or .aab extension below) wins over
+  // the plain-android prefix so the Play bundle never lands on the APK channel.
+  if (!platform && lower.includes('android-bundle')) platform = 'android-bundle';
   if (!platform && lower.includes('electron')) platform = 'electron';
   if (!platform && ext && EXT_PLATFORM_MAP[ext]) platform = EXT_PLATFORM_MAP[ext];
 

@@ -121,6 +121,13 @@ import { adminServicePolicyRoutes } from './routes/admin-service-policies'
 // P0-5: kiosk routes MOUNTED (mount-or-delete decision) — offline-queue.ts calls /api/kiosk/join; unmounted it 404'd
 import { kioskRoutes } from './routes/kiosk'
 import { appVersionRoutes } from './routes/app-versions'
+// 0.6.133 — release signing-key management (Public Apps Settings → App Signing):
+// the admin uploads the keystore + passwords; the AAB/APK release build reads it.
+import { appSigningRoutes } from './routes/app-signing'
+// 0.6.134 — SERVER-SIDE release builder (AAB + release APK pair): the VPS
+// builds and signs both artifacts with the uploaded key — GitHub never sees
+// the key material and never builds release artifacts.
+import { appBuildRoutes } from './routes/app-builds'
 // Delta Updates (0.6.59) — boot-time self-heal of missing hop patches
 import { scheduleBootDeltaSelfHeal } from './lib/app-version-deltas'
 // Public App Settings rebuild — real device install tracking + update pusher
@@ -850,6 +857,9 @@ app.route('/api/lan-topology', lanTopologyRoutes)
 // Task 42-b — user-created agency fields/industries (global dictionary).
 app.route('/api/agency-categories', agencyCategoriesRoutes)
 app.route('/api/app-versions', appVersionRoutes)
+app.route('/api/app-signing', appSigningRoutes)
+// 0.6.134 — server-side signed release builder (AAB + APK pair)
+app.route('/api/app-builds', appBuildRoutes)
 // Public App Settings rebuild — device telemetry + update pusher
 app.route('/api/app-installs', appInstallRoutes)
 app.route('/api/system', systemStatusRoutes)

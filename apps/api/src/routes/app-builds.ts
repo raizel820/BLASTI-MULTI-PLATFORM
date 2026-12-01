@@ -1,0 +1,689 @@
+import { Hono } from 'hono'
+import type { Context } from 'hono'
+import fs from 'fs'
+import path from 'path'
+import os from 'os'
+import crypto from 'crypto'
+import { spawn, type ChildProcessByStdio } from 'child_process'
+import type { Readable } from 'stream'
+import { fileURLToPath } from 'url'
+import { db } from '@blasti/db'
+import { requireAdmin, authErrorResponse } from '../lib/auth'
+import { auditLog } from '../lib/audit'
+import { STORAGE_ROOT } from '../lib/storage'
+
+/**
+ * app-builds — SERVER-SIDE RELEASE BUILDER (0.6.134, Public Apps Settings →
+ * App Signing → "Build on server").
+ * ─────────────────────────────────────────────────────────────────────────────
+ *
+ * WHERE THE ARTIFACTS ARE BUILT (the admin's question, answered in code):
+ *
+ *   GitHub Actions NEVER builds release artifacts. CI (build-installers.yml)
+ *   builds only the desktop .exe and the DEBUG APK — the machine-local
+ *   distribution keystore used there is committed for sideload update-in-place.
+ *   The RELEASE pair (AAB + release APK) is built HERE, on the BLASTI VPS,
+ *   by this route: it drives the same Gradle pipeline the local CLI uses
+ *   (web export → Capacitor sync → gradle bundleRelease + assembleRelease)
+ *   inside the repo checkout the VPS already serves from.
+ *
+ * WHY THE KEY STAYS ON THE VPS (strict security standard):
+ *
+ *   The signing key uploaded in Public Apps Settings → App Signing lives in
+ *   <android>/uploaded-signing/ next to the Android project, with its config
+ *   in blasti-release-signing.json. Both are GITIGNORED — they never travel
+ *   through GitHub, never appear in any workflow log, and are never returned
+ *   by any API (see app-signing.ts: GET returns presence flags only). This
+ *   route refuses to start a build when NO signing source resolves (uploaded
+ *   key or the machine-local stable keystore) — unsigned release artifacts
+ *   cannot be produced through this endpoint, period.
+ *
+ * WHAT ONE BUILD PRODUCES (the pair — built from TWO SEPARATE web exports):
+ *
+ *   Google Play policy (0.6.135) makes the pair two different products, so a
+ *   single web export can no longer feed both Gradle tasks. The job runs
+ *   TWO passes:
+ *
+ *     PASS 1/2 — PLAY EDITION (BLASTI_EDITION=play baked into the export):
+ *       every payment-starting surface is stripped (no checkout dialog, no
+ *       "Subscribe Now" CTA, no SMS-pack purchase, no external payment
+ *       links); subscriptions/invoices/status stay read-only. →
+ *       bundleRelease →
+ *
+ *   1. BLASTI-v<version>-release.aab  → registered as platform 'android-bundle'
+ *      (draft). The AAB is the Google Play upload format ONLY — the mobile
+ *      app never downloads it, no delta patches are generated for it (Play
+ *      builds its own device-targeted deltas), and it never appears in the
+ *      public download section.
+ *
+ *     PASS 2/2 — DIRECT/FULL EDITION (BLASTI_EDITION=direct baked in):
+ *       payments fully enabled — this is the distribution users actually pay
+ *       through (website APK / desktop / web app). →
+ *       assembleRelease →
+ *
+ *   2. BLASTI-v<version>-release.apk  → registered as platform 'android'
+ *      (draft). SIGNED BY THE SAME KEY (Gradle resolves ONE signingConfig for
+ *      the release buildType and applies it to both bundle and assemble
+ *      tasks). Activating it enables the full delta-update pipeline for
+ *      sideloaded devices (APK_PLATFORMS includes 'android').
+ *
+ *   scripts/gradle.js independently VERIFIES the baked edition marker
+ *   (apps/web/out/blasti-edition.json) before each Gradle run and refuses a
+ *   mismatched build — the passes below therefore cannot silently swap
+ *   editions even if an env var is lost somewhere.
+ *
+ *   Both rows land as DRAFTS — an admin activates them in the Installers tab
+ *   exactly like CI uploads.
+ *
+ * SECURITY
+ *   • POST/GET/cancel require an admin session (deploy-token is deliberately
+ *     NOT accepted — starting a signed release build is a secret-management
+ *     operation, same policy as app-signing.ts).
+ *   • Only ONE build at a time; concurrent POSTs get 409.
+ *   • Build output streams to a log file under <storage>/app-builds/ and a
+ *     bounded tail is returned by GET — the log contains Gradle output but
+ *     NEVER the passwords (Gradle reads them from the config file, not env).
+ *   • Every start/success/failure is audit-logged.
+ */
+
+const app = new Hono()
+
+// ─── Repo layout paths ──────────────────────────────────────────────────────
+
+function repoRoot(): string {
+  const fromEnv = (process.env.BLASTI_REPO_ROOT || '').trim()
+  if (fromEnv) return path.resolve(fromEnv)
+  // here = <repo>/apps/api/src/routes → four levels up = <repo> root
+  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..')
+}
+
+function androidProjectDir(): string {
+  const fromEnv = (process.env.BLASTI_ANDROID_DIR || '').trim()
+  if (fromEnv) return path.resolve(fromEnv)
+  return path.join(repoRoot(), 'apps', 'mobile', 'android')
+}
+
+/** Mirrors gradle.js — package.json is the mobile source of truth. */
+function mobileVersion(): string | null {
+  try {
+    const pkg = JSON.parse(
+      fs.readFileSync(path.join(repoRoot(), 'apps', 'mobile', 'package.json'), 'utf8'),
+    ) as { version?: string }
+    if (typeof pkg.version === 'string' && /^\d+\.\d+\.\d+/.test(pkg.version)) {
+      return pkg.version.split('-')[0]
+    }
+  } catch { /* unreadable — no version */ }
+  return null
+}
+
+/** Same deterministic versionCode formula as scripts/gradle.js. */
+function versionCodeFrom(version: string): number {
+  const [maj = '0', min = '0', pat = '0'] = version.split('.')
+  return Number(maj) * 1_000_000 + Number(min) * 1_000 + Number(pat)
+}
+
+/** Which signing source gradle resolves (same priority as app/build.gradle). */
+function resolveSigningSource(): 'uploaded' | 'stable' | 'none' {
+  const androidDir = androidProjectDir()
+  try {
+    const cfg = JSON.parse(fs.readFileSync(path.join(androidDir, 'blasti-release-signing.json'), 'utf8')) as {
+      storeFile?: string
+    }
+    if (cfg?.storeFile && fs.existsSync(path.resolve(androidDir, String(cfg.storeFile)))) return 'uploaded'
+  } catch { /* no config */ }
+  if (fs.existsSync(path.join(androidDir, 'app', 'blasti-signing.p12'))) return 'stable'
+  return 'none'
+}
+
+// ─── Environment prechecks (displayed in the UI, checked before starting) ───
+
+interface Prechecks {
+  signingSource: 'uploaded' | 'stable' | 'none'
+  signingVerified: boolean | null
+  javaAvailable: boolean
+  sdkAvailable: boolean
+  gradleWrapperAvailable: boolean
+  repoRoot: string
+  mobileVersion: string | null
+}
+
+function looksLikeSdk(dir: string | undefined): boolean {
+  if (!dir) return false
+  try {
+    return ['platform-tools', 'platforms', 'build-tools'].some((sub) =>
+      fs.existsSync(path.join(dir, sub)),
+    )
+  } catch { return false }
+}
+
+function javaLooksAvailable(): boolean {
+  const javaHome = process.env.JAVA_HOME
+  if (javaHome) {
+    try { fs.accessSync(path.join(javaHome, 'bin', 'java'), fs.constants.X_OK) } catch { /* fall through */ }
+    try {
+      if (fs.existsSync(path.join(javaHome, 'bin', 'java'))) return true
+    } catch { /* fall through */ }
+  }
+  // Common Linux JVM locations (the VPS is Linux; other platforms best-effort)
+  try {
+    const jvmRoots = ['/usr/lib/jvm']
+    for (const root of jvmRoots) {
+      if (!fs.existsSync(root)) continue
+      for (const entry of fs.readdirSync(root)) {
+        if (fs.existsSync(path.join(root, entry, 'bin', 'java'))) return true
+      }
+    }
+  } catch { /* ignore */ }
+  return false
+}
+
+function sdkLooksAvailable(): boolean {
+  if (looksLikeSdk(process.env.ANDROID_HOME)) return true
+  if (looksLikeSdk(process.env.ANDROID_SDK_ROOT)) return true
+  // local.properties written by a previous build/Android Studio wins next.
+  try {
+    const props = fs.readFileSync(path.join(androidProjectDir(), 'local.properties'), 'utf8')
+    const m = /sdk\.dir\s*=\s*(.+)/.exec(props)
+    if (m && looksLikeSdk(m[1].trim().replace(/\\\\/g, '\\'))) return true
+  } catch { /* no local.properties */ }
+  try {
+    const home = os.homedir()
+    return looksLikeSdk(path.join(home, 'Android', 'Sdk'))
+      || looksLikeSdk('/opt/android-sdk')
+      || looksLikeSdk('/usr/local/android-sdk')
+  } catch { return false }
+}
+
+function prechecks(): Prechecks {
+  const signingSource = resolveSigningSource()
+  let signingVerified: boolean | null = null
+  if (signingSource === 'uploaded') {
+    try {
+      const cfg = JSON.parse(
+        fs.readFileSync(path.join(androidProjectDir(), 'blasti-release-signing.json'), 'utf8'),
+      ) as { verified?: boolean }
+      signingVerified = typeof cfg.verified === 'boolean' ? cfg.verified : null
+    } catch { /* keep null */ }
+  }
+  return {
+    signingSource,
+    signingVerified,
+    javaAvailable: javaLooksAvailable(),
+    sdkAvailable: sdkLooksAvailable(),
+    gradleWrapperAvailable: fs.existsSync(path.join(androidProjectDir(), 'gradlew')),
+    repoRoot: repoRoot(),
+    mobileVersion: mobileVersion(),
+  }
+}
+
+// ─── Build job state (in-memory; one build at a time) ───────────────────────
+
+type JobStatus = 'running' | 'success' | 'failed' | 'cancelled'
+type JobStep = 'queued' | 'precheck' | 'web-export' | 'cap-sync' | 'gradle' | 'register' | 'done'
+
+interface BuildArtifact {
+  platform: 'android-bundle' | 'android'
+  fileName: string
+  storageKey: string
+  sizeBytes: number
+  sha256: string
+  appVersionId: string | null
+  created: boolean
+}
+
+interface BuildJob {
+  id: string
+  status: JobStatus
+  step: JobStep
+  version: string
+  startedAt: string
+  finishedAt: string | null
+  error: string | null
+  /** Rolling tail (last ~400 lines) for the status endpoint. */
+  logTail: string[]
+  logFile: string
+  artifacts: BuildArtifact[]
+  signingSource: Prechecks['signingSource']
+}
+
+let activeJob: BuildJob | null = null
+let activeChild: ChildProcessByStdio<null, Readable, Readable> | null = null
+
+const LOG_DIR = path.join(STORAGE_ROOT, 'app-builds')
+const MAX_TAIL_LINES = 400
+const STEP_TIMEOUT_MS: Record<string, number> = {
+  'web-export': 20 * 60_000,
+  'cap-sync': 5 * 60_000,
+  gradle: 45 * 60_000,
+}
+const JOB_TIMEOUT_MS = 75 * 60_000
+
+function pushLog(job: BuildJob, line: string): void {
+  job.logTail.push(line)
+  if (job.logTail.length > MAX_TAIL_LINES) job.logTail.splice(0, job.logTail.length - MAX_TAIL_LINES)
+}
+
+function statusPayload(job: BuildJob | null) {
+  return {
+    job: job
+      ? {
+          id: job.id,
+          status: job.status,
+          step: job.step,
+          version: job.version,
+          startedAt: job.startedAt,
+          finishedAt: job.finishedAt,
+          error: job.error,
+          logTail: job.logTail,
+          artifacts: job.artifacts,
+          signingSource: job.signingSource,
+        }
+      : null,
+    building: !!job && job.status === 'running',
+    prechecks: prechecks(),
+  }
+}
+
+// ─── Child-process plumbing ─────────────────────────────────────────────────
+
+function bunBin(): string {
+  // The API always runs under Bun — reuse the SAME binary so no PATH probe
+  // is needed on a headless VPS.
+  return process.execPath || 'bun'
+}
+
+interface RunResult {
+  code: number
+  timedOut: boolean
+}
+
+/** Run one build step, streaming output into the job log. Rejects on failure. */
+function runStep(
+  job: BuildJob,
+  step: Exclude<JobStep, 'queued' | 'precheck' | 'done' | 'register'>,
+  cmd: string[],
+  cwd: string,
+  env: Record<string, string> = {},
+): Promise<RunResult> {
+  return new Promise((resolve) => {
+    job.step = step
+    pushLog(job, `$ ${cmd.join(' ')}  (cwd: ${cwd})`)
+    const child = spawn(cmd[0], cmd.slice(1), {
+      cwd,
+      env: {
+        ...process.env,
+        NEXT_TELEMETRY_DISABLED: '1',
+        ...env,
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    })
+    activeChild = child
+
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      pushLog(job, `[timeout] step "${step}" exceeded ${Math.round(STEP_TIMEOUT_MS[step] / 60_000)} min — killing`)
+      try { child.kill('SIGKILL') } catch { /* already gone */ }
+    }, STEP_TIMEOUT_MS[step] ?? 30 * 60_000)
+
+    const onLine = (buf: Buffer) => {
+      for (const line of buf.toString('utf8').split(/\r?\n/)) {
+        if (line.trim()) pushLog(job, line.length > 400 ? `${line.slice(0, 400)}…` : line)
+      }
+    }
+    child.stdout.on('data', onLine)
+    child.stderr.on('data', onLine)
+
+    child.on('exit', (code) => {
+      clearTimeout(timer)
+      activeChild = null
+      pushLog(job, `[exit] step "${step}" → code ${code}${timedOut ? ' (timed out)' : ''}`)
+      resolve({ code: code ?? 1, timedOut })
+    })
+    child.on('error', (err) => {
+      clearTimeout(timer)
+      activeChild = null
+      pushLog(job, `[error] step "${step}" failed to start: ${err.message}`)
+      resolve({ code: 127, timedOut: false })
+    })
+  })
+}
+
+// ─── Artifact registration (the pair → two draft AppVersion rows) ───────────
+
+function findBuiltArtifact(repoRootDir: string, androidDir: string, ext: '.aab' | '.apk'): string | null {
+  const version = mobileVersion()
+  const candidates: string[] = []
+  if (version) {
+    candidates.push(path.join(repoRootDir, `BLASTI-v${version}-release${ext}`))
+  }
+  if (ext === '.aab') {
+    candidates.push(path.join(androidDir, 'app', 'build', 'outputs', 'bundle', 'release'))
+  } else {
+    candidates.push(path.join(androidDir, 'app', 'build', 'outputs', 'apk', 'release'))
+  }
+  for (const candidate of candidates) {
+    try {
+      const st = fs.statSync(candidate)
+      if (st.isFile()) return candidate
+      // directory — newest artifact wins
+      const files = fs.readdirSync(candidate).filter((f) => f.endsWith(ext))
+        .map((f) => path.join(candidate, f))
+        .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
+      if (files[0]) return files[0]
+    } catch { /* try next */ }
+  }
+  return null
+}
+
+async function registerArtifact(
+  job: BuildJob,
+  builtPath: string,
+  platform: 'android-bundle' | 'android',
+  version: string,
+): Promise<BuildArtifact> {
+  const buffer = fs.readFileSync(builtPath)
+  const hash = crypto.createHash('sha256').update(buffer).digest('hex')
+  const originalName = path.basename(builtPath)
+  const storageKey = `mobile/${platform}-${version}-${Date.now()}-${originalName.replace(/[^a-zA-Z0-9._-]/g, '_')}`
+  const targetPath = path.join(STORAGE_ROOT, 'app-versions', storageKey)
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true })
+  fs.writeFileSync(targetPath, buffer)
+
+  const versionCode = versionCodeFrom(version)
+  const notes =
+    platform === 'android-bundle'
+      ? `Server-built Google Play bundle (AAB) — PLAY edition: in-app payments stripped per Google Play policy (users pay via the website APK / desktop / web app). Signed with the configured app-signing key by build ${job.id}.`
+      : `Server-built release APK — FULL edition: in-app payments enabled (the distribution users pay through). Signed with the SAME key as the matching AAB (build ${job.id}). Delta updates apply once activated.`
+
+  // Upsert: a re-build of the same platform+version replaces the draft's
+  // binary metadata instead of failing on the unique (platform, version).
+  const existing = await db.appVersion.findUnique({
+    where: { platform_version: { platform, version } },
+  })
+
+  const data = {
+    fileStorageKey: storageKey,
+    fileStorageProvider: 'local' as const,
+    fileName: originalName,
+    fileSize: buffer.length,
+    fileHash: hash,
+    downloadUrl: '',
+  }
+
+  let row
+  let created = false
+  if (existing) {
+    row = await db.appVersion.update({ where: { id: existing.id }, data })
+  } else {
+    created = true
+    row = await db.appVersion.create({
+      data: {
+        platform,
+        version,
+        versionCode,
+        releaseNotes: notes,
+        isPublished: false, // draft — the admin activates in the Installers tab
+        ...data,
+      },
+    })
+  }
+  await db.appVersion.update({
+    where: { id: row.id },
+    data: { downloadUrl: `/api/app-versions/${row.id}/download` },
+  })
+
+  return {
+    platform,
+    fileName: originalName,
+    storageKey,
+    sizeBytes: buffer.length,
+    sha256: hash,
+    appVersionId: row.id,
+    created,
+  }
+}
+
+// ─── The build pipeline ─────────────────────────────────────────────────────
+
+async function runBuildJob(job: BuildJob): Promise<void> {
+  const root = repoRoot()
+  const androidDir = androidProjectDir()
+
+  /** One edition pass: web export (edition baked) → cap sync → one Gradle task. */
+  async function editionPass(
+    pass: 1 | 2,
+    edition: 'play' | 'direct',
+    gradleTask: 'bundleRelease' | 'assembleRelease',
+  ): Promise<void> {
+    pushLog(
+      job,
+      `[pass ${pass}/2] EDITION "${edition}" → ${gradleTask} (` +
+        (edition === 'play'
+          ? 'Google Play AAB — in-app payments stripped per Play policy'
+          : 'website release APK — in-app payments fully enabled') +
+        `)`,
+    )
+
+    // Web static export with the PRODUCTION mobile env baked in
+    // (BLASTI_MOBILE_BUILD=1 — same as the local release scripts) plus the
+    // EDITION for this pass. next.config.ts inlines it into the bundle AND
+    // bakes out/blasti-edition.json, which gradle.js verifies below.
+    // NODE_OPTIONS caps the Next build heap so the export cannot OOM-kill
+    // the serving web process on smaller VPS boxes (2-core/2-4 GB): the
+    // build failing with "heap out of memory" is recoverable (retry on a
+    // bigger machine), a kernel OOM-kill of blasti-web is not.
+    const webExport = await runStep(job, 'web-export', [bunBin(), 'run', '--filter', '@blasti/web', 'build:export'], root, {
+      BLASTI_MOBILE_BUILD: '1',
+      BLASTI_EDITION: edition,
+      NODE_OPTIONS: '--max-old-space-size=2048',
+    })
+    if (webExport.code !== 0) throw new Error(`Web export failed (pass ${pass}, edition ${edition}, exit ${webExport.code}) — see the build log.`)
+
+    // Capacitor sync (web assets → android project)
+    const capSync = await runStep(job, 'cap-sync', [bunBin(), 'run', '--filter', '@blasti/mobile', 'cap:sync:android'], root)
+    if (capSync.code !== 0) throw new Error(`Capacitor sync failed (pass ${pass}, exit ${capSync.code}) — see the build log.`)
+
+    // ONE Gradle task per pass. scripts/gradle.js auto-detects JAVA_HOME/SDK,
+    // syncs versionName/versionCode from apps/mobile/package.json, verifies
+    // the baked edition marker (refuses a mismatch), and reports the active
+    // signing key. The SAME signingConfig applies to both passes.
+    const gradle = await runStep(job, 'gradle', [bunBin(), path.join(root, 'scripts', 'gradle.js'), gradleTask], androidDir)
+    if (gradle.code !== 0) throw new Error(`Gradle ${gradleTask} failed (pass ${pass}, edition ${edition}, exit ${gradle.code}) — see the build log.`)
+  }
+
+  try {
+    // 1. Precheck — never start an UNSIGNED release build.
+    job.step = 'precheck'
+    const signing = resolveSigningSource()
+    if (signing === 'none') {
+      throw new Error(
+        'No signing key resolves on this server (no uploaded key, no stable keystore) — refusing to build an UNSIGNED release. Upload a signing key in Public Apps Settings → App Signing first.',
+      )
+    }
+    const version = mobileVersion()
+    if (!version) throw new Error('Could not read the mobile app version from apps/mobile/package.json.')
+    if (!fs.existsSync(path.join(androidDir, 'gradlew'))) {
+      throw new Error(`Gradle wrapper missing at ${path.join(androidDir, 'gradlew')}.`)
+    }
+    job.signingSource = signing
+
+    // 2. PASS 1/2 — PLAY edition export → AAB (Google Play upload format).
+    await editionPass(1, 'play', 'bundleRelease')
+
+    // 3. PASS 2/2 — DIRECT edition export → release APK (the distribution
+    //    users pay through; same signing key as the AAB).
+    await editionPass(2, 'direct', 'assembleRelease')
+
+    // 4. Register the pair as draft AppVersions.
+    job.step = 'register'
+    const aab = findBuiltArtifact(root, androidDir, '.aab')
+    const apk = findBuiltArtifact(root, androidDir, '.apk')
+    if (!aab && !apk) throw new Error('Gradle exited 0 but no AAB/APK artifact was found in the expected output locations.')
+
+    if (aab) {
+      pushLog(job, `[register] AAB → ${aab}`)
+      job.artifacts.push(await registerArtifact(job, aab, 'android-bundle', version))
+    }
+    if (apk) {
+      pushLog(job, `[register] APK → ${apk}`)
+      job.artifacts.push(await registerArtifact(job, apk, 'android', version))
+    }
+
+    job.step = 'done'
+    job.status = 'success'
+    job.finishedAt = new Date().toISOString()
+    pushLog(job, `[done] build ${job.id} succeeded — ${job.artifacts.length} artifact(s) registered as draft versions.`)
+
+    try {
+      await auditLog.userAction({
+        userId: '',
+        action: 'SETTINGS_UPDATE',
+        entityType: 'QUEUE_SETTINGS',
+        entityId: 'app-builds',
+        details: {
+          action: 'release-build-succeeded',
+          buildId: job.id,
+          version,
+          signingSource: job.signingSource,
+          artifacts: job.artifacts.map((a) => ({ platform: a.platform, size: a.sizeBytes })),
+        },
+      })
+    } catch { /* audit is best-effort */ }
+  } catch (err) {
+    job.status = job.status === 'cancelled' ? 'cancelled' : 'failed'
+    job.error = String((err as Error).message || err).slice(0, 500)
+    job.finishedAt = new Date().toISOString()
+    job.step = job.status === 'cancelled' ? job.step : 'done'
+    pushLog(job, `[failed] ${job.error}`)
+    try {
+      await auditLog.userAction({
+        userId: '',
+        action: 'SETTINGS_UPDATE',
+        entityType: 'QUEUE_SETTINGS',
+        entityId: 'app-builds',
+        details: {
+          action: 'release-build-failed',
+          buildId: job.id,
+          error: job.error,
+        },
+      })
+    } catch { /* audit is best-effort */ }
+  }
+}
+
+// ─── Routes ─────────────────────────────────────────────────────────────────
+
+app.get('/', async (c: Context) => {
+  try {
+    await requireAdmin(c)
+    return c.json({ success: true, ...statusPayload(activeJob) })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as never)
+  }
+})
+
+app.post('/', async (c: Context) => {
+  try {
+    const session = await requireAdmin(c)
+    if (activeJob && activeJob.status === 'running') {
+      return c.json(
+        { success: false, error: `A release build is already running (step: ${activeJob.step}) — wait for it to finish or cancel it first.` },
+        409,
+      )
+    }
+
+    const pre = prechecks()
+    if (pre.signingSource === 'none') {
+      return c.json(
+        { success: false, error: 'No signing key configured — upload a keystore in Public Apps Settings → App Signing first (unsigned release builds are refused).' },
+        400,
+      )
+    }
+    if (!pre.mobileVersion) {
+      return c.json({ success: false, error: 'Could not read the mobile app version (apps/mobile/package.json).' }, 400)
+    }
+
+    fs.mkdirSync(LOG_DIR, { recursive: true })
+    const id = `build-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`
+    const job: BuildJob = {
+      id,
+      status: 'running',
+      step: 'queued',
+      version: pre.mobileVersion,
+      startedAt: new Date().toISOString(),
+      finishedAt: null,
+      error: null,
+      logTail: [],
+      logFile: path.join(LOG_DIR, `${id}.log`),
+      artifacts: [],
+      signingSource: pre.signingSource,
+    }
+    activeJob = job
+    pushLog(job, `[start] release build ${id} — version ${pre.mobileVersion}, signing source: ${pre.signingSource}`)
+    pushLog(job, '[editions] TWO passes: play export → AAB (payments stripped, Play policy) then direct export → release APK (payments enabled).')
+    pushLog(job, `[security] the signing key and passwords NEVER leave this server — GitHub/CI receive nothing.`)
+
+    // Fire-and-forget: the POST returns immediately; GET / polls the status.
+    void runBuildJob(job).finally(() => {
+      // Flush the tail to the persistent log file once at the end.
+      try {
+        fs.writeFileSync(job.logFile, job.logTail.join('\n') + '\n')
+      } catch { /* storage issue — the in-memory tail still serves GET */ }
+    })
+
+    // Hard job-level timeout watchdog (steps have their own timeouts; this
+    // catches a hung pipeline overall).
+    setTimeout(() => {
+      if (activeJob === job && job.status === 'running' && Date.now() - new Date(job.startedAt).getTime() > JOB_TIMEOUT_MS) {
+        try { activeChild?.kill('SIGKILL') } catch { /* noop */ }
+        job.status = 'failed'
+        job.error = `Build exceeded the ${Math.round(JOB_TIMEOUT_MS / 60_000)}-minute overall limit and was killed.`
+        job.finishedAt = new Date().toISOString()
+        pushLog(job, `[failed] ${job.error}`)
+      }
+    }, JOB_TIMEOUT_MS + 1_000)
+
+    try {
+      await auditLog.userAction({
+        userId: session?.id || '',
+        action: 'SETTINGS_UPDATE',
+        entityType: 'QUEUE_SETTINGS',
+        entityId: 'app-builds',
+        details: {
+          action: 'release-build-started',
+          buildId: id,
+          version: pre.mobileVersion,
+          signingSource: pre.signingSource,
+        },
+      })
+    } catch { /* audit is best-effort */ }
+
+    return c.json({ success: true, message: 'Release build started — this polls to completion via GET /api/app-builds.', ...statusPayload(job) })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as never)
+  }
+})
+
+app.post('/cancel', async (c: Context) => {
+  try {
+    await requireAdmin(c)
+    if (!activeJob || activeJob.status !== 'running') {
+      return c.json({ success: false, error: 'No build is currently running.' }, 400)
+    }
+    try { activeChild?.kill('SIGKILL') } catch { /* already gone */ }
+    activeJob.status = 'cancelled'
+    activeJob.error = 'Cancelled by an admin.'
+    activeJob.finishedAt = new Date().toISOString()
+    pushLog(activeJob, '[cancelled] cancelled by an admin — any partially built artifacts are discarded (not registered).')
+    return c.json({ success: true, message: 'Build cancelled.', ...statusPayload(activeJob) })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as never)
+  }
+})
+
+export const appBuildRoutes = app

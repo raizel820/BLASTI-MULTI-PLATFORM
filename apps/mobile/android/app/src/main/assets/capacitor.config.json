@@ -10,12 +10,12 @@
 		"SplashScreen": {
 			"launchShowDuration": 2500,
 			"launchAutoHide": true,
+			"launchFadeOutDuration": 300,
 			"backgroundColor": "#10b981",
 			"showSpinner": true,
 			"spinnerColor": "#ffffff",
 			"splashFullScreen": true,
-			"splashImmersive": true,
-			"launchFadeOutDuration": 300
+			"splashImmersive": true
 		},
 		"StatusBar": {
 			"style": "LIGHT",
