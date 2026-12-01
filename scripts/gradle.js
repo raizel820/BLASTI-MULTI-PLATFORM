@@ -62,6 +62,20 @@
  *       MEMORY here and passed to Gradle as env vars — the JSON on disk no
  *       longer holds plaintext passwords.
  *
+ * 0.6.140 — AAPT2 PROVISIONING FIELD FIX (build-1796129461856 died silently):
+ *   every failed apt command now prints its exit code + last output lines
+ *   into the build log (0.6.138 swallowed them, so the log could only say
+ *   "provisioning failed"); Ubuntu ARM skips the impossible libc6:amd64
+ *   multiarch route — ports.ubuntu.com carries NO amd64 packages (those
+ *   live on archive.ubuntu.com), so Ubuntu goes straight to the arch:all
+ *   cross packages (libc6-amd64-cross / libstdc++6-amd64-cross); new final
+ *   fallback extracts the .debs with dpkg -x into an SDK-local sysroot —
+ *   no dpkg-database install and no root required; qemu likewise: apt
+ *   install → download+extract; a lib64 → lib symlink is ensured in the
+ *   sysroot because qemu -L resolves the x86_64 loader through lib64/.
+ *   setup-android-build-env.sh pre-provisions the emulation stack at setup
+ *   time so a release build never gambles on apt mid-flight.
+ *
  * 0.6.138 — ARM64 AAPT2 FIX + SIGNED-ARTIFACT VERIFICATION + SIGNING FIXES:
  *   build-1796118899501 (v0.6.137) failed on the ARM64 VPS at
  *   :app:mergeReleaseResources — Google Maven ships AAPT2 for Linux as an
@@ -755,14 +769,25 @@ function verifyExportEdition() {
 // OFFICIAL x86_64 binary runnable on ARM64, trying in order:
 //   1. a native aarch64 AAPT2 pre-placed at <sdk>/aapt2-arm64/aapt2,
 //   2. an x86_64 AAPT2 that already executes (binfmt_misc + qemu registered),
-//   3. AUTO-PROVISION: install qemu-user-static + the x86_64 glibc runtime
-//      (libc6:amd64/libstdc++6:amd64, cross-package fallback) and pass Gradle
-//      -Pandroid.aapt2FromMavenOverride=<wrapper> — a tiny sh wrapper that
-//      exec's qemu-x86_64(-static) with the official Maven AAPT2 (exact AGP
-//      version, extracted with the JDK's jar tool) or the build-tools aapt2.
+//   3. AUTO-PROVISION (0.6.140 ladder, with FULL apt diagnostics in the log):
+//      qemu-x86_64:    apt install qemu-user-static → apt download + dpkg -x
+//                      into <sdk>/aapt2-emul/qemu (no dpkg database needed),
+//      x86_64 runtime: multiarch libc6:amd64 (DEBIAN only — deb.debian.org
+//                      serves amd64; Ubuntu ports does NOT, so libc6:amd64
+//                      can never resolve there) → arch:all cross packages
+//                      libc6-amd64-cross + libstdc++6-amd64-cross → apt
+//                      download + dpkg -x into an SDK-local sysroot,
+//      and pass Gradle -Pandroid.aapt2FromMavenOverride=<wrapper> — a tiny
+//      sh wrapper that exec's qemu-x86_64(-static) with the official Maven
+//      AAPT2 (exact AGP version, extracted with the JDK's jar tool) or the
+//      build-tools aapt2.
 // Everything provisioned lives OUTSIDE the repo (inside the Android SDK dir)
 // and every candidate is proven with a real `aapt2 version` run BEFORE Gradle
 // starts. Signing material is never touched.
+// FIELD NOTE (build-1796129461856, v0.6.139): the first ladder failed
+// SILENTLY — apt output was swallowed, so the log only said "failed". Every
+// failed apt command now prints its last output lines, and Ubuntu hosts
+// skip the impossible multiarch route up front.
 
 let verificationFailed = false;
 let resolvedJavaHome = null;
@@ -852,88 +877,249 @@ function extractMavenAapt2(jarPath, javaHome, sdk) {
   return bin;
 }
 
-function findQemuX64() {
+function findQemuX64(sdk) {
   for (const name of ['qemu-x86_64-static', 'qemu-x86_64']) {
     const r = runTool('which', [name], { timeout: 5000 });
     const p = (r.stdout || '').trim().split('\n')[0];
     if (p && fs.existsSync(p)) return p;
   }
-  for (const p of ['/usr/bin/qemu-x86_64-static', '/usr/bin/qemu-x86_64', '/usr/local/bin/qemu-x86_64-static']) {
+  const paths = ['/usr/bin/qemu-x86_64-static', '/usr/bin/qemu-x86_64', '/usr/local/bin/qemu-x86_64-static'];
+  if (sdk) paths.push(path.join(sdk, 'aapt2-emul', 'qemu', 'usr', 'bin', 'qemu-x86_64-static'));
+  for (const p of paths) {
     if (fs.existsSync(p)) return p;
   }
   return null;
 }
 
 /** Where the x86_64 glibc loader lives: '' = system paths, or a -L sysroot. */
-function x64LoaderPrefix() {
-  if (fs.existsSync('/lib64/ld-linux-x86-64.so.2')) return '';                                           // multiarch
-  if (fs.existsSync('/usr/x86_64-linux-gnu/lib/ld-linux-x86-64.so.2')) return '/usr/x86_64-linux-gnu'; // cross packages
+function x64LoaderPrefix(sdk) {
+  const candidates = [
+    { dir: '', ld: '/lib64/ld-linux-x86-64.so.2' },                                          // multiarch
+    { dir: '/usr/x86_64-linux-gnu', ld: '/usr/x86_64-linux-gnu/lib/ld-linux-x86-64.so.2' },  // cross packages
+    { dir: '/usr/x86_64-linux-gnu', ld: '/usr/x86_64-linux-gnu/lib64/ld-linux-x86-64.so.2' },
+  ];
+  if (sdk) {
+    // SDK-local sysroot laid down by the apt-download + dpkg -x fallback.
+    const sys = path.join(sdk, 'aapt2-emul', 'x64-sysroot', 'usr', 'x86_64-linux-gnu');
+    candidates.push({ dir: sys, ld: path.join(sys, 'lib', 'ld-linux-x86-64.so.2') });
+    candidates.push({ dir: sys, ld: path.join(sys, 'lib64', 'ld-linux-x86-64.so.2') });
+  }
+  for (const c of candidates) {
+    if (fs.existsSync(c.ld)) return c.dir;
+  }
   return null; // missing
+}
+
+/** Distro id from /etc/os-release ("debian", "ubuntu", …) — '' when unknown. */
+function linuxDistroId() {
+  try {
+    const rel = fs.readFileSync('/etc/os-release', 'utf8');
+    const m = rel.match(/^ID=["']?([A-Za-z0-9._-]+)["']?\s*$/m);
+    return m ? m[1].toLowerCase() : '';
+  } catch { return ''; }
+}
+
+function hasCommand(cmd) {
+  const r = runTool('sh', ['-c', `command -v ${cmd} >/dev/null 2>&1`], { timeout: 5000 });
+  return r.status === 0;
 }
 
 function runningAsRoot() {
   return process.platform !== 'win32' && typeof process.getuid === 'function' && process.getuid() === 0;
 }
 
-/** Best-effort `apt-get install` with one `apt-get update` retry (root only). */
-function aptInstall(pkgs) {
-  const env = { ...process.env, DEBIAN_FRONTEND: 'noninteractive' };
-  let r = runTool('apt-get', ['install', '-y', ...pkgs], { env, timeout: 600000 });
-  if (r.status !== 0) {
-    runTool('apt-get', ['update'], { env, timeout: 600000 });
-    r = runTool('apt-get', ['install', '-y', ...pkgs], { env, timeout: 600000 });
-  }
+// ─── apt plumbing with REAL diagnostics (0.6.140) ──────────────────────────
+// build-1796129461856 proved "silent failure" is the worst failure mode:
+// every apt command's output was swallowed, so the build log could only say
+// "provisioning failed". Every apt call now reports its exit code and the
+// last output lines. DPkg::Lock::Timeout keeps a concurrently running
+// unattended-upgrades from insta-killing the install.
+
+const APT_LOCK_OPTS = ['-o', 'DPkg::Lock::Timeout=300'];
+
+function aptLogTail(r, what) {
+  const lines = `${r.stdout || ''}\n${r.stderr || ''}`
+    .split('\n').map((l) => l.trim()).filter(Boolean);
+  warn(`${what} failed (exit ${r.status}${r.error ? `, ${r.error.message}` : ''}) — last output:`);
+  for (const line of lines.slice(-10)) warn(`    | ${line}`);
+  if (lines.length === 0) warn('    | (no output captured)');
+}
+
+/** One apt-get update per failed install — enough for stale package lists. */
+function aptUpdateOnce() {
+  const r = runTool('apt-get', ['update', ...APT_LOCK_OPTS], { timeout: 600000 });
+  if (r.status !== 0) aptLogTail(r, 'apt-get update');
   return r.status === 0;
 }
 
-/** Make x86_64 ELF binaries runnable through qemu-user. null = impossible. */
-function ensureX64Runtime() {
-  let qemu = findQemuX64();
-  let prefix = x64LoaderPrefix();
-  if (qemu && prefix !== null) return { qemu, prefix };
+/** apt-get install with an update+retry pass; false + logged tail on failure. */
+function aptInstallLogged(pkgs) {
+  const env = { ...process.env, DEBIAN_FRONTEND: 'noninteractive' };
+  let r = runTool('apt-get', ['install', '-y', ...APT_LOCK_OPTS, ...pkgs], { env, timeout: 600000 });
+  if (r.status !== 0) {
+    aptUpdateOnce();
+    r = runTool('apt-get', ['install', '-y', ...APT_LOCK_OPTS, ...pkgs], { env, timeout: 600000 });
+  }
+  if (r.status !== 0) aptLogTail(r, `apt-get install ${pkgs.join(' ')}`);
+  else log(`Installed: ${pkgs.join(' ')}`);
+  return r.status === 0;
+}
 
-  if (!runningAsRoot()) {
-    warn('qemu-user and/or the x86_64 runtime libraries are missing and this is not a root shell — cannot auto-provision.');
+/** apt-get download per package (no install, no dpkg database) → .deb paths. */
+function aptDownloadEach(pkgs, destDir) {
+  fs.mkdirSync(destDir, { recursive: true });
+  for (const p of pkgs) {
+    runTool('apt-get', ['download', p], { cwd: destDir, timeout: 300000 });
+  }
+  const debs = fs.readdirSync(destDir)
+    .filter((f) => f.endsWith('.deb'))
+    .map((f) => path.join(destDir, f));
+  if (debs.length > 0) {
+    log(`Downloaded ${debs.length} .deb package(s) → ${destDir}`);
+    return debs;
+  }
+  aptLogTail(
+    { status: 1, stdout: '', stderr: 'apt-get download produced no .deb files (package unknown to the apt lists? universe disabled?)' },
+    `apt-get download ${pkgs.join(' ')}`,
+  );
+  return null;
+}
+
+/** dpkg -x — pure archive extraction: no dpkg state, no root required. */
+function dpkgExtract(debs, destDir) {
+  fs.mkdirSync(destDir, { recursive: true });
+  let ok = 0;
+  for (const deb of debs) {
+    const r = runTool('dpkg', ['-x', deb, destDir], { timeout: 120000 });
+    if (r.status === 0) ok++;
+    else aptLogTail(r, `dpkg -x ${path.basename(deb)}`);
+  }
+  return ok;
+}
+
+/** qemu -L resolves the x86_64 loader at <sysroot>/lib64/… — add the symlink
+ *  when a cross/sysroot layout only ships lib/ (no-op when lib64 exists). */
+function ensureLib64Link(prefixDir) {
+  try {
+    const lib64 = path.join(prefixDir, 'lib64');
+    if (fs.existsSync(path.join(prefixDir, 'lib', 'ld-linux-x86-64.so.2')) && !fs.existsSync(lib64)) {
+      fs.symlinkSync('lib', lib64);
+      log(`Added ${lib64} → lib so qemu -L finds the x86_64 loader.`);
+    }
+  } catch (err) {
+    warn(`Could not add the lib64 symlink (${err.message}) — emulation may still work.`);
+  }
+}
+
+/**
+ * qemu-x86_64 discovery + provisioning:
+ *   1. already on PATH / standard paths / a previous SDK-local extract,
+ *   2. apt-get install qemu-user-static (root),
+ *   3. apt-get download + dpkg -x into <sdk>/aapt2-emul/qemu (works without
+ *      root and without touching the dpkg database).
+ */
+function ensureQemuX64(sdk) {
+  let qemu = findQemuX64(sdk);
+  if (qemu) return qemu;
+  if (!hasCommand('apt-get')) {
+    warn('apt-get not available — cannot auto-provision qemu-user on this distro.');
     return null;
   }
-
-  if (!qemu) {
+  if (runningAsRoot()) {
     log('Installing qemu-user-static (runs the official x86_64 AAPT2 on this ARM64 server)…');
-    aptInstall(['qemu-user-static']);
-    qemu = findQemuX64();
+    if (aptInstallLogged(['qemu-user-static'])) {
+      qemu = findQemuX64(sdk);
+      if (qemu) return qemu;
+    }
+  }
+  log('Extracting the qemu-user-static .deb into the SDK dir (no dpkg install needed)…');
+  const debs = aptDownloadEach(['qemu-user-static'], path.join(sdk, 'aapt2-emul', 'qemu-pkgs'));
+  if (debs) {
+    dpkgExtract(debs, path.join(sdk, 'aapt2-emul', 'qemu'));
+    qemu = findQemuX64(sdk);
+    if (qemu) return qemu;
+  }
+  warn('No qemu-x86_64 emulator could be provisioned (see the diagnostics above).');
+  return null;
+}
+
+/**
+ * x86_64 glibc runtime discovery + provisioning (the libs aapt2 links):
+ *   1. already present: multiarch (/lib64) or cross packages (/usr/x86_64-linux-gnu)
+ *      or a previous SDK-local sysroot,
+ *   2. multiarch libc6:amd64 + libstdc++6:amd64 — DEBIAN ONLY: deb.debian.org
+ *      serves amd64; Ubuntu ARM reads ports.ubuntu.com which does NOT carry
+ *      amd64, so this route can never succeed there (field-proven 0.6.139),
+ *   3. arch:all cross packages libc6-amd64-cross + libstdc++6-amd64-cross —
+ *      present in every Debian/Ubuntu repo INCLUDING ports,
+ *   4. apt-get download + dpkg -x into <sdk>/aapt2-emul/x64-sysroot — no root,
+ *      no dpkg database.
+ * Returns { qemu, prefix } (prefix '' = system paths) or null when impossible.
+ */
+function ensureX64Runtime(sdk) {
+  const qemu = ensureQemuX64(sdk);
+  if (!qemu) return null;
+  let prefix = x64LoaderPrefix(sdk);
+  if (prefix !== null) {
+    if (prefix) ensureLib64Link(prefix);
+    return { qemu, prefix };
   }
 
-  if (prefix === null) {
-    // Preferred: Debian/Ubuntu multiarch — the x86_64 loader + libs land at
-    // their standard paths (/lib64/ld-linux-x86-64.so.2, /usr/lib/x86_64-linux-gnu).
+  const distro = linuxDistroId();
+  const hasApt = hasCommand('apt-get');
+
+  if (hasApt && distro === 'ubuntu') {
+    log('Ubuntu ARM detected — libc6:amd64 multiarch is impossible via ports.ubuntu.com; using the cross-packages route.');
+  } else if (hasApt && runningAsRoot()) {
     const foreign = runTool('dpkg', ['--print-foreign-architectures'], { timeout: 30000 });
     if (!(foreign.stdout || '').includes('amd64')) {
       runTool('dpkg', ['--add-architecture', 'amd64'], { timeout: 30000 });
+      log('Added the amd64 foreign architecture to dpkg.');
     }
     log('Installing the x86_64 runtime libraries (libc6:amd64, libstdc++6:amd64)…');
-    aptInstall(['libc6:amd64', 'libstdc++6:amd64']);
-    if (fs.existsSync('/lib64/ld-linux-x86-64.so.2')) {
-      prefix = '';
-    } else {
-      // Fallback: cross-toolchain packages under /usr/x86_64-linux-gnu/lib.
-      aptInstall(['libc6-amd64-cross', 'libstdc++6-amd64-cross']);
-      if (fs.existsSync('/usr/x86_64-linux-gnu/lib/ld-linux-x86-64.so.2')) {
-        prefix = '/usr/x86_64-linux-gnu';
-      }
+    if (aptInstallLogged(['libc6:amd64', 'libstdc++6:amd64'])) {
+      prefix = x64LoaderPrefix(sdk);
     }
   }
 
-  if (!qemu || prefix === null) return null;
-  return { qemu, prefix };
+  if (prefix === null && hasApt && runningAsRoot()) {
+    log('Installing the x86_64 runtime via cross packages (libc6-amd64-cross, libstdc++6-amd64-cross)…');
+    if (aptInstallLogged(['libc6-amd64-cross', 'libstdc++6-amd64-cross'])) {
+      prefix = x64LoaderPrefix(sdk);
+    }
+    if (prefix === null && distro === 'ubuntu') {
+      warn('Ubuntu: if the apt log above says "Unable to locate package …-amd64-cross", enable universe first:');
+      warn('    add-apt-repository universe && apt-get update');
+    }
+  }
+
+  if (prefix === null && hasApt) {
+    log('apt install failed — extracting the cross-library .debs into an SDK-local sysroot…');
+    const debs = aptDownloadEach(
+      ['libc6-amd64-cross', 'libstdc++6-amd64-cross', 'libgcc-s1-amd64-cross', 'libgcc1-amd64-cross'],
+      path.join(sdk, 'aapt2-emul', 'x64-pkgs'),
+    );
+    if (debs) {
+      dpkgExtract(debs, path.join(sdk, 'aapt2-emul', 'x64-sysroot'));
+      prefix = x64LoaderPrefix(sdk);
+    }
+  }
+
+  if (prefix !== null) {
+    if (prefix) ensureLib64Link(prefix);
+    return { qemu, prefix };
+  }
+  warn('No x86_64 glibc runtime could be provisioned (diagnostics above).');
+  return null;
 }
 
 /** Tiny sh wrapper — AGP exec's this as THE aapt2; it routes into qemu. */
 function writeAapt2Wrapper(wrapperPath, qemu, realAapt2, prefix) {
-  const envPart = prefix ? `LD_LIBRARY_PATH=${prefix}/lib ` : '';
+  const envPart = prefix ? `LD_LIBRARY_PATH=${prefix}/lib64:${prefix}/lib ` : '';
   const qemuArgs = prefix ? `-L ${prefix} ` : '';
   const script = [
     '#!/bin/sh',
-    '# BLASTI helper (scripts/gradle.js 0.6.138): runs the OFFICIAL x86_64 AAPT2',
+    '# BLASTI helper (scripts/gradle.js 0.6.140): runs the OFFICIAL x86_64 AAPT2',
     '# from Google Maven on an ARM64 host through qemu-user. Regenerated per build.',
     `${envPart}exec '${qemu}' ${qemuArgs}-cpu max '${realAapt2}' "$@"`,
     '',
@@ -984,14 +1170,13 @@ function resolveAapt2OverrideForHost(javaHome, sdk) {
 
   // 4. Provision qemu-user + the x86_64 runtime, then wrap the OFFICIAL
   //    aapt2 — the exact Google Maven binary when cached, else build-tools.
-  const runtime = ensureX64Runtime();
+  const runtime = ensureX64Runtime(sdk);
   if (!runtime) {
     die(
-      'AAPT2 cannot run on this ARM64 host and the automatic qemu-user provisioning failed.\n' +
-      '  Google Maven ships aapt2 for Linux as an x86_64 ELF only; without a fix the Gradle build\n' +
-      '  WILL fail at :app:mergeReleaseResources ("AAPT2 … Daemon startup failed").\n' +
-      '  Fix as root (one line):\n' +
-      '    dpkg --add-architecture amd64 && apt-get update && apt-get install -y qemu-user-static libc6:amd64 libstdc++6:amd64\n' +
+      'AAPT2 cannot run on this ARM64 host and automatic provisioning failed — the apt\n' +
+      '  diagnostics printed above show exactly why. Manual fixes (as root):\n' +
+      '    Debian:  dpkg --add-architecture amd64 && apt-get update && apt-get install -y qemu-user-static libc6:amd64 libstdc++6:amd64\n' +
+      '    Ubuntu:  apt-get update && apt-get install -y qemu-user-static libc6-amd64-cross libstdc++6-amd64-cross\n' +
       '  …or place a native aarch64 AAPT2 binary at:\n' +
       `    ${native}`
     );
@@ -1019,7 +1204,9 @@ function resolveAapt2OverrideForHost(javaHome, sdk) {
   die(
     `qemu-user is present but the wrapped AAPT2 still refuses to run (${wrapper}).\n` +
     '  The x86_64 runtime libraries (glibc/libstdc++ for amd64) are probably incomplete.\n' +
-    '  Fix as root:  apt-get install -y libc6:amd64 libstdc++6:amd64  …then rebuild.'
+    `  Reproduce by hand to see the real loader error:  sh -x '${wrapper}' version\n` +
+    '  Fix as root (Ubuntu ARM):  apt-get install -y libc6-amd64-cross libstdc++6-amd64-cross\n' +
+    '  Fix as root (Debian):      apt-get install -y libc6:amd64 libstdc++6:amd64'
   );
 }
 

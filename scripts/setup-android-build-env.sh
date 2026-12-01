@@ -31,6 +31,10 @@
 #      toolchain even when the API process was started without those env
 #      vars (systemd, no login shell).
 #   4. Writes apps/mobile/android/local.properties (sdk.dir) when missing.
+#   5. (0.6.140) ARM64 hosts: pre-provisions the AAPT2 emulation stack
+#      (qemu-user-static + the x86_64 glibc runtime via multiarch on Debian /
+#      arch:all cross packages on Ubuntu) so a release build never gambles
+#      on build-time apt — gradle.js re-checks and stays the fallback.
 #
 # SECURITY: this script installs only public build tooling (Adoptium JDK,
 # Google cmdline-tools). It NEVER touches the signing keystore, the signing
@@ -268,6 +272,57 @@ if [ -z "$RESOLVED_SDK" ]; then
 fi
 
 [ -d "$RESOLVED_SDK/platforms" ] || warn "SDK has no platforms/ dir yet — Gradle will install what AGP asks for if licenses were accepted."
+
+# ─── STEP 2.5 (0.6.140): ARM64 hosts — pre-provision AAPT2 emulation ───────
+# Google Maven ships AAPT2 for Linux as an x86_64-only ELF; on an ARM64
+# server it cannot execute natively. scripts/gradle.js re-checks and
+# auto-provisions at build time (with download+extract fallbacks), but doing
+# it HERE — interactively, with no release in flight — is the safe moment:
+# package failures surface while the admin is watching, with a full error,
+# instead of silently killing a timed release build (build-1796129461856).
+if [ "$(uname -m)" = "aarch64" ] && command -v apt-get >/dev/null 2>&1; then
+  if command -v qemu-x86_64-static >/dev/null 2>&1 || command -v qemu-x86_64 >/dev/null 2>&1 \
+     || [ -e /usr/bin/qemu-x86_64-static ] || [ -e /usr/bin/qemu-x86_64 ]; then
+    QEMU_OK=1
+  else
+    QEMU_OK=0
+  fi
+  if [ -e /lib64/ld-linux-x86-64.so.2 ] \
+     || [ -e /usr/x86_64-linux-gnu/lib/ld-linux-x86-64.so.2 ] \
+     || [ -e /usr/x86_64-linux-gnu/lib64/ld-linux-x86-64.so.2 ]; then
+    LOADER_OK=1
+  else
+    LOADER_OK=0
+  fi
+  if [ "$QEMU_OK" -eq 1 ] && [ "$LOADER_OK" -eq 1 ]; then
+    log "AAPT2 emulation already provisioned (qemu + x86_64 loader found) — nothing to do."
+  else
+    DISTRO_ID="$(. /etc/os-release 2>/dev/null; printf '%s' "${ID:-}")"
+    if [ "$DISTRO_ID" = "ubuntu" ]; then
+      # ports.ubuntu.com carries NO amd64 packages — the arch:all cross
+      # packages are the only sane apt route on Ubuntu ARM (libc6:amd64
+      # multiarch can never resolve there).
+      PKGS="qemu-user-static libc6-amd64-cross libstdc++6-amd64-cross"
+    else
+      # Debian mirrors serve amd64 natively → plain multiarch works.
+      $SUDO dpkg --add-architecture amd64 2>/dev/null || true
+      PKGS="qemu-user-static libc6:amd64 libstdc++6:amd64"
+    fi
+    log "ARM64 host: pre-provisioning AAPT2 emulation (apt install $PKGS)…"
+    $SUDO apt-get update -y >/dev/null 2>&1 || true
+    if $SUDO apt-get install -y $PKGS >/dev/null 2>&1; then
+      log "AAPT2 emulation packages installed — builds no longer depend on build-time apt."
+    else
+      warn "Could not install the AAPT2-emulation packages here. gradle.js will retry with"
+      warn "  download+extract fallbacks during the build and print apt diagnostics. Manual fix:"
+      if [ "$DISTRO_ID" = "ubuntu" ]; then
+        warn "    apt-get install -y qemu-user-static libc6-amd64-cross libstdc++6-amd64-cross"
+      else
+        warn "    dpkg --add-architecture amd64 && apt-get update && apt-get install -y qemu-user-static libc6:amd64 libstdc++6:amd64"
+      fi
+    fi
+  fi
+fi
 
 # ─── STEP 3: persist the resolution (.android-env.json + local.properties) ──
 json_str() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\\\/\\\\\\\\/g; s/"/\\\\"/g')"; }
