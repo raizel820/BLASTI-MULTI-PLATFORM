@@ -15,9 +15,13 @@ const isExportMode = process.env.NEXT_BUILD_MODE === "export";
 // emulator/dev defaults). This is what bakes the VPS URL into the release
 // APK and ships NEXT_PUBLIC_SERVER_DISCOVERY=0 (no LAN scan, no manual
 // address UI — the app talks ONLY to the baked server).
-// Dev builds (build:mobile / build:android / build:android:debug / Android
-// Studio ▶ Run) do NOT set the marker → full discovery behaviour,
-// emulator defaults. NEXT_BUILD_MODE is filtered out: build scripts own it.
+// 0.6.141 — the ANDROID STUDIO entry points default to PRODUCTION now:
+//   root `mobile:android` and `apps/mobile build:android` both set the
+//   marker (so a Studio release build bakes https://blastidz.online and
+//   ships the discovery lock). The dev/emulator workflow that still needs
+//   full discovery moved to `mobile:android:dev` / `build:android:dev`,
+//   and build.gradle REFUSES a release build over a dev-flavored bundle.
+// NEXT_BUILD_MODE is filtered out: build scripts own it.
 const RESERVED_MOBILE_ENV_KEYS = new Set(["NEXT_BUILD_MODE"]);
 
 function parseEnvFileText(text: string): Record<string, string> {
@@ -95,6 +99,21 @@ try {
       {
         edition: BLASTI_EDITION,
         inAppPaymentsEnabled: BLASTI_EDITION === "direct",
+        // 0.6.141 — ANDROID STUDIO RELEASE GUARD inputs. The Android
+        // release build refuses a bundle that was NOT produced with the
+        // mobile production env (apps/mobile/.env.production): such a
+        // bundle ships the emulator defaults + LAN discovery with a
+        // manual server-address prompt — the "development version"
+        // reported from Android Studio release builds. mobileRelease=true
+        // + serverDiscoveryLocked=true is what build.gradle requires.
+        mobileRelease: Object.keys(mobileReleaseEnv).length > 0,
+        serverDiscoveryLocked:
+          String(mobileReleaseEnv.NEXT_PUBLIC_SERVER_DISCOVERY ?? "").trim() === "0",
+        apiUrl: String(
+          mobileReleaseEnv.NEXT_PUBLIC_API_URL ??
+            process.env.NEXT_PUBLIC_API_URL ??
+            "",
+        ).trim().replace(/\/+$/, ""),
         version: JSON.parse(readFileSync(resolve(__dirname, "package.json"), "utf8")).version,
         generatedAt: new Date().toISOString(),
       },

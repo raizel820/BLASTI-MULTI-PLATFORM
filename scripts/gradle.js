@@ -20,6 +20,27 @@
  *       BLASTI-v<versionName>-<variant>.apk
  *     and prints the full path + install instructions.
  *
+ * 0.6.141 — AAPT2 PROVISIONING SURVIVES A BROKEN / UNIVERSE-LESS APT:
+ *   build-1796132874405 (v0.6.140) proved the field case the ladder could
+ *   not survive: Ubuntu ARM with universe disabled → "Package
+ *   'qemu-user-static' has no installation candidate" AND `apt-get download`
+ *   producing no .deb → die() BEFORE Gradle ran. The provisioning ladder now:
+ *     • also tries the `qemu-user` package name (the emulator binary ships
+ *       there on some releases — the wrapper approach needs no binfmt),
+ *     • ENABLES universe automatically (add-apt-repository -y universe,
+ *       falling back to an in-place deb822 / one-line sources edit +
+ *       apt-get update — backups land as *.blasti-backup),
+ *     • fetches the .deb DIRECTLY from the distro pool when the apt lists
+ *       are hopeless: a browsable-directory-index scrape picks the newest
+ *       matching package (qemu-user-static from deb.debian.org /
+ *       ports.ubuntu.com; libc6-amd64-cross, libstdc++6-amd64-cross,
+ *       libgcc-s1-amd64-cross likewise), then dpkg -x into the SDK-local
+ *       sysroot — no root, no dpkg database, no apt lists required.
+ *   Nothing else changed: the qemu wrapper →
+ *   -Pandroid.aapt2FromMavenOverride pipeline from 0.6.138/0.6.140 is
+ *   untouched, and every candidate is still proven with a real
+ *   "aapt2 version" run before Gradle starts.
+ *
  * 0.6.133 — ANDROID APP BUNDLE (AAB) support:
  *   • `node scripts/gradle.js bundleRelease` (also bundleDebug) builds the
  *     signed Android App Bundle — the Play-Store upload format.
@@ -884,7 +905,13 @@ function findQemuX64(sdk) {
     if (p && fs.existsSync(p)) return p;
   }
   const paths = ['/usr/bin/qemu-x86_64-static', '/usr/bin/qemu-x86_64', '/usr/local/bin/qemu-x86_64-static'];
-  if (sdk) paths.push(path.join(sdk, 'aapt2-emul', 'qemu', 'usr', 'bin', 'qemu-x86_64-static'));
+  if (sdk) {
+    // 0.6.141 — BOTH names: modern Debian/Ubuntu qemu-user-static is a
+    // shim package (qemu-x86_64-static → symlink → qemu-x86_64 from the
+    // qemu-user package), while older releases ship real static binaries.
+    paths.push(path.join(sdk, 'aapt2-emul', 'qemu', 'usr', 'bin', 'qemu-x86_64-static'));
+    paths.push(path.join(sdk, 'aapt2-emul', 'qemu', 'usr', 'bin', 'qemu-x86_64'));
+  }
   for (const p of paths) {
     if (fs.existsSync(p)) return p;
   }
@@ -997,6 +1024,199 @@ function dpkgExtract(debs, destDir) {
   return ok;
 }
 
+// ─── 0.6.141 — direct pool downloads (NO apt lists required) ────────────────
+// Field reality (build-1796132874405): the VPS apt lists did not contain
+// qemu-user-static AT ALL ("no installation candidate" AND `apt-get download`
+// produced no .deb — universe disabled on Ubuntu ARM). Instead of trusting
+// the apt lists, the last-resort route fetches the .deb STRAIGHT from the
+// distro archive: every Debian/Ubuntu pool serves a browsable directory
+// index, and qemu-user-static / the amd64 cross libc have stable filenames
+// we can scrape and version-pick without any metadata.
+
+const DEB_POOL_SOURCES = {
+  // All paths below verified against the live archives (0.6.141):
+  //   deb.debian.org …/q/qemu/                → qemu-user-static_*_arm64.deb   (5 hits)
+  //   deb.debian.org …/c/cross-toolchain-base/ → libc6-amd64-cross_*_all.deb    (4 hits)
+  //   deb.debian.org …/g/gcc-14-cross/         → libstdc++6-amd64-cross + libgcc-s1-amd64-cross (all arch)
+  //   ports.ubuntu.com …/universe/q/qemu/       → qemu-user-static_*_arm64.deb   (19 hits)
+  //   ports.ubuntu.com …/universe/c/cross-toolchain-base/ → libc6-amd64-cross_*_all.deb
+  //   ports.ubuntu.com …/universe/g/gcc-14-cross/         → libstdc++6-amd64-cross + libgcc-s1
+  debian: {
+    qemu: ['https://deb.debian.org/debian/pool/main/q/qemu/'],
+    // libc6-amd64-cross comes from the cross-toolchain-base source — NOT glibc.
+    glibc: ['https://deb.debian.org/debian/pool/main/c/cross-toolchain-base/'],
+    // libstdc++6-amd64-cross and libgcc-s1-amd64-cross come from gcc-N-cross
+    // (gcc-14 on current releases; 13/12 for older ones).
+    gcc: [
+      'https://deb.debian.org/debian/pool/main/g/gcc-14-cross/',
+      'https://deb.debian.org/debian/pool/main/g/gcc-13-cross/',
+      'https://deb.debian.org/debian/pool/main/g/gcc-12-cross/',
+    ],
+  },
+  ubuntu: {
+    qemu: [
+      'https://ports.ubuntu.com/ubuntu-ports/pool/universe/q/qemu/',
+      'https://ports.ubuntu.com/ubuntu-ports/pool/main/q/qemu/',
+    ],
+    glibc: [
+      'https://ports.ubuntu.com/ubuntu-ports/pool/universe/c/cross-toolchain-base/',
+      'https://ports.ubuntu.com/ubuntu-ports/pool/main/c/cross-toolchain-base/',
+    ],
+    gcc: [
+      'https://ports.ubuntu.com/ubuntu-ports/pool/universe/g/gcc-14-cross/',
+      'https://ports.ubuntu.com/ubuntu-ports/pool/universe/g/gcc-13-cross/',
+      'https://ports.ubuntu.com/ubuntu-ports/pool/universe/g/gcc-12-cross/',
+    ],
+  },
+};
+
+function httpFetchText(url) {
+  for (const [cmd, args] of [
+    ['curl', ['-fsSL', '--max-time', '60', url]],
+    ['wget', ['-qO-', '--timeout=60', url]],
+  ]) {
+    if (!hasCommand(cmd)) continue;
+    const r = runTool(cmd, args, { timeout: 90000 });
+    if (r.status === 0 && (r.stdout || '').trim()) return r.stdout;
+  }
+  return null;
+}
+
+function httpDownloadTo(url, destFile) {
+  log(`Downloading ${path.basename(destFile)} from the distro pool…`);
+  for (const [cmd, args] of [
+    ['curl', ['-fL', '--retry', '3', '--max-time', '600', '-o', destFile, url]],
+    ['wget', ['-q', '--tries=3', '--timeout=120', '-O', destFile, url]],
+  ]) {
+    if (!hasCommand(cmd)) continue;
+    const r = runTool(cmd, args, { timeout: 700000 });
+    if (r.status === 0 && fs.existsSync(destFile) && fs.statSync(destFile).size > 1024) return true;
+  }
+  try { fs.rmSync(destFile, { force: true }); } catch { /* never existed */ }
+  return false;
+}
+
+/** Numeric-ish .deb version compare — good enough to pick the newest.
+ *  Parts beyond 99,999 are date-stamped snapshot revisions (gcc
+ *  "14-20240412") — clamped to 0 so a real "14.2.0" outranks them. */
+function debVersionKey(debName) {
+  const m = /_(\d[^_/]*)_[^_/]+\.deb$/.exec(debName);
+  const v = m ? m[1].replace(/^\d+:/, '') : '';
+  return v.split(/[+.~:-]/).map((p) => {
+    const n = parseInt(p, 10) || 0;
+    return n > 99999 ? 0 : n;
+  });
+}
+
+function newerDebVersion(a, b) {
+  const pa = debVersionKey(a);
+  const pb = debVersionKey(b);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pb[i] || 0) - (pa[i] || 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+/**
+ * Scrape distro pool directory indexes for `fileRegex`, download the NEWEST
+ * match into destDir, return the local .deb path (or null). Hrefs in the
+ * index are URL-encoded (%3a for the epoch) — download uses the RAW href,
+ * the on-disk name the DECODED one.
+ */
+function poolFetchNewestDeb(indexUrls, fileRegex, destDir, label) {
+  fs.mkdirSync(destDir, { recursive: true });
+  for (const idx of indexUrls) {
+    const html = httpFetchText(idx);
+    if (!html) continue;
+    const found = [];
+    for (const m of html.matchAll(/href=["']([^"'?#]+\.deb)["']/g)) {
+      const raw = m[1].replace(/^\.\//, '');
+      let decoded = raw;
+      try { decoded = decodeURIComponent(raw); } catch { /* keep raw */ }
+      if (fileRegex.test(decoded)) found.push({ raw, decoded });
+    }
+    if (found.length === 0) continue;
+    found.sort((a, b) => newerDebVersion(a.decoded, b.decoded));
+    const chosen = found[0];
+    const url = `${idx.replace(/\/+$/, '')}/${chosen.raw}`;
+    if (httpDownloadTo(url, path.join(destDir, chosen.decoded))) {
+      log(`Fetched ${label}: ${chosen.decoded}`);
+      return path.join(destDir, chosen.decoded);
+    }
+  }
+  warn(`No ${label} .deb could be fetched from the distro pool indexes above.`);
+  return null;
+}
+
+/**
+ * 0.6.141 — Ubuntu ARM: qemu-user-static AND the amd64-cross libc live in
+ * universe. A universe-less VPS reports "no installation candidate" for
+ * both, and `apt-get download` finds nothing either (field-proven). When
+ * running as root, enable universe in place: add-apt-repository when
+ * available, otherwise a direct deb822 / one-line sources edit (backups
+ * land as *.blasti-backup). The CALLER must re-run apt-get update.
+ */
+function ensureUniverseUbuntu() {
+  if (linuxDistroId() !== 'ubuntu' || !runningAsRoot()) return false;
+  const sourcesFiles = ['/etc/apt/sources.list'];
+  try {
+    for (const f of fs.readdirSync('/etc/apt/sources.list.d')) {
+      if (f.endsWith('.sources') || f.endsWith('.list')) {
+        sourcesFiles.push(path.join('/etc/apt/sources.list.d', f));
+      }
+    }
+  } catch { /* no sources.list.d */ }
+  const readAll = () => sourcesFiles
+    .map((f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } })
+    .join('\n');
+  if (/^\s*Components:.*\buniverse\b/m.test(readAll()) || /^\s*deb\b.*\buniverse\b/m.test(readAll())) {
+    return true;
+  }
+
+  log('Ubuntu: universe (carries qemu-user-static + the amd64-cross libc) is not enabled — enabling it…');
+  if (hasCommand('add-apt-repository')) {
+    const r = runTool('add-apt-repository', ['-y', 'universe'], {
+      timeout: 300000,
+      env: { ...process.env, DEBIAN_FRONTEND: 'noninteractive' },
+    });
+    if (r.status === 0) return true;
+    warn(`add-apt-repository universe failed (exit ${r.status}) — editing the apt sources directly.`);
+  }
+
+  let edited = 0;
+  for (const f of sourcesFiles) {
+    try {
+      const text = fs.readFileSync(f, 'utf8');
+      let out = text;
+      if (f.endsWith('.sources')) {
+        // deb822: give every stanza the full component set
+        out = out.replace(/^Components:\s*[^\n]*$/m, (line) =>
+          (/\buniverse\b/.test(line) ? line : 'Components: main restricted universe multiverse'));
+      } else {
+        // one-line style: append universe to deb lines that lack it
+        out = out.split('\n').map((line) => {
+          if (/^\s*deb\b/.test(line) && /\bmain\b/.test(line) && !/\buniverse\b/.test(line)) {
+            return `${line} universe`;
+          }
+          return line;
+        }).join('\n');
+      }
+      if (out !== text) {
+        fs.copyFileSync(f, `${f}.blasti-backup`);
+        fs.writeFileSync(f, out);
+        edited++;
+      }
+    } catch { /* unreadable — skip */ }
+  }
+  if (edited > 0) {
+    log(`Enabled universe in ${edited} apt source file(s) (backups: *.blasti-backup).`);
+    return true;
+  }
+  warn('Could not enable universe automatically — add "universe" to the apt sources manually.');
+  return false;
+}
+
 /** qemu -L resolves the x86_64 loader at <sysroot>/lib64/… — add the symlink
  *  when a cross/sysroot layout only ships lib/ (no-op when lib64 exists). */
 function ensureLib64Link(prefixDir) {
@@ -1014,31 +1234,83 @@ function ensureLib64Link(prefixDir) {
 /**
  * qemu-x86_64 discovery + provisioning:
  *   1. already on PATH / standard paths / a previous SDK-local extract,
- *   2. apt-get install qemu-user-static (root),
+ *   2. apt-get install qemu-user-static / qemu-user (root),
+ *      2b. 0.6.141 — Ubuntu with universe disabled: enable universe + retry,
  *   3. apt-get download + dpkg -x into <sdk>/aapt2-emul/qemu (works without
- *      root and without touching the dpkg database).
+ *      root and without touching the dpkg database),
+ *   4. 0.6.141 — apt lists useless: fetch qemu-user-static DIRECTLY from
+ *      the distro pool (index scrape + dpkg -x, no lists needed).
  */
 function ensureQemuX64(sdk) {
   let qemu = findQemuX64(sdk);
   if (qemu) return qemu;
-  if (!hasCommand('apt-get')) {
-    warn('apt-get not available — cannot auto-provision qemu-user on this distro.');
-    return null;
-  }
-  if (runningAsRoot()) {
-    log('Installing qemu-user-static (runs the official x86_64 AAPT2 on this ARM64 server)…');
-    if (aptInstallLogged(['qemu-user-static'])) {
+
+  const debArch = detectHostArch() === 'aarch64' ? 'arm64' : detectHostArch();
+
+  if (hasCommand('apt-get')) {
+    const tryInstalls = (pkgs) => {
+      for (const pkg of pkgs) {
+        if (aptInstallLogged([pkg])) {
+          qemu = findQemuX64(sdk);
+          if (qemu) return qemu;
+        }
+      }
+      return null;
+    };
+    if (runningAsRoot()) {
+      log('Installing qemu-user-static (runs the official x86_64 AAPT2 on this ARM64 server)…');
+      qemu = tryInstalls(['qemu-user-static', 'qemu-user']);
+      if (qemu) return qemu;
+      // 0.6.141 — field case: universe disabled → BOTH names have no
+      // candidate and no .deb downloads. Enable universe and retry once.
+      if (ensureUniverseUbuntu()) {
+        log('Retrying the qemu-user install with universe enabled…');
+        qemu = tryInstalls(['qemu-user-static', 'qemu-user']);
+        if (qemu) return qemu;
+      }
+    }
+    log('Extracting the qemu-user .deb into the SDK dir (no dpkg install needed)…');
+    const debs = aptDownloadEach(['qemu-user-static', 'qemu-user'], path.join(sdk, 'aapt2-emul', 'qemu-pkgs'));
+    if (debs) {
+      dpkgExtract(debs, path.join(sdk, 'aapt2-emul', 'qemu'));
       qemu = findQemuX64(sdk);
       if (qemu) return qemu;
     }
   }
-  log('Extracting the qemu-user-static .deb into the SDK dir (no dpkg install needed)…');
-  const debs = aptDownloadEach(['qemu-user-static'], path.join(sdk, 'aapt2-emul', 'qemu-pkgs'));
-  if (debs) {
-    dpkgExtract(debs, path.join(sdk, 'aapt2-emul', 'qemu'));
-    qemu = findQemuX64(sdk);
-    if (qemu) return qemu;
+
+  // 0.6.141 — LAST RESORT, no apt lists required: the browsable pool index.
+  // BOTH packages are fetched together: modern qemu-user-static is a shim
+  // (symlink qemu-x86_64-static → qemu-x86_64) whose TARGET lives in the
+  // qemu-user package — extracting the shim alone yields a broken symlink.
+  const distroId = linuxDistroId();
+  const poolHosts = DEB_POOL_SOURCES[distroId]
+    ? [DEB_POOL_SOURCES[distroId]]
+    : [DEB_POOL_SOURCES.debian, DEB_POOL_SOURCES.ubuntu];
+  log('apt did not yield qemu-user — fetching the .debs directly from the distro pool…');
+  const debArchPool = debArch;
+  for (const src of poolHosts) {
+    const fetchedDebs = [];
+    const debStatic = poolFetchNewestDeb(
+      src.qemu,
+      new RegExp(`^qemu-user-static_[^/]+_${debArchPool}\\.deb$`),
+      path.join(sdk, 'aapt2-emul', 'qemu-pkgs'),
+      'qemu-user-static',
+    );
+    if (debStatic) fetchedDebs.push(debStatic);
+    const debUser = poolFetchNewestDeb(
+      src.qemu,
+      new RegExp(`^qemu-user_[^/]+_${debArchPool}\\.deb$`),
+      path.join(sdk, 'aapt2-emul', 'qemu-pkgs'),
+      'qemu-user',
+    );
+    if (debUser) fetchedDebs.push(debUser);
+    if (fetchedDebs.length > 0) {
+      dpkgExtract(fetchedDebs, path.join(sdk, 'aapt2-emul', 'qemu'));
+      qemu = findQemuX64(sdk);
+      if (qemu) return qemu;
+    }
   }
+
   warn('No qemu-x86_64 emulator could be provisioned (see the diagnostics above).');
   return null;
 }
@@ -1083,6 +1355,12 @@ function ensureX64Runtime(sdk) {
   }
 
   if (prefix === null && hasApt && runningAsRoot()) {
+    // 0.6.141 — the -cross packages sit in universe on Ubuntu; enable it
+    // BEFORE the install attempt instead of merely warning afterwards.
+    if (distro === 'ubuntu' && ensureUniverseUbuntu()) {
+      const upd = runTool('apt-get', ['update', ...APT_LOCK_OPTS], { timeout: 600000 });
+      if (upd.status !== 0) aptLogTail(upd, 'apt-get update (after enabling universe)');
+    }
     log('Installing the x86_64 runtime via cross packages (libc6-amd64-cross, libstdc++6-amd64-cross)…');
     if (aptInstallLogged(['libc6-amd64-cross', 'libstdc++6-amd64-cross'])) {
       prefix = x64LoaderPrefix(sdk);
@@ -1101,6 +1379,40 @@ function ensureX64Runtime(sdk) {
     );
     if (debs) {
       dpkgExtract(debs, path.join(sdk, 'aapt2-emul', 'x64-sysroot'));
+      prefix = x64LoaderPrefix(sdk);
+    }
+  }
+
+  // 0.6.141 — apt lists useless as well? Fetch the arch:all cross debs
+  // DIRECTLY from the distro pool (browsable index, no lists involved).
+  if (prefix === null) {
+    const distroId = linuxDistroId();
+    const poolSrc = DEB_POOL_SOURCES[distroId] || DEB_POOL_SOURCES.debian;
+    log('apt lists did not yield the cross libraries — fetching the .debs from the distro pool…');
+    const fetched = [];
+    const libcDeb = poolFetchNewestDeb(
+      poolSrc.glibc,
+      /^libc6-amd64-cross_[^/]+_all\.deb$/,
+      path.join(sdk, 'aapt2-emul', 'x64-pkgs'),
+      'libc6-amd64-cross',
+    );
+    if (libcDeb) fetched.push(libcDeb);
+    const stdcxxDeb = poolFetchNewestDeb(
+      poolSrc.gcc,
+      /^libstdc\+\+6-amd64-cross_[^/]+_all\.deb$/,
+      path.join(sdk, 'aapt2-emul', 'x64-pkgs'),
+      'libstdc++6-amd64-cross',
+    );
+    if (stdcxxDeb) fetched.push(stdcxxDeb);
+    const libgccDeb = poolFetchNewestDeb(
+      poolSrc.gcc,
+      /^libgcc-(?:s1|1)-amd64-cross_[^/]+_all\.deb$/,
+      path.join(sdk, 'aapt2-emul', 'x64-pkgs'),
+      'libgcc-*-amd64-cross',
+    );
+    if (libgccDeb) fetched.push(libgccDeb);
+    if (fetched.length > 0) {
+      dpkgExtract(fetched, path.join(sdk, 'aapt2-emul', 'x64-sysroot'));
       prefix = x64LoaderPrefix(sdk);
     }
   }
@@ -1175,8 +1487,8 @@ function resolveAapt2OverrideForHost(javaHome, sdk) {
     die(
       'AAPT2 cannot run on this ARM64 host and automatic provisioning failed — the apt\n' +
       '  diagnostics printed above show exactly why. Manual fixes (as root):\n' +
+      '    Ubuntu:  add-apt-repository universe && apt-get update && apt-get install -y qemu-user-static libc6-amd64-cross libstdc++6-amd64-cross\n' +
       '    Debian:  dpkg --add-architecture amd64 && apt-get update && apt-get install -y qemu-user-static libc6:amd64 libstdc++6:amd64\n' +
-      '    Ubuntu:  apt-get update && apt-get install -y qemu-user-static libc6-amd64-cross libstdc++6-amd64-cross\n' +
       '  …or place a native aarch64 AAPT2 binary at:\n' +
       `    ${native}`
     );

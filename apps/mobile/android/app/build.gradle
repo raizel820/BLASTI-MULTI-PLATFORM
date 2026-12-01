@@ -80,6 +80,69 @@ def uploadedSigningConfigured = uploadedSigning != null
 def stableKeystoreFile = file('blasti-signing.p12')
 def stableKeystoreExists = stableKeystoreFile.exists()
 
+// ─── WEB BUNDLE FLAVOR GUARD (0.6.141 — "Android Studio gave me a DEV app") ─
+// The Android WebView bundle (app/src/main/assets/public/) is NOT committed —
+// it is produced by the Next.js static export + `cap sync`. Its flavor
+// depends on HOW that export ran:
+//   PRODUCTION (BLASTI_MOBILE_BUILD=1): apps/mobile/.env.production applied —
+//       baked https://blastidz.online + NEXT_PUBLIC_SERVER_DISCOVERY=0
+//       (production lock: no LAN scan, no manual server-address prompt).
+//   DEV (no marker / flag off): emulator defaults + full runtime discovery —
+//       the login screen asks for the server address manually. This is the
+//       "development version" users got from Android Studio release builds:
+//       ▶ Run / Generate Signed APK does NOT rebuild the web bundle, so it
+//       packaged whatever dev-flavored assets were last synced.
+// next.config.ts bakes blasti-edition.json into the export (cap sync copies
+// it into the assets) recording `mobileRelease` + `serverDiscoveryLocked`.
+// RELEASE builds REFUSE a missing/dev marker BEFORE compiling anything;
+// debug builds (the emulator workflow) only warn.
+// Escape hatch (know what you are doing): -Pblasti.allowDevWebBundle=true
+// or BLASTI_ALLOW_DEV_WEBBUNDLE=1.
+def webBundleMarker = file('src/main/assets/public/blasti-edition.json')
+def webBundleMarkerText = ''
+def webBundleIsProduction = false
+if (webBundleMarker.exists()) {
+    try {
+        def marker = new JsonSlurper().parseText(webBundleMarker.text)
+        def markerEdition = marker?.edition ? marker.edition.toString() : '?'
+        def markerVersion = marker?.version ? marker.version.toString() : '?'
+        def markerApiUrl = marker?.apiUrl ? marker.apiUrl.toString() : ''
+        webBundleIsProduction = (marker?.mobileRelease == true) && (marker?.serverDiscoveryLocked == true)
+        webBundleMarkerText = "edition=${markerEdition} version=${markerVersion}${markerApiUrl ? " api=${markerApiUrl}" : ''}"
+    } catch (Exception ignored) {
+        logger.warn("blasti-edition.json in the web bundle is unreadable — treated as a DEV bundle (${ignored.message})")
+    }
+}
+def allowDevWebBundle = String.valueOf(
+    project.findProperty('blasti.allowDevWebBundle') ?: System.getenv('BLASTI_ALLOW_DEV_WEBBUNDLE') ?: ''
+).toLowerCase() in ['1', 'true']
+
+tasks.matching { it.name in ['assembleRelease', 'bundleRelease'] }.configureEach {
+    doFirst {
+        if (!webBundleMarker.exists()) {
+            throw new GradleException(
+                "RELEASE build refused: the synced web bundle carries NO build marker (src/main/assets/public/blasti-edition.json missing) — the WebView assets were not produced by the release pipeline. " +
+                "Fix in one command, then build release again:  bun run build:mobile"
+            )
+        }
+        if (!webBundleIsProduction && !allowDevWebBundle) {
+            throw new GradleException(
+                "RELEASE build refused: the synced web bundle is a DEV flavor (${webBundleMarkerText}) — it ships the emulator defaults + LAN discovery with a MANUAL server-address prompt instead of the baked production server (https://blastidz.online, discovery locked). " +
+                "Fix in one command, then build release again:  bun run build:mobile   " +
+                "(escape hatch if you really want a dev-flavored release: -Pblasti.allowDevWebBundle=true)"
+            )
+        }
+        logger.lifecycle("Web bundle verified: PRODUCTION flavor (${webBundleMarkerText}).")
+    }
+}
+tasks.matching { it.name in ['assembleDebug', 'bundleDebug'] }.configureEach {
+    doFirst {
+        if (!webBundleIsProduction) {
+            logger.warn("WEB BUNDLE IS A DEV FLAVOR (${webBundleMarkerText ?: 'no blasti-edition.json marker'}) — continuing the DEBUG build (emulator/dev workflow). Release builds REFUSE this bundle: run 'bun run build:mobile' to bake the production server config first.")
+        }
+    }
+}
+
 android {
     namespace = "com.blasti.dz"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -87,8 +150,8 @@ android {
         applicationId "com.blasti.dz"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 6140
-        versionName "0.6.140"
+        versionCode 6141
+        versionName "0.6.141"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

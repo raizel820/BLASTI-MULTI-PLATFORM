@@ -313,12 +313,49 @@ if [ "$(uname -m)" = "aarch64" ] && command -v apt-get >/dev/null 2>&1; then
     if $SUDO apt-get install -y $PKGS >/dev/null 2>&1; then
       log "AAPT2 emulation packages installed — builds no longer depend on build-time apt."
     else
-      warn "Could not install the AAPT2-emulation packages here. gradle.js will retry with"
-      warn "  download+extract fallbacks during the build and print apt diagnostics. Manual fix:"
+      # 0.6.141 — field case: universe disabled on Ubuntu ARM → BOTH
+      # qemu-user-static and the -cross packages have "no installation
+      # candidate". Enable universe and retry once before giving up.
+      UNIVERSE_RETRY=0
       if [ "$DISTRO_ID" = "ubuntu" ]; then
-        warn "    apt-get install -y qemu-user-static libc6-amd64-cross libstdc++6-amd64-cross"
+        if ! grep -qsE '^\s*Components:.*\buniverse\b' /etc/apt/sources.list.d/*.sources 2>/dev/null \
+           && ! grep -qsE '^\s*deb\b.*\buniverse\b' /etc/apt/sources.list /etc/apt/sources.list.d/*.list 2>/dev/null; then
+          warn "universe (carries qemu-user-static + the amd64-cross libc) is not enabled — enabling it…"
+          if command -v add-apt-repository >/dev/null 2>&1; then
+            $SUDO add-apt-repository -y universe >/dev/null 2>&1 && UNIVERSE_RETRY=1
+          else
+            for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list; do
+              [ -f "$f" ] || continue
+              if grep -qE '^\s*deb\b.*\bmain\b' "$f" && ! grep -qE '^\s*deb\b.*\buniverse\b' "$f"; then
+                $SUDO cp "$f" "$f.blasti-backup"
+                $SUDO sed -i '/^\s*deb\b.*\bmain\b.*\buniverse\b/! s/^\(\s*deb\b.*\bmain\b[^#]*\)$/\1 universe/' "$f"
+                UNIVERSE_RETRY=1
+              fi
+            done
+            if [ -d /etc/apt/sources.list.d ]; then
+              for f in /etc/apt/sources.list.d/*.sources; do
+                [ -f "$f" ] || continue
+                if ! grep -qE '^\s*Components:.*\buniverse\b' "$f"; then
+                  $SUDO cp "$f" "$f.blasti-backup"
+                  $SUDO sed -i 's/^\s*Components:.*/Components: main restricted universe multiverse/' "$f"
+                  UNIVERSE_RETRY=1
+                fi
+              done
+            fi
+          fi
+          [ "$UNIVERSE_RETRY" -eq 1 ] && $SUDO apt-get update -y >/dev/null 2>&1
+        fi
+      fi
+      if [ "$UNIVERSE_RETRY" -eq 1 ] && $SUDO apt-get install -y $PKGS >/dev/null 2>&1; then
+        log "AAPT2 emulation packages installed after enabling universe."
       else
-        warn "    dpkg --add-architecture amd64 && apt-get update && apt-get install -y qemu-user-static libc6:amd64 libstdc++6:amd64"
+        warn "Could not install the AAPT2-emulation packages here. gradle.js will retry with"
+        warn "  download+extract fallbacks during the build and print apt diagnostics. Manual fix:"
+        if [ "$DISTRO_ID" = "ubuntu" ]; then
+          warn "    add-apt-repository universe && apt-get update && apt-get install -y qemu-user-static libc6-amd64-cross libstdc++6-amd64-cross"
+        else
+          warn "    dpkg --add-architecture amd64 && apt-get update && apt-get install -y qemu-user-static libc6:amd64 libstdc++6:amd64"
+        fi
       fi
     fi
   fi
