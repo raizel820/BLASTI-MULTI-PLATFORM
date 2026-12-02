@@ -65,7 +65,7 @@ const createCheckoutSchema = z.object({
   // subscription:
   agencyId: z.string().min(1).optional(),
   plan: z.string().min(1).optional(),
-  period: z.union([z.literal(1), z.literal(3), z.literal(6), z.literal(12), z.literal(24)]).optional(),
+  period: z.union([z.literal(1), z.literal(3), z.literal(6), z.literal(12), z.literal(24), z.literal(36)]).optional(),
   hardwareOrderIds: z.array(z.string().min(1)).optional(),
   // sms:
   packId: z.enum(['20', '50', '100', '200']).optional(),
@@ -820,8 +820,8 @@ app.get('/subscription-quote', async (c) => {
     if (!agencyId || !plan) {
       return c.json({ success: false, error: 'agencyId and plan are required' }, 400)
     }
-    if (![1, 3, 6, 12, 24].includes(period)) {
-      return c.json({ success: false, error: 'period must be one of 1, 3, 6, 12, 24' }, 400)
+    if (![1, 3, 6, 12, 24, 36].includes(period)) {
+      return c.json({ success: false, error: 'period must be one of 1, 3, 6, 12, 24, 36' }, 400)
     }
 
     await requireAgencyAccess(c, agencyId)

@@ -21,6 +21,8 @@ import { appendQueueEvent } from '../lib/queue-event-log'
 // the desktop local API. The old raw randomBytes(24).hex token could NEVER
 // be verified by any import endpoint, so those ticket QRs were dead weight.
 import { generateImportToken } from '../lib/qr-token-service'
+// 0.6.142 — subscription BENEFITS ENGINE gates on the kiosk dispensing path.
+import { assertOperational, checkPlanBenefit, planLimitResponse } from '../lib/plan-benefits'
 
 const app = new Hono()
 
@@ -51,6 +53,22 @@ app.post('/join', async (c) => {
     if (!agency) return c.json({ success: false, error: 'Agency not found' }, 404)
     if (!agency.isQueueOpen) return c.json({ success: false, error: 'Queue is currently closed' }, 400)
     if (agency.queueSettings.length > 0 && agency.queueSettings[0].isPaused) return c.json({ success: false, error: 'Queue is currently paused' }, 400)
+
+    // 0.6.142 benefits engine — a kiosk session is operational: dormant
+    // agencies cannot dispense. Kiosk tickets are walk-ins → the plan's
+    // walk-in switch + the whole-agency monthly ticket cap apply.
+    const kioskOp = assertOperational(agency)
+    if (!kioskOp.ok) {
+      return planLimitResponse(kioskOp)
+    }
+    const kioskWalkIn = await checkPlanBenefit(agencyId, 'walkInReservation')
+    if (!kioskWalkIn.ok) {
+      return planLimitResponse(kioskWalkIn)
+    }
+    const kioskTickets = await checkPlanBenefit(agencyId, 'monthlyTickets')
+    if (!kioskTickets.ok) {
+      return planLimitResponse(kioskTickets)
+    }
 
     const service = await db.service.findUnique({ where: { id: serviceId, agencyId } })
     if (!service || !service.isActive) return c.json({ success: false, error: 'Service not found or inactive' }, 404)

@@ -13,7 +13,7 @@
  *   - Agency.subscriptionStartsAt / subscriptionExpiresAt — the current window
  *   - the most recent settled (APPROVED|COMPLETED) SUBSCRIPTION Transaction —
  *     its amountPaid snapshot is what the agency really paid for that window
- *   - the target plan's period discounts (quarterly/semi-annual/annual/biennial)
+ *   - the target plan's period discounts (quarterly/semi-annual/annual/biennial/triennial)
  *
  * Fulfillment counterpart: chargily-fulfill.ts / admin approval STACK the new
  * term on top of the remaining days (base = max(now, currentExpiry)) so the
@@ -28,15 +28,22 @@ export const MIN_ONLINE_CHECKOUT_AMOUNT = 100
 
 // ─── Period discounts (shared by Chargily + manual checkout paths) ──────────
 
-/** Period discount percent for a plan + billing period (1/3/6/12/24 months). */
+/** Period discount percent for a plan + billing period (1/3/6/12/24/36 months). */
 export function computePeriodDiscount(
-  plan: { quarterlyDiscount: number; semiAnnualDiscount: number; annualDiscount: number; biennialDiscount: number },
+  plan: {
+    quarterlyDiscount: number
+    semiAnnualDiscount: number
+    annualDiscount: number
+    biennialDiscount: number
+    triennialDiscount: number
+  },
   period: number,
 ): number {
   if (period === 3) return plan.quarterlyDiscount || 0
   if (period === 6) return plan.semiAnnualDiscount || 0
   if (period === 12) return plan.annualDiscount || 0
   if (period === 24) return plan.biennialDiscount || 0
+  if (period === 36) return plan.triennialDiscount || 0
   return 0
 }
 

@@ -593,7 +593,7 @@ export function UnifiedLoginForm() {
       onClick={() => void handleBiometricLogin()}
       disabled={loading}
       className={size === 'touch'
-        ? 'w-full min-h-[52px] rounded-2xl border-emerald-200 dark:border-emerald-800/60'
+        ? 'w-full min-h-[48px] rounded-2xl border-emerald-200 dark:border-emerald-800/60'
         : 'w-full h-11 rounded-xl border-emerald-200 dark:border-emerald-800/60'}
     >
       <Fingerprint className="h-5 w-5 text-emerald-600" />
@@ -607,7 +607,7 @@ export function UnifiedLoginForm() {
       disabled={loading || loginSuccess}
       className={
         variant === 'touch'
-          ? 'w-full min-h-[52px] rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white text-base font-semibold shadow-lg shadow-emerald-500/25 hover:from-emerald-600 hover:to-teal-600'
+          ? 'w-full min-h-[48px] rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white text-base font-semibold shadow-lg shadow-emerald-500/25 hover:from-emerald-600 hover:to-teal-600'
           : 'w-full h-11 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white font-semibold shadow-md shadow-emerald-600/20 hover:from-emerald-700 hover:to-teal-700'
       }
     >
@@ -719,7 +719,7 @@ export function UnifiedLoginForm() {
         type="submit"
         disabled={forgotLoading}
         className={size === 'touch'
-          ? 'w-full min-h-[52px] rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white font-semibold'
+          ? 'w-full min-h-[48px] rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white font-semibold'
           : 'w-full h-11 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white font-semibold'}
       >
         {forgotLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <KeyRound className="h-4 w-4" />}
@@ -774,7 +774,7 @@ export function UnifiedLoginForm() {
         type="submit"
         disabled={resetLoading}
         className={size === 'touch'
-          ? 'w-full min-h-[52px] rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white font-semibold'
+          ? 'w-full min-h-[48px] rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white font-semibold'
           : 'w-full h-11 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white font-semibold'}
       >
         {resetLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <KeyRound className="h-4 w-4" />}
@@ -955,7 +955,7 @@ export function UnifiedLoginForm() {
         }}
         data-login-mode="native"
       >
-        <header className="flex items-center justify-between px-4 pt-3 pb-1">
+        <header className="flex items-center justify-between px-4 pt-2 pb-1">
           <div className="flex items-center gap-2">
             <img src="/logo.png" alt="BLASTI" width={36} height={36} className="h-9 w-9 object-contain rounded-lg" />
             <span className="font-bold bg-gradient-to-r from-emerald-700 to-teal-600 dark:from-emerald-400 dark:to-teal-300 bg-clip-text text-transparent">BLASTI</span>
@@ -983,7 +983,7 @@ export function UnifiedLoginForm() {
           </div>
         </header>
 
-        <main className="flex-1 flex items-center justify-center px-5 py-6">
+        <main className="flex-1 flex items-center justify-center px-4 py-3">
           <motion.div
             initial={{ opacity: 0, y: 24 }}
             animate={{ opacity: 1, y: 0 }}
@@ -998,17 +998,21 @@ export function UnifiedLoginForm() {
                   30%, 70% { transform: translateX(6px); }
                 }
               `}</style>
-              <div className="rounded-3xl border border-emerald-100/70 dark:border-emerald-900/40 bg-white/85 dark:bg-gray-900/85 backdrop-blur-xl shadow-xl shadow-emerald-900/5 p-6">
+              {/* 0.6.142 — compact metrics: the old p-6/py-6/80px-logo card
+                  plus the system font scale no longer fit 360×640 phones and
+                  the login scrolled. Tighter paddings + smaller logo/headline
+                  (~80px shorter) fit again; controls stay ≥44px touch. */}
+              <div className="rounded-3xl border border-emerald-100/70 dark:border-emerald-900/40 bg-white/85 dark:bg-gray-900/85 backdrop-blur-xl shadow-xl shadow-emerald-900/5 p-5">
                 <AnimatePresence mode="wait">
                   {authView === 'login' && (
                     <motion.div key="login" initial={{ opacity: 0, x: -16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -16 }} transition={{ duration: 0.22 }}>
-                      <div className="flex flex-col items-center text-center mb-6">
-                        <div className="h-20 w-20 rounded-2xl overflow-hidden shadow-lg shadow-emerald-500/25 mb-3">
-                          <img src="/logo.png" alt="BLASTI" width={80} height={80} className="h-full w-full object-contain" />
+                      <div className="flex flex-col items-center text-center mb-4">
+                        <div className="h-16 w-16 rounded-2xl overflow-hidden shadow-lg shadow-emerald-500/25 mb-2">
+                          <img src="/logo.png" alt="BLASTI" width={64} height={64} className="h-full w-full object-contain" />
                         </div>
-                        <h1 className="text-2xl font-bold text-foreground">{t('welcomeBack')}</h1>
+                        <h1 className="text-xl font-bold text-foreground">{t('welcomeBack')}</h1>
                         <p className="text-sm text-muted-foreground mt-1">{m.welcomeSub}</p>
-                        <p className="text-[11px] text-muted-foreground mt-2 flex items-center gap-1.5">
+                        <p className="text-[11px] text-muted-foreground mt-1.5 flex items-center gap-1.5">
                           <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
                           {t('loginAutoDetectHint')}
                         </p>
@@ -1039,7 +1043,7 @@ export function UnifiedLoginForm() {
           </motion.div>
         </main>
 
-        <footer className="px-5 pb-4 text-center text-[11px] text-muted-foreground flex items-center justify-center gap-3">
+        <footer className="px-5 pb-3 pt-1 text-center text-[11px] text-muted-foreground flex items-center justify-center gap-3">
           <span>{t('rightsReserved')} · {t('version').replace('{v}', APP_VERSION)}</span>
           <button
             type="button"
@@ -1125,7 +1129,7 @@ export function UnifiedLoginForm() {
       </header>
 
       {/* Card */}
-      <div className="flex-1 flex items-center justify-center px-4 py-8 relative z-10">
+      <div className="flex-1 flex items-center justify-center px-4 py-6 relative z-10">
         <motion.div
           initial={{ opacity: 0, y: 30 }}
           animate={{ opacity: 1, y: 0 }}
@@ -1146,20 +1150,23 @@ export function UnifiedLoginForm() {
             <div
               className={`absolute -inset-1 rounded-3xl bg-gradient-to-br from-red-400/25 to-rose-400/15 blur-xl transition-opacity duration-500 ${shakeError ? 'opacity-100' : 'opacity-0'}`}
             />
-            <div className="relative rounded-3xl border border-emerald-100/70 dark:border-emerald-900/40 bg-white/90 dark:bg-gray-900/90 backdrop-blur-xl shadow-xl shadow-emerald-900/5 p-7 sm:p-9 z-10">
+            <div className="relative rounded-3xl border border-emerald-100/70 dark:border-emerald-900/40 bg-white/90 dark:bg-gray-900/90 backdrop-blur-xl shadow-xl shadow-emerald-900/5 p-6 sm:p-9 z-10">
               <AnimatePresence mode="wait">
                 {authView === 'login' && (
                   <motion.div key="login" initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} transition={{ duration: 0.25 }}>
-                    <div className="flex flex-col items-center text-center mb-6">
+                    {/* 0.6.142 — compact on phones: p-6/64px logo/text-xl keeps
+                        the card within one viewport at 360×640 (was p-7 + 80px
+                        logo + text-2xl, which scrolled on phone browsers). */}
+                    <div className="flex flex-col items-center text-center mb-4">
                       <motion.div
                         initial={{ scale: 0.5, opacity: 0 }}
                         animate={{ scale: 1, opacity: 1 }}
                         transition={{ type: 'spring', stiffness: 260, damping: 20, delay: 0.1 }}
-                        className="h-20 w-20 rounded-2xl overflow-hidden shadow-lg shadow-emerald-500/25 mb-4"
+                        className="h-16 w-16 rounded-2xl overflow-hidden shadow-lg shadow-emerald-500/25 mb-3"
                       >
-                        <img src="/logo.png" alt="BLASTI" width={80} height={80} className="h-full w-full object-contain" />
+                        <img src="/logo.png" alt="BLASTI" width={64} height={64} className="h-full w-full object-contain" />
                       </motion.div>
-                      <h1 className="text-2xl font-bold text-foreground">{t('welcomeBack')}</h1>
+                      <h1 className="text-xl font-bold text-foreground">{t('welcomeBack')}</h1>
                       <p className="text-sm text-muted-foreground mt-1.5 flex items-center gap-1.5">
                         <ShieldCheck className="h-4 w-4 text-emerald-600" />
                         {t('loginAutoDetectHint')}

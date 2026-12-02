@@ -1672,9 +1672,9 @@ function createWindow() {
       mainWindow.focus();
     }
 
-    // Load error page
+    // Load error page (window-safe: did-fail-load can fire during teardown)
     const errorHTML = buildErrorPage(errorCode, errorDesc, validatedURL);
-    mainWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(errorHTML));
+    safeLoadURL(mainWindow, 'data:text/html;charset=utf-8,' + encodeURIComponent(errorHTML));
   });
 
   // Load the loading screen first (not the web app yet)
@@ -1770,6 +1770,30 @@ function createWindow() {
   });
 }
 
+// ── 0.6.142 — WINDOW-LIFETIME-SAFE LOADS ("null (reading 'loadFile')" fix) ──
+// Every load call inside loadApp() runs from an ASYNC continuation — probe
+// timers, net.request response/error callbacks, .catch handlers. While one
+// is pending the window can already be closed ("close now always quits",
+// Task 2-b) and the 'closed' handler above has nulled the module-level
+// `mainWindow`. The continuation then dereferenced `null.loadFile` /
+// `null.loadURL` → unhandledRejection → the startup "A startup step failed
+// before the window opened" dialog. Rule set:
+//   1. every continuation captures the window reference LOCALLY,
+//   2. re-validates it immediately before each use (winAlive),
+//   3. every load promise carries a .catch so a rejection can never reach
+//      the unhandledRejection dialog.
+function winAlive(win) {
+  return !!win && !win.isDestroyed() && !!win.webContents && !win.webContents.isDestroyed();
+}
+function safeLoadURL(win, url) {
+  if (!winAlive(win)) return Promise.resolve(false);
+  return win.loadURL(url).then(() => true).catch(() => false);
+}
+function safeLoadFile(win, file) {
+  if (!winAlive(win)) return Promise.resolve(false);
+  return win.loadFile(file).then(() => true).catch(() => false);
+}
+
 /**
  * Load the app — with offline fallback.
  *
@@ -1834,7 +1858,7 @@ function loadApp() {
       settled = true;
       try { probe.abort(); } catch { /* ignore */ }
       console.log('[BLASTI Desktop] Loading ' + withStartPath(DEV_URL));
-      mainWindow.loadURL(withStartPath(DEV_URL));
+      safeLoadURL(mainWindow, withStartPath(DEV_URL));
     };
 
     const showErrorPage = () => {
@@ -1843,11 +1867,13 @@ function loadApp() {
       try { probe.abort(); } catch { /* ignore */ }
       console.warn('[BLASTI Desktop] Dev server not running at ' + DEV_URL + ' — showing error page');
       const errorHTML = buildErrorPage(-102, 'ERR_CONNECTION_REFUSED', DEV_URL);
-      mainWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(errorHTML)).catch(() => {
+      // Capture + re-validate: the window may have closed during the probe
+      const win = mainWindow;
+      safeLoadURL(win, 'data:text/html;charset=utf-8,' + encodeURIComponent(errorHTML)).then(() => {
         // Last resort: show the window even with blank content
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.show();
-          mainWindow.focus();
+        if (winAlive(win)) {
+          win.show();
+          win.focus();
         }
       });
     };
@@ -1890,10 +1916,12 @@ function loadApp() {
       if (settled) return;
       settled = true;
       try { request.abort(); } catch { /* ignore */ }
+      // Window-safe: the 5s timer / error callback can fire after close
+      const win = mainWindow;
       if (hasBundledFiles) {
-        mainWindow.loadFile(bundledLoginFile() || indexPath);
+        safeLoadFile(win, bundledLoginFile() || indexPath);
       } else {
-        mainWindow.loadURL(
+        safeLoadURL(win,
           `data:text/html;charset=utf-8,${encodeURIComponent(OFFLINE_HTML)}`
         );
       }
@@ -1905,11 +1933,12 @@ function loadApp() {
       if (settled) return;
       settled = true;
       const status = (res && res.statusCode) || 0;
+      const win = mainWindow;
       if (status > 0 && status < 400) {
-        mainWindow.loadURL(startUrl);
+        safeLoadURL(win, startUrl);
       } else {
         console.warn('[BLASTI Desktop] ' + startUrl + ' answered ' + status + ' — loading the remote origin instead');
-        mainWindow.loadURL(remoteUrl);
+        safeLoadURL(win, remoteUrl);
       }
     });
     request.on('error', () => {
@@ -1929,11 +1958,15 @@ function loadApp() {
     const loginFile = bundledLoginFile();
     const startUrl = loginFile ? withStartPath(PROD_URL) : PROD_URL;
     console.log('[BLASTI Desktop] Bundled UI found — loading ' + startUrl);
+    // PRIMARY CRASH SITE (the reported "null (reading 'loadFile')"): the
+    // loadURL rejection fired in a .catch AFTER the window was closed and
+    // `mainWindow` nulled — the old code called mainWindow.loadFile on null.
+    const win = mainWindow;
     mainWindow.loadURL(startUrl).catch((loadErr) => {
       console.warn('[BLASTI Desktop] loadURL(' + startUrl + ') failed:', loadErr && loadErr.message, '— falling back to file://');
-      mainWindow.loadFile(loginFile || indexPath).catch(() => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(OFFLINE_HTML));
+      safeLoadFile(win, loginFile || indexPath).then((loaded) => {
+        if (!loaded && winAlive(win)) {
+          safeLoadURL(win, 'data:text/html;charset=utf-8,' + encodeURIComponent(OFFLINE_HTML));
         }
       });
     });
@@ -1947,7 +1980,7 @@ function loadApp() {
     if (settled) return;
     settled = true;
     try { request.abort(); } catch { /* ignore */ }
-    mainWindow.loadURL(
+    safeLoadURL(mainWindow,
       `data:text/html;charset=utf-8,${encodeURIComponent(OFFLINE_HTML)}`
     );
   };
@@ -1957,7 +1990,7 @@ function loadApp() {
     clearTimeout(timeout);
     if (settled) return;
     settled = true;
-    mainWindow.loadURL(PROD_URL);
+    safeLoadURL(mainWindow, PROD_URL);
   });
   request.on('error', () => {
     clearTimeout(timeout);
@@ -2001,7 +2034,10 @@ function loadLoadingScreen() {
   loadingScreenActive = true;
   try {
     const html = buildGateHTML();
-    mainWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+    // Window-safe (0.6.142): a rejected loadURL promise is NOT caught by the
+    // sync try/catch below — route it through safeLoadURL so an early close
+    // during the gate can never surface as an unhandledRejection dialog.
+    safeLoadURL(mainWindow, 'data:text/html;charset=utf-8,' + encodeURIComponent(html));
     console.log(`[BLASTI Desktop] Launch gate displayed (mode: ${launchGateMode}${isDev ? ', dev' : ''})`);
   } catch (err) {
     console.error('[BLASTI Desktop] Failed to load loading screen:', err.message);
@@ -2023,7 +2059,7 @@ function showConsumerHandoff() {
     const { getConsumerGateHTML } = require('./loading-screen');
     launchGateMode = 'consumer';
     const html = getConsumerGateHTML({ mode: 'dev-handoff' });
-    mainWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+    safeLoadURL(mainWindow, 'data:text/html;charset=utf-8,' + encodeURIComponent(html));
     console.log('[BLASTI Desktop] Dev gate passed — consumer gate animation (handoff)');
   } catch (err) {
     console.warn('[BLASTI Desktop] Consumer handoff failed — launching directly:', err.message);

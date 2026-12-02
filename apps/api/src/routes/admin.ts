@@ -26,7 +26,12 @@ import { SERVER_COMPONENTS, getLinkMbpsCap } from '../lib/server-metrics'
 // the same idempotent fulfillment path used by the webhook + poll fallback.
 import { getCheckoutStatus } from '../lib/chargily-service'
 import { fulfillCheckoutPaid, fulfillCheckoutFailed, normalizeChargilyStatus, type FulfillmentCheckout } from '../lib/chargily-fulfill'
-import { ensureInvoiceForTransaction, ensureInvoiceForHardwareOrder } from '../lib/billing-invoices'
+import {
+  ensureInvoiceForTransaction,
+  ensureInvoiceForHardwareOrder,
+  createAdminSubscriptionInvoice,
+  formatInvoiceNumber,
+} from '../lib/billing-invoices'
 import { appendTxEvent } from '../lib/tx-log'
 // Task 2-a FIX 3 — the admin-dashboard SMS tab reads/writes /admin/sms-settings.
 import { getSmsSettings, getSmsUsageStats, testSms, validateGatewayConnection } from '../lib/sms-service'
@@ -451,43 +456,98 @@ app.delete('/agencies/:id', async (c) => {
   }
 })
 
-// POST /admin/agencies/:id/extend-subscription — Extend an agency's subscription
-// by N days. Extends from the current expiry date if still active, otherwise
-// starts the clock from now. Logs the action to AuditLog.
+// POST /admin/agencies/:id/extend-subscription — (0.6.142 rebuild) Extend an
+// agency's subscription by MONTHS (1/3/6/12/24/36 — converted to days via the
+// average month length 30.44) or by an explicit custom DAY count (legacy
+// path, backward compatible). Body: { days?, months?, amount?, note? } where
+// amount = DZD billed (0 = complimentary) and note = free text shown on the
+// generated ADMIN_ADJUSTMENT invoice. Extends from the current expiry date
+// when still in the future, otherwise starts the clock from now; status →
+// ACTIVE. Logs the action to AuditLog.
 app.post('/agencies/:id/extend-subscription', async (c) => {
   try {
     const admin = await requireAdmin(c)
     const agencyId = c.req.param('id')
-    const body = await c.req.json()
-    const days = parseInt(body?.days, 10)
+    const body = await c.req.json().catch(() => ({} as Record<string, unknown>))
 
-    if (isNaN(days) || days <= 0) {
-      return c.json({ error: 'days must be a positive number' }, 400)
+    const EXTEND_MONTHS = [1, 3, 6, 12, 24, 36]
+    const rawMonths = body?.months !== undefined && body?.months !== null ? Number(body.months) : null
+    const rawDays = body?.days !== undefined && body?.days !== null ? Number(body.days) : null
+    const amount = Math.max(0, Math.round(Number(body?.amount ?? 0) || 0))
+    const note = typeof body?.note === 'string' ? body.note.trim() : ''
+
+    if (rawMonths !== null && !EXTEND_MONTHS.includes(rawMonths)) {
+      return c.json({ error: 'months must be one of 1, 3, 6, 12, 24, 36' }, 400)
+    }
+    // months → days via the average Gregorian month length (365.25/12).
+    const durationDays =
+      rawMonths !== null
+        ? Math.round(rawMonths * 30.44)
+        : rawDays !== null && Number.isFinite(rawDays) && rawDays > 0
+          ? Math.round(rawDays)
+          : null
+    if (durationDays === null || durationDays <= 0) {
+      return c.json({ error: 'months (1/3/6/12/24/36) or a positive number of days is required' }, 400)
     }
 
-    const agency = await db.agency.findUnique({ where: { id: agencyId } })
+    // FULL legal-identity select — createAdminSubscriptionInvoice snapshots
+    // the recipient (same fields the settled-transaction invoice path loads).
+    const agency = await db.agency.findUnique({
+      where: { id: agencyId },
+      select: {
+        id: true, name: true, customCode: true, address: true, city: true,
+        wilaya: true, phone: true, email: true, ownerId: true,
+        subscriptionTier: true, subscriptionStatus: true,
+        subscriptionStartsAt: true, subscriptionExpiresAt: true,
+        legalNif: true, legalNis: true, legalRib: true, legalRc: true,
+        legalServicePhone: true, legalName: true, legalAddress: true,
+      },
+    })
     if (!agency) return c.json({ error: 'Agency not found' }, 404)
 
     const now = new Date()
+    const previousExpiry = agency.subscriptionExpiresAt
     // Extend from current expiry if still in the future, otherwise start fresh from now
-    const baseDate =
-      agency.subscriptionExpiresAt && agency.subscriptionExpiresAt > now
-        ? agency.subscriptionExpiresAt
-        : now
+    const baseDate = previousExpiry && previousExpiry > now ? previousExpiry : now
 
     const newExpiry = new Date(baseDate)
-    newExpiry.setDate(newExpiry.getDate() + days)
+    newExpiry.setDate(newExpiry.getDate() + durationDays)
 
     await db.agency.update({
       where: { id: agencyId },
       data: {
         subscriptionStatus: 'ACTIVE',
         subscriptionExpiresAt: newExpiry,
-        // Stamp the start date if there isn't one already (e.g.legacy agency
+        // Stamp the start date if there isn't one already (e.g. legacy agency
         // that was active before the expiry feature shipped)
         ...(agency.subscriptionStartsAt ? {} : { subscriptionStartsAt: now }),
       },
     })
+
+    // ADMIN_ADJUSTMENT invoice — null when amount==0 && !note (complimentary
+    // extension, still documented in the AuditLog). The extension itself is
+    // already committed — a document failure must never roll it back.
+    let invoice: { id: string; displayNumber: string } | null = null
+    try {
+      const created = await createAdminSubscriptionInvoice(agency, {
+        action: 'EXTEND',
+        amount,
+        note,
+        adminId: admin.id,
+        adminName: admin.username,
+        details: {
+          ...(rawMonths !== null ? { months: rawMonths, days: durationDays } : { days: durationDays }),
+          previousExpiry: previousExpiry?.toISOString() ?? null,
+          newExpiry: newExpiry.toISOString(),
+          plan: agency.subscriptionTier,
+        },
+      })
+      if (created) {
+        invoice = { id: created.id, displayNumber: formatInvoiceNumber(created.year, created.number) }
+      }
+    } catch (invoiceErr) {
+      console.warn('[admin] extend-subscription: invoice creation failed (extension kept):', invoiceErr)
+    }
 
     await db.auditLog.create({
       data: {
@@ -496,9 +556,12 @@ app.post('/agencies/:id/extend-subscription', async (c) => {
         entityType: 'AGENCY',
         entityId: agencyId,
         details: JSON.stringify({
-          days,
+          ...(rawMonths !== null ? { months: rawMonths } : {}),
+          days: durationDays,
+          amount,
+          note: note || null,
+          previousExpiry: previousExpiry?.toISOString() ?? null,
           newExpiry: newExpiry.toISOString(),
-          previousExpiry: agency.subscriptionExpiresAt?.toISOString() ?? null,
         }),
       },
     })
@@ -513,6 +576,162 @@ app.post('/agencies/:id/extend-subscription', async (c) => {
       success: true,
       subscriptionExpiresAt: newExpiry.toISOString(),
       daysRemaining,
+      invoice,
+    })
+  } catch (error) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
+  }
+})
+
+// POST /admin/agencies/:id/change-subscription-plan — (0.6.142) switch the
+// agency to another catalog plan. Body: { planId, months?, amount?, note? }.
+// Direction (UPGRADE / DOWNGRADE / SAME) compares (sortOrder, then price)
+// against the agency's CURRENT plan (subscriptionPlanId → tier-name
+// fallback). New window starts NOW (stacked credits are handled by the
+// payment-flow, not by an admin plan switch); expiry = now + months where
+// months defaults from the target plan's billingCycle (MONTHLY → 1,
+// YEARLY → 12, explicit months param wins) and ONE_TIME plans clear the
+// expiry. Logs SUBSCRIPTION_PLAN_CHANGE to AuditLog and (optionally) issues
+// an ADMIN_ADJUSTMENT invoice.
+app.post('/agencies/:id/change-subscription-plan', async (c) => {
+  try {
+    const admin = await requireAdmin(c)
+    const agencyId = c.req.param('id')
+    const body = await c.req.json().catch(() => ({} as Record<string, unknown>))
+
+    const planId = typeof body?.planId === 'string' ? body.planId : ''
+    const explicitMonths = body?.months !== undefined && body?.months !== null ? Number(body.months) : null
+    const amount = Math.max(0, Math.round(Number(body?.amount ?? 0) || 0))
+    const note = typeof body?.note === 'string' ? body.note.trim() : ''
+
+    if (!planId) return c.json({ error: 'planId is required' }, 400)
+    if (explicitMonths !== null && ![1, 3, 6, 12, 24, 36].includes(explicitMonths)) {
+      return c.json({ error: 'months must be one of 1, 3, 6, 12, 24, 36' }, 400)
+    }
+
+    const targetPlan = await db.subscriptionPlan.findUnique({ where: { id: planId } })
+    if (!targetPlan) return c.json({ error: 'Subscription plan not found' }, 404)
+    if (!targetPlan.isActive) return c.json({ error: 'Subscription plan is inactive' }, 400)
+    // Enterprise plans are owned by a single agency (ownerAgencyId) — the
+    // same guard as the self-service checkout path.
+    if (targetPlan.isEnterprise && targetPlan.ownerAgencyId && targetPlan.ownerAgencyId !== agencyId) {
+      return c.json({ error: 'This enterprise plan is not available for this agency' }, 403)
+    }
+
+    const agency = await db.agency.findUnique({
+      where: { id: agencyId },
+      select: {
+        id: true, name: true, customCode: true, address: true, city: true,
+        wilaya: true, phone: true, email: true, ownerId: true,
+        subscriptionTier: true, subscriptionPlanId: true,
+        subscriptionStatus: true, subscriptionStartsAt: true,
+        subscriptionExpiresAt: true,
+        legalNif: true, legalNis: true, legalRib: true, legalRc: true,
+        legalServicePhone: true, legalName: true, legalAddress: true,
+      },
+    })
+    if (!agency) return c.json({ error: 'Agency not found' }, 404)
+
+    // CURRENT plan — linked row first, tier-name fallback (legacy agencies
+    // migrated before subscriptionPlanId existed).
+    const currentPlan = agency.subscriptionPlanId
+      ? await db.subscriptionPlan.findUnique({ where: { id: agency.subscriptionPlanId } })
+      : null
+    const currentResolved =
+      currentPlan ??
+      (agency.subscriptionTier
+        ? await db.subscriptionPlan.findFirst({ where: { name: agency.subscriptionTier } })
+        : null)
+
+    // Direction: compare (sortOrder, then price). No resolvable baseline →
+    // assigning any catalog plan to a plan-less agency is an UPGRADE.
+    const direction: 'UPGRADE' | 'DOWNGRADE' | 'SAME' = (() => {
+      if (!currentResolved) return 'UPGRADE'
+      if (currentResolved.id === targetPlan.id) return 'SAME'
+      if ((targetPlan.sortOrder ?? 0) !== (currentResolved.sortOrder ?? 0)) {
+        return targetPlan.sortOrder > currentResolved.sortOrder ? 'UPGRADE' : 'DOWNGRADE'
+      }
+      if ((targetPlan.price ?? 0) !== (currentResolved.price ?? 0)) {
+        return targetPlan.price > currentResolved.price ? 'UPGRADE' : 'DOWNGRADE'
+      }
+      return 'SAME'
+    })()
+
+    const months = explicitMonths ?? (targetPlan.billingCycle === 'YEARLY' ? 12 : 1)
+    const now = new Date()
+    // ONE_TIME purchases never expire; calendar months match the paid-flow
+    // stacking in chargily-fulfill.computeSubscriptionExpiry.
+    const newExpiry = (() => {
+      if (targetPlan.billingCycle === 'ONE_TIME') return null
+      const d = new Date(now)
+      d.setMonth(d.getMonth() + months)
+      return d
+    })()
+
+    await db.agency.update({
+      where: { id: agencyId },
+      data: {
+        subscriptionPlanId: targetPlan.id,
+        subscriptionTier: targetPlan.name,
+        subscriptionStatus: 'ACTIVE',
+        subscriptionStartsAt: now,
+        subscriptionExpiresAt: newExpiry,
+      },
+    })
+
+    let invoice: { id: string; displayNumber: string } | null = null
+    try {
+      const created = await createAdminSubscriptionInvoice(agency, {
+        action: 'PLAN_CHANGE',
+        amount,
+        note,
+        adminId: admin.id,
+        adminName: admin.username,
+        details: {
+          direction,
+          planFrom: currentResolved
+            ? { name: currentResolved.name, displayName: currentResolved.displayName, price: currentResolved.price }
+            : null,
+          planTo: {
+            name: targetPlan.name,
+            displayName: targetPlan.displayName,
+            price: targetPlan.price,
+            billingCycle: targetPlan.billingCycle,
+          },
+          months,
+        },
+      })
+      if (created) {
+        invoice = { id: created.id, displayNumber: formatInvoiceNumber(created.year, created.number) }
+      }
+    } catch (invoiceErr) {
+      console.warn('[admin] change-subscription-plan: invoice creation failed (switch kept):', invoiceErr)
+    }
+
+    await db.auditLog.create({
+      data: {
+        userId: admin.id,
+        action: 'SUBSCRIPTION_PLAN_CHANGE',
+        entityType: 'AGENCY',
+        entityId: agencyId,
+        details: JSON.stringify({
+          direction,
+          planFrom: currentResolved?.name ?? null,
+          planTo: targetPlan.name,
+          months,
+          amount,
+          note: note || null,
+          newExpiry: newExpiry?.toISOString() ?? null,
+        }),
+      },
+    })
+
+    return c.json({
+      success: true,
+      direction,
+      subscriptionExpiresAt: newExpiry ? newExpiry.toISOString() : null,
+      invoice,
     })
   } catch (error) {
     const err = authErrorResponse(error)

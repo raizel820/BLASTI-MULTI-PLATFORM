@@ -157,6 +157,22 @@ interface SubscriptionPlan {
   semiAnnualDiscount: number;
   annualDiscount: number;
   biennialDiscount: number;
+  // 0.6.142 — 36-month (triennial) upfront discount. Optional so a payload
+  // fetched before the API ships the column degrades gracefully (treated 0).
+  triennialDiscount?: number;
+  // 0.6.142 — benefits-engine fields (mirrors the SubscriptionPlan DB columns
+  // added in the subscription rebuild). Numeric limits use -1 = UNLIMITED and
+  // 0 = BLOCKED/NOT INCLUDED, matching the existing max* columns. All optional
+  // so older cached /subscription payloads keep rendering.
+  maxCountersPerBranch?: number;
+  maxActiveQueuesPerBranch?: number;
+  monthlyTicketsCap?: number;
+  analyticsLevel?: string; // 'NONE' | 'BASIC' | 'ADVANCED' | 'FULL'
+  onlineReservation?: boolean;
+  walkInReservation?: boolean;
+  maxKiosks?: number;
+  maxPrinters?: number;
+  dormantLoginAllowed?: boolean;
   // Enterprise custom-plan flags. `isEnterprise` marks a bespoke plan created
   // from an admin-approved EnterpriseContractRequest; `ownerAgencyId` is the
   // agency the plan was built for (null for regular public catalog plans).
@@ -353,6 +369,8 @@ function getDiscountForPeriod(plan: SubscriptionPlan, period: number): number {
     case 6: return plan.semiAnnualDiscount ?? 0;
     case 12: return plan.annualDiscount ?? 0;
     case 24: return plan.biennialDiscount ?? 0;
+    // 0.6.142 — triennial (36 months) upfront discount.
+    case 36: return plan.triennialDiscount ?? 0;
     default: return 0;
   }
 }
@@ -366,6 +384,7 @@ function getAvailablePeriods(plan: SubscriptionPlan): number[] {
   if ((plan.semiAnnualDiscount ?? 0) > 0) periods.push(6);
   if ((plan.annualDiscount ?? 0) > 0) periods.push(12);
   if ((plan.biennialDiscount ?? 0) > 0) periods.push(24);
+  if ((plan.triennialDiscount ?? 0) > 0) periods.push(36);
   return periods;
 }
 
@@ -375,6 +394,8 @@ function getPeriodLabel(period: number, lang: 'ar' | 'fr' | 'en'): string {
     case 6: return lang === 'ar' ? '6 أشهر' : lang === 'fr' ? '6 mois' : '6 Months';
     case 12: return lang === 'ar' ? '12 شهر' : lang === 'fr' ? '12 mois' : '12 Months';
     case 24: return lang === 'ar' ? '24 شهر' : lang === 'fr' ? '24 mois' : '24 Months';
+    // 0.6.142 — triennial period.
+    case 36: return lang === 'ar' ? '36 شهر' : lang === 'fr' ? '36 mois' : '36 Months';
     default: return lang === 'ar' ? 'شهري' : lang === 'fr' ? 'Mensuel' : 'Monthly';
   }
 }
@@ -384,6 +405,11 @@ function getTotalForPeriod(plan: SubscriptionPlan, period: number): number {
   const discount = getDiscountForPeriod(plan, period);
   return Math.round(plan.price * period * (1 - discount / 100));
 }
+
+// 0.6.142 — sessionStorage key for the dormant-mode banner dismissal. The
+// dismissal is SESSION-scoped on purpose: the banner reappears on a fresh
+// session so the agency never misses the maintenance notice.
+const DORMANT_BANNER_KEY = 'blasti.dormantBannerDismissed';
 
 // ─── Public payment settings (module-level TTL cache) ───────────────────────
 // GET /api/payment-settings is public and cheap, but there is no reason to
@@ -593,7 +619,7 @@ function PaymentDialog({
   const [showSuccessAnimation, setShowSuccessAnimation] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Billing period (months). 1 = monthly (default), 3/6/12/24 = extended
+  // Billing period (months). 1 = monthly (default), 3/6/12/24/36 = extended
   // periods that unlock the admin-configured discount for the chosen plan.
   const [period, setPeriod] = useState<number>(1);
   // Available periods for the currently selected plan (depends on which
@@ -1062,7 +1088,7 @@ function PaymentDialog({
   const PlanIcon = accent?.icon ?? Building2;
 
   // Live price for the currently selected period — includes the period
-  // discount when the agency picked an extended billing cycle (3/6/12/24m).
+  // discount when the agency picked an extended billing cycle (3/6/12/24/36m).
   const totalPrice = selectedPlan ? getTotalForPeriod(selectedPlan, period) : 0;
   const monthlyEquivalent = selectedPlan && period > 0
     ? Math.round(totalPrice / period)
@@ -2817,6 +2843,25 @@ export function AgencySubscription() {
     planCardsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
+  // 0.6.142 — dormant-mode banner dismissal (session-scoped via
+  // sessionStorage; reappears on a fresh session so the notice is never
+  // permanently hidden). Silent-fails in private-mode WebViews.
+  const [dormantBannerDismissed, setDormantBannerDismissed] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem(DORMANT_BANNER_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const dismissDormantBanner = () => {
+    setDormantBannerDismissed(true);
+    try {
+      sessionStorage.setItem(DORMANT_BANNER_KEY, '1');
+    } catch {
+      /* private mode — dismiss for the current view only */
+    }
+  };
+
   // FAQ expand state
   const [expandedFaq, setExpandedFaq] = useState<number | null>(null);
   const [faqs, setFaqs] = useState<FaqItem[]>([]);
@@ -3130,26 +3175,70 @@ export function AgencySubscription() {
     : (paymentHistory ?? []);
 
   // ─── Feature badge config ─────────────────────────────────────────────────
-  // Maps the 5 boolean feature flags on SubscriptionPlan to a localized label
-  // + icon for display as a small badge on each plan card.
+  // Maps the plan's boolean feature flags + the 0.6.142 benefits-engine flags
+  // to localized labels + icons for display as small badges on each card.
+  // Includes the tiered Analysis access level badge (replaces the legacy
+  // analytics bool badge when the payload carries `analyticsLevel`) and the
+  // Online / Walk-in reservation posture badges.
+
+  // 0.6.142 — Analysis access level badge config (NONE | BASIC | ADVANCED |
+  // FULL). Each tier gets its own color; NONE renders as a muted badge.
+  const analyticsLevelInfo = (
+    level?: string | null,
+  ): { label: string; tone: string; enabled: boolean } => {
+    const v = (level ?? '').toUpperCase();
+    if (v === 'FULL') {
+      return {
+        label: t('planBenefitAnalyticsFull'),
+        tone: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800',
+        enabled: true,
+      };
+    }
+    if (v === 'ADVANCED') {
+      return {
+        label: t('planBenefitAnalyticsAdvanced'),
+        tone: 'bg-violet-50 text-violet-700 dark:bg-violet-900/30 dark:text-violet-400 border-violet-200 dark:border-violet-800',
+        enabled: true,
+      };
+    }
+    if (v === 'BASIC') {
+      return {
+        label: t('planBenefitAnalyticsBasic'),
+        tone: 'bg-sky-50 text-sky-700 dark:bg-sky-900/30 dark:text-sky-400 border-sky-200 dark:border-sky-800',
+        enabled: true,
+      };
+    }
+    return {
+      label: t('planBenefitAnalyticsNone'),
+      tone: 'bg-gray-50 text-muted-foreground dark:bg-gray-800/40 dark:text-gray-500 border-gray-200 dark:border-gray-700',
+      enabled: false,
+    };
+  };
 
   const featureBadges = (plan: SubscriptionPlan) => {
-    const items: { key: string; label: string; icon: typeof Building2; enabled: boolean }[] = [
+    const items: { key: string; label: string; icon: typeof Building2; enabled: boolean; tone?: string }[] = [
       {
         key: 'kiosk',
         label: lang === 'ar' ? 'كشك' : lang === 'fr' ? 'Kiosque' : 'Kiosk',
         icon: Monitor,
         enabled: plan.kioskModeEnabled,
       },
-      {
-        key: 'analytics',
-        label: lang === 'ar' ? 'تحليلات' : lang === 'fr' ? 'Analytics' : 'Analytics',
-        icon: BarChart3,
-        enabled: plan.analyticsEnabled,
-      },
+      // 0.6.142 — Analysis access: tiered badge when the benefits-engine
+      // field is exposed, otherwise the legacy analytics bool badge.
+      plan.analyticsLevel != null
+        ? (() => {
+            const lvl = analyticsLevelInfo(plan.analyticsLevel);
+            return { key: 'analyticsLevel', label: lvl.label, icon: BarChart3, enabled: lvl.enabled, tone: lvl.tone };
+          })()
+        : {
+            key: 'analytics',
+            label: lang === 'ar' ? 'تحليلات' : lang === 'fr' ? 'Analytics' : 'Analytics',
+            icon: BarChart3,
+            enabled: plan.analyticsEnabled,
+          },
       {
         key: 'priority',
-        label: lang === 'ar' ? 'أولوية' : lang === 'fr' ? 'Priorité' : 'Priority',
+        label: t('planBenefitSearchPriority'),
         icon: Flame,
         enabled: plan.priorityListing,
       },
@@ -3166,17 +3255,69 @@ export function AgencySubscription() {
         enabled: plan.apiAccess,
       },
     ];
+    // 0.6.142 — reservation posture badges (only when the payload carries
+    // them so stale cached responses degrade gracefully).
+    if (plan.onlineReservation != null) {
+      items.push({
+        key: 'onlineReservation',
+        label: t('planBenefitOnlineReservation'),
+        icon: Smartphone,
+        enabled: plan.onlineReservation,
+      });
+    }
+    if (plan.walkInReservation != null) {
+      items.push({
+        key: 'walkInReservation',
+        label: t('planBenefitWalkInReservation'),
+        icon: ClipboardCheck,
+        enabled: plan.walkInReservation,
+      });
+    }
     return items;
   };
 
   // ─── Limit grid config ────────────────────────────────────────────────────
-  const limitItems = (plan: SubscriptionPlan) => [
-    { label: lang === 'ar' ? 'خدمات' : lang === 'fr' ? 'Services' : 'Services', value: plan.maxServices },
-    { label: lang === 'ar' ? 'فروع' : lang === 'fr' ? 'Branches' : 'Branches', value: plan.maxBranches },
-    { label: lang === 'ar' ? 'موظفين' : lang === 'fr' ? 'Personnel' : 'Staff', value: plan.maxStaff },
-    { label: lang === 'ar' ? 'حجوزات نشطة' : lang === 'fr' ? 'Réservations' : 'Active Res.', value: plan.maxActiveReservations },
-    { label: lang === 'ar' ? 'رسائل/شهر' : lang === 'fr' ? 'SMS/mois' : 'SMS/mo', value: plan.maxSmsPerMonth },
-  ];
+  // 0.6.142 — benefits engine: numeric limit formatting. -1 → "Unlimited",
+  // 0 → "Not included", otherwise the number itself. A missing field (older
+  // cached payload) renders as an em-dash placeholder.
+  const formatBenefitLimit = (value?: number | null): string => {
+    if (value == null) return '—';
+    if (value === -1) return t('unlimited');
+    if (value === 0) return t('planBenefitNotIncluded');
+    return value.toLocaleString();
+  };
+
+  const limitItems = (plan: SubscriptionPlan) => {
+    // 0.6.142 — benefits engine: numeric limits render through
+    // formatBenefitLimit (-1 → Unlimited, 0 → Not included, else the number).
+    // Fields the payload does not carry yet (older cached /subscription
+    // responses) are skipped so the grid never shows placeholder rows.
+    const items: { label: string; display: string }[] = [
+      { label: lang === 'ar' ? 'خدمات' : lang === 'fr' ? 'Services' : 'Services', display: formatBenefitLimit(plan.maxServices) },
+      { label: lang === 'ar' ? 'فروع' : lang === 'fr' ? 'Branches' : 'Branches', display: formatBenefitLimit(plan.maxBranches) },
+      { label: lang === 'ar' ? 'موظفين' : lang === 'fr' ? 'Personnel' : 'Staff', display: formatBenefitLimit(plan.maxStaff) },
+      { label: lang === 'ar' ? 'حجوزات نشطة' : lang === 'fr' ? 'Réservations' : 'Active Res.', display: formatBenefitLimit(plan.maxActiveReservations) },
+      { label: lang === 'ar' ? 'رسائل/شهر' : lang === 'fr' ? 'SMS/mois' : 'SMS/mo', display: formatBenefitLimit(plan.maxSmsPerMonth) },
+    ];
+    // 0.6.142 — new benefits-engine limits (only when the payload carries
+    // them so stale cached responses degrade gracefully).
+    if (plan.maxCountersPerBranch != null) {
+      items.push({ label: t('planBenefitCountersPerBranch'), display: formatBenefitLimit(plan.maxCountersPerBranch) });
+    }
+    if (plan.maxActiveQueuesPerBranch != null) {
+      items.push({ label: t('planBenefitQueuesPerBranch'), display: formatBenefitLimit(plan.maxActiveQueuesPerBranch) });
+    }
+    if (plan.monthlyTicketsCap != null) {
+      items.push({ label: t('planBenefitMonthlyTickets'), display: formatBenefitLimit(plan.monthlyTicketsCap) });
+    }
+    if (plan.maxKiosks != null) {
+      items.push({ label: t('planBenefitKioskDevices'), display: formatBenefitLimit(plan.maxKiosks) });
+    }
+    if (plan.maxPrinters != null) {
+      items.push({ label: t('planBenefitPrinterDevices'), display: formatBenefitLimit(plan.maxPrinters) });
+    }
+    return items;
+  };
 
   const availablePlans = data?.availablePlans ?? [];
 
@@ -3194,6 +3335,37 @@ export function AgencySubscription() {
   // Subscribe button back and the same plan can be activated again.
   const hasLiveSubscription =
     (data?.status === 'ACTIVE' || data?.status === 'PENDING') && !data?.isExpired;
+
+  // ─── 0.6.142 — Dormant posture ────────────────────────────────────────────
+  // The API gates every operational endpoint on subscriptionStatus ∈
+  // {ACTIVE, TRIAL} (hasActiveSubscription) and answers 402
+  // SUBSCRIPTION_DORMANT otherwise — the account stays login-capable but
+  // queue operations, reservations and analytics are paused. TRIAL is
+  // deliberately operational, so the banner must NOT fire for it.
+  // Expiry handling covers BOTH exposures: the backend lazily flips the
+  // status to EXPIRED (→ isExpired true), but a payload fetched just before
+  // that flip may still carry status ACTIVE with a past expiry date — the
+  // client-side date check catches that window.
+  const dormantExpiryPassed =
+    data?.isExpired === true ||
+    (data?.isExpired == null &&
+      !!data?.subscriptionExpiresAt &&
+      new Date(data.subscriptionExpiresAt).getTime() < Date.now());
+  const isDormant =
+    !!data && ((data.status !== 'ACTIVE' && data.status !== 'TRIAL') || dormantExpiryPassed);
+
+  // Re-arm the banner dismissal whenever the subscription becomes operational
+  // again (renewed mid-session): a later re-dormancy in the SAME session must
+  // still show the banner.
+  useEffect(() => {
+    if (!isDormant) {
+      try {
+        sessionStorage.removeItem(DORMANT_BANNER_KEY);
+      } catch {
+        /* private mode */
+      }
+    }
+  }, [isDormant]);
 
   // The current plan object (matched by name) — used for upgrade/downgrade
   // comparisons via sortOrder. Only exists while the subscription is live
@@ -3596,6 +3768,57 @@ export function AgencySubscription() {
         );
       })()}
 
+      {/* ─── 0.6.142 Dormant-mode banner ─── */}
+      {/* Shown when the subscription is not operational: subscriptionStatus
+          ∉ {ACTIVE, TRIAL} (mirrors the API hasActiveSubscription gate) or
+          the expiry date passed while the status still reported ACTIVE.
+          Operations are paused server-side (402 SUBSCRIPTION_DORMANT) but the
+          account stays login-capable — settings, profile and billing remain
+          editable. Compact amber banner, dismissible for the session, with a
+          Renew CTA scrolling to the plan catalog below. */}
+      {isDormant && !dormantBannerDismissed && (
+        <motion.div
+          initial={{ opacity: 0, y: -8 }}
+          animate={{ opacity: 1, y: 0 }}
+          role="alert"
+          aria-live="assertive"
+          className="rounded-2xl border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 shadow-sm overflow-hidden"
+        >
+          <div className="p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+            <div className="flex items-start gap-3 flex-1 min-w-0">
+              <div className="h-9 w-9 rounded-xl bg-amber-100 dark:bg-amber-900/40 flex items-center justify-center flex-shrink-0">
+                <AlertCircle className="h-5 w-5 text-amber-600 dark:text-amber-400" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-amber-800 dark:text-amber-300">
+                  {t('agencySubDormantTitle')}
+                </p>
+                <p className="text-xs leading-relaxed text-amber-700 dark:text-amber-400/90 mt-1">
+                  {t('agencySubDormantBody')}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 flex-shrink-0 sm:ps-2">
+              <Button
+                onClick={scrollToPlans}
+                className="min-h-[44px] px-4 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-semibold flex-1 sm:flex-none"
+              >
+                <ArrowRight className="h-4 w-4 me-1.5 rtl:rotate-180" />
+                {t('agencySubDormantRenew')}
+              </Button>
+              <button
+                type="button"
+                onClick={dismissDormantBanner}
+                aria-label={t('agencySubDormantDismiss')}
+                className="h-11 w-11 min-h-[44px] min-w-[44px] rounded-xl text-amber-600 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-900/40 flex items-center justify-center flex-shrink-0 transition-colors"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </motion.div>
+      )}
+
       {/* ─── Active Subscription Card (only when ACTIVE) ─── */}
       {/* Clean, modern card focused on PLAN DETAILS (name, price, limits,
           features) + a SINGLE "Manage Subscription" dropdown action that
@@ -3687,7 +3910,7 @@ export function AgencySubscription() {
                   {limitItems(currentPlanObj).map((l) => (
                     <div key={l.label} className="rounded-xl bg-gray-50 dark:bg-gray-800/40 px-3 py-2 border border-border/40">
                       <p className="text-[10px] text-muted-foreground uppercase tracking-wide">{l.label}</p>
-                      <p className="text-sm font-bold text-foreground mt-0.5">{l.value.toLocaleString()}</p>
+                      <p className="text-sm font-bold text-foreground mt-0.5">{l.display}</p>
                     </div>
                   ))}
                 </div>
@@ -3986,7 +4209,7 @@ export function AgencySubscription() {
                             : (lang === 'ar' ? 'يُحاسب شهرياً' : lang === 'fr' ? 'Facturé mensuellement' : 'Billed monthly')}
                       </p>
                       {/* Period discounts — show available savings as a small badge row. */}
-                      {(plan.quarterlyDiscount > 0 || plan.semiAnnualDiscount > 0 || plan.annualDiscount > 0 || plan.biennialDiscount > 0) && (
+                      {(plan.quarterlyDiscount > 0 || plan.semiAnnualDiscount > 0 || plan.annualDiscount > 0 || plan.biennialDiscount > 0 || (plan.triennialDiscount ?? 0) > 0) && (
                         <div className="flex flex-wrap gap-1 mt-2">
                           {plan.quarterlyDiscount > 0 && (
                             <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
@@ -4012,6 +4235,13 @@ export function AgencySubscription() {
                               {t('savings')} {plan.biennialDiscount}% · 24 {t('months')}
                             </span>
                           )}
+                          {/* 0.6.142 — triennial (36 months) upfront discount. */}
+                          {(plan.triennialDiscount ?? 0) > 0 && (
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
+                              <Sparkles className="h-2.5 w-2.5" />
+                              {t('savings')} {plan.triennialDiscount}% · 36 {t('months')}
+                            </span>
+                          )}
                         </div>
                       )}
                     </div>
@@ -4021,7 +4251,7 @@ export function AgencySubscription() {
                       {limitItems(plan).map((l) => (
                         <div key={l.label} className="rounded-lg bg-gray-50 dark:bg-gray-800/40 px-2.5 py-2">
                           <p className="text-[10px] text-muted-foreground uppercase tracking-wide">{l.label}</p>
-                          <p className="text-sm font-bold text-foreground">{l.value.toLocaleString()}</p>
+                          <p className="text-sm font-bold text-foreground">{l.display}</p>
                         </div>
                       ))}
                     </div>
@@ -4034,9 +4264,10 @@ export function AgencySubscription() {
                           <span
                             key={f.key}
                             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border ${
-                              f.enabled
+                              f.tone ??
+                              (f.enabled
                                 ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800'
-                                : 'bg-gray-50 text-muted-foreground dark:bg-gray-800/40 dark:text-gray-500 border-gray-200 dark:border-gray-700'
+                                : 'bg-gray-50 text-muted-foreground dark:bg-gray-800/40 dark:text-gray-500 border-gray-200 dark:border-gray-700')
                             }`}
                           >
                             <FIcon className="h-3 w-3" />
@@ -4221,40 +4452,77 @@ export function AgencySubscription() {
                         );
                       })}
                     </tr>
-                    {/* Limit rows */}
+                    {/* Limit rows — 0.6.142: all numeric benefits render through
+                        formatBenefitLimit (-1 → Unlimited, 0 → Not included).
+                        New benefits-engine rows appear only when the payload
+                        carries the fields (older cached responses degrade). */}
                     {[
                       { key: 'maxServices', label: t('maxServices') },
                       { key: 'maxBranches', label: t('maxBranches') },
                       { key: 'maxStaff', label: t('maxStaff') },
                       { key: 'maxActiveReservations', label: t('maxActiveReservations') },
                       { key: 'maxSmsPerMonth', label: t('maxSmsPerMonth') },
+                      ...(visiblePlans.some((p) => p.maxCountersPerBranch != null) ? [{ key: 'maxCountersPerBranch', label: t('planBenefitCountersPerBranch') }] : []),
+                      ...(visiblePlans.some((p) => p.maxActiveQueuesPerBranch != null) ? [{ key: 'maxActiveQueuesPerBranch', label: t('planBenefitQueuesPerBranch') }] : []),
+                      ...(visiblePlans.some((p) => p.monthlyTicketsCap != null) ? [{ key: 'monthlyTicketsCap', label: t('planBenefitMonthlyTickets') }] : []),
+                      ...(visiblePlans.some((p) => p.maxKiosks != null) ? [{ key: 'maxKiosks', label: t('planBenefitKioskDevices') }] : []),
+                      ...(visiblePlans.some((p) => p.maxPrinters != null) ? [{ key: 'maxPrinters', label: t('planBenefitPrinterDevices') }] : []),
                     ].map((row, i) => (
                       <tr key={row.key} className={`border-b border-border/30 ${i % 2 === 0 ? 'bg-gray-50/50 dark:bg-gray-800/20' : ''}`}>
                         <td className="py-2.5 px-4 text-xs text-muted-foreground font-medium">{row.label}</td>
                         {visiblePlans.map((plan) => (
                           <td key={plan.id} className="text-center py-2.5 px-4">
                             <span className="text-xs font-medium text-foreground">
-                              {(plan as any)[row.key] as number}
+                              {formatBenefitLimit((plan as any)[row.key] as number | undefined)}
                             </span>
                           </td>
                         ))}
                       </tr>
                     ))}
-                    {/* Boolean feature rows */}
+                    {/* 0.6.142 — Analysis access level row (NONE/BASIC/ADVANCED/FULL
+                        badges). Hidden entirely when the payload has no level. */}
+                    {visiblePlans.some((p) => p.analyticsLevel != null) && (
+                      <tr className="border-b border-border/30 bg-gray-50/50 dark:bg-gray-800/20">
+                        <td className="py-2.5 px-4 text-xs text-muted-foreground font-medium">{t('planBenefitAnalyticsLevel')}</td>
+                        {visiblePlans.map((plan) => {
+                          if (plan.analyticsLevel == null) {
+                            return (
+                              <td key={plan.id} className="text-center py-2.5 px-4">
+                                <span className="text-xs text-muted-foreground">—</span>
+                              </td>
+                            );
+                          }
+                          const lvl = analyticsLevelInfo(plan.analyticsLevel);
+                          return (
+                            <td key={plan.id} className="text-center py-2.5 px-4">
+                              <span className={`inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-semibold border ${lvl.tone}`}>
+                                {lvl.label}
+                              </span>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    )}
+                    {/* Boolean feature rows — 0.6.142 adds the Online / Walk-in
+                        reservation posture rows (payload-gated like above). */}
                     {[
                       { key: 'kioskModeEnabled', label: t('kioskModeEnabled') },
                       { key: 'analyticsEnabled', label: t('analyticsEnabled') },
-                      { key: 'priorityListing', label: t('priorityListing') },
+                      { key: 'priorityListing', label: t('planBenefitSearchPriority') },
                       { key: 'customBranding', label: t('customBranding') },
                       { key: 'apiAccess', label: t('apiAccess') },
+                      ...(visiblePlans.some((p) => p.onlineReservation != null) ? [{ key: 'onlineReservation', label: t('planBenefitOnlineReservation') }] : []),
+                      ...(visiblePlans.some((p) => p.walkInReservation != null) ? [{ key: 'walkInReservation', label: t('planBenefitWalkInReservation') }] : []),
                     ].map((row, i) => (
                       <tr key={row.key} className={`border-b border-border/30 ${i % 2 === 0 ? 'bg-gray-50/50 dark:bg-gray-800/20' : ''}`}>
                         <td className="py-2.5 px-4 text-xs text-muted-foreground font-medium">{row.label}</td>
                         {visiblePlans.map((plan) => {
-                          const val = (plan as any)[row.key] as boolean;
+                          const val = (plan as any)[row.key] as boolean | undefined;
                           return (
                             <td key={plan.id} className="text-center py-2.5 px-4">
-                              {val ? (
+                              {val == null ? (
+                                <span className="text-xs text-muted-foreground">—</span>
+                              ) : val ? (
                                 <span className="inline-flex items-center justify-center h-6 w-6 rounded-full bg-emerald-100 dark:bg-emerald-900/40">
                                   <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                                 </span>

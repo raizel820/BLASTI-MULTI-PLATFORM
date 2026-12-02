@@ -470,6 +470,35 @@ model SubscriptionPlan {
   annualDiscount    Int      @default(0)
   /// Discount % when paying for 24 months upfront (e.g., 20 = 20% off)
   biennialDiscount  Int      @default(0)
+  /// Discount % when paying for 36 months upfront (e.g., 25 = 25% off)
+  triennialDiscount Int      @default(0)
+  // ─── 0.6.142 — BENEFITS ENGINE (subscription system rebuild) ─────────────
+  // Every tier benefit the admin can dial per plan. Numeric limits use
+  // -1 = UNLIMITED and 0 = BLOCKED, mirroring the existing max* columns.
+  /// Max ACTIVE counters (service desks) per branch. -1 = unlimited.
+  maxCountersPerBranch Int      @default(-1)
+  /// Max ACTIVE services (queues) per branch. Services are agency-level in
+  /// the data model; the cap is evaluated per branch over the services bound
+  /// to that branch's counters (plus agency-wide service cap maxServices).
+  /// -1 = unlimited.
+  maxActiveQueuesPerBranch Int  @default(-1)
+  /// Monthly ticket cap — reservations (tickets) joined across the whole
+  /// agency in one calendar month. -1 = unlimited.
+  monthlyTicketsCap Int      @default(-1)
+  /// Tiered access to analysis/statistics: NONE | BASIC | ADVANCED | FULL
+  analyticsLevel    String   @default("BASIC")
+  /// Online reservation option — customers join the queue from the app/web.
+  onlineReservation Boolean  @default(true)
+  /// Walk-in reservation option — counter-issued tickets on the spot.
+  walkInReservation Boolean  @default(true)
+  /// Max simultaneously connected KIOSK devices. -1 = unlimited.
+  maxKiosks         Int      @default(0)
+  /// Max simultaneously connected PRINTER devices. -1 = unlimited.
+  maxPrinters       Int      @default(0)
+  /// Dormant posture: when the subscription is not ACTIVE the account stays
+  /// login-capable on web/mobile/desktop but may only update settings and
+  /// profile — every operational endpoint answers 402 SUBSCRIPTION_DORMANT.
+  dormantLoginAllowed Boolean @default(true)
   /// Enterprise custom plan flag — when true, this plan is a bespoke plan built
   /// for a single enterprise and must NOT appear in the public plan catalog.
   isEnterprise      Boolean  @default(false)

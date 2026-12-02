@@ -71,6 +71,9 @@ const AgencySubscription = lazyNamed(() => import('@/components/agency/agency-su
 const AgencyReviews = lazyNamed(() => import('@/components/agency/agency-reviews'), 'AgencyReviews');
 const AgencyEmployees = lazyNamed(() => import('@/components/agency/agency-employees'), 'AgencyEmployees');
 const AgencyBranches = lazyNamed(() => import('@/components/agency/agency-branches'), 'AgencyBranches');
+// 0.6.142 — dedicated Branches Profile page (rebuilt from scratch): per-branch
+// profile cards with their own agency code + QR + print/share workflow.
+const AgencyBranchesProfile = lazyNamed(() => import('@/components/agency/agency-branches-profile'), 'AgencyBranchesProfile');
 const AgencyDevices = lazyNamed(() => import('@/components/agency/agency-devices'), 'AgencyDevices');
 // Task 42-e: dedicated Analytics & Statistics section (self-handles authority
 // empty/error states — no AuthorityGate wrapper, like admin-analytics).
@@ -381,6 +384,9 @@ const ViewRouter = memo(function ViewRouter() {
               return <AgencyAuthorityGate view="agency-employees"><AgencyEmployees /></AgencyAuthorityGate>;
             case 'agency-branches':
               return <AgencyAuthorityGate view="agency-branches"><AgencyBranches /></AgencyAuthorityGate>;
+            // 0.6.142 — Branches Profile (per-branch code + QR workflow page).
+            case 'agency-branches-profile':
+              return <AgencyAuthorityGate view="agency-branches-profile"><AgencyBranchesProfile /></AgencyAuthorityGate>;
             case 'agency-devices':
               return <AgencyAuthorityGate view="agency-devices"><AgencyDevices /></AgencyAuthorityGate>;
             case 'agency-analytics':
@@ -892,6 +898,7 @@ export default function Home() {
       'agency-dashboard': t('dashboard') + ' - BLASTI',
       'agency-settings': t('settings') + ' - BLASTI',
       'agency-profile': t('profile') + ' - BLASTI',
+      'agency-branches-profile': t('branchProfiles') + ' - BLASTI',
       'agency-subscription': t('subscription') + ' - BLASTI',
       'agency-devices': t('devicesConnection') + ' - BLASTI',
       'agency-analytics': t('analytics') + ' - BLASTI',

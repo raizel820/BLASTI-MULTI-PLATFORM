@@ -1,4 +1,6 @@
 import { enforceQueueStaffAuthority, queueGateErrorBody } from './agency'
+// 0.6.142 — subscription BENEFITS ENGINE: dormant gate on the call surface.
+import { assertOperational, planLimitResponse } from '../lib/plan-benefits'
 import { Hono } from 'hono'
 import { db } from '@blasti/db'
 import { requireAuth, requireAgencyAccess, authErrorResponse } from '../lib/auth'
@@ -61,6 +63,13 @@ app.post('/call-next', async (c) => {
     if (!agencyCheck) return c.json({ success: false, error: 'Agency not found' }, 404)
     if (agencyCheck.subscriptionStatus !== 'ACTIVE' && agencyCheck.subscriptionStatus !== 'TRIAL') {
       return c.json({ success: false, error: 'An active subscription is required to use queue features' }, 403)
+    }
+
+    // 0.6.142 benefits engine — dormant gate (also catches a status still
+    // reading ACTIVE after its expiry date passed).
+    const callNextOp = assertOperational(agencyCheck)
+    if (!callNextOp.ok) {
+      return planLimitResponse(callNextOp)
     }
 
     // P0-5 + r23: parity gate — the legacy route enforces the SAME staff

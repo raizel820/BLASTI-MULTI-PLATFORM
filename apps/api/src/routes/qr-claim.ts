@@ -13,6 +13,7 @@ import { generateImportToken, verifyQRToken } from '../lib/qr-token-service'
 import { emitQueueEvent, emitReservationEvent, emitKioskEvent } from '../lib/realtime-emit'
 import { recordSyncChangeNow } from '../lib/sync-helpers'
 import { enforceRateLimit, KIOSK_RATE_LIMIT, GENERAL_RATE_LIMIT, isRateLimitError, rateLimitErrorResponse, recordSuccessfulRequest, recordFailedRequest } from '../lib/rate-limit'
+import { assertOperational, checkPlanBenefit, planLimitResponse } from '../lib/plan-benefits'
 
 const app = new Hono()
 
@@ -132,7 +133,7 @@ app.post('/claim', async (c) => {
       ? await db.reservation.findUnique({
           where: { id: payload.reservationId },
           include: {
-            agency: { select: { id: true, name: true, nameAr: true, nameFr: true } },
+            agency: { select: { id: true, name: true, nameAr: true, nameFr: true, subscriptionStatus: true, subscriptionExpiresAt: true } },
             service: { select: { id: true, name: true, nameAr: true, nameFr: true, prefix: true } },
             user: { select: { id: true, fullName: true } },
           },
@@ -142,7 +143,7 @@ app.post('/claim', async (c) => {
       reservation = await db.reservation.findFirst({
         where: { importToken: token },
         include: {
-          agency: { select: { id: true, name: true, nameAr: true, nameFr: true } },
+          agency: { select: { id: true, name: true, nameAr: true, nameFr: true, subscriptionStatus: true, subscriptionExpiresAt: true } },
           service: { select: { id: true, name: true, nameAr: true, nameFr: true, prefix: true } },
           user: { select: { id: true, fullName: true } },
         },
@@ -181,6 +182,26 @@ app.post('/claim', async (c) => {
         success: false,
         error: `Reservation status '${reservation.status}' is not claimable`,
       }, 400)
+    }
+
+    // 0.6.142 benefits engine — the kiosk check-in runs on the agency's plan
+    // (same dormant gate the queue routes got). The monthly-ticket cap only
+    // applies to the claim that MATERIALIZES a not-yet-counted ticket:
+    // DEFERRED_OFFLINE (created offline, enters the live count here). WAITING
+    // tickets were already counted at join time (reservations.ts) — checking
+    // them again would 402 a legit QR claim whenever the cap is hit later in
+    // the same month. Plan-limit denials return the standard 402 envelope and
+    // are NOT recorded as rate-limit failures (a dormant/limited agency must
+    // never trip the abuse lockout by scanning its own valid QR passes).
+    const claimOp = assertOperational(reservation.agency)
+    if (!claimOp.ok) {
+      return planLimitResponse(claimOp)
+    }
+    if (reservation.status === 'DEFERRED_OFFLINE') {
+      const claimTickets = await checkPlanBenefit(reservation.agencyId, 'monthlyTickets')
+      if (!claimTickets.ok) {
+        return planLimitResponse(claimTickets)
+      }
     }
 
     // Mark the reservation as claimed and checked-in.

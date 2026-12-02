@@ -114,6 +114,9 @@ import { ensureCategoryDictionary } from './lib/ensure-category-dictionary'
 // UID-0.6.14 — boot-time backfill: every account without a UID gets one
 // (legacy VPS users, freshly seeded users) each time the API (re)starts.
 import { ensureUserUids } from './lib/uid-generator'
+// 0.6.142 — subscription benefits engine: tier-appropriate defaults for
+// catalogs created before the rebuild (guarded idempotent backfill).
+import { ensureSeededPlanBenefits } from './lib/plan-benefits'
 // Task 5-a (0.6.120) — Legal & Agreements routes + default-document seeding.
 import { legalDocumentRoutes } from './routes/legal-documents'
 import { ensureDefaultLegalDocuments } from './lib/legal-server'
@@ -1924,6 +1927,11 @@ httpServer.listen(PORT, HOST, async () => {
   // so a VPS rebuild/self-heal always converges to "every user has a UID".
   ensureUserUids().catch((e) => {
     console.error('[UID] boot backfill failed:', e instanceof Error ? e.message : e)
+  })
+  // 0.6.142 — bring pre-0.6.142 plan catalogs up to tier-appropriate benefit
+  // defaults (guarded WHERE — admin-tuned plans are never overwritten).
+  ensureSeededPlanBenefits().catch((e) => {
+    console.error('[plan-benefits] boot backfill failed:', e instanceof Error ? e.message : e)
   })
   // 0.6.61 — AI Translation Agent: dictionary-first batched translation
   // windows (default every 5 minutes). Never blocks boot; failures only log.

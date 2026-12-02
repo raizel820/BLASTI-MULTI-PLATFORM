@@ -71,6 +71,15 @@ const L: Record<'ar' | 'fr' | 'en', L10N> = {
     email: 'البريد',
     code: 'رمز الوكالة',
     uid: 'المعرف',
+    // 0.6.142 — admin adjustments (subscription rebuild Task 6-b)
+    adminAdjustment: 'تعديل إداري',
+    adminAdjExtend: 'تمديد اشتراك',
+    adminAdjPlanChange: 'تغيير الخطة',
+    adminAdjNote: 'ملاحظة',
+    adminAdjBy: 'بواسطة',
+    adminAdjFrom: 'من خطة',
+    adminAdjTo: 'إلى خطة',
+    adminAdjDays: '{n} يوم',
   },
   fr: {
     invoice: 'Facture',
@@ -112,6 +121,15 @@ const L: Record<'ar' | 'fr' | 'en', L10N> = {
     email: 'E-mail',
     code: "Code de l'agence",
     uid: 'ID',
+    // 0.6.142 — admin adjustments (subscription rebuild Task 6-b)
+    adminAdjustment: 'Ajustement administratif',
+    adminAdjExtend: 'Prolongation d\'abonnement',
+    adminAdjPlanChange: 'Changement de formule',
+    adminAdjNote: 'Note',
+    adminAdjBy: 'Par',
+    adminAdjFrom: 'Depuis',
+    adminAdjTo: 'Vers',
+    adminAdjDays: '{n} jour(s)',
   },
   en: {
     invoice: 'Invoice',
@@ -153,6 +171,15 @@ const L: Record<'ar' | 'fr' | 'en', L10N> = {
     email: 'Email',
     code: 'Agency code',
     uid: 'ID',
+    // 0.6.142 — admin adjustments (subscription rebuild Task 6-b)
+    adminAdjustment: 'Admin adjustment',
+    adminAdjExtend: 'Subscription extension',
+    adminAdjPlanChange: 'Plan change',
+    adminAdjNote: 'Note',
+    adminAdjBy: 'By',
+    adminAdjFrom: 'From plan',
+    adminAdjTo: 'To plan',
+    adminAdjDays: '{n} day(s)',
   },
 }
 
@@ -249,11 +276,55 @@ export function buildInvoiceHtml(invoice: InvoiceRecord, options: InvoiceHtmlOpt
   const recipient = (invoice.recipient || {}) as Record<string, unknown>
   const details = invoice.details || {}
   const isSms = invoice.sourceType === 'SMS'
-  const docTitle = isSms ? t('receipt') : t('invoice')
+  // 0.6.142 — ADMIN_ADJUSTMENT (extend / plan change issued from the admin
+  // console). The snapshot normally sits in details; detailsSnapshot is the
+  // raw API field name — accept both.
+  const adminAdj =
+    invoice.sourceType === 'ADMIN_ADJUSTMENT'
+      ? (((details as Record<string, unknown>).kind === 'ADMIN_ADJUSTMENT'
+          ? details
+          : ((invoice as { detailsSnapshot?: Record<string, unknown> }).detailsSnapshot ?? details)) as {
+            kind?: string
+            action?: 'EXTEND' | 'PLAN_CHANGE' | string
+            note?: string
+            adminName?: string
+            issuedAt?: string
+            months?: number
+            days?: number
+            direction?: 'UPGRADE' | 'DOWNGRADE' | 'SAME' | string
+            planFrom?: string
+            planTo?: string
+          })
+      : null
+  // A 0-amount adjustment (complimentary extension) reads as a receipt.
+  const docTitle =
+    isSms || (adminAdj && Number(invoice.amount ?? 0) === 0) ? t('receipt') : t('invoice')
 
   // ── Line items ──
   const items: Array<{ description: string; qty: number; unitPrice: number; amount: number }> = []
-  if (isSms) {
+  if (adminAdj) {
+    const adjMonths = Number(adminAdj.months ?? 0)
+    const adjDays = Number(adminAdj.days ?? 0)
+    const duration =
+      adjMonths > 0
+        ? t('months', { n: String(adjMonths) })
+        : adjDays > 0
+          ? t('adminAdjDays', { n: String(adjDays) })
+          : ''
+    const base = adminAdj.action === 'PLAN_CHANGE' ? t('adminAdjPlanChange') : t('adminAdjExtend')
+    const planMove =
+      adminAdj.action === 'PLAN_CHANGE' && adminAdj.planFrom
+        ? ` — ${adminAdj.planFrom} → ${adminAdj.planTo ?? '—'}`
+        : duration
+          ? ` — ${duration}`
+          : ''
+    items.push({
+      description: `${base}${planMove}`,
+      qty: 1,
+      unitPrice: Number(invoice.amount ?? 0),
+      amount: Number(invoice.amount ?? 0),
+    })
+  } else if (isSms) {
     const qty = Number(details.quantity ?? 1)
     const price = Number(invoice.amount ?? details.price ?? 0)
     items.push({
@@ -334,7 +405,7 @@ export function buildInvoiceHtml(invoice: InvoiceRecord, options: InvoiceHtmlOpt
   }
 
   // ── Subscription period (only for SUBSCRIPTION invoices) ──
-  const periodBlock = !isSms ? `
+  const periodBlock = invoice.sourceType === 'SUBSCRIPTION' ? `
     <div class="section">
       <div class="section-title">${esc(t('subscriptionPeriod'))}</div>
       <div class="kv-grid">
@@ -344,6 +415,23 @@ export function buildInvoiceHtml(invoice: InvoiceRecord, options: InvoiceHtmlOpt
         ${kvRow(t('periodEnd'), fmtDate((details.periodExpiresAt as string) || null, lang))}
       </div>
     </div>` : ''
+
+  // ── 0.6.142 — Admin adjustment note block (amber, quoted note) ──
+  const adminAdjBlock = adminAdj
+    ? `
+    <div class="section admin-adj">
+      <div class="section-title adj-title">${esc(t('adminAdjustment'))} — ${esc(adminAdj.action === 'PLAN_CHANGE' ? t('adminAdjPlanChange') : t('adminAdjExtend'))}${adminAdj.direction && adminAdj.direction !== 'SAME' ? ` · ${esc(adminAdj.direction)}` : ''}</div>
+      ${adminAdj.note ? `<div class="adj-note">${esc(t('adminAdjNote'))}: “${esc(adminAdj.note)}”</div>` : ''}
+      <div class="kv-grid">
+        ${adminAdj.adminName ? kvRow(t('adminAdjBy'), adminAdj.adminName) : ''}
+        ${kvRow(t('issueDate'), fmtDate(adminAdj.issuedAt || invoice.issuedAt, lang))}
+        ${adminAdj.action === 'PLAN_CHANGE' && adminAdj.planFrom ? kvRow(t('adminAdjFrom'), adminAdj.planFrom) : ''}
+        ${adminAdj.action === 'PLAN_CHANGE' && adminAdj.planTo ? kvRow(t('adminAdjTo'), adminAdj.planTo) : ''}
+        ${Number(adminAdj.months ?? 0) > 0 ? kvRow(t('period'), t('months', { n: String(Number(adminAdj.months)) })) : ''}
+        ${Number(adminAdj.days ?? 0) > 0 ? kvRow(t('period'), t('adminAdjDays', { n: String(Number(adminAdj.days)) })) : ''}
+      </div>
+    </div>`
+    : ''
 
   // ── Verification footer ──
   const verifyBlock = qrDataUrl ? `
@@ -409,6 +497,9 @@ export function buildInvoiceHtml(invoice: InvoiceRecord, options: InvoiceHtmlOpt
   .verify-url { font-size: 8pt; color: #0f766e; direction: ltr; unicode-bidi: embed; word-break: break-all; margin-top: 1mm; font-family: monospace; }
   .verify-qr { width: 23mm; height: 23mm; flex-shrink: 0; }
   .cancelled { background: #fef2f2; color: #b91c1c; border: 1.5px solid #ef4444; border-radius: 3mm; padding: 2.5mm 4mm; margin: 3mm 0; font-weight: 700; text-align: center; }
+  .admin-adj { border-color: #d97706; background: #fffbeb; }
+  .adj-title { color: #b45309; }
+  .adj-note { font-style: italic; font-weight: 600; border-inline-start: 2px solid #d97706; padding-inline-start: 2.5mm; margin-bottom: 1.8mm; word-break: break-word; }
   .footer-note { margin-top: 4mm; padding-top: 2.5mm; border-top: 1px solid #e2e8f0; font-size: 8.5pt; color: #64748b; }
   .status-badge { display: inline-block; padding: 0.8mm 2.5mm; border-radius: 2mm; font-size: 8.5pt; font-weight: 700; }
   .status-issued { background: #dcfce7; color: #166534; }
@@ -485,6 +576,8 @@ export function buildInvoiceHtml(invoice: InvoiceRecord, options: InvoiceHtmlOpt
     </table>
 
     ${periodBlock}
+
+    ${adminAdjBlock}
 
     <div class="section">
       <div class="section-title">${esc(t('paymentDetails'))}</div>

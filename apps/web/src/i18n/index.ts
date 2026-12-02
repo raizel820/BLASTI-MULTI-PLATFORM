@@ -6,6 +6,7 @@ import { splitAdditions06133ByLanguage } from './06133-additions';
 import { splitAdditions06134ByLanguage } from './06134-additions';
 import { splitAdditions06136ByLanguage } from './06136-additions';
 import { splitAdditions06137ByLanguage } from './06137-additions';
+import { splitAdditions06142ByLanguage } from './06142-additions';
 
 // 0.6.128 — the reservation-redesign/language-controls release ships its 16
 // new strings as a standalone additions module (see 06128-additions.ts —
@@ -32,10 +33,11 @@ const ADDITIONS_06133 = splitAdditions06133ByLanguage();
 const ADDITIONS_06134 = splitAdditions06134ByLanguage();
 const ADDITIONS_06136 = splitAdditions06136ByLanguage();
 const ADDITIONS_06137 = splitAdditions06137ByLanguage();
+const ADDITIONS_06142 = splitAdditions06142ByLanguage();
 const ADDITIONS = {
-  ar: { ...ADDITIONS_06128.ar, ...ADDITIONS_06129.ar, ...ADDITIONS_06133.ar, ...ADDITIONS_06134.ar, ...ADDITIONS_06136.ar, ...ADDITIONS_06137.ar },
-  fr: { ...ADDITIONS_06128.fr, ...ADDITIONS_06129.fr, ...ADDITIONS_06133.fr, ...ADDITIONS_06134.fr, ...ADDITIONS_06136.fr, ...ADDITIONS_06137.fr },
-  en: { ...ADDITIONS_06128.en, ...ADDITIONS_06129.en, ...ADDITIONS_06133.en, ...ADDITIONS_06134.en, ...ADDITIONS_06136.en, ...ADDITIONS_06137.en },
+  ar: { ...ADDITIONS_06128.ar, ...ADDITIONS_06129.ar, ...ADDITIONS_06133.ar, ...ADDITIONS_06134.ar, ...ADDITIONS_06136.ar, ...ADDITIONS_06137.ar, ...ADDITIONS_06142.ar },
+  fr: { ...ADDITIONS_06128.fr, ...ADDITIONS_06129.fr, ...ADDITIONS_06133.fr, ...ADDITIONS_06134.fr, ...ADDITIONS_06136.fr, ...ADDITIONS_06137.fr, ...ADDITIONS_06142.fr },
+  en: { ...ADDITIONS_06128.en, ...ADDITIONS_06129.en, ...ADDITIONS_06133.en, ...ADDITIONS_06134.en, ...ADDITIONS_06136.en, ...ADDITIONS_06137.en, ...ADDITIONS_06142.en },
 };
 
 export type TranslationKeys = ArTranslationKeys
@@ -93,7 +95,40 @@ export type TranslationKeys = ArTranslationKeys
   | 'publicAppPushDefaultHint' | 'publicAppPushDefaultInsert'
   | 'signingSecTitle' | 'signingSecEncrypted' | 'signingSecNotEncrypted'
   | 'signingSecOutsideRepo' | 'signingSecMasterKey' | 'signingSecMasterKeyFile'
-  | 'signingSecMasterKeyEnv' | 'signingSecMasterKeyMissing' | 'signingSecPermissions';
+  | 'signingSecMasterKeyEnv' | 'signingSecMasterKeyMissing' | 'signingSecPermissions'
+  // 0.6.142 — subscription benefits engine + admin billing actions
+  | 'adminSubNewPlan' | 'adminSubFreePaidSummary' | 'adminSubLoadFailed'
+  | 'adminSubEditorDesc' | 'adminSubIdentity' | 'adminSubNameKeyHint'
+  | 'adminSubEnterprisePlan' | 'adminSubCurrency' | 'adminSubBlocked'
+  | 'adminSubMaxCountersPerBranch' | 'adminSubMaxQueuesPerBranch'
+  | 'adminSubMonthlyTicketsCap' | 'adminSubMaxKiosks' | 'adminSubMaxPrinters'
+  | 'adminSubOnlineReservation' | 'adminSubWalkInReservation'
+  | 'adminSubDormantLoginAllowed' | 'adminSubAnalyticsLevel'
+  | 'adminSubAnalyticsNone' | 'adminSubAnalyticsNoneDesc'
+  | 'adminSubAnalyticsBasic' | 'adminSubAnalyticsBasicDesc'
+  | 'adminSubAnalyticsAdvanced' | 'adminSubAnalyticsAdvancedDesc'
+  | 'adminSubAnalyticsFull' | 'adminSubAnalyticsFullDesc'
+  | 'adminSubDiscounts' | 'adminSubDiscount3Months' | 'adminSubDiscount6Months'
+  | 'adminSubDiscount12Months' | 'adminSubDiscount24Months' | 'adminSubDiscount36Months'
+  | 'adminSubEffectiveMonthly' | 'adminSubCountersShort' | 'adminSubQueuesShort'
+  | 'adminSubTicketsShort' | 'adminSubAnalyticsShort' | 'adminSubOnlineShort'
+  | 'adminSubWalkInShort' | 'adminSubKiosksShort' | 'adminSubPrintersShort'
+  | 'adminSubPriorityShort' | 'adminSubExtendDesc' | 'adminSubStartDate'
+  | 'adminSubDormantNotice' | 'adminSubChangePlan' | 'adminSubChangePlanDesc'
+  | 'adminSubSelectPlan' | 'adminSubDuration' | 'adminSubAmount'
+  | 'adminSubAmountHint' | 'adminSubNote' | 'adminSubNoteHint'
+  | 'adminSubNoBillWarning' | 'adminSubPlanChanged' | 'adminSubSamePlan'
+  | 'adminSubInvoiceCreated'
+  | 'invoiceAdminAdjustment' | 'invoiceAdminActionExtend' | 'invoiceAdminActionPlanChange'
+  | 'agencySubDormantTitle' | 'agencySubDormantBody' | 'agencySubDormantRenew'
+  | 'agencySubDormantDismiss'
+  | 'planBenefitCountersPerBranch' | 'planBenefitQueuesPerBranch'
+  | 'planBenefitMonthlyTickets' | 'planBenefitAnalyticsLevel'
+  | 'planBenefitAnalyticsNone' | 'planBenefitAnalyticsBasic'
+  | 'planBenefitAnalyticsAdvanced' | 'planBenefitAnalyticsFull'
+  | 'planBenefitOnlineReservation' | 'planBenefitWalkInReservation'
+  | 'planBenefitKioskDevices' | 'planBenefitPrinterDevices'
+  | 'planBenefitSearchPriority' | 'planBenefitNotIncluded';
 
 export type Language = 'ar' | 'fr' | 'en';
 

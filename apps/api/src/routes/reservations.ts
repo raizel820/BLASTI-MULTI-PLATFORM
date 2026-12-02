@@ -19,6 +19,8 @@ import { invalidateResponseCacheTag } from '../lib/response-cache'
 // r21-7 — the unified queue authority gate (counter CONTROL) closes the
 // PUT /:id/status hole for staff-targeted transitions (CALLED/COMPLETED/SERVING).
 import { enforceQueueStaffAuthority, queueGateErrorBody } from './agency'
+// 0.6.142 — subscription BENEFITS ENGINE gates on the ticket-creation path.
+import { assertOperational, checkPlanBenefit, planLimitResponse } from '../lib/plan-benefits'
 // Task 4-a — authoritative queue mutations land in the unified queue event
 // stream (appendQueueEvent never throws; additive logging only).
 import { appendQueueEvent } from '../lib/queue-event-log'
@@ -80,6 +82,21 @@ app.post('/', async (c) => {
 
     if (agency.subscriptionStatus !== 'ACTIVE') {
       return c.json({ success: false, error: "This agency's queue is currently unavailable. The agency needs an active subscription." }, 403)
+    }
+
+    // 0.6.142 benefits engine — dormant gate (also catches ACTIVE past its
+    // expiry) + the plan's online-reservation switch + monthly ticket cap.
+    const onlineOp = assertOperational(agency)
+    if (!onlineOp.ok) {
+      return planLimitResponse(onlineOp)
+    }
+    const onlineAllowed = await checkPlanBenefit(agencyId, 'onlineReservation')
+    if (!onlineAllowed.ok) {
+      return planLimitResponse(onlineAllowed)
+    }
+    const onlineTickets = await checkPlanBenefit(agencyId, 'monthlyTickets')
+    if (!onlineTickets.ok) {
+      return planLimitResponse(onlineTickets)
     }
 
     if (!agency.isQueueOpen) {

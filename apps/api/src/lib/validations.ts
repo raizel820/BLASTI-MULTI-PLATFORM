@@ -646,11 +646,11 @@ export const subscriptionPaySchema = z.object({
   }),
   receiptUrl: z.string().max(500).optional(),
   // Billing period (in months). 1 = monthly (default), 3 = quarterly,
-  // 6 = semi-annual, 12 = annual, 24 = biennial. The plan's discount fields
-  // are looked up by period to compute the discounted total.
+  // 6 = semi-annual, 12 = annual, 24 = biennial, 36 = triennial. The plan's
+  // discount fields are looked up by period to compute the discounted total.
   period: z.number().int().refine(
-    (v) => [1, 3, 6, 12, 24].includes(v),
-    { message: 'period must be one of 1, 3, 6, 12, 24' },
+    (v) => [1, 3, 6, 12, 24, 36].includes(v),
+    { message: 'period must be one of 1, 3, 6, 12, 24, 36' },
   ).optional(),
 })
 
@@ -728,6 +728,21 @@ export const createSubscriptionPlanSchema = z.object({
   semiAnnualDiscount: z.number().int().min(0).max(100).optional(),
   annualDiscount: z.number().int().min(0).max(100).optional(),
   biennialDiscount: z.number().int().min(0).max(100).optional(),
+  // ─── 0.6.142 benefits engine — every dial the admin can set per plan ────
+  // Numeric limits: -1 = unlimited, 0 = blocked (mirrors maxBranches etc.).
+  maxCountersPerBranch: z.number().int().min(-1).optional(),
+  maxActiveQueuesPerBranch: z.number().int().min(-1).optional(),
+  monthlyTicketsCap: z.number().int().min(-1).optional(),
+  analyticsLevel: z.enum(['NONE', 'BASIC', 'ADVANCED', 'FULL']).optional(),
+  onlineReservation: z.boolean().optional(),
+  walkInReservation: z.boolean().optional(),
+  maxKiosks: z.number().int().min(-1).optional(),
+  maxPrinters: z.number().int().min(-1).optional(),
+  // Discount % for 36 months paid upfront.
+  triennialDiscount: z.number().int().min(0).max(100).optional(),
+  // Dormant posture: a non-operational subscription still allows login +
+  // settings/profile updates (operational endpoints answer 402).
+  dormantLoginAllowed: z.boolean().optional(),
 })
 
 export const updateSubscriptionPlanSchema = z.object({
@@ -757,6 +772,17 @@ export const updateSubscriptionPlanSchema = z.object({
   semiAnnualDiscount: z.number().int().min(0).max(100).optional(),
   annualDiscount: z.number().int().min(0).max(100).optional(),
   biennialDiscount: z.number().int().min(0).max(100).optional(),
+  // ─── 0.6.142 benefits engine (same fields as the create schema) ─────────
+  maxCountersPerBranch: z.number().int().min(-1).optional(),
+  maxActiveQueuesPerBranch: z.number().int().min(-1).optional(),
+  monthlyTicketsCap: z.number().int().min(-1).optional(),
+  analyticsLevel: z.enum(['NONE', 'BASIC', 'ADVANCED', 'FULL']).optional(),
+  onlineReservation: z.boolean().optional(),
+  walkInReservation: z.boolean().optional(),
+  maxKiosks: z.number().int().min(-1).optional(),
+  maxPrinters: z.number().int().min(-1).optional(),
+  triennialDiscount: z.number().int().min(0).max(100).optional(),
+  dormantLoginAllowed: z.boolean().optional(),
 })
 
 // ─── Hardware Ordering (Agency) ─────────────────────────────────────────────

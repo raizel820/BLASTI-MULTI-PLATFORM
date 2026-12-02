@@ -124,6 +124,21 @@ public class MainActivity extends BridgeActivity {
         //        triggering the call notification flow.
         applyLaunchFlagsForIntent(getIntent());
 
+        // 4b) 0.6.142 — PIN WEBVIEW TEXT ZOOM TO 100% (user fault: "the mobile
+        //    app UI size become too big and the font too ... the login page in
+        //    mobile app become bigger than the screen and scrolling appears —
+        //    big issue that just happened in last couple versions"). The
+        //    Android WebView inherits the SYSTEM FONT SCALE into its default
+        //    textZoom (115%–130% on most phones, and a recent System WebView
+        //    update surfaced it): every rem-based Tailwind size in the web
+        //    bundle grew by that factor — fonts, controls, and the login page
+        //    no longer fit the screen. The whole UI was designed and QA'd at
+        //    100%, so we pin textZoom to 100 here: the app renders identical
+        //    on every device regardless of the OS accessibility setting
+        //    (native dialogs still honor it). Phone BROWSERS are covered by
+        //    the web layer (text-size-adjust + compact login layout).
+        pinWebViewTextZoom();
+
         // 5) 0.6.104 — SYSTEM BAR INSETS (user fault: "the app behaves as if
         //    it is always in full-screen — it covers the system data in the
         //    top bar (time, battery, date, signals) and the navigation
@@ -137,6 +152,29 @@ public class MainActivity extends BridgeActivity {
         //    permanently visible. The listener re-fires on rotation and
         //    foldable posture changes, keeping the margins correct.
         applySystemBarInsets();
+    }
+
+    /**
+     * 0.6.142 — pin the WebView text zoom to 100%. The WebView's default
+     * textZoom tracks the Android system font scale (Settings → Display →
+     * Font size): with a 115–130% device setting every rem-based size in the
+     * web bundle inflated and pages (login in particular) overflowed the
+     * screen. We render the web UI at its designed 100% metric. Best-effort:
+     * any failure only degrades to the previous system-scaled behavior.
+     */
+    private void pinWebViewTextZoom() {
+        try {
+            BridgeActivity activity = this;
+            WebView webView = activity.getBridge() != null ? activity.getBridge().getWebView() : null;
+            if (webView == null) {
+                Log.w(TAG, "pinWebViewTextZoom: WebView not ready");
+                return;
+            }
+            webView.getSettings().setTextZoom(100);
+            Log.i(TAG, "pinWebViewTextZoom: textZoom pinned to 100");
+        } catch (Throwable t) {
+            Log.w(TAG, "pinWebViewTextZoom failed (non-fatal)", t);
+        }
     }
 
     /**

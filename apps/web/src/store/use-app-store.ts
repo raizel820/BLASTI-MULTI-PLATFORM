@@ -112,6 +112,10 @@ export type ViewName =
   | 'agency-reviews'
   | 'agency-subscription'
   | 'agency-branches'
+  // 0.6.142 — dedicated BRANCHES PROFILE page (rebuilt from scratch): one
+  // profile card per branch with its own agency code (subCode) + QR code and
+  // a full print/share/copy workflow. The CRUD manager stays 'agency-branches'.
+  | 'agency-branches-profile'
   | 'agency-devices'
   | 'agency-analytics'
   | 'agency-support'
@@ -353,6 +357,7 @@ const viewHashMap: Record<ViewName, string> = {
   'agency-reviews': '#/agency/reviews',
   'agency-subscription': '#/agency/subscription',
   'agency-branches': '#/agency/branches',
+  'agency-branches-profile': '#/agency/branches-profile',
   'agency-devices': '#/agency/devices',
   'agency-analytics': '#/agency/analytics',
   'agency-support': '#/agency/support',

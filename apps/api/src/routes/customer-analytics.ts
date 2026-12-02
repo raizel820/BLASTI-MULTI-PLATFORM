@@ -29,6 +29,7 @@ import {
   resolvedWindowPayload,
 } from '../lib/analytics-engine'
 import { round1 } from '../lib/analytics-dashboard'
+import { checkPlanBenefit, planLimitResponse, type AnalyticsLevel } from '../lib/plan-benefits'
 
 const app = new Hono()
 
@@ -70,6 +71,26 @@ async function fetchMyReservations(userId: string, rangeStart?: Date, rangeEnd?:
   })
 }
 
+/**
+ * 0.6.142 plan-benefits gate — the HEAVY analytics sections (timeseries +
+ * per-entity aggregation over the customer's window) are an ADVANCED benefit
+ * of the AGENCIES whose data those aggregates are built from. EVERY agency
+ * contributing rows in the window must hold the required level; the first
+ * denial returns the standard 402 PLAN_LIMIT envelope. Missing catalog rows
+ * fail OPEN inside checkPlanBenefit (same engine contract everywhere), and
+ * the light sections (my-activity / my-ratings) stay ungated.
+ */
+async function gateWindowAgenciesAnalytics(
+  agencyIds: string[],
+  required: AnalyticsLevel = 'ADVANCED',
+): Promise<Response | null> {
+  for (const agencyId of Array.from(new Set(agencyIds))) {
+    const check = await checkPlanBenefit(agencyId, 'analytics', { required })
+    if (!check.ok) return planLimitResponse(check)
+  }
+  return null
+}
+
 // GET /api/customer/analytics/my-overview — §40 My Overview.
 app.get('/my-overview', async (c) => {
   try {
@@ -95,6 +116,10 @@ app.get('/my-overview', async (c) => {
     ).length
 
     const windowRows = rows.filter((r) => r.joinedAt >= pq.range.start && r.joinedAt <= pq.range.end)
+    // 0.6.142 — heavy aggregates (timeseries) need ADVANCED analytics on every
+    // contributing agency (see gateWindowAgenciesAnalytics).
+    const analyticsDenied = await gateWindowAgenciesAnalytics(windowRows.map((r) => r.agencyId))
+    if (analyticsDenied) return analyticsDenied
     const agg = aggregateReservations(windowRows, pq.range)
 
     return c.json({
@@ -136,6 +161,10 @@ app.get('/my-reservations', async (c) => {
     if (!pq.ok) return c.json({ success: false, error: pq.message }, 400)
 
     const rows = await fetchMyReservations(userId, pq.range.start, pq.range.end)
+    // 0.6.142 — heavy aggregates (per-agency/per-service rollups, timeseries)
+    // need ADVANCED analytics on every contributing agency.
+    const analyticsDenied = await gateWindowAgenciesAnalytics(rows.map((r) => r.agencyId))
+    if (analyticsDenied) return analyticsDenied
     const agg = aggregateReservations(rows, pq.range)
 
     const [agencyRows, serviceRows] = await Promise.all([
@@ -194,6 +223,10 @@ app.get('/my-queue-history', async (c) => {
     if (!pq.ok) return c.json({ success: false, error: pq.message }, 400)
 
     const rows = await fetchMyReservations(userId, pq.range.start, pq.range.end)
+    // 0.6.142 — heavy wait/service-duration statistics need ADVANCED analytics
+    // on every contributing agency.
+    const analyticsDenied = await gateWindowAgenciesAnalytics(rows.map((r) => r.agencyId))
+    if (analyticsDenied) return analyticsDenied
 
     const waits: number[] = []
     const services: number[] = []

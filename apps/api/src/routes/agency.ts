@@ -58,6 +58,9 @@ import { assignUidToUser } from '../lib/uid-generator'
 // Agencies Management — category/specialty validation + payload enrichment.
 import { attachSpecialties, categorySlugError, getActiveSpecialtyMap, parseSpecialtyIds, serializeSpecialtyIds, specialtyIdsError } from '../lib/categories'
 import { computeAnalyticsDashboard, DASHBOARD_PERIODS, round1, type DashboardPeriod } from '../lib/analytics-dashboard'
+// 0.6.142 — subscription BENEFITS ENGINE: plan-limit + dormant gates (lib
+// encodes the limits; these routes are its HTTP enforcement surface).
+import { assertOperational, checkPlanBenefit, planLimitResponse, type AnalyticsLevel } from '../lib/plan-benefits'
 import {
   aggregateReservations,
   aggregateRatings,
@@ -138,6 +141,26 @@ async function checkSubscriptionExpiry(agencyId: string) {
 // UNGATED so in-flight customers can finish during expiry grace.
 export function hasActiveSubscription(status: string | null | undefined): boolean {
   return status === 'ACTIVE' || status === 'TRIAL'
+}
+
+// ─── 0.6.142 — analytics tier gate (benefits engine) ─────────────────────────
+// Maps the plan's analyticsLevel onto the endpoint tier (BASIC < ADVANCED <
+// FULL; plan missing = fail-open, per the checkPlanLimit convention). Also
+// runs the dormant gate — analytics are operational endpoints. Returns a
+// ready-to-return 402 Response when denied, null when allowed.
+async function analyticsGate(
+  agencyId: string,
+  required: AnalyticsLevel,
+): Promise<Response | null> {
+  const agencyRow = await db.agency.findUnique({
+    where: { id: agencyId },
+    select: { subscriptionStatus: true, subscriptionExpiresAt: true },
+  })
+  if (!agencyRow) return null // fail-open: agency vanished mid-request
+  const op = assertOperational(agencyRow)
+  if (!op.ok) return planLimitResponse(op)
+  const gate = await checkPlanBenefit(agencyId, 'analytics', { required })
+  return gate.ok ? null : planLimitResponse(gate)
 }
 
 // ─── Subscription plan limit helper (Task 35, extended in Task 37) ────────
@@ -504,6 +527,10 @@ app.get('/analytics', async (c) => {
     }
 
     await requireAgencyAccess(c, agencyId)
+
+    // 0.6.142 benefits engine — per-service wait/rating stats are BASIC.
+    const analyticsTierGate = await analyticsGate(agencyId, 'BASIC')
+    if (analyticsTierGate) return analyticsTierGate
 
     const agency = await db.agency.findUnique({ where: { id: agencyId } })
     if (!agency) {
@@ -1111,10 +1138,28 @@ app.post('/branches/:id/counters', async (c) => {
     // canManageBranches (owner/SUPER_ADMIN pass).
     await requireAgencyAuthority(c, branch.agencyId, 'canManageBranches')
 
+    // 0.6.142 benefits engine — plan cap on ACTIVE counters per branch.
+    const counterBenefit = await checkPlanBenefit(branch.agencyId, 'countersPerBranch', { branchId })
+    if (!counterBenefit.ok) {
+      return planLimitResponse(counterBenefit)
+    }
+
     const body = await c.req.json()
     const { data, error } = validateBody(createCounterSchema, body)
     if (error) {
       return c.json({ success: false, error: error.error, details: error.details }, 400)
+    }
+
+    // 0.6.142 benefits engine — binding services at counter-create time also
+    // consumes active-queue slots on this branch (same cap as PATCH binding).
+    if (data.serviceIds && data.serviceIds.length > 0) {
+      const queueBenefit = await checkPlanBenefit(branch.agencyId, 'activeQueuesPerBranch', {
+        branchId,
+        proposedServiceIds: data.serviceIds,
+      })
+      if (!queueBenefit.ok) {
+        return planLimitResponse(queueBenefit)
+      }
     }
 
     // Check if counter number already exists in this branch
@@ -1234,6 +1279,19 @@ app.patch('/branches/:id/counters/:counterId', async (c) => {
     const { data, error } = validateBody(updateCounterSchema, body)
     if (error) {
       return c.json({ success: false, error: error.error, details: error.details }, 400)
+    }
+
+    // 0.6.142 benefits engine — a binding rewrite consumes active-queue slots
+    // on the counter's branch; check BEFORE the tx rewrites CounterService.
+    if (data.serviceIds !== undefined && data.serviceIds !== null && data.serviceIds.length > 0) {
+      const queueBenefit = await checkPlanBenefit(counter.branch.agencyId, 'activeQueuesPerBranch', {
+        branchId: counter.branchId,
+        proposedServiceIds: data.serviceIds,
+        replaceCounterId: counterId,
+      })
+      if (!queueBenefit.ok) {
+        return planLimitResponse(queueBenefit)
+      }
     }
 
     // If staffId is provided, verify the staff belongs to the same agency
@@ -1500,6 +1558,18 @@ async function handleCounterClaim(c: Context) {
     const member = await requireCounterControlMember(user, agencyId)
     if (!member.ok) {
       return c.json(member.body, 403)
+    }
+
+    // 0.6.142 benefits engine — counter CONTROL is operational: a dormant
+    // agency cannot acquire a desk. (Release/heartbeat stay ungated so
+    // in-flight work can wind down during the expiry grace.)
+    const claimAgencyRow = await db.agency.findUnique({
+      where: { id: agencyId },
+      select: { subscriptionStatus: true, subscriptionExpiresAt: true },
+    })
+    const claimOp = assertOperational(claimAgencyRow)
+    if (!claimOp.ok) {
+      return planLimitResponse(claimOp)
     }
 
     const result = await claimCounterControl({
@@ -1835,6 +1905,17 @@ app.post('/counters/:counterId/request-control', async (c) => {
     const member = await requireCounterControlMember(user, agencyId)
     if (!member.ok) {
       return c.json(member.body, 403)
+    }
+
+    // 0.6.142 benefits engine — this route DIRECT-claims free counters, so it
+    // needs the same dormant gate as /counters/:counterId/claim.
+    const requestControlAgencyRow = await db.agency.findUnique({
+      where: { id: agencyId },
+      select: { subscriptionStatus: true, subscriptionExpiresAt: true },
+    })
+    const requestControlOp = assertOperational(requestControlAgencyRow)
+    if (!requestControlOp.ok) {
+      return planLimitResponse(requestControlOp)
     }
 
     let message: string | null = null
@@ -2204,6 +2285,10 @@ app.get('/daily-chart', async (c) => {
       return c.json({ success: true, data: [] })
     }
 
+    // 0.6.142 benefits engine — today's hourly chart is BASIC.
+    const dailyChartGate = await analyticsGate(agencyId, 'BASIC')
+    if (dailyChartGate) return dailyChartGate
+
     // Get today's start
     const today = new Date()
     today.setHours(0, 0, 0, 0)
@@ -2259,6 +2344,10 @@ app.get('/export-csv', async (c) => {
     // Phase 2c: Explicit ownership check
     await ensureAgencyIdOwnership(c, agencyId)
     await requireAgencyAccess(c, agencyId)
+
+    // 0.6.142 benefits engine — data export is an ADVANCED report.
+    const exportGate = await analyticsGate(agencyId, 'ADVANCED')
+    if (exportGate) return exportGate
 
     const reservations = await db.reservation.findMany({
       where: { agencyId },
@@ -2334,6 +2423,10 @@ app.get('/no-show-analytics', async (c) => {
     // Phase 2c: Explicit ownership check
     await ensureAgencyIdOwnership(c, agencyId)
     await requireAgencyAccess(c, agencyId)
+
+    // 0.6.142 benefits engine — no-show reports are a FULL-tier report.
+    const noShowGate = await analyticsGate(agencyId, 'FULL')
+    if (noShowGate) return noShowGate
 
     const periodDays = parseInt(c.req.query('period') || '30', 10)
     const periodAgo = new Date()
@@ -2460,6 +2553,10 @@ app.get('/peak-hours', async (c) => {
     // Phase 2c: Explicit ownership check
     await ensureAgencyIdOwnership(c, agencyId)
     await requireAgencyAccess(c, agencyId)
+
+    // 0.6.142 benefits engine — demand-pattern trends are BASIC.
+    const peakHoursGate = await analyticsGate(agencyId, 'BASIC')
+    if (peakHoursGate) return peakHoursGate
 
     const thirtyDaysAgo = new Date()
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30)
@@ -2618,6 +2715,10 @@ app.get('/analytics/dashboard', async (c) => {
       ? (rawPeriod as DashboardPeriod)
       : '30d'
 
+    // 0.6.142 benefits engine — the KPI dashboard is BASIC-tier analytics.
+    const dashboardGate = await analyticsGate(agencyId, 'BASIC')
+    if (dashboardGate) return dashboardGate
+
     // Task 3: computation (range math, aggregation, payload assembly) moved to
     // lib/analytics-dashboard.ts so the SUPER ADMIN analytics endpoints run the
     // EXACT same engine (GLOBAL mode = agencyId null). The returned payload is
@@ -2730,6 +2831,9 @@ app.get('/analytics/overview', async (c) => {
     const scope = await resolveOwnerAnalyticsScope(c)
     if (!scope.ok) return c.json({ success: false, error: scope.message }, scope.status as any)
     const agencyId = scope.agencyId
+    // 0.6.142 benefits engine — §16 overview is BASIC-tier analytics.
+    const overviewGate = await analyticsGate(agencyId, 'BASIC')
+    if (overviewGate) return overviewGate
     const pq = resolvePeriodFromQuery(c, '30d')
     if (!pq.ok) return c.json({ success: false, error: pq.message }, 400)
 
@@ -2780,6 +2884,9 @@ app.get('/analytics/reservations', async (c) => {
     const scope = await resolveOwnerAnalyticsScope(c)
     if (!scope.ok) return c.json({ success: false, error: scope.message }, scope.status as any)
     const agencyId = scope.agencyId
+    // 0.6.142 benefits engine — §17 reservation trends are BASIC-tier.
+    const reservationsGate = await analyticsGate(agencyId, 'BASIC')
+    if (reservationsGate) return reservationsGate
     const pq = resolvePeriodFromQuery(c, '30d')
     if (!pq.ok) return c.json({ success: false, error: pq.message }, 400)
 
@@ -2844,6 +2951,9 @@ app.get('/analytics/queue', async (c) => {
     const scope = await resolveOwnerAnalyticsScope(c)
     if (!scope.ok) return c.json({ success: false, error: scope.message }, scope.status as any)
     const agencyId = scope.agencyId
+    // 0.6.142 benefits engine — §18 queue-flow trends are BASIC-tier.
+    const queueGate = await analyticsGate(agencyId, 'BASIC')
+    if (queueGate) return queueGate
     const pq = resolvePeriodFromQuery(c, '30d')
     if (!pq.ok) return c.json({ success: false, error: pq.message }, 400)
 
@@ -2924,6 +3034,9 @@ app.get('/analytics/branches', async (c) => {
     const scope = await resolveOwnerAnalyticsScope(c)
     if (!scope.ok) return c.json({ success: false, error: scope.message }, scope.status as any)
     const agencyId = scope.agencyId
+    // 0.6.142 benefits engine — per-branch breakdown is ADVANCED analytics.
+    const branchesGate = await analyticsGate(agencyId, 'ADVANCED')
+    if (branchesGate) return branchesGate
     const pq = resolvePeriodFromQuery(c, '30d')
     if (!pq.ok) return c.json({ success: false, error: pq.message }, 400)
 
@@ -2990,6 +3103,9 @@ app.get('/analytics/staff', async (c) => {
     const scope = await resolveOwnerAnalyticsScope(c)
     if (!scope.ok) return c.json({ success: false, error: scope.message }, scope.status as any)
     const agencyId = scope.agencyId
+    // 0.6.142 benefits engine — employee analytics are ADVANCED-tier.
+    const staffGate = await analyticsGate(agencyId, 'ADVANCED')
+    if (staffGate) return staffGate
     const pq = resolvePeriodFromQuery(c, '30d')
     if (!pq.ok) return c.json({ success: false, error: pq.message }, 400)
 
@@ -3049,6 +3165,9 @@ app.get('/analytics/customers', async (c) => {
     const scope = await resolveOwnerAnalyticsScope(c)
     if (!scope.ok) return c.json({ success: false, error: scope.message }, scope.status as any)
     const agencyId = scope.agencyId
+    // 0.6.142 benefits engine — customer analytics are ADVANCED-tier.
+    const customersGate = await analyticsGate(agencyId, 'ADVANCED')
+    if (customersGate) return customersGate
     const pq = resolvePeriodFromQuery(c, '30d')
     if (!pq.ok) return c.json({ success: false, error: pq.message }, 400)
     const { start, end } = pq.range
@@ -3123,6 +3242,9 @@ app.get('/analytics/satisfaction', async (c) => {
     const scope = await resolveOwnerAnalyticsScope(c)
     if (!scope.ok) return c.json({ success: false, error: scope.message }, scope.status as any)
     const agencyId = scope.agencyId
+    // 0.6.142 benefits engine — satisfaction analytics are ADVANCED-tier.
+    const satisfactionGate = await analyticsGate(agencyId, 'ADVANCED')
+    if (satisfactionGate) return satisfactionGate
     const pq = resolvePeriodFromQuery(c, '30d')
     if (!pq.ok) return c.json({ success: false, error: pq.message }, 400)
     const { start, end } = pq.range
@@ -3204,6 +3326,9 @@ app.get('/analytics/working-hours', async (c) => {
     const scope = await resolveOwnerOnlyScope(c)
     if (!scope.ok) return c.json({ success: false, error: scope.message }, scope.status as any)
     const agencyId = scope.agencyId
+    // 0.6.142 benefits engine — §20 working-hours is a FULL-tier report.
+    const workingHoursGate = await analyticsGate(agencyId, 'FULL')
+    if (workingHoursGate) return workingHoursGate
     const pq = resolvePeriodFromQuery(c, '30d')
     if (!pq.ok) return c.json({ success: false, error: pq.message }, 400)
 
@@ -3253,6 +3378,9 @@ app.get('/analytics/payments', async (c) => {
     const scope = await resolveOwnerOnlyScope(c)
     if (!scope.ok) return c.json({ success: false, error: scope.message }, scope.status as any)
     const agencyId = scope.agencyId
+    // 0.6.142 benefits engine — §21 financial reports are FULL-tier.
+    const paymentsGate = await analyticsGate(agencyId, 'FULL')
+    if (paymentsGate) return paymentsGate
     const pq = resolvePeriodFromQuery(c, '30d')
     if (!pq.ok) return c.json({ success: false, error: pq.message }, 400)
     const { start, end } = pq.range
@@ -3356,6 +3484,9 @@ app.get('/analytics/devices', async (c) => {
     const scope = await resolveOwnerAnalyticsScope(c)
     if (!scope.ok) return c.json({ success: false, error: scope.message }, scope.status as any)
     const agencyId = scope.agencyId
+    // 0.6.142 benefits engine — device/fleet analytics are ADVANCED-tier.
+    const devicesGate = await analyticsGate(agencyId, 'ADVANCED')
+    if (devicesGate) return devicesGate
     const pq = resolvePeriodFromQuery(c, '30d')
     if (!pq.ok) return c.json({ success: false, error: pq.message }, 400)
     const { start, end } = pq.range
@@ -3906,6 +4037,12 @@ app.post('/queue/call-next', async (c) => {
         403
       )
     }
+    // 0.6.142 benefits engine — dormant gate (also catches a status still
+    // reading ACTIVE after its expiry date passed).
+    const callNextOp = assertOperational(agencyCheck)
+    if (!callNextOp.ok) {
+      return planLimitResponse(callNextOp)
+    }
 
     // Check if queue is paused
     const queueSettings = await db.queueSettings.findFirst({ where: { agencyId } })
@@ -4271,6 +4408,21 @@ app.post('/queue/walk-in', async (c) => {
         { success: false, error: 'An active subscription is required to use queue features' },
         403
       )
+    }
+
+    // 0.6.142 benefits engine — dormant gate (402) + walk-in ticket benefits.
+    const walkInOp = assertOperational(agency)
+    if (!walkInOp.ok) {
+      return planLimitResponse(walkInOp)
+    }
+    const walkInAllowed = await checkPlanBenefit(agencyId, 'walkInReservation')
+    if (!walkInAllowed.ok) {
+      return planLimitResponse(walkInAllowed)
+    }
+    // Whole-agency monthly ticket cap (TTL-cached in the engine lib).
+    const ticketsAllowed = await checkPlanBenefit(agencyId, 'monthlyTickets')
+    if (!ticketsAllowed.ok) {
+      return planLimitResponse(ticketsAllowed)
     }
 
     if (!agency.isQueueOpen) {
@@ -5199,6 +5351,26 @@ app.patch('/services/:id', async (c) => {
     const validation = validateBody(updateServiceSchema, body)
     if (validation.error) {
       return c.json({ success: false, error: validation.error.error, details: validation.error.details }, 400)
+    }
+
+    // 0.6.142 benefits engine — service ACTIVATION (inactive → active)
+    // consumes an active-queue slot on every branch where the service is
+    // bound to ACTIVE counters (same per-branch cap as the binding rewrite).
+    if (validation.data.isActive === true && !existingService.isActive) {
+      const boundRows = await db.counterService.findMany({
+        where: { serviceId: id, counter: { isActive: true } },
+        select: { counter: { select: { branchId: true } } },
+      })
+      const activationBranchIds = [...new Set(boundRows.map((row) => row.counter.branchId))]
+      for (const branchId of activationBranchIds) {
+        const queueBenefit = await checkPlanBenefit(agencyId, 'activeQueuesPerBranch', {
+          branchId,
+          proposedServiceIds: [id],
+        })
+        if (!queueBenefit.ok) {
+          return planLimitResponse(queueBenefit)
+        }
+      }
     }
 
     const { name, nameAr, nameFr, description, isActive, price, durationMinutes, priority } = validation.data

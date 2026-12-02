@@ -81,6 +81,10 @@ import {
   type CastResult,
   type CastTarget,
 } from '../lib/discovery/cast-service'
+// 0.6.142 — subscription BENEFITS ENGINE: device-slot caps (kiosks/printers),
+// walk-in ticket caps on the kiosk join path, and the dormant gate on device
+// pairing / kiosk sessions.
+import { assertOperational, checkPlanBenefit, planLimitResponse } from '../lib/plan-benefits'
 
 // 0.6.78 — the printAuth middleware on POST /discovery/print resolves the
 // kiosk device from the X-Device-Token header and hands it to the route
@@ -421,6 +425,31 @@ app.post('/public/register', async (c) => {
     const effectiveConnectionType = connectionType || 'LAN'
     const effectiveName = deviceName || 'Auto-Kiosk'
 
+    // 0.6.142 benefits engine — device registration is part of pairing:
+    // a dormant agency cannot attach hardware. The kiosk/printer slot caps
+    // apply ONLY to NEW rows — an existing kiosk re-registering with its
+    // fingerprint must never be locked out by its own cap.
+    const registerOp = assertOperational(agency)
+    if (!registerOp.ok) {
+      return planLimitResponse(registerOp)
+    }
+    const isNewDeviceRow = !deviceFingerprint
+      ? true
+      : (await db.agencyDevice.findFirst({
+          where: { agencyId: agency.id, type: effectiveDeviceType, deviceFingerprint },
+          select: { id: true },
+        })) === null
+    if (isNewDeviceRow) {
+      const slotBenefit = effectiveDeviceType === 'KIOSK'
+        ? await checkPlanBenefit(agency.id, 'kiosks', { proposed: 1 })
+        : effectiveDeviceType === 'PRINTER'
+          ? await checkPlanBenefit(agency.id, 'printers', { proposed: 1 })
+          : null
+      if (slotBenefit && !slotBenefit.ok) {
+        return planLimitResponse(slotBenefit)
+      }
+    }
+
     // 2. Check if an AgencyDevice already exists (only match fingerprint when provided)
     const result = await db.$transaction(async (tx) => {
       const existingDevice = deviceFingerprint
@@ -577,6 +606,22 @@ app.post('/public/join-queue', async (c) => {
     if (!agency) return c.json({ success: false, error: 'Agency not found' }, 404)
     if (!agency.isQueueOpen) return c.json({ success: false, error: 'Queue is currently closed' }, 400)
     if (agency.queueSettings.length > 0 && agency.queueSettings[0].isPaused) return c.json({ success: false, error: 'Queue is currently paused' }, 400)
+
+    // 0.6.142 benefits engine — kiosk-device dispensing is operational:
+    // dormant agencies cannot issue tickets. Kiosk tickets are walk-ins →
+    // the plan's walk-in switch + the whole-agency monthly ticket cap apply.
+    const deviceJoinOp = assertOperational(agency)
+    if (!deviceJoinOp.ok) {
+      return planLimitResponse(deviceJoinOp)
+    }
+    const deviceWalkIn = await checkPlanBenefit(agencyId, 'walkInReservation')
+    if (!deviceWalkIn.ok) {
+      return planLimitResponse(deviceWalkIn)
+    }
+    const deviceTickets = await checkPlanBenefit(agencyId, 'monthlyTickets')
+    if (!deviceTickets.ok) {
+      return planLimitResponse(deviceTickets)
+    }
 
     const service = await db.service.findUnique({ where: { id: serviceId, agencyId } })
     if (!service || !service.isActive) return c.json({ success: false, error: 'Service not found or inactive' }, 404)
@@ -1112,6 +1157,7 @@ app.post('/public/kiosk-auth', async (c) => {
             customCode: true, category: true, logoUrl: true,
             isQueueOpen: true, isActive: true,
             workingHoursStart: true, workingHoursEnd: true,
+            subscriptionStatus: true, subscriptionExpiresAt: true,
             queueSettings: { select: { isPaused: true, currentServingNumber: true }, take: 1, orderBy: { updatedAt: 'desc' } },
             services: { where: { isActive: true }, select: { id: true, name: true, nameAr: true, nameFr: true, prefix: true } },
           },
@@ -1156,6 +1202,15 @@ app.post('/public/kiosk-auth', async (c) => {
     if (!foundDevice.agency.isActive) {
       if (clientIp) recordFailedRequest(clientIp)
       return c.json({ success: false, error: 'Agency is not active' }, 403)
+    }
+
+    // 0.6.142 benefits engine — a kiosk SESSION is operational: a dormant
+    // agency's kiosks cannot come online (402, the kiosk shows the renew
+    // posture instead of the service selector).
+    const kioskAuthOp = assertOperational(foundDevice.agency)
+    if (!kioskAuthOp.ok) {
+      if (clientIp) recordFailedRequest(clientIp)
+      return planLimitResponse(kioskAuthOp)
     }
 
     // Mark device as ONLINE
@@ -1652,7 +1707,7 @@ app.post('/device/pair', async (c) => {
     const targetDevice = await db.agencyDevice.findUnique({
       where: { pairingCode },
       include: {
-        agency: { select: { id: true, name: true, nameAr: true, nameFr: true, logoUrl: true, category: true } },
+        agency: { select: { id: true, name: true, nameAr: true, nameFr: true, logoUrl: true, category: true, subscriptionStatus: true, subscriptionExpiresAt: true } },
         branch: { select: { id: true, name: true, nameAr: true, nameFr: true, address: true, phone: true } },
       },
     })
@@ -1669,6 +1724,26 @@ app.post('/device/pair', async (c) => {
     // problem. An orphan may now adopt the target's agency via pairing code.
     if (targetDevice.agencyId && device.agencyId && targetDevice.agencyId !== device.agencyId) {
       return c.json({ success: false, error: 'Pairing code not valid for your agency' }, 403)
+    }
+
+    // 0.6.142 benefits engine — pairing consumes a device slot on the target
+    // agency: dormant agencies cannot attach hardware, and kiosk/printer
+    // caps apply only when this device is NOT already bound to that agency.
+    if (targetDevice.agencyId) {
+      const pairOp = assertOperational(targetDevice.agency)
+      if (!pairOp.ok) {
+        return planLimitResponse(pairOp)
+      }
+      if (device.agencyId !== targetDevice.agencyId) {
+        const pairSlot = device.type === 'KIOSK'
+          ? await checkPlanBenefit(targetDevice.agencyId, 'kiosks', { proposed: 1 })
+          : device.type === 'PRINTER'
+            ? await checkPlanBenefit(targetDevice.agencyId, 'printers', { proposed: 1 })
+            : null
+        if (pairSlot && !pairSlot.ok) {
+          return planLimitResponse(pairSlot)
+        }
+      }
     }
 
     // Validate device type matches (if target has a type restriction set)
@@ -1881,10 +1956,28 @@ app.post('/device/accept-pairing', async (c) => {
     // Verify the agency exists
     const agency = await db.agency.findUnique({
       where: { id: agencyId, isActive: true },
-      select: { id: true, name: true, nameAr: true, nameFr: true, customCode: true, isQueueOpen: true, logoUrl: true, category: true, workingHoursStart: true, workingHoursEnd: true },
+      select: { id: true, name: true, nameAr: true, nameFr: true, customCode: true, isQueueOpen: true, logoUrl: true, category: true, workingHoursStart: true, workingHoursEnd: true, subscriptionStatus: true, subscriptionExpiresAt: true },
     })
     if (!agency) {
       return c.json({ success: false, error: 'Agency not found or inactive' }, 404)
+    }
+
+    // 0.6.142 benefits engine — accepting a pairing offer attaches the device
+    // to the agency: dormant agencies cannot pair, and the kiosk/printer slot
+    // caps apply only when the device is NOT already bound to this agency.
+    const acceptPairingOp = assertOperational(agency)
+    if (!acceptPairingOp.ok) {
+      return planLimitResponse(acceptPairingOp)
+    }
+    if (device.agencyId !== agencyId) {
+      const acceptPairingSlot = device.type === 'KIOSK'
+        ? await checkPlanBenefit(agencyId, 'kiosks', { proposed: 1 })
+        : device.type === 'PRINTER'
+          ? await checkPlanBenefit(agencyId, 'printers', { proposed: 1 })
+          : null
+      if (acceptPairingSlot && !acceptPairingSlot.ok) {
+        return planLimitResponse(acceptPairingSlot)
+      }
     }
 
     // Update device to belong to this agency
@@ -2624,6 +2717,25 @@ app.post('/', async (c) => {
 
     const data = validation.data
 
+    // 0.6.142 benefits engine — manually adding a KIOSK/PRINTER consumes a
+    // device slot; a dormant agency cannot attach hardware.
+    const manualOpRow = await db.agency.findUnique({
+      where: { id: user.agencyId },
+      select: { subscriptionStatus: true, subscriptionExpiresAt: true },
+    })
+    const manualOp = assertOperational(manualOpRow)
+    if (!manualOp.ok) {
+      return planLimitResponse(manualOp)
+    }
+    const manualSlot = data.type === 'KIOSK'
+      ? await checkPlanBenefit(user.agencyId, 'kiosks', { proposed: 1 })
+      : data.type === 'PRINTER'
+        ? await checkPlanBenefit(user.agencyId, 'printers', { proposed: 1 })
+        : null
+    if (manualSlot && !manualSlot.ok) {
+      return planLimitResponse(manualSlot)
+    }
+
     // Generate unique pairing code
     let pairingCode = generatePairingCode()
     let attempts = 0
@@ -2698,6 +2810,28 @@ app.post('/auto-register', async (c) => {
 
     if (device.status !== 'PAIRING') {
       return c.json({ success: false, error: `Device is not in PAIRING status (current: ${device.status})` }, 409)
+    }
+
+    // 0.6.142 benefits engine — auto-register binds an orphan device to the
+    // caller's agency: dormant agencies cannot attach hardware, and the
+    // kiosk/printer slot cap applies only when this is a NEW attachment.
+    const autoRegisterOpRow = await db.agency.findUnique({
+      where: { id: user.agencyId },
+      select: { subscriptionStatus: true, subscriptionExpiresAt: true },
+    })
+    const autoRegisterOp = assertOperational(autoRegisterOpRow)
+    if (!autoRegisterOp.ok) {
+      return planLimitResponse(autoRegisterOp)
+    }
+    if (device.agencyId !== user.agencyId) {
+      const autoRegisterSlot = device.type === 'KIOSK'
+        ? await checkPlanBenefit(user.agencyId, 'kiosks', { proposed: 1 })
+        : device.type === 'PRINTER'
+          ? await checkPlanBenefit(user.agencyId, 'printers', { proposed: 1 })
+          : null
+      if (autoRegisterSlot && !autoRegisterSlot.ok) {
+        return planLimitResponse(autoRegisterSlot)
+      }
     }
 
     const updated = await db.agencyDevice.update({
@@ -4628,6 +4762,19 @@ app.post('/discovery/register-peripheral', async (c) => {
       (typeof printer.hostIp === 'string' && printer.hostIp.trim() ? printer.hostIp.trim() : '')
     if (!name) return c.json({ success: false, error: 'printer.name is required' }, 400)
     if (!hostIp) return c.json({ success: false, error: 'hostIp is required (which PC owns the USB printer?)' }, 400)
+
+    // 0.6.142 benefits engine — registering a peripheral attaches a PRINTER
+    // to the agency: dormant agencies cannot attach hardware, and the printer
+    // slot cap applies only to NEW rows (re-registering an existing printer
+    // is idempotent and must never be blocked by its own cap).
+    const peripheralOpRow = await db.agency.findUnique({
+      where: { id: user.agencyId },
+      select: { subscriptionStatus: true, subscriptionExpiresAt: true },
+    })
+    const peripheralOp = assertOperational(peripheralOpRow)
+    if (!peripheralOp.ok) {
+      return planLimitResponse(peripheralOp)
+    }
     // 0.6.124 — a host-side spooler queue ("Send To OneNote 16", "OneNote for
     // Windows 10", PDF/XPS/fax writers) must never become a REGISTERED
     // printer row in the cloud store. Same rule as the desktop register
@@ -4661,6 +4808,12 @@ app.post('/discovery/register-peripheral', async (c) => {
     const existing = await db.agencyDevice.findFirst({
       where: { agencyId: user.agencyId, type: 'PRINTER', connectionType: 'USB', ipAddress: hostIp, name: name.slice(0, 100) },
     })
+    if (!existing) {
+      const peripheralSlot = await checkPlanBenefit(user.agencyId, 'printers', { proposed: 1 })
+      if (!peripheralSlot.ok) {
+        return planLimitResponse(peripheralSlot)
+      }
+    }
     let row
     if (existing) {
       row = await db.agencyDevice.update({

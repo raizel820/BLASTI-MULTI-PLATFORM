@@ -156,37 +156,86 @@ app.get('/', async (c) => {
       where.specialtyIds = { contains: `"${specialty}"` }
     }
 
-    const [agencies, total] = await Promise.all([
-      db.agency.findMany({
-        where,
-        include: {
-          _count: {
-            select: {
-              services: { where: { isActive: true } },
-              // Performance Round — the old shape loaded EVERY matching
-              // reservation id per agency (`reservations: { select: { id } }`)
-              // just to read `.length`. A filtered `_count` runs server-side
-              // COUNT(*) with the (agencyId, status) index instead — on a
-              // busy agency this drops thousands of rows per request to a
-              // single aggregate on the hottest public endpoint.
-              reservations: { where: { status: { in: ['WAITING', 'CALLED'] } } },
-            },
-          },
-          queueSettings: {
-            select: { isPaused: true },
-            take: 1,
-            orderBy: { updatedAt: 'desc' },
-          },
+    // ─── 0.6.142 — Search priority: priorityListing plans rank FIRST ─────────
+    // The plan's priorityListing flag must lift an agency above non-priority
+    // ones. A plain `orderBy: { subscriptionPlan: { priorityListing: 'desc' } }`
+    // cannot express this on PostgreSQL: agencies with NO plan row sort as
+    // NULL, and NULLS FIRST is the DESC default — plan-less agencies would
+    // rank ABOVE paying priority agencies. So the page is stitched from two
+    // segments sharing the same filter + ordering: priority agencies first,
+    // then the rest (sponsored desc, newest desc INSIDE each segment).
+    // `total` stays the count of the FULL filter (priority ∪ rest == where).
+    const LISTING_INCLUDE = {
+      _count: {
+        select: {
+          services: { where: { isActive: true } },
+          // Performance Round — the old shape loaded EVERY matching
+          // reservation id per agency (`reservations: { select: { id } }`)
+          // just to read `.length`. A filtered `_count` runs server-side
+          // COUNT(*) with the (agencyId, status) index instead — on a
+          // busy agency this drops thousands of rows per request to a
+          // single aggregate on the hottest public endpoint.
+          reservations: { where: { status: { in: ['WAITING', 'CALLED'] } } },
         },
-        orderBy: [
-          { isSponsored: 'desc' },
-          { createdAt: 'desc' },
-        ],
-        take: limit,
-        skip: offset,
-      }),
-      db.agency.count({ where }),
-    ])
+      },
+      queueSettings: {
+        select: { isPaused: true },
+        take: 1,
+        orderBy: { updatedAt: 'desc' },
+      },
+    } as const
+    const LISTING_ORDER_BY = [
+      { isSponsored: 'desc' },
+      { createdAt: 'desc' },
+    ] as const
+    const fetchListingPage = (segmentWhere: Record<string, unknown>, take: number, skip: number) =>
+      db.agency.findMany({
+        where: segmentWhere,
+        include: LISTING_INCLUDE,
+        orderBy: LISTING_ORDER_BY,
+        take,
+        skip,
+      })
+
+    const priorityPlanIds = (
+      await db.subscriptionPlan.findMany({
+        where: { priorityListing: true, isActive: true },
+        select: { id: true },
+      })
+    ).map((p) => p.id)
+
+    let agencies
+    let total
+    if (priorityPlanIds.length > 0) {
+      const priorityWhere = { AND: [where, { subscriptionPlanId: { in: priorityPlanIds } }] }
+      // NOT (id IN priority) also matches agencies with NO plan (NULL) — the
+      // rest segment must keep them, or plan-less agencies would vanish.
+      const restWhere = { AND: [where, { NOT: { subscriptionPlanId: { in: priorityPlanIds } } }] }
+      const [priorityRows, priorityTotal, totalCount] = await Promise.all([
+        fetchListingPage(priorityWhere, limit, offset),
+        db.agency.count({ where: priorityWhere }),
+        db.agency.count({ where }),
+      ])
+      total = totalCount
+      agencies =
+        priorityRows.length >= limit
+          ? priorityRows
+          : [
+              ...priorityRows,
+              ...(await fetchListingPage(
+                restWhere,
+                limit - priorityRows.length,
+                Math.max(0, offset - priorityTotal),
+              )),
+            ]
+    } else {
+      const [rows, totalCount] = await Promise.all([
+        fetchListingPage(where, limit, offset),
+        db.agency.count({ where }),
+      ])
+      agencies = rows
+      total = totalCount
+    }
 
     const agencyIds = agencies.map(a => a.id)
     const ratingResults = agencyIds.length > 0
