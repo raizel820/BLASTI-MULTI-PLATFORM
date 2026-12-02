@@ -81,79 +81,13 @@ import {
 import { toast } from 'sonner'
 import { motion, AnimatePresence } from 'framer-motion'
 
-// ─── Local bilingual copy (fr falls back to EN — global dicts untouched) ────
-
-const DESKTOP_COPY = {
-  ar: {
-    consoleTitle: 'بوابة الوكالات',
-    consoleSubtitle: 'لوحة تحكم وكالتك في بلاصتي',
-    headline: 'أدر طوابير وكالتك باحترافية',
-    bullets: [
-      { icon: Users, text: 'إدارة الطوابير والخدمات والموظفين' },
-      { icon: CloudOff, text: 'يعمل بدون إنترنت — مزامنة تلقائية عند العودة' },
-      { icon: MonitorPlay, text: 'شاشات عرض مباشرة وتذاكر فورية' },
-    ],
-    signInTitle: 'تسجيل الدخول',
-    signInSubtitle: 'يتعرف السيرفر تلقائيًا على نوع حسابك من بياناتك',
-    signInButton: 'دخول',
-    signingIn: 'جارٍ تسجيل الدخول...',
-    noAccount: 'ليس لديك حساب؟',
-    createAccount: 'إنشاء حساب',
-    desktopBadge: 'تطبيق سطح المكتب',
-  },
-  en: {
-    consoleTitle: 'Agency Console',
-    consoleSubtitle: 'Your BLASTI agency control panel',
-    headline: 'Run your agency queues like a pro',
-    bullets: [
-      { icon: Users, text: 'Queues, services & staff management' },
-      { icon: CloudOff, text: 'Works offline — automatic sync on reconnect' },
-      { icon: MonitorPlay, text: 'Live display screens & instant tickets' },
-    ],
-    signInTitle: 'Sign in',
-    signInSubtitle: 'The server detects your account type automatically',
-    signInButton: 'Sign in',
-    signingIn: 'Signing in...',
-    noAccount: "Don't have an account?",
-    createAccount: 'Create account',
-    desktopBadge: 'Desktop app',
-  },
-} as const
-
-const MOBILE_COPY = {
-  ar: {
-    welcomeSub: 'سجّل دخولك للمتابعة إلى حسابك',
-    forgotQuestion: 'نسيت كلمة المرور؟',
-    sendResetCode: 'إرسال رمز الاستعادة',
-    backToLogin: 'العودة لتسجيل الدخول',
-    resetCodeLabel: 'رمز الاستعادة',
-    resetTokenPlaceholder: 'الصق الرمز الذي استلمته',
-    newPasswordLabel: 'كلمة المرور الجديدة',
-    resetConfirm: 'تغيير كلمة المرور',
-    newHere: 'جديد على بلاستي؟',
-    createAccount: 'إنشاء حساب',
-    signingIn: 'جارٍ تسجيل الدخول…',
-    showPassword: 'إظهار كلمة المرور',
-    hidePassword: 'إخفاء كلمة المرور',
-    kioskMode: 'وضع الكشك',
-  },
-  en: {
-    welcomeSub: 'Sign in to continue to your account',
-    forgotQuestion: 'Forgot password?',
-    sendResetCode: 'Send reset code',
-    backToLogin: 'Back to sign in',
-    resetCodeLabel: 'Reset code',
-    resetTokenPlaceholder: 'Paste the code you received',
-    newPasswordLabel: 'New password',
-    resetConfirm: 'Change password',
-    newHere: 'New to BLASTI?',
-    createAccount: 'Create an account',
-    signingIn: 'Signing in…',
-    showPassword: 'Show password',
-    hidePassword: 'Hide password',
-    kioskMode: 'Kiosk mode',
-  },
-} as const
+// ─── i18n copy (0.6.144) ─────────────────────────────────────────────────────
+// The desktop and mobile login layouts previously carried private bilingual
+// copy objects whose language map was `lang === 'en' ? 'en' : 'ar'` — a
+// French user silently got ARABIC (and none of it was in the dictionaries,
+// so translation-agent could not see it either). Everything now lives in the
+// trilingual dictionaries (existing forgot/reset keys + the 06144 additions)
+// and resolves through the hook-bound t().
 
 // ─── Component ───────────────────────────────────────────────────────────────
 
@@ -169,8 +103,6 @@ export function UnifiedLoginForm() {
   // Layout mode — the REAL app shell only (never the screen size). A phone
   // browser stays 'web'; only window.electronAPI / window.Capacitor flip it.
   const mode: LoginMode = platform.isElectron ? 'desktop' : platform.isCapacitor ? 'native' : 'web'
-  const c = DESKTOP_COPY[lang === 'en' ? 'en' : 'ar']
-  const m = MOBILE_COPY[lang === 'en' ? 'en' : 'ar']
 
   // Task 24 (desktop) — when mounted on the STANDALONE /agency/login route
   // (the Electron boot path), the Home ViewRouter is not mounted: after a
@@ -536,7 +468,7 @@ export function UnifiedLoginForm() {
         <button
           type="button"
           onClick={() => setShowPassword((v) => !v)}
-          aria-label={showPassword ? m.hidePassword : m.showPassword}
+          aria-label={showPassword ? t('hidePassword') : t('showPassword')}
           className={`absolute end-2 top-1/2 -translate-y-1/2 ${size === 'touch' ? 'min-h-[44px] min-w-[44px]' : 'h-8 w-8'} grid place-items-center rounded-lg text-muted-foreground hover:text-foreground transition-colors`}
         >
           {showPassword ? <EyeOff className={size === 'touch' ? 'h-5 w-5' : 'h-4 w-4'} /> : <Eye className={size === 'touch' ? 'h-5 w-5' : 'h-4 w-4'} />}
@@ -614,7 +546,7 @@ export function UnifiedLoginForm() {
       {loading ? (
         <>
           <Loader2 className="h-4 w-4 animate-spin" />
-          {mode === 'native' ? m.signingIn : c.signingIn}
+          {t('loginSigningIn')}
         </>
       ) : loginSuccess ? (
         <>
@@ -623,7 +555,7 @@ export function UnifiedLoginForm() {
         </>
       ) : (
         <>
-          {mode === 'native' ? t('login') : c.signInButton}
+          {t('login')}
           {mode === 'native' ? <ArrowRight className="h-5 w-5 rtl:rotate-180" /> : null}
         </>
       )}
@@ -636,7 +568,7 @@ export function UnifiedLoginForm() {
       onClick={() => { setFormError(null); setAuthView('forgot-password') }}
       className={`text-sm text-emerald-700 dark:text-emerald-400 hover:underline font-medium ${touch ? 'min-h-[44px] px-1' : ''}`}
     >
-      {mode === 'native' ? m.forgotQuestion : t('forgotPassword')}
+      {t('forgotPassword')}
     </button>
   )
 
@@ -646,9 +578,9 @@ export function UnifiedLoginForm() {
       onClick={openRegisterView}
       className={`text-sm text-muted-foreground ${touch ? 'min-h-[44px]' : ''}`}
     >
-      {mode === 'native' ? m.newHere : c.noAccount}{' '}
+      {mode === 'native' ? t('loginNewHere') : t('noAccount')}{' '}
       <span className="text-emerald-700 dark:text-emerald-400 font-semibold hover:underline">
-        {mode === 'native' ? m.createAccount : c.createAccount}
+        {t('createAccount')}
       </span>
     </button>
   )
@@ -684,7 +616,7 @@ export function UnifiedLoginForm() {
           }`}
         >
           <Monitor className="h-4 w-4" />
-          {m.kioskMode || 'Kiosk mode'}
+          {t('kioskMode')}
         </button>
       )}
     </form>
@@ -697,7 +629,7 @@ export function UnifiedLoginForm() {
     >
       <button type="button" onClick={backToLogin} className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground min-h-[44px]">
         <ArrowLeft className="h-4 w-4 rtl:rotate-180" />
-        {mode === 'native' ? m.backToLogin : t('backToLogin')}
+        {t('backToLogin')}
       </button>
       <p className="text-sm text-muted-foreground">{t('forgotPasswordDesc')}</p>
       <div className="rounded-xl border border-amber-200/70 bg-amber-50/70 dark:border-amber-900/50 dark:bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-700 dark:text-amber-300">
@@ -723,7 +655,7 @@ export function UnifiedLoginForm() {
           : 'w-full h-11 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white font-semibold'}
       >
         {forgotLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <KeyRound className="h-4 w-4" />}
-        {mode === 'native' ? m.sendResetCode : t('forgotPasswordRequest')}
+        {t('loginSendResetCode')}
       </Button>
       {forgotSent && (
         <div className="rounded-xl border border-emerald-200/70 bg-emerald-50/80 dark:border-emerald-900/50 dark:bg-emerald-950/40 px-3.5 py-2.5 text-sm text-emerald-700 dark:text-emerald-300">
@@ -740,26 +672,26 @@ export function UnifiedLoginForm() {
     >
       <button type="button" onClick={backToLogin} className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground min-h-[44px]">
         <ArrowLeft className="h-4 w-4 rtl:rotate-180" />
-        {mode === 'native' ? m.backToLogin : t('backToLogin')}
+        {t('backToLogin')}
       </button>
       <p className="text-sm text-muted-foreground">{t('resetPasswordDesc')}</p>
       <div className="space-y-2">
         <Label htmlFor="unified-reset-token" className="text-sm font-medium">
-          {mode === 'native' ? m.resetCodeLabel : t('resetTokenLabel')}
+          {t('resetTokenLabel')}
         </Label>
         <Input
           id="unified-reset-token"
           type="text"
           value={resetToken}
           onChange={(e) => setResetToken(e.target.value)}
-          placeholder={mode === 'native' ? m.resetTokenPlaceholder : t('resetTokenPlaceholder')}
+          placeholder={t('resetTokenPlaceholder')}
           autoCapitalize="none"
           className={size === 'touch' ? 'h-12 rounded-xl bg-background/80' : 'h-11 rounded-xl bg-background/80'}
         />
       </div>
       <div className="space-y-2">
         <Label htmlFor="unified-reset-password" className="text-sm font-medium">
-          {mode === 'native' ? m.newPasswordLabel : t('newPassword')}
+          {t('newPassword')}
         </Label>
         <Input
           id="unified-reset-password"
@@ -778,7 +710,7 @@ export function UnifiedLoginForm() {
           : 'w-full h-11 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white font-semibold'}
       >
         {resetLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <KeyRound className="h-4 w-4" />}
-        {mode === 'native' ? m.resetConfirm : t('resetPasswordSubmit')}
+        {t('resetPasswordSubmit')}
       </Button>
       {resetDone && (
         <div className="rounded-xl border border-emerald-200/70 bg-emerald-50/80 dark:border-emerald-900/50 dark:bg-emerald-950/40 px-3.5 py-2.5 text-sm text-emerald-700 dark:text-emerald-300">
@@ -817,26 +749,30 @@ export function UnifiedLoginForm() {
             </div>
             <div>
               <span className="font-bold text-lg tracking-wide">BLASTI</span>
-              <span className="ms-2 text-[11px] px-2 py-0.5 rounded-full bg-white/10 border border-white/15">{c.desktopBadge}</span>
+              <span className="ms-2 text-[11px] px-2 py-0.5 rounded-full bg-white/10 border border-white/15">{t('desktopAppBadge')}</span>
             </div>
           </div>
           <div className="relative">
-            <h1 className="text-3xl xl:text-4xl font-bold leading-tight">{c.headline}</h1>
-            <p className="mt-3 text-emerald-200/80">{c.consoleSubtitle}</p>
+            <h1 className="text-3xl xl:text-4xl font-bold leading-tight">{t('desktopHeadline')}</h1>
+            <p className="mt-3 text-emerald-200/80">{t('desktopConsoleSubtitle')}</p>
             <ul className="mt-8 space-y-4">
-              {c.bullets.map((b, i) => (
-                <li key={i} className="flex items-center gap-3 text-emerald-100/90">
+              {([
+                { icon: Users, key: 'desktopBullet1' },
+                { icon: CloudOff, key: 'desktopBullet2' },
+                { icon: MonitorPlay, key: 'desktopBullet3' },
+              ] as const).map((b) => (
+                <li key={b.key} className="flex items-center gap-3 text-emerald-100/90">
                   <span className="h-10 w-10 rounded-xl bg-white/10 grid place-items-center shrink-0">
                     <b.icon className="h-5 w-5 text-emerald-300" />
                   </span>
-                  <span className="text-sm">{b.text}</span>
+                  <span className="text-sm">{t(b.key)}</span>
                 </li>
               ))}
             </ul>
           </div>
           <div className="flex items-center gap-2 text-xs text-emerald-200/60">
             <ShieldCheck className="h-4 w-4" />
-            BLASTI · {c.consoleTitle} · {new Date().getFullYear()}
+            BLASTI · {t('desktopConsoleTitle')} · {new Date().getFullYear()}
           </div>
         </aside>
 
@@ -864,7 +800,7 @@ export function UnifiedLoginForm() {
                 <div className="lg:hidden flex items-center gap-2.5 mb-6">
                   <img src="/logo.png" alt="BLASTI" width={40} height={40} className="h-10 w-10 object-contain rounded-lg" />
                   <span className="font-bold bg-gradient-to-r from-emerald-700 to-teal-600 bg-clip-text text-transparent">BLASTI</span>
-                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300">{c.desktopBadge}</span>
+                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300">{t('desktopAppBadge')}</span>
                 </div>
                 <AnimatePresence mode="wait">
                   {authView === 'login' && (
@@ -874,8 +810,8 @@ export function UnifiedLoginForm() {
                           <Building2 className="h-5 w-5" />
                         </span>
                         <div>
-                          <h2 className="text-xl font-bold text-foreground">{c.signInTitle}</h2>
-                          <p className="text-xs text-muted-foreground">{c.signInSubtitle}</p>
+                          <h2 className="text-xl font-bold text-foreground">{t('login')}</h2>
+                          <p className="text-xs text-muted-foreground">{t('loginAutoDetectHint')}</p>
                         </div>
                       </div>
                       <p className="text-[11px] text-muted-foreground mb-5 flex items-center gap-1.5">
@@ -1013,7 +949,7 @@ export function UnifiedLoginForm() {
                           <img src="/logo.png" alt="BLASTI" width={64} height={64} className="h-full w-full object-contain" />
                         </div>
                         <h1 className="text-xl font-bold text-foreground">{t('welcomeBack')}</h1>
-                        <p className="text-sm text-muted-foreground mt-1">{m.welcomeSub}</p>
+                        <p className="text-sm text-muted-foreground mt-1">{t('loginWelcomeSub')}</p>
                         <p className="text-[11px] text-muted-foreground mt-1.5 flex items-center gap-1.5">
                           <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
                           {t('loginAutoDetectHint')}

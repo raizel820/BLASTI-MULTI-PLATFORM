@@ -152,6 +152,19 @@ const nextConfig: NextConfig = {
   // Static export for Capacitor mobile builds (NEXT_BUILD_MODE=export).
   ...(isExportMode ? { output: "export" as const } : {}),
 
+  // 0.6.144 — OUT-OF-PLACE PRODUCTION BUILDS (deploy-oracle-vps.sh sets
+  // NEXT_DIST_DIR=.next-next): the VPS deploy used to run `next build` IN
+  // PLACE while the old `blasti-web` process kept serving from the same
+  // `.next` directory. A build that died partway (OOM on the small box,
+  // interrupted watcher…) left the live server referencing chunk files the
+  // crashed build had already replaced/deleted → those chunk requests 500'd
+  // and the browser hung on the SSR "loading" spinner FOREVER (React never
+  // hydrated, so the client-side chunk recovery could not run either — this
+  // was the "web stuck at loading, desktop/mobile fine" report). Building
+  // into a SEPARATE distDir keeps the live `.next` bit-for-bit untouched
+  // until the deploy script atomically swaps it in right before the restart.
+  ...(process.env.NEXT_DIST_DIR ? { distDir: process.env.NEXT_DIST_DIR } : {}),
+
   // Mobile release overrides from apps/mobile/.env.production (see above).
   ...(Object.keys(mobileReleaseEnv).length > 0 ? { env: mobileReleaseEnv } : {}),
 

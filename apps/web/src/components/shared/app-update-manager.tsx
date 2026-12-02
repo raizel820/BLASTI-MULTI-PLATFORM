@@ -21,7 +21,6 @@
 
 import { useEffect } from 'react';
 import { useLanguage } from '@/hooks/use-language';
-import { t } from '@/i18n';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { useResumeRefresh } from '@/lib/resume-refresh';

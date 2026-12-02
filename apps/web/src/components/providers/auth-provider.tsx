@@ -490,6 +490,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('hashchange', handleHashChange);
   }, [setViewFromHash, setPendingAgencyCode]);
 
+  // 0.6.144 — arm the pre-React boot watchdog (see BOOT_WATCHDOG_SNIPPET in
+  // layout.tsx). Once sessionChecked is true the JS bundle loaded, React
+  // hydrated and the boot settle finished — the inline watchdog's 15s reload
+  // and its 25s "reload" fallback card must never fire on a healthy boot, so
+  // raise the flag and clear the per-session reload counter here.
+  // (Declared BEFORE the spinner early-return below — rules-of-hooks.)
+  useEffect(() => {
+    if (!sessionChecked) return;
+    try {
+      (window as unknown as { __BLASTI_BOOTED__?: boolean }).__BLASTI_BOOTED__ = true;
+      sessionStorage.removeItem('blasti-boot-reloads');
+    } catch { /* storage unavailable — watchdog degrades to reload-only */ }
+  }, [sessionChecked]);
+
   // Show loading spinner while waiting for persist rehydration
   if (!sessionChecked) {
     return (

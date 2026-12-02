@@ -49,6 +49,33 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
+// 0.6.144 — BOOT WATCHDOG (inline, pre-React).
+// The production "web app stuck on جاري التحميل… forever" incident was chunk
+// files 500ing AFTER the server HTML had shipped its references (a crashed
+// in-place deploy left .next corrupted). When the JS never arrives, React
+// never hydrates, so EVERY client-side recovery (error boundaries, the
+// chunk-reload handler in ClientBootHardening) is dead code — only something
+// inside the server-rendered HTML itself can recover. This tiny inline script:
+//   1. reloads the page up to TWICE when the app hasn't booted ~15s after the
+//      HTML arrived (a fresh reload re-fetches the HTML + chunk manifest);
+//   2. if it still hasn't booted, stops hiding the failure and appends a
+//      plain-DOM "Reload" card (no framework needed) under the spinner.
+// AuthProvider sets window.__BLASTI_BOOTED__ + clears the reload counter the
+// moment the real UI renders, which disarms both timers for healthy boots.
+const BOOT_WATCHDOG_SNIPPET = `(function(){try{
+var KEY='blasti-boot-reloads',n=0;
+try{n=parseInt(sessionStorage.getItem(KEY)||'0',10)||0;}catch(e){}
+if(n<2){setTimeout(function(){try{if(window.__BLASTI_BOOTED__)return;
+try{sessionStorage.setItem(KEY,String(n+1));}catch(e){}
+location.reload();},15000);}
+setTimeout(function(){try{if(window.__BLASTI_BOOTED__)return;
+if(document.getElementById('blasti-boot-note'))return;
+var el=document.createElement('div');el.id='blasti-boot-note';
+el.setAttribute('style','position:fixed;left:0;right:0;bottom:14vh;text-align:center;font-family:system-ui,-apple-system,sans-serif;font-size:14px;color:#64748b;z-index:2147483647;direction:rtl');
+el.innerHTML='<button onclick="location.reload()" style="cursor:pointer;font:inherit;font-size:15px;padding:10px 26px;border-radius:9999px;border:1px solid #d1d5db;background:#fff;color:#059669;font-weight:600">'+('\\u062A\\u0639\\u0630\\u0651\\u0631 \\u062A\\u062D\\u0645\\u064A\\u0644 \\u0627\\u0644\\u062A\\u0637\\u0628\\u064A\\u0642 \\u2014 \\u0625\\u0636\\u063A\\u0637 \\u0644\\u0644\\u0645\\u062D\\u0627\\u0648\\u0644\\u0629 \\u0645\\u062C\\u062F\\u062F\\u0627')+'</button>';
+(document.body||document.documentElement).appendChild(el);},25000);
+}catch(e){}})();`;
+
 export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
@@ -58,6 +85,10 @@ export default function RootLayout({
     // The DirectionManager component in AuthProvider handles document direction updates
     <html lang="ar" data-scroll-behavior="smooth" suppressHydrationWarning>
       <body className={`${geistSans.variable} ${geistMono.variable} antialiased bg-background text-foreground font-[family-name:var(--font-geist-sans)]`}>
+        {/* 0.6.144 — boot watchdog (see BOOT_WATCHDOG_SNIPPET above). Inline in
+            the body HTML so it runs even when every other script on the page
+            failed to load — that is exactly the failure it exists to recover. */}
+        <script dangerouslySetInnerHTML={{ __html: BOOT_WATCHDOG_SNIPPET }} />
         {/* ResizeObserver loop fix (Task 53) — must run before any Next.js
             code, hydration, or recharts observers are created. Wraps
             window.ResizeObserver with a rAF-deferred version (source fix for

@@ -587,6 +587,40 @@ function injectSigningEnvFromConfig() {
   }
 }
 
+// ─── 0.6.144 — register built artifacts into the API storage bucket ────────
+// The admin Storage Manager (and the Public Apps → Installers tab) lists the
+// API's storage bucket: STORAGE_ROOT/app-versions/<group>/<file> where
+// STORAGE_ROOT = $BLASTI_STORAGE_DIR, default <repo>/apps/api/uploads.
+// Only TWO flows ever wrote there (the server-side "Build on server" route
+// and POST /api/app-versions/upload) — a plain CLI build (`bun run
+// mobile:apk:release`) left artifacts in Gradle outputs + the repo root and
+// NOTHING appeared in the manager ("release apk and aab files are not
+// visible in storage manager"). This copies every finished artifact into the
+// bucket using the API's parser convention
+//   <platform>-<version>-<timestamp>-<name>
+// (apps/api/src/routes/app-versions.ts classifyBucketFile) so the file shows
+// up — correctly platform-labeled — in BOTH admin views immediately.
+function storageRootForCli() {
+  if (process.env.BLASTI_STORAGE_DIR) return path.resolve(process.env.BLASTI_STORAGE_DIR);
+  return path.join(ROOT, 'apps', 'api', 'uploads');
+}
+
+function registerArtifactInStorageBucket(platform, version, finalPath) {
+  try {
+    const bucket = path.join(storageRootForCli(), 'app-versions', 'mobile');
+    fs.mkdirSync(bucket, { recursive: true });
+    const base = path.basename(finalPath).replace(/[^a-zA-Z0-9._-]/g, '_');
+    const target = path.join(bucket, `${platform}-${version}-${Date.now()}-${base}`);
+    fs.copyFileSync(finalPath, target);
+    console.log(`  Registered into the app storage bucket:`);
+    console.log(`    ${target}`);
+    console.log('  → visible under Admin → Database & Storage → Storage Manager');
+    console.log('    (app-versions/mobile) and Admin → Public Apps Settings → Installers.');
+  } catch (err) {
+    warn(`Could not register the artifact into the storage bucket (${err.message}).`);
+  }
+}
+
 function reportBundle(variant, version) {
   const outDir = path.join(androidDir, 'app', 'build', 'outputs', 'bundle', variant);
   const bundles = findArtifacts(outDir, '.aab', []);
@@ -622,6 +656,15 @@ function reportBundle(variant, version) {
     finalPath = friendly;
   } catch (err) {
     warn(`Could not copy AAB to the repo root (${err.message}) — using the original path.`);
+  }
+
+  // 0.6.144 — make the bundle visible in the admin Storage Manager +
+  // Installers tab (the CLI build path never wrote into the storage bucket).
+  // A release bundle that FAILED signature/key verification is NOT registered
+  // — same policy as the API upload gate (an unverifiable artifact must not
+  // become a distributable installer).
+  if (!(variant === 'release' && verificationFailed)) {
+    registerArtifactInStorageBucket('android-bundle', version, finalPath);
   }
 
   console.log('');
@@ -679,6 +722,13 @@ function reportVariant(variant, version) {
     finalPath = friendly;
   } catch (err) {
     warn(`Could not copy APK to the repo root (${err.message}) — using the original path.`);
+  }
+
+  // 0.6.144 — same storage-bucket registration for APKs (debug builds use the
+  // dedicated 'android-debug' platform label so the Installers tab parses
+  // them separately from release installers).
+  if (!(variant === 'release' && verificationFailed)) {
+    registerArtifactInStorageBucket(variant === 'debug' ? 'android-debug' : 'android', version, finalPath);
   }
 
   console.log('');

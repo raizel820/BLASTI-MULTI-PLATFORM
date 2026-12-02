@@ -247,13 +247,100 @@ run_next() { # run_next <bin> <args...>
 }
 
 build_web() { # empty NEXT_PUBLIC_API_URL = same-origin calls through Caddy
+  # 0.6.144 — OUT-OF-PLACE BUILD (fixes "web stuck at loading forever").
+  # The old flow ran `next build` IN PLACE while the still-running blasti-web
+  # served from the very same `.next` directory:
+  #   • during every deploy, entering users got mixed 200/500 chunk responses;
+  #   • when the build died partway (OOM on the small box), the script exited
+  #     BEFORE the restart and the old server kept serving a corrupted chunk
+  #     set → permanent 500s → the SSR "جاري التحميل…" spinner forever.
+  # Now the build goes into a SEPARATE distDir (.next-next), the live `.next`
+  # stays untouched, and swap_smoke_web() does the atomic swap + health gate.
   local root="$1" next_bin
   next_bin="$(resolve_next_bin "$root")" || die "Next.js CLI not found under $root (did bun install run?)"
-  log "Building the web app (next build on Node — a few minutes on 2 OCPU)..."
-  ( cd "$root/apps/web" \
-      && NEXT_PUBLIC_API_URL="" NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 \
-         run_next "$next_bin" build )
-  ok "web app built"
+  rm -rf "$root/apps/web/.next-next" "$root/apps/web/.next-next.tmp"
+  log "Building the web app out-of-place (next build on Node — a few minutes on 2 OCPU)..."
+  local attempt
+  for attempt in 1 2; do
+    if ( cd "$root/apps/web" \
+        && NEXT_PUBLIC_API_URL="" NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 \
+           NEXT_DIST_DIR=".next-next.tmp" \
+           run_next "$next_bin" build ); then
+      # next build may append/replace inside the distDir; move it to the
+      # canonical staging name before the swap.
+      [ -d "$root/apps/web/.next-next.tmp" ] || die "next build finished but .next-next.tmp is missing"
+      mv "$root/apps/web/.next-next.tmp" "$root/apps/web/.next-next"
+      # Sanity gate BEFORE touching the live server: the staged build must
+      # contain the pieces `next start` needs (server chunks + static assets).
+      [ -f "$root/apps/web/.next-next/BUILD_ID" ] || die "staged build is missing BUILD_ID — build did not complete"
+      ok "web app built (staged in .next-next)"
+      return 0
+    fi
+    if [ "$attempt" -eq 1 ]; then
+      warn "next build failed — likely a transient OOM on the small instance. Cleaning and retrying once in 15s..."
+      rm -rf "$root/apps/web/.next-next.tmp" "$root/apps/web/.next/cache/webpack" "$root/apps/web/.next/cache/turbopack" 2>/dev/null || true
+      sleep 15
+    fi
+  done
+  die "next build failed twice — live site left UNTOUCHED (old .next still serving)"
+}
+
+swap_smoke_web() { # atomic .next swap + restart + WEB smoke check + rollback
+  # Called AFTER the api/web/caddy restart block. Verifies the web app is
+  # actually USABLE (HTML 200 + its chunk URLs 200) — the old wait_healthy
+  # only ever checked the API, so a broken web build shipped as "success"
+  # and users hung on the loading spinner with no way to notice server-side.
+  local root="$1"
+  local web_dir="$root/apps/web" html chunks i c ok_all
+  log "Smoke-checking the web app (HTML + chunk URLs on 127.0.0.1:3000)..."
+  ok_all=1
+  for i in 1 2 3 4 5 6; do
+    html="$(curl -fsS --max-time 6 http://127.0.0.1:3000/ 2>/dev/null || true)"
+    if [ -n "$html" ]; then break; fi
+    sleep 5
+  done
+  if [ -z "$html" ]; then
+    warn "web smoke check: / did not answer — rolling back"
+    ok_all=0
+  else
+    # Collect up to 6 distinct chunk URLs the served HTML actually references.
+    chunks="$(printf '%s\n' "$html" | grep -o '/_next/static/chunks/[A-Za-z0-9._%~-]*\.js' | sort -u | head -6 || true)"
+    if [ -z "$chunks" ]; then
+      warn "web smoke check: HTML served but no chunk references found — rolling back"
+      ok_all=0
+    else
+      for c in $chunks; do
+        if ! curl -fsS -o /dev/null --max-time 6 "http://127.0.0.1:3000$c" 2>/dev/null; then
+          warn "web smoke check: chunk $c failed — rolling back"
+          ok_all=0
+          break
+        fi
+      done
+    fi
+  fi
+  if [ "$ok_all" -eq 1 ]; then
+    ok "web smoke check passed — new build is serving"
+    rm -rf "$web_dir/.next.prev"
+    return 0
+  fi
+  # ROLLBACK: bring the previous build back and restart web again.
+  if [ -d "$web_dir/.next.prev" ]; then
+    warn "rolling back the web app to the previous build..."
+    rm -rf "$web_dir/.next.rollback-bad"
+    mv "$web_dir/.next" "$web_dir/.next.rollback-bad"
+    mv "$web_dir/.next.prev" "$web_dir/.next"
+    systemctl restart blasti-web.service
+    sleep 6
+    if curl -fsS -o /dev/null --max-time 8 http://127.0.0.1:3000/ 2>/dev/null; then
+      warn "rollback complete — the previous build is serving again (deploy marked FAILED)"
+    else
+      warn "rollback restart did not answer yet — inspect 'journalctl -u blasti-web'"
+    fi
+    rm -rf "$web_dir/.next.rollback-bad"
+  else
+    warn "no .next.prev backup available — cannot roll back; inspect 'journalctl -u blasti-web'"
+  fi
+  return 1
 }
 
 migrate_db() { # prisma generate + db push + seed-if-empty (seed skips when users exist)
@@ -917,10 +1004,32 @@ cmd_update() {
     printf '%s\n' "$caddy_out" | grep -v '"level":"info"' | tail -15 >&2 || true
     die "generated Caddyfile is invalid — inspect /etc/caddy/Caddyfile (caddy error printed above)"
   fi
+
+  # 0.6.144 — atomic web build swap (out-of-place build landed in .next-next).
+  # The old server is stopped AFTER the staged build is fully in place, so the
+  # "which chunks exist on disk" window that used to 500 mid-deploy is gone.
+  local web_dir="$DIR/apps/web"
+  if [ -d "$web_dir/.next-next" ]; then
+    rm -rf "$web_dir/.next.prev"
+    [ -d "$web_dir/.next" ] && mv "$web_dir/.next" "$web_dir/.next.prev"
+    mv "$web_dir/.next-next" "$web_dir/.next"
+    ok "staged web build swapped in (previous build kept at .next.prev)"
+  elif [ ! -d "$web_dir/.next" ]; then
+    die "no staged web build (.next-next) and no existing build (.next) — run the build first"
+  fi
+
   systemctl restart blasti-api.service blasti-web.service caddy
   ok "services restarted (api, web, caddy)"
 
-  if wait_healthy; then
+  local web_ok=1
+  wait_healthy || web_ok=0
+  # 0.6.144 — the WEB app itself is now smoke-checked (HTML + chunk URLs);
+  # on failure swap_smoke_web rolls back to .next.prev and returns 1.
+  if [ "$web_ok" -eq 1 ]; then
+    swap_smoke_web "$DIR" || web_ok=0
+  fi
+
+  if [ "$web_ok" -eq 1 ]; then
     local PUB_IP ORIGIN_URL
     PUB_IP="$(detect_public_ip)"
     case "$SITE" in
@@ -929,13 +1038,14 @@ cmd_update() {
     esac
     print_summary "$ORIGIN_URL" "${PUB_IP:-?}" "$DOMAIN"
     post_deploy_heartbeat success "$deployed_commit" "$(( $(date +%s) - deploy_started ))" \
-      "server-update ok (git pull + rebuild + restart)"
+      "server-update ok (git pull + rebuild + restart + web smoke check)"
   else
-    warn "API not healthy after update. Diagnose with:"
+    warn "API or web health check failed after update. Diagnose with:"
     warn "  bash $0 doctor    (or: bash $0 server-doctor)"
     warn "  journalctl -u blasti-api -n 50 --no-pager && systemctl status blasti-api"
+    warn "  journalctl -u blasti-web -n 50 --no-pager && systemctl status blasti-web"
     post_deploy_heartbeat failure "$deployed_commit" "$(( $(date +%s) - deploy_started ))" \
-      "server-update finished but API health check failed"
+      "server-update finished but API/web health check failed (web rolled back if smoke check failed)"
     exit 1
   fi
 }

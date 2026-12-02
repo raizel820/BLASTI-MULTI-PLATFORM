@@ -149,3 +149,21 @@ export function useLanguage() {
 
   return { lang: effectiveLang, t, setLang: setLanguage };
 }
+
+/**
+ * 0.6.144 — non-hook language accessor for code that cannot call useLanguage
+ * (zustand store actions, module-level helpers, event handlers outside
+ * components). Mirrors the hook's precedence: the logged-in user's language
+ * first, then the pre-login external store (localStorage-backed).
+ *
+ * Added for the i18n audit: app-update-manager.tsx was calling the TWO-ARG
+ * global `t(key, lang)` with one argument, so every update-dialog label
+ * always resolved to the Arabic dictionary regardless of the user's choice.
+ */
+export function getCurrentLanguage(): Language {
+  try {
+    const user = useAppStore.getState().user;
+    if (user?.language) return user.language;
+  } catch { /* store unavailable */ }
+  return currentLang;
+}

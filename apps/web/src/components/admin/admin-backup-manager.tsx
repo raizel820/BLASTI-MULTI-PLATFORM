@@ -211,7 +211,10 @@ function formatDateTime(iso: string, lang: string): string {
 // ─── Component ──────────────────────────────────────────────────────────────
 
 export function AdminBackupManager() {
-  const { t, language } = useLanguage();
+  // 0.6.144 — the hook exposes `lang` (there is no `language` field), so the
+  // old destructure left formatDateTime(...) with an undefined language and
+  // every backup timestamp rendered with the default Arabic formatting.
+  const { t, lang: language } = useLanguage();
   const tr = (k: TranslationKeys, params?: Record<string, string | number>) => {
     let s: string = t(k) as string;
     if (params) {

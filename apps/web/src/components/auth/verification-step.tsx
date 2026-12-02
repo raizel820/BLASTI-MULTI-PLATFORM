@@ -30,6 +30,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { apiFetch } from '@/lib/api-fetch'
+import { t as translateKey, type TranslationKeys } from '@/i18n'
 import { InputOTP, InputOTPGroup, InputOTPSlot, InputOTPSeparator } from '@/components/ui/input-otp'
 import { REGEXP_ONLY_DIGITS } from 'input-otp'
 import { Button } from '@/components/ui/button'
@@ -96,110 +97,40 @@ interface VerificationStepProps {
   onBack?: () => void
 }
 
-// ─── Local bilingual copy (i18n dictionaries are intentionally untouched) ───
+// ─── i18n copy (0.6.144) ─────────────────────────────────────────────────
+// This component previously carried a private ar/en COPY object (French fell
+// back to English silently) — every string now lives in the trilingual
+// dictionaries (06144-additions.ts) and resolves through translateKey with
+// the lang PROP this component already receives (it renders inside the
+// login/register forms, where the useLanguage hook's value matches).
 
-const COPY = {
-  ar: {
-    title: 'تأكيد حسابك',
-    subtitle: 'أدخل رمز التحقق المرسل إلى بريدك الإلكتروني وهاتفك',
-    emailLabel: 'رمز البريد الإلكتروني',
-    phoneLabel: 'رمز الهاتف',
-    sentTo: 'أُرسل إلى',
-    verifyButton: 'تأكيد الحساب',
-    verifying: 'جارٍ التحقق...',
-    resend: 'إعادة إرسال الرمز',
-    resending: 'جارٍ الإرسال...',
-    resendIn: 'إعادة الإرسال بعد {seconds} ث',
-    resent: 'تم إرسال رمز جديد',
-    resendFailed: 'تعذّر إعادة إرسال الرمز',
-    verifiedChip: 'تم التحقق',
-    partialDone: 'تم التحقق من {channel} — بقي رمز آخر',
-    channelEmail: 'البريد الإلكتروني',
-    channelPhone: 'الهاتف',
-    devChipPrefix: 'وضع التطوير',
-    devChipEmail: 'رمز البريد',
-    devChipPhone: 'رمز الهاتف',
-    back: 'رجوع',
-    errors: {
-      INVALID_CODE: 'الرمز غير صحيح{attempts}',
-      CODE_EXPIRED: 'انتهت صلاحية الرمز — أعد إرسال رمز جديد',
-      TOO_MANY_ATTEMPTS: 'تجاوزت عدد المحاولات — أعد إرسال رمز جديد',
-      NO_PENDING_CODE: 'لا يوجد رمز فعّال — أعد إرسال رمز جديد',
-      RESEND_COOLDOWN: 'انتظر {seconds} ثانية قبل إعادة الإرسال',
-      ALREADY_VERIFIED: 'تم التحقق من هذا الحساب مسبقاً',
-      INCOMPLETE: 'أدخل الرمز كاملاً',
-      USERNAME_CONFLICT_ON_CREATE: 'اسم المستخدم حُجز من حساب آخر أثناء التحقق — ارجع وغيّره ثم أكّد الرموز مجدداً',
-      EMAIL_CONFLICT_ON_CREATE: 'البريد الإلكتروني حُجز من حساب آخر أثناء التحقق — ارجع وغيّره ثم أكّد الرموز مجدداً',
-      PHONE_CONFLICT_ON_CREATE: 'رقم الهاتف حُجز من حساب آخر أثناء التحقق — ارجع وغيّره ثم أكّد الرموز مجدداً',
-      CLOUD_UNREACHABLE: 'يتطلب تأكيد الحساب اتصالاً بالإنترنت — تحقق من اتصالك ثم أعد المحاولة',
-      GENERIC: 'حدث خطأ — حاول مجدداً',
-    },
-    remainingAttempts: ' · محاولات متبقية: {n}',
-    tokenInvalid: 'انتهت صلاحية جلسة التحقق. نرجو إعادة المحاولة.',
-  },
-  en: {
-    title: 'Verify your account',
-    subtitle: 'Enter the codes we sent to your email address and phone',
-    emailLabel: 'Email code',
-    phoneLabel: 'SMS code',
-    sentTo: 'Sent to',
-    verifyButton: 'Verify account',
-    verifying: 'Verifying...',
-    resend: 'Resend code',
-    resending: 'Sending...',
-    resendIn: 'Resend in {seconds}s',
-    resent: 'A new code has been sent',
-    resendFailed: 'Could not resend the code',
-    verifiedChip: 'Verified',
-    partialDone: '{channel} verified — one code remaining',
-    channelEmail: 'Email',
-    channelPhone: 'Phone',
-    devChipPrefix: 'Dev mode',
-    devChipEmail: 'Email code',
-    devChipPhone: 'SMS code',
-    back: 'Back',
-    errors: {
-      INVALID_CODE: 'Invalid code{attempts}',
-      CODE_EXPIRED: 'This code has expired — please resend a new one',
-      TOO_MANY_ATTEMPTS: 'Too many attempts — please resend a new code',
-      NO_PENDING_CODE: 'No active code — please resend a new one',
-      RESEND_COOLDOWN: 'Wait {seconds}s before resending',
-      ALREADY_VERIFIED: 'This account is already verified',
-      INCOMPLETE: 'Enter the full code',
-      USERNAME_CONFLICT_ON_CREATE: 'That username was claimed by another account while you were verifying — go back, change it, and confirm the codes again',
-      EMAIL_CONFLICT_ON_CREATE: 'That email was claimed by another account while you were verifying — go back, change it, and confirm the codes again',
-      PHONE_CONFLICT_ON_CREATE: 'That phone number was claimed by another account while you were verifying — go back, change it, and confirm the codes again',
-      CLOUD_UNREACHABLE: 'Account confirmation requires an internet connection — check your connection and try again',
-      GENERIC: 'Something went wrong — please try again',
-    },
-    remainingAttempts: ' · {n} attempts left',
-    tokenInvalid: 'Your verification session has expired. Please try again.',
-  },
-} as const
-
-type Copy = (typeof COPY)['en']
-
-function getCopy(lang: 'ar' | 'fr' | 'en'): Copy {
-  return lang === 'ar' ? (COPY.ar as unknown as Copy) : (COPY.en as Copy)
-}
-
-/** Tiny {placeholder} interpolation for the local copy strings. */
-function fmt(template: string, params: Record<string, string | number> = {}): string {
-  return template.replace(/\{(\w+)\}/g, (_, key: string) =>
-    params[key] !== undefined ? String(params[key]) : '',
-  )
+/** API error code → dictionary key for the inline/toast error message. */
+const ERROR_KEY_BY_CODE: Record<string, TranslationKeys> = {
+  INVALID_CODE: 'vstepErrInvalidCode',
+  CODE_EXPIRED: 'vstepErrCodeExpired',
+  TOO_MANY_ATTEMPTS: 'vstepErrTooManyAttempts',
+  NO_PENDING_CODE: 'vstepErrNoPendingCode',
+  RESEND_COOLDOWN: 'vstepErrResendCooldown',
+  ALREADY_VERIFIED: 'vstepErrAlreadyVerified',
+  INCOMPLETE: 'vstepErrIncomplete',
+  USERNAME_CONFLICT_ON_CREATE: 'vstepErrUsernameConflict',
+  EMAIL_CONFLICT_ON_CREATE: 'vstepErrEmailConflict',
+  PHONE_CONFLICT_ON_CREATE: 'vstepErrPhoneConflict',
+  CLOUD_UNREACHABLE: 'vstepErrCloudUnreachable',
 }
 
 function verificationErrorMessage(
-  c: Copy,
+  lang: 'ar' | 'fr' | 'en',
   code: string | undefined,
   params: { attempts?: number; seconds?: number } = {},
 ): string {
-  const map = c.errors as Record<string, string>
-  const template = (code && map[code]) || map.GENERIC
-  return fmt(template, {
-    attempts: params.attempts !== undefined ? fmt(c.remainingAttempts, { n: params.attempts }) : '',
-    seconds: params.seconds ?? '',
+  const key = (code && ERROR_KEY_BY_CODE[code]) || 'vstepErrGeneric'
+  const attempts = params.attempts !== undefined
+    ? translateKey('vstepRemainingAttempts', lang, { n: String(params.attempts) })
+    : ''
+  return translateKey(key, lang, {
+    attempts,
+    seconds: params.seconds !== undefined ? String(params.seconds) : '',
   })
 }
 
@@ -222,7 +153,12 @@ export function VerificationStep({
   onTokenInvalid,
   onBack,
 }: VerificationStepProps) {
-  const c = getCopy(lang)
+  // Localized string helper — the lang PROP is the single source (this step
+  // renders inside the host login/register forms which own the language).
+  const tr = useCallback(
+    (key: TranslationKeys, params?: Record<string, string>) => translateKey(key, lang, params),
+    [lang],
+  )
   const dir = lang === 'ar' ? 'rtl' : 'ltr'
 
   const isEmailPending = !!pending.email
@@ -293,12 +229,12 @@ export function VerificationStep({
 
     // Client-side completeness validation (email = 8 digits, phone = 6)
     if (submitEmail && emailCode.length !== EMAIL_CODE_LENGTH) {
-      setChannelError({ channel: 'email', message: verificationErrorMessage(c, 'INCOMPLETE') })
+      setChannelError({ channel: 'email', message: verificationErrorMessage(lang, 'INCOMPLETE') })
       triggerShake('email')
       return
     }
     if (submitPhone && phoneCode.length !== PHONE_CODE_LENGTH) {
-      setChannelError({ channel: 'phone', message: verificationErrorMessage(c, 'INCOMPLETE') })
+      setChannelError({ channel: 'phone', message: verificationErrorMessage(lang, 'INCOMPLETE') })
       triggerShake('phone')
       return
     }
@@ -338,19 +274,19 @@ export function VerificationStep({
         if (status?.phoneVerified && isPhonePending) { markVerified('phone'); partialChannel = 'phone' }
         if (partialChannel) {
           toast.success(
-            fmt(c.partialDone, {
-              channel: partialChannel === 'email' ? c.channelEmail : c.channelPhone,
+            tr('vstepPartialDone', {
+              channel: partialChannel === 'email' ? tr('vstepChannelEmail') : tr('vstepChannelPhone'),
             }),
           )
         } else {
-          toast.error(verificationErrorMessage(c, data.error))
+          toast.error(verificationErrorMessage(lang, data.error))
         }
         return
       }
 
       // ── Error response ──
       if (data.error === 'VERIFICATION_TOKEN_INVALID') {
-        toast.error(c.tokenInvalid)
+        toast.error(tr('vstepTokenInvalid'))
         onTokenInvalid?.()
         return
       }
@@ -370,7 +306,7 @@ export function VerificationStep({
         || /unreachab|network|failed to fetch|timed out|offline/i.test(String(data.error || '')))
         ? 'CLOUD_UNREACHABLE'
         : data.error
-      const message = verificationErrorMessage(c, errCode, { attempts: data.remainingAttempts })
+      const message = verificationErrorMessage(lang, errCode, { attempts: data.remainingAttempts })
       setChannelError({ channel, message })
       triggerShake(channel)
       toast.error(message)
@@ -381,7 +317,7 @@ export function VerificationStep({
         else setPhoneCode('')
       }
     } catch {
-      toast.error(verificationErrorMessage(c, 'GENERIC'))
+      toast.error(verificationErrorMessage(lang, 'GENERIC'))
     } finally {
       setVerifying(false)
     }
@@ -408,23 +344,23 @@ export function VerificationStep({
         if (data.devBypass && data.devCode) {
           setDevCodes((prev) => ({ ...prev, [channel]: data.devCode }))
         }
-        toast.success(c.resent)
+        toast.success(tr('vstepResent'))
         return
       }
 
       if (data.error === 'RESEND_COOLDOWN') {
         const seconds = data.retryAfterSeconds ?? RESEND_DEFAULT_COOLDOWN
         setCountdown((prev) => ({ ...prev, [channel]: seconds }))
-        setChannelError({ channel, message: verificationErrorMessage(c, 'RESEND_COOLDOWN', { seconds }) })
+        setChannelError({ channel, message: verificationErrorMessage(lang, 'RESEND_COOLDOWN', { seconds }) })
         return
       }
       if (data.error === 'ALREADY_VERIFIED') {
         markVerified(channel)
-        toast.info(verificationErrorMessage(c, 'ALREADY_VERIFIED'))
+        toast.info(verificationErrorMessage(lang, 'ALREADY_VERIFIED'))
         return
       }
       if (data.error === 'VERIFICATION_TOKEN_INVALID') {
-        toast.error(c.tokenInvalid)
+        toast.error(tr('vstepTokenInvalid'))
         onTokenInvalid?.()
         return
       }
@@ -435,11 +371,11 @@ export function VerificationStep({
         || /unreachab|network|failed to fetch|timed out|offline/i.test(String(data.error || '')))
         ? 'CLOUD_UNREACHABLE'
         : data.error
-      setChannelError({ channel, message: verificationErrorMessage(c, resendErrCode) })
+      setChannelError({ channel, message: verificationErrorMessage(lang, resendErrCode) })
       triggerShake(channel)
-      toast.error(verificationErrorMessage(c, resendErrCode))
+      toast.error(verificationErrorMessage(lang, resendErrCode))
     } catch {
-      toast.error(c.resendFailed)
+      toast.error(tr('vstepResendFailed'))
     } finally {
       setResendingChannel(null)
     }
@@ -459,16 +395,16 @@ export function VerificationStep({
 
   const devChipItems: string[] = []
   if (isEmailPending && !verifiedChannels.email && devCodes.email) {
-    devChipItems.push(`${c.devChipEmail}: ${devCodes.email}`)
+    devChipItems.push(`${tr('vstepDevChipEmail')}: ${devCodes.email}`)
   }
   if (isPhonePending && !verifiedChannels.phone && devCodes.phone) {
-    devChipItems.push(`${c.devChipPhone}: ${devCodes.phone}`)
+    devChipItems.push(`${tr('vstepDevChipPhone')}: ${devCodes.phone}`)
   }
 
   const renderChannelBlock = (channel: VerificationChannel) => {
     const isEmail = channel === 'email'
     const done = verifiedChannels[channel]
-    const label = isEmail ? c.emailLabel : c.phoneLabel
+    const label = isEmail ? tr('vstepEmailLabel') : tr('vstepPhoneLabel')
     const target = isEmail ? targets?.email : targets?.phone
     const Icon = isEmail ? Mail : Smartphone
     const code = isEmail ? emailCode : phoneCode
@@ -509,7 +445,7 @@ export function VerificationStep({
               <p className="truncate text-[11px] text-muted-foreground">
                 {/* 0.6.143 RTL audit: the localized label flows with the UI
                     language; only the masked phone/email itself is LTR data. */}
-                {c.sentTo} <span dir="ltr">{target}</span>
+                {tr('vstepSentTo')} <span dir="ltr">{target}</span>
               </p>
             )}
           </div>
@@ -518,7 +454,7 @@ export function VerificationStep({
         {done ? (
           <div className="flex items-center gap-2 py-1">
             <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-            <span className="text-sm font-medium text-emerald-700 dark:text-emerald-300">{c.verifiedChip}</span>
+            <span className="text-sm font-medium text-emerald-700 dark:text-emerald-300">{tr('vstepVerifiedChip')}</span>
           </div>
         ) : (
           <div dir="ltr" className="flex justify-center">
@@ -572,7 +508,7 @@ export function VerificationStep({
             {countdownValue > 0 ? (
               <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
                 <RefreshCw className="h-3 w-3" />
-                {fmt(c.resendIn, { seconds: countdownValue })}
+                {tr('vstepResendIn', { seconds: String(countdownValue) })}
               </span>
             ) : (
               <button
@@ -586,7 +522,7 @@ export function VerificationStep({
                 ) : (
                   <RefreshCw className="h-3 w-3" />
                 )}
-                {resending ? c.resending : c.resend}
+                {resending ? tr('vstepResending') : tr('vstepResend')}
               </button>
             )}
           </div>
@@ -596,7 +532,7 @@ export function VerificationStep({
   }
 
   return (
-    <div dir={dir} className="w-full max-w-sm mx-auto" role="region" aria-label={c.title}>
+    <div dir={dir} className="w-full max-w-sm mx-auto" role="region" aria-label={tr('vstepTitle')}>
       {/* Inline shake keyframes (no utility class exists for this) */}
       <style>{`@keyframes vshake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-5px); } 75% { transform: translateX(5px); } }`}</style>
 
@@ -610,8 +546,8 @@ export function VerificationStep({
         >
           <ShieldCheck className="h-7 w-7 text-white" />
         </motion.div>
-        <h3 className="text-xl font-bold text-foreground">{c.title}</h3>
-        <p className="mt-1 text-sm text-muted-foreground">{c.subtitle}</p>
+        <h3 className="text-xl font-bold text-foreground">{tr('vstepTitle')}</h3>
+        <p className="mt-1 text-sm text-muted-foreground">{tr('vstepSubtitle')}</p>
       </div>
 
       {/* Dev bypass hint (dev mode only — chip omitted otherwise) */}
@@ -619,7 +555,7 @@ export function VerificationStep({
         <div className="mb-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 dark:border-amber-800/70 dark:bg-amber-950/30">
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
           <p className="text-xs leading-relaxed text-amber-700 dark:text-amber-300" dir={dir}>
-            <span className="font-semibold">{c.devChipPrefix}</span>
+            <span className="font-semibold">{tr('vstepDevChipPrefix')}</span>
             {' — '}
             {devChipItems.join(' · ')}
           </p>
@@ -641,12 +577,12 @@ export function VerificationStep({
         {verifying ? (
           <motion.span animate={{ rotate: 360 }} transition={{ duration: 1, repeat: Infinity, ease: 'linear' }} className="flex items-center gap-2">
             <Loader2 className="h-4 w-4" />
-            <span>{c.verifying}</span>
+            <span>{tr('vstepVerifying')}</span>
           </motion.span>
         ) : (
           <ShieldCheck className="me-1 h-4 w-4" />
         )}
-        {!verifying && c.verifyButton}
+        {!verifying && tr('vstepVerifyButton')}
       </Button>
 
       {/* Back */}
@@ -657,7 +593,7 @@ export function VerificationStep({
           className="mt-4 flex w-full items-center justify-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-emerald-600 dark:hover:text-emerald-400"
         >
           <ArrowLeft className="h-3.5 w-3.5 rtl:rotate-180" />
-          {c.back}
+          {tr('vstepBack')}
         </button>
       )}
     </div>
