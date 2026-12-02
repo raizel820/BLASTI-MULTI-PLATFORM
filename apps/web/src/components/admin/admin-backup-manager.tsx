@@ -266,7 +266,7 @@ export function AdminBackupManager() {
           setSettingsDraft((prev) => prev ?? data.settings);
         }
       } catch {
-        if (!silent) toast.error('Failed to load backups');
+        if (!silent) toast.error(tr('backupLoadFailed'));
       } finally {
         if (!silent) setLoading(false);
       }
@@ -315,14 +315,14 @@ export function AdminBackupManager() {
       });
       const json = await res.json().catch(() => null);
       if (!res.ok || json?.success === false) {
-        toast.error(json?.error || 'Backup failed');
+        toast.error(json?.error || tr('backupFailed'));
       } else {
         toast.success(tr('backupCreating'));
         setCreateLabel('');
         await fetchOverview(true);
       }
     } catch {
-      toast.error('Backup failed');
+      toast.error(tr('backupFailed'));
     } finally {
       setCreateBusy(false);
     }
@@ -346,13 +346,13 @@ export function AdminBackupManager() {
       });
       const json = await res.json().catch(() => null);
       if (!res.ok || json?.success === false) {
-        toast.error(json?.error || 'Save failed');
+        toast.error(json?.error || tr('saveFailed'));
       } else {
         toast.success(tr('backupSaved'));
         await fetchOverview(true);
       }
     } catch {
-      toast.error('Save failed');
+      toast.error(tr('saveFailed'));
     } finally {
       setSavingSettings(false);
     }
@@ -363,7 +363,7 @@ export function AdminBackupManager() {
     try {
       const res = await apiFetch(`/api/admin/backups/${entry.id}/download?part=${part}`);
       if (!res.ok) {
-        toast.error(`Download failed (${res.status})`);
+        toast.error(`${tr('backupDownloadFailed')} (${res.status})`);
         return;
       }
       const blob = await res.blob();
@@ -376,7 +376,7 @@ export function AdminBackupManager() {
       a.remove();
       URL.revokeObjectURL(url);
     } catch {
-      toast.error('Download failed');
+      toast.error(tr('backupDownloadFailed'));
     } finally {
       setDownloadingId(null);
     }
@@ -393,14 +393,14 @@ export function AdminBackupManager() {
       });
       const json = await res.json().catch(() => null);
       if (!res.ok || json?.success === false) {
-        toast.error(json?.error || 'Restore failed');
+        toast.error(json?.error || tr('backupRestoreFailed'));
       } else {
         toast.success(tr('backupRestoring'));
         setRestoreTarget(null);
         await fetchOverview(true);
       }
     } catch {
-      toast.error('Restore failed');
+      toast.error(tr('backupRestoreFailed'));
     } finally {
       setRestoreBusy(false);
     }
@@ -413,14 +413,14 @@ export function AdminBackupManager() {
       const res = await apiFetch(`/api/admin/backups/${deleteTargetEntry.id}`, { method: 'DELETE' });
       const json = await res.json().catch(() => null);
       if (!res.ok || json?.success === false) {
-        toast.error(json?.error || 'Delete failed');
+        toast.error(json?.error || tr('deleteFailed'));
       } else {
         toast.success(tr('backupDeleted'));
         setDeleteTargetEntry(null);
         await fetchOverview(true);
       }
     } catch {
-      toast.error('Delete failed');
+      toast.error(tr('deleteFailed'));
     } finally {
       setDeleteBusy(false);
     }
@@ -461,7 +461,7 @@ export function AdminBackupManager() {
       });
       const json = await res.json().catch(() => null);
       if (!res.ok || json?.success === false) {
-        toast.error(json?.error || 'Add target failed');
+        toast.error(json?.error || tr('backupTargetAddFailed'));
       } else {
         toast.success(tr('backupTargetAdded'));
         setAddDialogOpen(false);
@@ -470,7 +470,7 @@ export function AdminBackupManager() {
         await fetchOverview(true);
       }
     } catch {
-      toast.error('Add target failed');
+      toast.error(tr('backupTargetAddFailed'));
     } finally {
       setAddingTarget(false);
     }
@@ -482,12 +482,12 @@ export function AdminBackupManager() {
       const res = await apiFetch(`/api/admin/backups/targets/${target.id}/test`, { method: 'POST' });
       const json = await res.json().catch(() => null);
       if (!res.ok || json?.success === false) {
-        toast.error(json?.error || 'Test failed');
+        toast.error(json?.error || tr('backupTestFailed'));
       } else {
         toast.success(tr('backupTargetTested'));
       }
     } catch {
-      toast.error('Test failed');
+      toast.error(tr('backupTestFailed'));
     } finally {
       setTestingTargetId(null);
     }
@@ -503,13 +503,13 @@ export function AdminBackupManager() {
       });
       const json = await res.json().catch(() => null);
       if (!res.ok || json?.success === false) {
-        toast.error(json?.error || 'Push failed');
+        toast.error(json?.error || tr('backupPushFailed'));
       } else {
         toast.success(tr('backupPushStarted'));
         await fetchOverview(true);
       }
     } catch {
-      toast.error('Push failed');
+      toast.error(tr('backupPushFailed'));
     } finally {
       setPushingTargetId(null);
     }
@@ -520,13 +520,13 @@ export function AdminBackupManager() {
       const res = await apiFetch(`/api/admin/backups/targets/${target.id}`, { method: 'DELETE' });
       const json = await res.json().catch(() => null);
       if (!res.ok || json?.success === false) {
-        toast.error(json?.error || 'Delete failed');
+        toast.error(json?.error || tr('deleteFailed'));
       } else {
         toast.success(tr('backupTargetDeleted'));
         await fetchOverview(true);
       }
     } catch {
-      toast.error('Delete failed');
+      toast.error(tr('deleteFailed'));
     }
   };
 
@@ -548,7 +548,7 @@ export function AdminBackupManager() {
       });
       const json = await res.json().catch(() => null);
       if (!res.ok || json?.success === false) {
-        toast.error(json?.error || 'Reset failed');
+        toast.error(json?.error || tr('resetFailed'));
       } else {
         setResetDialogOpen(false);
         setResetConfirmText('');
@@ -565,7 +565,7 @@ export function AdminBackupManager() {
         await fetchOverview(true);
       }
     } catch {
-      toast.error('Reset failed');
+      toast.error(tr('resetFailed'));
     } finally {
       setResetBusy(false);
     }

@@ -5,6 +5,7 @@ import * as SheetPrimitive from "@radix-ui/react-dialog"
 import { XIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import { useLanguage } from "@/hooks/use-language"
 
 function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
   return <SheetPrimitive.Root data-slot="sheet" {...props} />
@@ -26,6 +27,17 @@ function SheetPortal({
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Portal>) {
   return <SheetPrimitive.Portal data-slot="sheet-portal" {...props} />
+}
+
+/** 0.6.143 — localized sr-only close (screen readers), RTL-mirrored. */
+function SheetCloseInternal() {
+  const { t } = useLanguage();
+  return (
+    <SheetPrimitive.Close className="ring-offset-background focus:ring-ring data-[state=open]:bg-secondary absolute top-4 end-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none">
+      <XIcon className="size-4" />
+      <span className="sr-only">{t('close')}</span>
+    </SheetPrimitive.Close>
+  );
 }
 
 function SheetOverlay({
@@ -72,10 +84,9 @@ function SheetContent({
         {...props}
       >
         {children}
-        <SheetPrimitive.Close className="ring-offset-background focus:ring-ring data-[state=open]:bg-secondary absolute top-4 right-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none">
-          <XIcon className="size-4" />
-          <span className="sr-only">Close</span>
-        </SheetPrimitive.Close>
+        {/* 0.6.143 RTL audit: end-4 mirrors the close button in RTL (the old
+            right-4 pinned it to the start side under Arabic). */}
+        <SheetCloseInternal />
       </SheetPrimitive.Content>
     </SheetPortal>
   )

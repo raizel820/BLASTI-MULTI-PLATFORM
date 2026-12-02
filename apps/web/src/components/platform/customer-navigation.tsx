@@ -33,7 +33,6 @@ import { usePlatform } from '@/hooks/use-platform';
 import { nativeBridge } from '@/lib/native-bridge';
 import { useAppUpdateStore } from '@/store/use-app-update-store';
 import { runManualUpdateCheck } from '@/components/shared/app-update-manager';
-import { ConnectionDot } from '@/components/shared/connection-status';
 import { LanguageSwitcher } from '@/components/shared/language-switcher';
 import { ThemeToggle } from '@/components/shared/theme-toggle';
 import { PlatformSwitcher } from '@/components/shared/platform-switcher';
@@ -188,7 +187,7 @@ function CustomerTopTabBar({ currentView, setView, unreadCount, user, logout, t 
       animate={{ y: 0, opacity: 1 }}
       transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
       className="sticky top-0 z-30 h-12 bg-background/85 dark:bg-background/80 backdrop-blur-xl supports-[backdrop-filter]:bg-background/70 border-b border-border/60 shadow-[0_1px_0_0_rgba(16,185,129,0.06)] flex items-center gap-1 px-3 lg:px-4"
-      aria-label="Customer navigation"
+      aria-label={t('customerNavigation' as TranslationKeys)}
     >
       <BrandMark />
 
@@ -218,15 +217,11 @@ function CustomerTopTabBar({ currentView, setView, unreadCount, user, logout, t 
         })}
       </div>
 
-      {/* Right cluster: ONE bell + connection + language + theme + more.
-          0.6.47: the connection dot sits in its own bordered chip with a
-          divider — a bare dot next to the bell read as a detached
-          notification badge ("bell dot far from the bell" field report). */}
+      {/* Right cluster: ONE bell + language + theme + more.
+          0.6.143: the connection dot chip was removed — users read the bare
+          dot as a detached notification badge next to the bell (field
+          report); the connection state still has the banner when it matters. */}
       <div className="ms-auto flex items-center gap-1 flex-shrink-0">
-        <span className="hidden sm:flex flex-shrink-0 items-center gap-1.5 h-7 rounded-full border border-border/70 bg-background/60 ps-1.5 pe-2.5">
-          <ConnectionDot />
-        </span>
-        <span className="hidden sm:block flex-shrink-0 h-5 w-px bg-border/70" aria-hidden="true" />
         <CustomerBell
           unreadCount={unreadCount}
           label={t('notifications')}

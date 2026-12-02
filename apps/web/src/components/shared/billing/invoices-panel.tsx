@@ -50,7 +50,8 @@ import {
 } from '@/components/ui/alert-dialog';
 import { ChevronLeft, ChevronRight, Eye, FileText, Loader2, ShieldCheck, Search, ReceiptText, Ban, History } from 'lucide-react';
 import { toast } from 'sonner';
-import { useLanguage } from '@/hooks/use-language';
+import { useLanguage } from '@/hooks/use-language'
+import { type TranslationKeys } from '@/i18n';;
 import type { TranslationKeys } from '@/i18n';
 import {
   cancelInvoice,
@@ -420,7 +421,7 @@ export function InvoicesPanel({ title = '', subtitle = '', adminMode = false, pa
                   className="h-7 px-1.5"
                   disabled={page === 0 || loading}
                   onClick={() => setPage((p) => Math.max(0, p - 1))}
-                  aria-label="previous"
+                  aria-label={t('previous')}
                 >
                   <ChevronLeft className="h-4 w-4" aria-hidden="true" />
                 </Button>
@@ -431,7 +432,7 @@ export function InvoicesPanel({ title = '', subtitle = '', adminMode = false, pa
                   className="h-7 px-1.5"
                   disabled={(page + 1) * pageSize >= total || loading}
                   onClick={() => setPage((p) => p + 1)}
-                  aria-label="next"
+                  aria-label={t('next')}
                 >
                   <ChevronRight className="h-4 w-4" aria-hidden="true" />
                 </Button>
@@ -481,7 +482,9 @@ export function InvoicesPanel({ title = '', subtitle = '', adminMode = false, pa
                     <TableRow key={v.id}>
                       <TableCell><Badge variant="outline" className="text-[10px]" dir="ltr">{v.verifierRole}</Badge></TableCell>
                       <TableCell className="font-mono text-[11px]" dir="ltr">{v.ip || '—'}</TableCell>
-                      <TableCell className="text-[11px] whitespace-nowrap" dir="ltr">{new Date(v.verifiedAt).toLocaleString()}</TableCell>
+                      {/* 0.6.143 RTL audit: browser-locale date — no forced
+                          direction; Arabic locale renders its own order. */}
+                      <TableCell className="text-[11px] whitespace-nowrap">{new Date(v.verifiedAt).toLocaleString()}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>

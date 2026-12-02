@@ -3,6 +3,7 @@ import { apiFetch } from '@/lib/api-fetch';;
 
 import { useState, useEffect, useCallback } from 'react';
 import { useLanguage } from '@/hooks/use-language';
+import { type TranslationKeys } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -290,7 +291,7 @@ export function AdminPaymentEngine() {
         toast.error(data.error || 'Failed to save configuration');
       }
     } catch {
-      toast.error('Failed to save configuration');
+      toast.error(t('paymentConfigSaveFailed' as TranslationKeys));
     } finally {
       setSavingConfig(false);
     }
@@ -382,7 +383,7 @@ export function AdminPaymentEngine() {
         setReconReport(data.data);
       }
     } catch {
-      toast.error('Failed to load reconciliation report');
+      toast.error(t('reconReportLoadFailed' as TranslationKeys));
     } finally {
       setLoadingReport(false);
     }
@@ -391,7 +392,7 @@ export function AdminPaymentEngine() {
   // ── Run reconciliation ──
   const runReconciliation = async () => {
     if (!reconDate) {
-      toast.error('Please select a date');
+      toast.error(t('selectDate' as TranslationKeys));
       return;
     }
     setRunningRecon(true);
@@ -404,7 +405,7 @@ export function AdminPaymentEngine() {
       if (res.ok) {
         const data = await res.json();
         setReconResult(data.data);
-        toast.success(`Reconciliation complete for ${reconDate}`);
+        toast.success(t('reconciliationCompleteFor' as TranslationKeys, { d: reconDate }));
         // Refresh the report
         await fetchReport(reconDate);
       } else {
@@ -412,7 +413,7 @@ export function AdminPaymentEngine() {
         toast.error(data.error || 'Reconciliation failed');
       }
     } catch {
-      toast.error('Reconciliation failed');
+      toast.error(t('reconciliationFailed' as TranslationKeys));
     } finally {
       setRunningRecon(false);
     }
@@ -428,7 +429,7 @@ export function AdminPaymentEngine() {
         setUnreconciled(data.data);
       }
     } catch {
-      toast.error('Failed to load unreconciled transactions');
+      toast.error(t('reconUnreconciledLoadFailed' as TranslationKeys));
     } finally {
       setLoadingUnreconciled(false);
     }
@@ -438,7 +439,7 @@ export function AdminPaymentEngine() {
   const copyWebhookUrl = () => {
     const url = `${window.location.origin}/api/payment/webhook`;
     navigator.clipboard.writeText(url);
-    toast.success('Webhook URL copied to clipboard');
+    toast.success(t('webhookCopied' as TranslationKeys));
   };
 
   // ── Initial load ──

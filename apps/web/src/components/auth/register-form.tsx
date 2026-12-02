@@ -3,7 +3,8 @@ import { apiFetch } from '@/lib/api-fetch';;
 import { APP_VERSION } from '@/lib/version';
 
 import { useState, useMemo, useRef, useCallback, useEffect } from 'react';
-import { adoptLocalLanguagePreference } from '@/hooks/use-language';
+import { adoptLocalLanguagePreference } from '@/hooks/use-language'
+import { type TranslationKeys } from '@/i18n';;
 import { useAppStore } from '@/store/use-app-store';
 import { useLanguage } from '@/hooks/use-language';
 import { useUpload } from '@/hooks/use-upload';
@@ -488,7 +489,7 @@ export function RegisterForm() {
     // Task 78 — never submit while the avatar upload is still in flight:
     // the account would be created without the photo (placeholder avatar).
     if (avatarUpload.uploading) {
-      toast.error('Photo still uploading — one moment');
+      toast.error(t('photoStillUploading' as TranslationKeys));
       return;
     }
 
@@ -1076,7 +1077,7 @@ export function RegisterForm() {
                                       <button
                                         type="button"
                                         onClick={handleAvatarRemove}
-                                        aria-label="Remove photo"
+                                        aria-label={t('removePhoto' as TranslationKeys)}
                                         className="absolute -top-1 -end-1 h-6 w-6 rounded-full bg-red-500 flex items-center justify-center shadow-md hover:bg-red-600 transition-colors"
                                       >
                                         <X className="h-3 w-3 text-white" />

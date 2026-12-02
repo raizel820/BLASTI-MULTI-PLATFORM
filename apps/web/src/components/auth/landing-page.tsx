@@ -4,7 +4,8 @@ import { APP_VERSION } from '@/lib/version';
 
 import { useRef, useState, useEffect, useCallback } from 'react';
 import { useAppStore } from '@/store/use-app-store';
-import { useLanguage } from '@/hooks/use-language';
+import { useLanguage } from '@/hooks/use-language'
+import { type TranslationKeys } from '@/i18n';;
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { LanguageSwitcher } from '@/components/shared/language-switcher';
@@ -1700,7 +1701,7 @@ export function LandingPage() {
             transition={{ duration: 0.25 }}
             onClick={scrollToTop}
             className="fixed bottom-6 end-6 z-50 h-11 w-11 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-lg shadow-emerald-500/30 flex items-center justify-center hover:shadow-xl hover:shadow-emerald-500/40 hover:scale-110 active:scale-95 transition-all duration-200"
-            aria-label="Back to top"
+            aria-label={t('backToTop' as TranslationKeys)}
           >
             <ChevronUp className="h-5 w-5" />
           </motion.button>

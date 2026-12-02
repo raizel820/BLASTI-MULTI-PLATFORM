@@ -21,6 +21,7 @@
  */
 
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import {
   createDeltaFromFiles,
@@ -168,8 +169,23 @@ function resolveStored(key: string | null | undefined): string | null {
   if (!key) return null
   const root = path.resolve(DELTA_DIR)
   const full = path.resolve(root, key)
-  if (!full.startsWith(root + path.sep)) return null
-  try { return fs.statSync(full).isFile() ? full : null } catch { return null }
+  if (full.startsWith(root + path.sep)) {
+    try { return fs.statSync(full).isFile() ? full : null } catch { /* fall through */ }
+  }
+  // 0.6.143 — LEGACY-TMPDIR FALLBACK (same policy the download route has had
+  // since the Round-15 storage migration): binaries uploaded before the
+  // migration live in os.tmpdir()/blasti-app-uploads. Without this fallback a
+  // still-downloading predecessor APK could not serve as a delta BASE —
+  // generateDeltaBetween refused every hop with 'apk-file-missing' and the
+  // release APK got NO delta updates even though its predecessor was
+  // perfectly downloadable. (Files the OS already wiped stay unresolvable —
+  // the refusal then names the real cause.)
+  const legacyRoot = path.resolve(os.tmpdir(), 'blasti-app-uploads')
+  const legacy = path.resolve(legacyRoot, key)
+  if (legacy.startsWith(legacyRoot + path.sep)) {
+    try { return fs.statSync(legacy).isFile() ? legacy : null } catch { return null }
+  }
+  return null
 }
 
 /**

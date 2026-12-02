@@ -990,8 +990,10 @@ export function CustomerQueue() {
                 </p>
               )}
               {res.preferredTime && (
-                <p className="text-xs text-muted-foreground" dir="ltr">
-                  {res.fixedTimeEnabled ? t('fixedTimeOn') : t('fixedTimeOff')} · {res.preferredTime}
+                <p className="text-xs text-muted-foreground">
+                  {/* 0.6.143 RTL audit: the localized sentence flows with the
+                      UI language; only the HH:mm time itself is LTR data. */}
+                  {res.fixedTimeEnabled ? t('fixedTimeOn') : t('fixedTimeOff')} · <span dir="ltr">{res.preferredTime}</span>
                 </p>
               )}
 

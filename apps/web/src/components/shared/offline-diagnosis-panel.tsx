@@ -1301,9 +1301,10 @@ export function OfflineDiagnosisPanel({ open, onClose, autoRun = true }: Offline
                           ? t('offline.youAreMaster')
                           : t('offline.masterConnected', { name: lanMaster.name || lanMaster.ip })}
                       </p>
-                      <div className="flex items-center justify-between gap-2 text-xs" dir="ltr">
-                        <span className="font-mono text-muted-foreground">{lanMaster.ip}:{lanMaster.port}</span>
-                        <span className="font-mono text-muted-foreground">{t('offline.term')}: {lanMaster.term ?? '—'}</span>
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-mono text-muted-foreground" dir="ltr">{lanMaster.ip}:{lanMaster.port}</span>
+                        {/* 0.6.143 RTL audit: localized label + LTR terminal id. */}
+                        <span className="font-mono text-muted-foreground">{t('offline.term')}: <span dir="ltr">{lanMaster.term ?? '—'}</span></span>
                       </div>
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs text-muted-foreground">

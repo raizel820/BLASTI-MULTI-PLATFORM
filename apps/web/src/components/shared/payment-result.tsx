@@ -806,8 +806,10 @@ export function PaymentResult() {
             {(phase === 'confirming' || phase === 'paid') && knownAmount != null && (
               <div className="w-full rounded-xl bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-100 dark:border-emerald-800/40 px-4 py-3 flex items-center justify-between">
                 <span className="text-sm text-muted-foreground">{t('amountPaidLabel')}</span>
-                <span className="text-lg font-bold text-emerald-700 dark:text-emerald-400" dir="ltr">
-                  {knownAmount.toLocaleString()} {t('currency')}
+                {/* 0.6.143 RTL audit: t('currency') is «د.ج» — inside a
+                    forced-LTR span it landed on the wrong side of the amount. */}
+                <span className="text-lg font-bold text-emerald-700 dark:text-emerald-400">
+                  <span dir="ltr">{knownAmount.toLocaleString()}</span> {t('currency')}
                 </span>
               </div>
             )}

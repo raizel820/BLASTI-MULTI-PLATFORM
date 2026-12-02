@@ -736,7 +736,7 @@ export function AdaptiveAdminSidebar({ open, onClose }: { open: boolean; onClose
             </div>
             <div>
               <span className="font-bold text-gradient text-sm">BLASTI</span>
-              <p className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">Admin Panel</p>
+              <p className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">{t('adminPanel' as TranslationKeys)}</p>
             </div>
           </div>
           <Button variant="ghost" size="icon" className="lg:hidden h-8 w-8 relative" onClick={onClose}>

@@ -316,7 +316,7 @@ export function CustomerMyReservationsSection({ query }: { query: CustomerSectio
   return (
     <div className="space-y-4">
       {resolvedLabel && (
-        <p className="text-[11px] text-muted-foreground -mt-1" dir="ltr">{resolvedLabel}</p>
+        <p className="text-[11px] text-muted-foreground -mt-1">{resolvedLabel}</p>
       )}
 
       <StatTiles
@@ -545,7 +545,7 @@ export function CustomerMyQueueHistorySection({ query }: { query: CustomerSectio
   return (
     <div className="space-y-4">
       {resolvedLabel && (
-        <p className="text-[11px] text-muted-foreground -mt-1" dir="ltr">{resolvedLabel}</p>
+        <p className="text-[11px] text-muted-foreground -mt-1">{resolvedLabel}</p>
       )}
 
       <StatTiles
@@ -693,7 +693,7 @@ export function CustomerMyActivitySection({ query }: { query: CustomerSectionQue
   return (
     <div className="space-y-4">
       {resolvedLabel && (
-        <p className="text-[11px] text-muted-foreground -mt-1" dir="ltr">{resolvedLabel}</p>
+        <p className="text-[11px] text-muted-foreground -mt-1">{resolvedLabel}</p>
       )}
 
       <StatTiles
@@ -849,7 +849,7 @@ export function CustomerMyRatingsSection({ query }: { query: CustomerSectionQuer
   return (
     <div className="space-y-4">
       {resolvedLabel && (
-        <p className="text-[11px] text-muted-foreground -mt-1" dir="ltr">{resolvedLabel}</p>
+        <p className="text-[11px] text-muted-foreground -mt-1">{resolvedLabel}</p>
       )}
 
       <StatTiles

@@ -3711,8 +3711,10 @@ export function AgencySubscription() {
                   </span>
                 </Badge>
                 {expiresAt && (
-                  <span className="text-[11px] text-white/85 flex items-center gap-1" dir="ltr">
+                  <span className="text-[11px] text-white/85 flex items-center gap-1">
                     <Clock className="h-3 w-3" />
+                    {/* 0.6.143 RTL audit: formatDate returns ar-DZ dates —
+                        the old dir="ltr" broke their order. */}
                     {formatDate(expiresAt)}
                   </span>
                 )}

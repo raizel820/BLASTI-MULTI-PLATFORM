@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useAppStore } from '@/store/use-app-store';
 import { useLanguage } from '@/hooks/use-language';
 import { useRealtime } from '@/hooks/use-realtime';
-import { isRTL } from '@/i18n';
+import { isRTL, type TranslationKeys } from '@/i18n';
 import { getProxiedUrl } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -775,7 +775,7 @@ export function AgencyFullscreen() {
   // (same ladder: /api/discover LAN IP → non-loopback origin → cloud URL).
   const openWalkInQrDialog = async (entry: QueueEntry | WalkInResult) => {
     if (!entry.importToken) {
-      toast.error('No QR token available for this walk-in customer');
+      toast.error(t('walkInNoQrToken' as TranslationKeys));
       return;
     }
     setWalkInQrEntry(entry);
@@ -2023,7 +2023,7 @@ export function AgencyFullscreen() {
                               </Button>
                               {entry.isWalkIn && entry.importToken && (
                                 <Button onClick={() => openWalkInQrDialog(entry)} variant="ghost" size="icon"
-                                  className="h-6 w-6 text-amber-300 hover:text-amber-200 hover:bg-amber-500/10" title="Show QR">
+                                  className="h-6 w-6 text-amber-300 hover:text-amber-200 hover:bg-amber-500/10" title={t('showQR')}>
                                   <Eye className="h-3 w-3" />
                                 </Button>
                               )}

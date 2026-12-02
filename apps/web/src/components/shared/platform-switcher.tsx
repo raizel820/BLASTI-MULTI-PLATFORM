@@ -58,7 +58,7 @@ function PlatformSwitcherInner() {
             <Button
               variant="ghost"
               size="sm"
-              className={`gap-1.5 h-8 px-2.5 rounded-full text-xs font-medium opacity-70 hover:opacity-100 border border-dashed border-muted-foreground/30 ${currentColor}`}
+              className={`gap-1.5 h-8 px-2.5 rounded-full text-xs font-medium opacity-70 hover:opacity-100 border border-dashed border-muted-foreground/30 hidden xl:inline-flex ${currentColor}`}
             >
               <Code2 className="h-3 w-3 text-amber-500 dark:text-amber-400" />
               <span className="text-sm">{currentIcon}</span>

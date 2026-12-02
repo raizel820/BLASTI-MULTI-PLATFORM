@@ -506,8 +506,10 @@ export function VerificationStep({
               {label}
             </p>
             {target && !done && (
-              <p className="truncate text-[11px] text-muted-foreground" dir="ltr">
-                {c.sentTo} {target}
+              <p className="truncate text-[11px] text-muted-foreground">
+                {/* 0.6.143 RTL audit: the localized label flows with the UI
+                    language; only the masked phone/email itself is LTR data. */}
+                {c.sentTo} <span dir="ltr">{target}</span>
               </p>
             )}
           </div>

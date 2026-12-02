@@ -803,8 +803,10 @@ export function UnifiedLoginForm() {
 
   // ─── Layout: DESKTOP (Electron exe) — agency console split-screen ──────────
   if (mode === 'desktop') {
+    // 0.6.143 RTL audit: direction follows the LANGUAGE (ar=rtl), not
+    // "not-English" — French desktop login used to render RTL.
     return (
-      <div dir={lang === 'en' ? 'ltr' : 'rtl'} className="min-h-screen flex bg-background" data-login-mode="desktop">
+      <div dir={lang === 'ar' ? 'rtl' : 'ltr'} className="min-h-screen flex bg-background" data-login-mode="desktop">
         {/* Brand aside */}
         <aside className="hidden lg:flex w-[44%] xl:w-[46%] flex-col justify-between p-10 xl:p-14 bg-gradient-to-br from-emerald-950 via-teal-950 to-emerald-900 text-white relative overflow-hidden">
           <div className="absolute -top-24 -end-24 h-72 w-72 rounded-full bg-emerald-500/10 blur-3xl" />

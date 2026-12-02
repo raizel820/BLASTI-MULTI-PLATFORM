@@ -1,7 +1,8 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { useLanguage } from '@/hooks/use-language';
+import { useLanguage } from '@/hooks/use-language'
+import { type TranslationKeys } from '@/i18n';;
 import { useRealtime, repointRealtimeToLanBase } from '@/hooks/use-realtime';
 import { useOnlineStatus } from '@/hooks/use-online-status';
 import { isRTL } from '@/i18n';
@@ -1618,7 +1619,7 @@ export function DeviceKiosk() {
     const acceptTokenAvailable = request.deviceToken || token;
     if (!acceptTokenAvailable) {
       console.warn('[Kiosk] Accept pairing called but no device token available (neither local nor manager-minted)');
-      toast.error('No device token — please try discovery again');
+      toast.error(t('kioskNoDeviceToken' as TranslationKeys));
       setDiscoveryStatus('waiting');
       return;
     }
@@ -1874,7 +1875,7 @@ export function DeviceKiosk() {
       setPairingRequests(prev => prev.filter(r => r.id !== request.id));
       toast.success(t('kioskPairingRejected') || 'Pairing request rejected');
     } catch {
-      toast.error('Failed to reject pairing');
+      toast.error(t('pairingRejectFailed' as TranslationKeys));
     } finally {
       pairingActionRef.current = false;
       setPairingActionId(null);

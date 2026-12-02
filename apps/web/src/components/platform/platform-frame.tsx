@@ -2,11 +2,13 @@
 
 import { useState, useEffect } from 'react';
 import { usePlatform } from '@/hooks/use-platform';
+import { useLanguage } from '@/hooks/use-language';
 import { Minus, Square, X } from 'lucide-react';
 
 // ─── Electron Title Bar ───────────────────────────────────────────────────────
 
 function ElectronTitleBar() {
+  const { t } = useLanguage();
   const [isMaximized, setIsMaximized] = useState(false);
 
   useEffect(() => {
@@ -47,21 +49,21 @@ function ElectronTitleBar() {
         <button
           onClick={handleClose}
           className="group relative h-3.5 w-3.5 rounded-full bg-red-500 hover:bg-red-600 flex items-center justify-center transition-colors"
-          aria-label="Close"
+          aria-label={t('close')}
         >
           <X className="h-2 w-2 text-red-500 group-hover:text-white opacity-0 group-hover:opacity-100 transition-opacity" />
         </button>
         <button
           onClick={handleMinimize}
           className="group relative h-3.5 w-3.5 rounded-full bg-amber-500 hover:bg-amber-600 flex items-center justify-center transition-colors"
-          aria-label="Minimize"
+          aria-label={t('minimize')}
         >
           <Minus className="h-2 w-2 text-amber-500 group-hover:text-white opacity-0 group-hover:opacity-100 transition-opacity" />
         </button>
         <button
           onClick={handleMaximize}
           className="group relative h-3.5 w-3.5 rounded-full bg-green-500 hover:bg-green-600 flex items-center justify-center transition-colors"
-          aria-label="Maximize"
+          aria-label={t('maximize')}
         >
           {isMaximized ? (
             <div className="h-1.5 w-1.5 border border-green-500 group-hover:border-white opacity-0 group-hover:opacity-100 transition-opacity" />

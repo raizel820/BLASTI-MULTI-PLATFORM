@@ -7,6 +7,7 @@ import { splitAdditions06134ByLanguage } from './06134-additions';
 import { splitAdditions06136ByLanguage } from './06136-additions';
 import { splitAdditions06137ByLanguage } from './06137-additions';
 import { splitAdditions06142ByLanguage } from './06142-additions';
+import { splitAdditions06143ByLanguage } from './06143-additions';
 
 // 0.6.128 — the reservation-redesign/language-controls release ships its 16
 // new strings as a standalone additions module (see 06128-additions.ts —
@@ -34,10 +35,11 @@ const ADDITIONS_06134 = splitAdditions06134ByLanguage();
 const ADDITIONS_06136 = splitAdditions06136ByLanguage();
 const ADDITIONS_06137 = splitAdditions06137ByLanguage();
 const ADDITIONS_06142 = splitAdditions06142ByLanguage();
+const ADDITIONS_06143 = splitAdditions06143ByLanguage();
 const ADDITIONS = {
-  ar: { ...ADDITIONS_06128.ar, ...ADDITIONS_06129.ar, ...ADDITIONS_06133.ar, ...ADDITIONS_06134.ar, ...ADDITIONS_06136.ar, ...ADDITIONS_06137.ar, ...ADDITIONS_06142.ar },
-  fr: { ...ADDITIONS_06128.fr, ...ADDITIONS_06129.fr, ...ADDITIONS_06133.fr, ...ADDITIONS_06134.fr, ...ADDITIONS_06136.fr, ...ADDITIONS_06137.fr, ...ADDITIONS_06142.fr },
-  en: { ...ADDITIONS_06128.en, ...ADDITIONS_06129.en, ...ADDITIONS_06133.en, ...ADDITIONS_06134.en, ...ADDITIONS_06136.en, ...ADDITIONS_06137.en, ...ADDITIONS_06142.en },
+  ar: { ...ADDITIONS_06128.ar, ...ADDITIONS_06129.ar, ...ADDITIONS_06133.ar, ...ADDITIONS_06134.ar, ...ADDITIONS_06136.ar, ...ADDITIONS_06137.ar, ...ADDITIONS_06142.ar, ...ADDITIONS_06143.ar },
+  fr: { ...ADDITIONS_06128.fr, ...ADDITIONS_06129.fr, ...ADDITIONS_06133.fr, ...ADDITIONS_06134.fr, ...ADDITIONS_06136.fr, ...ADDITIONS_06137.fr, ...ADDITIONS_06142.fr, ...ADDITIONS_06143.fr },
+  en: { ...ADDITIONS_06128.en, ...ADDITIONS_06129.en, ...ADDITIONS_06133.en, ...ADDITIONS_06134.en, ...ADDITIONS_06136.en, ...ADDITIONS_06137.en, ...ADDITIONS_06142.en, ...ADDITIONS_06143.en },
 };
 
 export type TranslationKeys = ArTranslationKeys
@@ -128,7 +130,28 @@ export type TranslationKeys = ArTranslationKeys
   | 'planBenefitAnalyticsAdvanced' | 'planBenefitAnalyticsFull'
   | 'planBenefitOnlineReservation' | 'planBenefitWalkInReservation'
   | 'planBenefitKioskDevices' | 'planBenefitPrinterDevices'
-  | 'planBenefitSearchPriority' | 'planBenefitNotIncluded';
+  | 'planBenefitSearchPriority' | 'planBenefitNotIncluded'
+  // 0.6.143 — i18n audit sweep: connection banner, frame controls, log
+  // sections, backup/payment failure toasts, dialog/receipt labels
+  | 'adminSubBenefits'
+  | 'localModeBanner' | 'diagnose' | 'syncPendingItems'
+  | 'menu' | 'minimize' | 'maximize' | 'customerNavigation' | 'adminPanel'
+  | 'receiptDialogTitle' | 'receiptLoading' | 'receiptLoadFailed'
+  | 'receiptPreview' | 'receiptPdf'
+  | 'reservationDetailsTitle' | 'reservationDetailsDesc' | 'lastN'
+  | 'settingsDeleteConfirm' | 'saveFailed' | 'deleteFailed' | 'resetFailed'
+  | 'backupLoadFailed' | 'backupFailed' | 'backupRestoreFailed'
+  | 'backupDownloadFailed' | 'backupTargetAddFailed' | 'backupTestFailed'
+  | 'backupPushFailed' | 'paymentConfigSaveFailed' | 'reconciliationCompleteFor'
+  | 'reconciliationFailed' | 'reconReportLoadFailed' | 'reconUnreconciledLoadFailed'
+  | 'webhookCopied' | 'kioskNoDeviceToken' | 'pairingRejectFailed'
+  | 'photoStillUploading' | 'removePhoto' | 'backToTop' | 'walkInNoQrToken'
+  | 'deviceNameTvPlaceholder' | 'deviceNameKioskPlaceholder'
+  | 'copyCode' | 'copyToken' | 'copyUrl' | 'openUrl' | 'clearSearch'
+  | 'queueLogEvents' | 'queueLogTicketsTouched' | 'queueLogByPlatform'
+  | 'queueLogStream' | 'queueLogAllEvents' | 'queueLogSearchPlaceholder'
+  | 'deviceLogEvents' | 'deviceLogDevicesSeen' | 'deviceLogStream'
+  | 'deviceLogAllEvents' | 'deviceLogSearchPlaceholder';
 
 export type Language = 'ar' | 'fr' | 'en';
 

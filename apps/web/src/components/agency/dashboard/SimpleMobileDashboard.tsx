@@ -3,7 +3,8 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAppStore } from '@/store/use-app-store';
-import { useLanguage } from '@/hooks/use-language';
+import { useLanguage } from '@/hooks/use-language'
+import { type TranslationKeys } from '@/i18n';;
 import { useRealtime } from '@/hooks/use-realtime';
 import { SlideToConfirm } from '@/components/shared/slide-to-confirm';
 import {
@@ -743,7 +744,7 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
             onClick={() => fetchData(true)}
             disabled={refreshing}
             className="p-2 rounded-xl bg-white/5 active:scale-90 transition-transform"
-            aria-label="Refresh"
+            aria-label={t('refresh')}
           >
             <RefreshCw className={`h-4 w-4 text-emerald-400 ${refreshing ? 'animate-spin' : ''}`} />
           </button>

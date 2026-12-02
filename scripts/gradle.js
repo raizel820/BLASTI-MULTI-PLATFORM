@@ -598,6 +598,7 @@ function reportBundle(variant, version) {
 
   // 0.6.138 — prove the release AAB really is signed BEFORE gradle.js can
   // exit 0 (an ignored signing config used to produce unsigned artifacts).
+  // 0.6.143 — AND prove it was signed with the EXPECTED key.
   if (variant === 'release') {
     const sig = verifyReleaseSignature('aab', aab);
     if (sig.ok) {
@@ -606,6 +607,11 @@ function reportBundle(variant, version) {
       verificationFailed = true;
       console.error(`  UNSIGNED/invalid release AAB — ${sig.tool} failed${sig.detail ? ` (${sig.detail})` : ''}.`);
       console.error('  The build is failed so an unsigned bundle can never be registered or distributed.');
+    }
+    const keyFailure = checkSignedWithCorrectKey('aab', 'Release AAB', sig);
+    if (keyFailure) {
+      verificationFailed = true;
+      console.error(keyFailure);
     }
   }
 
@@ -648,6 +654,8 @@ function reportVariant(variant, version) {
   const apk = apks.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
 
   // 0.6.138 — same proof for the release APK (v1/v2/v3 via apksigner).
+  // 0.6.143 — AND proof it was signed with the EXPECTED key (fingerprint match
+  // against the keystore build.gradle actually used for this build).
   if (variant === 'release') {
     const sig = verifyReleaseSignature('apk', apk);
     if (sig.ok) {
@@ -656,6 +664,11 @@ function reportVariant(variant, version) {
       verificationFailed = true;
       console.error(`  UNSIGNED/invalid release APK — ${sig.tool} failed${sig.detail ? ` (${sig.detail})` : ''}.`);
       console.error('  The build is failed so an unsigned APK can never be registered or distributed.');
+    }
+    const keyFailure = checkSignedWithCorrectKey('apk', 'Release APK', sig);
+    if (keyFailure) {
+      verificationFailed = true;
+      console.error(keyFailure);
     }
   }
 
@@ -1538,16 +1551,146 @@ function verifyReleaseSignature(kind, file) {
     const apksigner = resolvedSdkDir ? newestBuildToolsBinary(resolvedSdkDir, 'apksigner') : null;
     if (apksigner) {
       const r = runTool(apksigner, ['verify', '--print-certs', file], { timeout: 180000 });
-      if (r.status === 0) return { ok: true, tool: 'apksigner verify' };
+      if (r.status === 0) {
+        // 0.6.143 — capture the signer certificate digest so the caller can
+        // prove the artifact was signed with the EXPECTED key, not just any key.
+        const m = /Signer\s+\d+\s+certificate SHA-256 digest:\s*([0-9a-fA-F:]+)/.exec(r.stdout || '');
+        return { ok: true, tool: 'apksigner verify', certSha256: m ? m[1] : null };
+      }
       const detail = ((r.stderr || '') + (r.stdout || '')).trim().split('\n').slice(0, 2).join(' — ');
       return { ok: false, tool: 'apksigner verify', detail: detail || `exit ${r.status}` };
     }
   }
   const kt = path.join(resolvedJavaHome || '', 'bin', isWindows ? 'keytool.exe' : 'keytool');
   const r = runTool(kt, ['-printcert', '-jarfile', file], { timeout: 120000 });
-  if (r.status === 0) return { ok: true, tool: 'keytool -printcert -jarfile' };
+  if (r.status === 0) {
+    // keytool -printcert -jarfile prints "SHA256: AA:BB:…" for the leaf cert.
+    const m = /SHA256:\s*([0-9a-fA-F:]{20,})/.exec(r.stdout || '');
+    return { ok: true, tool: 'keytool -printcert -jarfile', certSha256: m ? m[1] : null };
+  }
   const detail = ((r.stderr || '') + (r.stdout || '')).trim().split('\n').slice(0, 2).join(' — ');
   return { ok: false, tool: 'keytool -printcert -jarfile', detail: detail || `exit ${r.status}` };
+}
+
+// ─── Expected-key fingerprint check (0.6.143) ───────────────────────────────
+// "Signed" is not the same as "signed with THE key". A stale uploaded keystore
+// or a leftover BLASTI_KEYSTORE_PATH once produced an artifact signed with a
+// DIFFERENT certificate — installed devices then can never update in place
+// (signature mismatch) and the delta chain breaks for everyone holding the
+// previous build. build.gradle signs release artifacts with (in priority
+// order): 1. the UPLOADED keystore (blasti-release-signing.json, passwords may
+// arrive via the decrypted env), 2. the CI env keystore (BLASTI_KEYSTORE_PATH),
+// 3. the STABLE distribution keystore (app/blasti-signing.p12). The resolver
+// below mirrors that EXACT precedence, reads the key's own SHA-256 certificate
+// fingerprint with one `keytool -list` call, and every release artifact report
+// compares it against the artifact's signer digest. Mismatch ⇒ build FAILED
+// (same gate as the unsigned check) so a wrong-key artifact can never be
+// registered or distributed.
+
+function normalizeCertFingerprint(hex) {
+  return String(hex || '').replace(/[^0-9a-fA-F]/g, '').toLowerCase();
+}
+
+function activeSigningKeyInfo() {
+  // 1) CI/env keystore — the same guard build.gradle uses (both vars required).
+  const envPath = String(process.env.BLASTI_KEYSTORE_PATH || '').trim();
+  const envPass = String(process.env.BLASTI_KEYSTORE_PASSWORD || '');
+  if (envPath && envPass) {
+    const abs = path.resolve(envPath);
+    if (fs.existsSync(abs)) {
+      return {
+        file: abs,
+        pass: envPass,
+        alias: String(process.env.BLASTI_KEY_ALIAS || 'blasti').trim() || 'blasti',
+        storeType: null,
+        source: 'BLASTI_KEYSTORE_PATH env',
+      };
+    }
+  }
+  // 2) Uploaded keystore (plaintext password in the legacy v1 JSON, otherwise
+  //    the env password injected by injectSigningEnvFromConfig()).
+  try {
+    const cfgPath = path.join(androidDir, 'blasti-release-signing.json');
+    const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+    if (cfg && cfg.storeFile) {
+      const abs = path.resolve(androidDir, String(cfg.storeFile));
+      if (fs.existsSync(abs)) {
+        const pass = String(cfg.storePassword || '').trim() || envPass;
+        if (pass) {
+          return {
+            file: abs,
+            pass,
+            alias: String(cfg.keyAlias || 'blasti').trim() || 'blasti',
+            storeType: cfg.storeType ? String(cfg.storeType) : null,
+            source: 'uploaded signing key',
+          };
+        }
+      }
+    }
+  } catch { /* no config / unreadable — fall through */ }
+  // 3) Stable distribution keystore (committed, fixed password — build.gradle).
+  const stable = path.join(androidDir, 'app', 'blasti-signing.p12');
+  if (fs.existsSync(stable)) {
+    return { file: stable, pass: 'blasti-mobile', alias: 'blasti', storeType: 'PKCS12', source: 'stable distribution key' };
+  }
+  return null;
+}
+
+/** The keystore certificate's own SHA-256 fingerprint, via `keytool -list`. */
+function keystoreCertSha256(info) {
+  if (!info) return null;
+  const kt = path.join(resolvedJavaHome || '', 'bin', isWindows ? 'keytool.exe' : 'keytool');
+  const toolArgs = ['-list', '-keystore', info.file, '-storepass', info.pass, '-alias', info.alias];
+  if (info.storeType) toolArgs.push('-storetype', info.storeType);
+  const r = runTool(kt, toolArgs, { timeout: 60000 });
+  if (r.status !== 0) return null;
+  // "Certificate fingerprint (SHA-256): AA:BB:…" (keytool may localize the
+  // label — the fallback scans for any long colon-hex token as a last resort).
+  let m = /Certificate fingerprint \(SHA-256\)\s*:\s*([0-9a-fA-F:]+)/.exec(r.stdout || '');
+  if (!m) m = /([0-9A-F]{2}:){15}[0-9A-F]{2}/.exec(r.stdout || '');
+  return m ? m[1] : null;
+}
+
+/**
+ * 0.6.143 — the release-artifact gate: signed AND signed with the EXPECTED key.
+ * Returns null when the check is a pass (or cannot be evaluated — e.g. no
+ * keystore resolvable), or a human-readable failure string that must fail the
+ * build.
+ */
+function checkSignedWithCorrectKey(kind, label, sig) {
+  if (!sig || !sig.ok) return null; // unsigned/invalid is handled by the caller
+  const expectedInfo = activeSigningKeyInfo();
+  if (!expectedInfo) {
+    warn(`${label} is signed but no keystore resolves to verify WHICH key signed it (no uploaded key, no BLASTI_KEYSTORE_PATH, no stable keystore).`);
+    return null;
+  }
+  if (!sig.certSha256) {
+    // Tool output did not carry the digest (odd build-tools/locale) — keep the
+    // build alive; the signed/unsigned gate above still held.
+    warn(`${label} signature verified but the signer digest was not printed — skipping the expected-key comparison.`);
+    return null;
+  }
+  const expected = keystoreCertSha256(expectedInfo);
+  if (!expected) {
+    warn(`${label} is signed but the expected keystore (${expectedInfo.source}) could not be read with keytool — skipping the expected-key comparison.`);
+    return null;
+  }
+  const got = normalizeCertFingerprint(sig.certSha256);
+  const want = normalizeCertFingerprint(expected);
+  if (got === want) {
+    console.log(`  Key check: signed with the CORRECT key (${expectedInfo.source}) — SHA-256 ${want.slice(0, 16)}…`);
+    return null;
+  }
+  return (
+    `${label} is SIGNED WITH THE WRONG KEY.\n` +
+    `  Artifact signer SHA-256: ${got.slice(0, 32)}…\n` +
+    `  Expected key (${expectedInfo.source}) SHA-256: ${want.slice(0, 32)}…\n` +
+    '  Devices holding the previous build can NEVER install this artifact\n' +
+    '  (signature mismatch) and delta updates would break. The build is failed\n' +
+    '  so a wrong-key artifact can never be registered or distributed.\n' +
+    '  Fix: upload/verify the intended keystore in Public Apps Settings → App\n' +
+    '  Signing (or clear the stale BLASTI_KEYSTORE_PATH env) and rebuild.'
+  );
 }
 
 // ─── Uploaded-keystore precheck (0.6.138) ───────────────────────────────

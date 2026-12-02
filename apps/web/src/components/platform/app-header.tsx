@@ -40,7 +40,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { ConnectionDot } from '@/components/shared/connection-status';
 import { PlatformSwitcher } from '@/components/shared/platform-switcher';
 import { PlatformBadge } from '@/components/shared/platform-badge';
 import { LanguageSwitcher } from '@/components/shared/language-switcher';
@@ -101,14 +100,14 @@ export function AppHeader({ onMenu, userId }: AppHeaderProps) {
           size="icon"
           className="lg:hidden h-10 w-10 flex-shrink-0 rounded-2xl hover:bg-muted/70"
           onClick={onMenu}
-          aria-label="menu"
+          aria-label={t('menu')}
         >
           <Menu className="h-5 w-5" />
         </Button>
 
         {/* Brand chip — visible while the sidebar (with the full brand
             block) is hidden; ≥lg the sidebar owns the brand. */}
-        <div className="lg:hidden flex items-center gap-2 flex-shrink-0 select-none">
+        <div className="lg:hidden flex items-center gap-1.5 flex-shrink-0 select-none">
           <span className="relative h-8 w-8 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 p-[3px] shadow-md shadow-emerald-500/20">
             <img
               src="/logo.png"
@@ -117,21 +116,22 @@ export function AppHeader({ onMenu, userId }: AppHeaderProps) {
               draggable={false}
             />
           </span>
-          <span className="text-[15px] font-extrabold tracking-tight bg-gradient-to-r from-emerald-600 to-teal-600 dark:from-emerald-400 dark:to-teal-400 bg-clip-text text-transparent">
+          {/* Brand text hides below 380px so the controls strip always fits
+              without scrolling (0.6.143 header scroll fix). */}
+          <span className="max-[379px]:hidden text-[15px] font-extrabold tracking-tight bg-gradient-to-r from-emerald-600 to-teal-600 dark:from-emerald-400 dark:to-teal-400 bg-clip-text text-transparent">
             BLASTI
           </span>
         </div>
 
-        {/* Controls strip — ms-auto; scrolls on narrow phones instead of
-            forcing page-wide overflow (Task 54-b), clipped in RTL (0.6.47). */}
-        <div className="flex items-center gap-1.5 md:gap-2 ms-auto min-w-0 max-w-[calc(100vw-8rem)] overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {/* Connection chip — bordered pill so the dot never reads as a
-              detached badge (0.6.47 field report) */}
-          <span className="flex-shrink-0 inline-flex items-center gap-1.5 h-7 rounded-full border border-border/70 bg-background/60 ps-1.5 pe-2.5">
-            <ConnectionDot />
-          </span>
-          <span className="flex-shrink-0 h-5 w-px bg-border/70" aria-hidden="true" />
-
+        {/* Controls strip — ms-auto. 0.6.143: the strip no longer scrolls.
+            The overflow-x-auto here used to let Radix's focus management
+            scroll the whole header sideways whenever a dropdown opened
+            (the "Platform Admin" menu, the language menu…) — the strip
+            jumped and the bell/dot slid out of view. Every control now
+            fits down to 320px (the connection chip was removed — same
+            field report), and any hypothetical overflow is clipped by the
+            header's overflow-x-clip instead of becoming a scrollbar. */}
+        <div className="flex items-center gap-1 md:gap-1.5 lg:gap-2 ms-auto min-w-0 max-w-[calc(100vw-8rem)]">
           {/* One-bell rule (field report): agency/admin get exactly ONE bell —
               the rich NotificationCenter slide-out panel. */}
           <Suspense fallback={<BlastiSkeletonCompact />}>

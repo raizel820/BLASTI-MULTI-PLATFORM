@@ -31,6 +31,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { apiFetch } from '@/lib/api-fetch';
 import { useLanguage } from '@/hooks/use-language';
+import { type TranslationKeys } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -288,7 +289,7 @@ export function AdminPaymentSettings() {
         toast.error(data.error || 'Failed to save configuration');
       }
     } catch {
-      toast.error('Failed to save configuration');
+      toast.error(t('paymentConfigSaveFailed' as TranslationKeys));
     } finally {
       setSavingConfig(false);
     }
@@ -370,7 +371,7 @@ export function AdminPaymentSettings() {
   const copyWebhookUrl = () => {
     const url = `${window.location.origin}/api/payment/webhook`;
     navigator.clipboard.writeText(url);
-    toast.success('Webhook URL copied to clipboard');
+    toast.success(t('webhookCopied' as TranslationKeys));
   };
 
   // ── Transfer settings (GET/PUT /api/admin/payment-settings) ──

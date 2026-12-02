@@ -10,12 +10,15 @@ import { enforcePersistencePolicyAtBoot, purgeAuthState, isSessionEphemeral } fr
 // Task 2-b-2 (sub-task 2) — ONE boot-time session sanity check (desktop):
 // expiry check → single-flight refresh → purge on failure. See session-boot.ts.
 import { validateSessionOnBoot } from '@/lib/session-boot';
+// 0.6.143 — i18n audit: the boot gate's "Loading..." is localized.
+import { useLanguage } from '@/hooks/use-language';
 // 0.6.77 — pagehide release-mine removed (see the unload handler below):
 // unloading must NEVER free a counter claim — release happens on explicit
 // logout or via the server's 3-min heartbeat sweeper.
 import { Loader2 } from 'lucide-react';
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const { t } = useLanguage();
   const setPendingAgencyCode = useAppStore((state) => state.setPendingAgencyCode);
   const currentView = useAppStore((state) => state.currentView);
   const isAuthenticated = useAppStore((state) => state.isAuthenticated);
@@ -493,7 +496,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       <div className="min-h-screen flex items-center justify-center bg-background">
         <div className="flex flex-col items-center gap-3">
           <Loader2 className="h-8 w-8 animate-spin text-emerald-600" />
-          <p className="text-sm text-muted-foreground animate-pulse">Loading...</p>
+          <p className="text-sm text-muted-foreground animate-pulse">{t('loading')}</p>
         </div>
       </div>
     );

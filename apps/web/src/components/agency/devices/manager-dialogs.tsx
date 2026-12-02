@@ -14,6 +14,8 @@
  */
 
 import { useState, useEffect } from 'react';
+import { type TranslationKeys } from '@/i18n';
+import { useLanguage } from '@/hooks/use-language';
 import QRCode from 'qrcode';
 import { Button } from '@/components/ui/button';
 import {
@@ -121,7 +123,7 @@ export function EditDeviceDialog({
         <div className="space-y-4">
           <div className="grid gap-2">
             <Label htmlFor="dev-name">{t('deviceName')}</Label>
-            <Input id="dev-name" value={form.name} onChange={(e) => onFormChange({ name: e.target.value })} placeholder="Reception TV" />
+            <Input id="dev-name" value={form.name} onChange={(e) => onFormChange({ name: e.target.value })} placeholder={t('deviceNameTvPlaceholder' as TranslationKeys)} />
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -507,6 +509,8 @@ export function KioskCredDialog({
   onCopyField: (text: string, field: string) => void;
   onRegenerate: () => void;
 }) {
+  // 0.6.143 i18n audit — this dialog has no t prop; resolve from the language store.
+  const { t } = useLanguage();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md" dir={rtl ? 'rtl' : 'ltr'}>
@@ -523,7 +527,7 @@ export function KioskCredDialog({
                 <p className="text-xs text-muted-foreground">{getLocalizedString('رمز الاقتران', 'Code d\'appariement', 'Pairing code', lang)}</p>
                 <p className="text-2xl font-black tracking-[0.2em] tabular-nums" dir="ltr">{pairingCode}</p>
               </div>
-              <Button variant="ghost" size="icon" onClick={() => onCopyField(pairingCode, 'code')} aria-label="copy code">
+              <Button variant="ghost" size="icon" onClick={() => onCopyField(pairingCode, 'code')} aria-label={t('copyCode' as TranslationKeys)}>
                 {copiedField === 'code' ? <Copy className="h-4 w-4 text-emerald-500" /> : <Copy className="h-4 w-4" />}
               </Button>
             </div>
@@ -538,7 +542,7 @@ export function KioskCredDialog({
                     ? getLocalizedString('إخفاء', 'Masquer', 'Hide', lang)
                     : getLocalizedString('إظهار', 'Afficher', 'Show', lang)}
                 </Button>
-                <Button variant="ghost" size="icon" onClick={() => onCopyField(token, 'token')} aria-label="copy token">
+                <Button variant="ghost" size="icon" onClick={() => onCopyField(token, 'token')} aria-label={t('copyToken' as TranslationKeys)}>
                   {copiedField === 'token' ? <Copy className="h-4 w-4 text-emerald-500" /> : <Copy className="h-4 w-4" />}
                 </Button>
               </div>
@@ -577,6 +581,8 @@ export function CreateKioskDialog({
   onSubmit: () => void;
   onCopyField: (text: string, field: string) => void;
 }) {
+  // 0.6.143 i18n audit — this dialog has no t prop; resolve from the language store.
+  const { t } = useLanguage();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md" dir={rtl ? 'rtl' : 'ltr'}>
@@ -591,13 +597,13 @@ export function CreateKioskDialog({
                 <p className="text-xs text-muted-foreground">{getLocalizedString('رمز الاقتران', 'Code', 'Pairing code', lang)}</p>
                 <p className="text-2xl font-black tracking-[0.2em] tabular-nums" dir="ltr">{result.pairingCode}</p>
               </div>
-              <Button variant="ghost" size="icon" onClick={() => onCopyField(result.pairingCode, 'code')} aria-label="copy">
+              <Button variant="ghost" size="icon" onClick={() => onCopyField(result.pairingCode, 'code')} aria-label={t('copy' as TranslationKeys)}>
                 <Copy className="h-4 w-4" />
               </Button>
             </div>
             <div className="flex items-center justify-between rounded-xl border p-3">
               <p className="truncate font-mono text-xs" dir="ltr">{result.deviceToken}</p>
-              <Button variant="ghost" size="icon" onClick={() => onCopyField(result.deviceToken, 'token')} aria-label="copy">
+              <Button variant="ghost" size="icon" onClick={() => onCopyField(result.deviceToken, 'token')} aria-label={t('copy' as TranslationKeys)}>
                 <Copy className="h-4 w-4" />
               </Button>
             </div>
@@ -610,7 +616,7 @@ export function CreateKioskDialog({
             <div className="space-y-4 py-2">
               <div className="grid gap-2">
                 <Label htmlFor="kiosk-name">{getLocalizedString('اسم الكيوسك', 'Nom du kiosque', 'Kiosk name', lang)}</Label>
-                <Input id="kiosk-name" value={name} onChange={(e) => onNameChange(e.target.value)} placeholder="Entrance kiosk" />
+                <Input id="kiosk-name" value={name} onChange={(e) => onNameChange(e.target.value)} placeholder={t('deviceNameKioskPlaceholder' as TranslationKeys)} />
               </div>
               <div className="grid gap-2">
                 <Label>{getLocalizedString('الفرع', 'Succursale', 'Branch', lang)}</Label>
@@ -652,6 +658,8 @@ export function TvPreviewDialog({
   onOpenChange: (open: boolean) => void;
   onCopyUrl: (url: string) => void;
 }) {
+  // 0.6.143 i18n audit — this dialog has no t prop; resolve from the language store.
+  const { t } = useLanguage();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg" dir={rtl ? 'rtl' : 'ltr'}>
@@ -665,10 +673,10 @@ export function TvPreviewDialog({
         <div className="space-y-3 py-2">
           <div className="flex items-center gap-2">
             <Input readOnly value={boardUrl} dir="ltr" className="text-xs" />
-            <Button variant="outline" size="icon" onClick={() => onCopyUrl(boardUrl)} aria-label="copy url">
+            <Button variant="outline" size="icon" onClick={() => onCopyUrl(boardUrl)} aria-label={t('copyUrl' as TranslationKeys)}>
               <Copy className="h-4 w-4" />
             </Button>
-            <Button size="icon" onClick={() => window.open(boardUrl, '_blank')} aria-label="open url">
+            <Button size="icon" onClick={() => window.open(boardUrl, '_blank')} aria-label={t('openUrl' as TranslationKeys)}>
               <ExternalLink className="h-4 w-4" />
             </Button>
           </div>

@@ -167,14 +167,17 @@ const AutoRefreshCountdown = memo(function AutoRefreshCountdown({
     onFireRef.current = onFire;
   });
   useEffect(() => {
+    // 0.6.143 — the tick tracks the count in a local variable and fires the
+    // refresh from the INTERVAL CALLBACK. Calling onFire() inside the
+    // setCount updater fired a setState in AdminDashboard DURING this
+    // component's render (updaters run in the render phase) — the React
+    // "Cannot update a component while rendering a different component"
+    // warning every admin session.
+    let current = 60;
     const timer = setInterval(() => {
-      setCount(prev => {
-        if (prev <= 1) {
-          onFireRef.current();
-          return 60;
-        }
-        return prev - 1;
-      });
+      current = current <= 1 ? 60 : current - 1;
+      setCount(current);
+      if (current === 60) onFireRef.current();
     }, 1000);
     return () => clearInterval(timer);
   }, []);

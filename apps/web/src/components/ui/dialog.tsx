@@ -5,6 +5,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { XIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import { useLanguage } from "@/hooks/use-language"
 
 function Dialog({
   ...props
@@ -74,17 +75,28 @@ function DialogContent({
       >
         {children}
         {showCloseButton && (
-          <DialogPrimitive.Close
-            data-slot="dialog-close"
-            className="ring-offset-background focus:ring-ring data-[state=open]:bg-accent data-[state=open]:text-muted-foreground absolute top-4 right-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
-          >
-            <XIcon />
-            <span className="sr-only">Close</span>
-          </DialogPrimitive.Close>
+          <DialogCloseInternal showSrOnly />
         )}
       </DialogPrimitive.Content>
     </DialogPortal>
   )
+}
+
+/** 0.6.143 — localized sr-only close + end-4 (mirrors in RTL). */
+function DialogCloseInternal({
+  showSrOnly = false,
+  ...props
+}: React.ComponentProps<typeof DialogPrimitive.Close> & { showSrOnly?: boolean }) {
+  const { t } = useLanguage();
+  return (
+    <DialogPrimitive.Close
+      data-slot="dialog-close"
+      className="ring-offset-background focus:ring-ring data-[state=open]:bg-accent data-[state=open]:text-muted-foreground absolute top-4 end-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
+    >
+      <XIcon />
+      {showSrOnly ? <span className="sr-only">{t('close')}</span> : null}
+    </DialogPrimitive.Close>
+  );
 }
 
 function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {

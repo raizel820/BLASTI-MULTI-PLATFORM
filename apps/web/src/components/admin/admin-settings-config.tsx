@@ -1,5 +1,6 @@
 'use client'
 import { apiFetch } from '@/lib/api-fetch';
+import type { TranslationKeys } from '@/i18n';
 
 import { useState, useEffect, useCallback } from 'react'
 import { useLanguage } from '@/hooks/use-language'
@@ -630,11 +631,11 @@ export function SystemSettingsConfig() {
 
           <DialogFooter>
             <Button variant="outline" size="sm" onClick={() => setEditDialogOpen(false)} className="h-8 text-xs">
-              {lang === 'ar' ? 'إلغاء' : lang === 'fr' ? 'Annuler' : 'Cancel'}
+              {t('cancel')}
             </Button>
             <Button size="sm" onClick={handleSave} disabled={saving} className="h-8 text-xs bg-emerald-600 hover:bg-emerald-700">
               {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin me-1" /> : <Save className="h-3.5 w-3.5 me-1" />}
-              {lang === 'ar' ? 'حفظ' : lang === 'fr' ? 'Sauvegarder' : 'Save'}
+              {t('save')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -650,21 +651,16 @@ export function SystemSettingsConfig() {
               {lang === 'ar' ? 'تأكيد الحذف' : lang === 'fr' ? 'Confirmer la suppression' : 'Confirm Deletion'}
             </DialogTitle>
             <DialogDescription className="text-xs">
-              {lang === 'ar'
-                ? `هل أنت متأكد من حذف الإعداد "${deletingKey}"؟ لا يمكن التراجع عن هذا الإجراء.`
-                : lang === 'fr'
-                ? `Êtes-vous sûr de vouloir supprimer le paramètre "${deletingKey}" ? Cette action est irréversible.`
-                : `Are you sure you want to delete setting "${deletingKey}"? This action cannot be undone.`
-              }
+              {t('settingsDeleteConfirm' as TranslationKeys, { k: deletingKey })}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" size="sm" onClick={() => setDeleteDialogOpen(false)} className="h-8 text-xs">
-              {lang === 'ar' ? 'إلغاء' : lang === 'fr' ? 'Annuler' : 'Cancel'}
+              {t('cancel')}
             </Button>
             <Button variant="destructive" size="sm" onClick={handleDelete} disabled={deleting} className="h-8 text-xs">
               {deleting ? <Loader2 className="h-3.5 w-3.5 animate-spin me-1" /> : <Trash2 className="h-3.5 w-3.5 me-1" />}
-              {lang === 'ar' ? 'حذف' : lang === 'fr' ? 'Supprimer' : 'Delete'}
+              {t('delete')}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -24,7 +24,8 @@
 
 import { useState, useMemo, useRef, useCallback, useEffect } from 'react';
 import { apiFetch } from '@/lib/api-fetch';
-import { adoptLocalLanguagePreference } from '@/hooks/use-language';
+import { adoptLocalLanguagePreference } from '@/hooks/use-language'
+import { type TranslationKeys } from '@/i18n';;
 import { useAppStore } from '@/store/use-app-store';
 import { useLanguage } from '@/hooks/use-language';
 import { useUpload } from '@/hooks/use-upload';
@@ -704,7 +705,7 @@ export function MobileRegisterForm() {
                             <button
                               type="button"
                               onClick={handleAvatarRemove}
-                              aria-label="Remove photo"
+                              aria-label={t('removePhoto' as TranslationKeys)}
                               className="absolute -top-1 -end-1 h-7 w-7 rounded-full bg-red-500 flex items-center justify-center shadow-md active:bg-red-600 min-h-[28px] min-w-[28px]"
                             >
                               <X className="h-3.5 w-3.5 text-white" />

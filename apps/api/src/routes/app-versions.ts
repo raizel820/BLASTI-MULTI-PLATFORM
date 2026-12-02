@@ -11,6 +11,7 @@ import fs from 'fs'
 import path from 'path'
 import os from 'os'
 import { Readable } from 'stream'
+import { fileURLToPath } from 'url'
 // Performance Round — public-download cache invalidation + streaming response.
 import { invalidateResponseCacheTag } from '../lib/response-cache'
 // r20-3(a): CI-published rows carry versionCode 0 — rank "latest" by semantic
@@ -19,6 +20,9 @@ import { invalidateResponseCacheTag } from '../lib/response-cache'
 import { pickLatestAppVersion } from '../lib/app-version-rank'
 // Delta Updates (0.6.30) — differential patch graph + generation
 import { computeDeltaChain, generateDeltasForVersion, compareVersionStrings, diagnoseDeltaHop, fingerprintSpecOf } from '../lib/app-version-deltas'
+// 0.6.143 — signature gate for every uploaded release APK / AAB (same two
+// gates scripts/gradle.js applies after server-side builds).
+import { verifyAndroidArtifactSignature, type SignatureCheckResult } from '../lib/apk-signature'
 // 0.6.59 — the running API's version for the delta-health report
 const API_VERSION = (
   JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf-8')) as { version?: string }
@@ -154,6 +158,14 @@ const updateAppVersionSchema = z.object({
 // the central storage root (lib/storage.ts) under the app-versions bucket.
 // Reads fall back to the legacy tmpdir location so binaries uploaded before
 // this change keep downloading until re-uploaded.
+
+/** <repo> root — locates .android-env.json and the mobile android project. */
+function repoRoot(): string {
+  const fromEnv = (process.env.BLASTI_REPO_ROOT || '').trim()
+  if (fromEnv) return path.resolve(fromEnv)
+  // here = <repo>/apps/api/src/routes → four levels up = <repo> root
+  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..')
+}
 
 const UPLOAD_DIR = path.join(STORAGE_ROOT, 'app-versions')
 const LEGACY_UPLOAD_DIR = path.join(os.tmpdir(), 'blasti-app-uploads')
@@ -797,6 +809,30 @@ app.post('/upload', async (c) => {
 
     // Calculate file hash for integrity
     const hash = crypto.createHash('sha256').update(buffer).digest('hex')
+
+    // 0.6.143 — SIGNATURE GATE for release APK / AAB uploads (same two gates
+    // scripts/gradle.js applies after every server-side build): the artifact
+    // must be SIGNED and signed with the CONFIGURED key. A wrong-key binary
+    // used to register silently — devices could never install it over the
+    // previous build (signature mismatch) and the delta chain broke. A
+    // rejected upload removes the written file; a skipped check (no JDK /
+    // build-tools on the machine) only annotates the response.
+    let signatureCheck: SignatureCheckResult | null = null
+    if (platform === 'android' || platform === 'android-bundle') {
+      signatureCheck = verifyAndroidArtifactSignature(
+        platform === 'android' ? 'apk' : 'aab',
+        filePath,
+        repoRoot(),
+      )
+      if (!signatureCheck.ok) {
+        try { fs.unlinkSync(filePath) } catch { /* already gone */ }
+        return c.json({
+          success: false,
+          error: `Upload rejected — ${signatureCheck.reason}`,
+          signatureCheck,
+        }, 400)
+      }
+    }
 
     // Update the app version record with file info (create it first when
     // requested — used by CI uploads of brand-new versions)

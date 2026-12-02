@@ -873,11 +873,14 @@ export const updateEnterpriseRequestStatusSchema = z.object({
 export const createEnterprisePlanFromRequestSchema = z.object({
   name: z.string().min(1, 'Plan name is required').max(50),
   displayName: z.string().min(1, 'Display name is required').max(100),
-  displayNameAr: z.string().max(100).optional(),
-  displayNameFr: z.string().max(100).optional(),
-  description: z.string().max(500).optional(),
-  descriptionAr: z.string().max(500).optional(),
-  descriptionFr: z.string().max(500).optional(),
+  // 0.6.143 FIX: the UI sends null for the empty optional i18n fields —
+  // plain .optional() rejects null with "expected string, received null",
+  // so every plan creation with an empty Arabic/French name failed with 400.
+  displayNameAr: z.string().max(100).nullable().optional(),
+  displayNameFr: z.string().max(100).nullable().optional(),
+  description: z.string().max(500).nullable().optional(),
+  descriptionAr: z.string().max(500).nullable().optional(),
+  descriptionFr: z.string().max(500).nullable().optional(),
   price: z.number().int().min(0).default(0),
   currency: z.string().max(10).optional().default('DZD'),
   billingCycle: z.enum(['MONTHLY', 'YEARLY', 'ONE_TIME']).optional().default('MONTHLY'),
@@ -893,6 +896,25 @@ export const createEnterprisePlanFromRequestSchema = z.object({
   apiAccess: z.boolean().optional().default(false),
   isActive: z.boolean().optional().default(true),
   sortOrder: z.number().int().min(0).optional().default(0),
+  // ─── 0.6.143 — NEW SUBSCRIPTION STANDARDS on enterprise custom plans ─────
+  // Every custom plan now carries the SAME benefits the 0.6.142 engine
+  // enforces (plan-benefits.ts), so an enterprise contract gets exactly the
+  // guarantees the admin sold. Numeric limits: -1 = UNLIMITED, 0 = BLOCKED.
+  maxCountersPerBranch: z.number().int().min(-1).optional().default(-1),
+  maxActiveQueuesPerBranch: z.number().int().min(-1).optional().default(-1),
+  monthlyTicketsCap: z.number().int().min(-1).optional().default(-1),
+  analyticsLevel: z.enum(['NONE', 'BASIC', 'ADVANCED', 'FULL']).optional().default('FULL'),
+  onlineReservation: z.boolean().optional().default(true),
+  walkInReservation: z.boolean().optional().default(true),
+  maxKiosks: z.number().int().min(-1).optional().default(-1),
+  maxPrinters: z.number().int().min(-1).optional().default(-1),
+  dormantLoginAllowed: z.boolean().optional().default(true),
+  // Upfront-payment discounts (% off), 0–90.
+  quarterlyDiscount: z.number().int().min(0).max(90).optional().default(0),
+  semiAnnualDiscount: z.number().int().min(0).max(90).optional().default(0),
+  annualDiscount: z.number().int().min(0).max(90).optional().default(0),
+  biennialDiscount: z.number().int().min(0).max(90).optional().default(0),
+  triennialDiscount: z.number().int().min(0).max(90).optional().default(0),
 })
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────

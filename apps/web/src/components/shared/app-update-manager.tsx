@@ -233,7 +233,9 @@ export function AppUpdateManager() {
         <p className="mt-2 text-sm text-muted-foreground max-w-sm">
           {t('updateMandatoryMessage')}
         </p>
-        <p className="mt-1 text-sm font-medium text-foreground" dir="ltr">
+        {/* 0.6.143 RTL audit: the version line is a LOCALIZED sentence — the
+            old dir="ltr" inverted the Arabic word order (الإصدار →…→). */}
+        <p className="mt-1 text-sm font-medium text-foreground">
           {t('updateNoticeVersionLine')
             .replace('{from}', info.currentVersion ?? '')
             .replace('{to}', info.version ?? '')}
@@ -313,7 +315,7 @@ export function AppUpdateManager() {
         ) : (
           <p className="text-sm text-muted-foreground">{t('updateOptionalMessage')}</p>
         )}
-        {size ? <p className="text-xs text-muted-foreground" dir="ltr">{t('updateFileSize').replace('{size}', size)}</p> : null}
+        {size ? <p className="text-xs text-muted-foreground">{t('updateFileSize').replace('{size}', size)}</p> : null}
         {blockedFeatures.length > 0 && (
           <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 max-h-36 overflow-y-auto" role="note">
             <p className="text-xs font-semibold text-amber-700 dark:text-amber-300 mb-1">{t('compatBlockedTitle')}</p>
