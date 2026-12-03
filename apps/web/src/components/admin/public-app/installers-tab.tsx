@@ -45,6 +45,8 @@ import {
   SlidersHorizontal,
   Smartphone,
   Monitor,
+  Download,
+  Repeat,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -98,12 +100,16 @@ import {
   matchesArtifactCategory,
   ARTIFACT_CATEGORIES,
   compareDiskFiles,
+  storageSubpathOf,
+  isConvertibleBundle,
   type ArtifactCategory,
   type InstallerDiskFile,
   type InstallerSortKey,
   type InstallerSortDir,
 } from './shared';
 import { NotesInput, type NotesValue } from './notes-input';
+import { ConvertDialog, type ConvertSource } from './convert-dialog';
+import { downloadAdminStorageFile, downloadAdminStorageBatch } from '@/lib/admin-download';
 
 const AUTO_REFRESH_MS = 30_000;
 
@@ -212,6 +218,12 @@ export function InstallersTab() {
   const [activatingKey, setActivatingKey] = useState<string | null>(null);
   const [confirmFile, setConfirmFile] = useState<InstallerDiskFile | null>(null);
 
+  // ── 0.6.147 — multi-select batch download + per-file download + AAB convert ──
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [batchDownloading, setBatchDownloading] = useState(false);
+  const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
+  const [convertSource, setConvertSource] = useState<ConvertSource | null>(null);
+
   // ── Upload dialog state ──
   const [uploadOpen, setUploadOpen] = useState(false);
   const [dragOver, setDragOver] = useState(false);
@@ -231,6 +243,14 @@ export function InstallersTab() {
       if (res.ok && data?.success) {
         setFiles(data.files || []);
         setError(null);
+        // Prune stale selections (files deleted elsewhere keep the batch
+        // download honest — the server would reject their paths).
+        setSelected((prev) => {
+          if (prev.size === 0) return prev;
+          const live = new Set((data.files || []).map((f: { storageKey: string }) => f.storageKey));
+          const next = new Set([...prev].filter((k) => live.has(k)));
+          return next.size === prev.size ? prev : next;
+        });
       } else {
         setError(data?.error || `HTTP ${res.status}`);
       }
@@ -381,6 +401,57 @@ export function InstallersTab() {
     },
     [activeByPlatform, doActivate],
   );
+
+  // ── 0.6.147 — single + batch download + selection helpers ──
+  const toggleSelected = useCallback((key: string, checked: boolean) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
+
+  const toggleGroup = useCallback((rows: InstallerDiskFile[], checked: boolean) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const r of rows) {
+        if (checked) next.add(r.storageKey);
+        else next.delete(r.storageKey);
+      }
+      return next;
+    });
+  }, []);
+
+  const clearSelection = useCallback(() => setSelected(new Set()), []);
+
+  const doDownload = useCallback(
+    async (file: InstallerDiskFile) => {
+      setDownloadingKey(file.storageKey);
+      const res = await downloadAdminStorageFile(`app-versions/${file.storageKey}`, file.name);
+      setDownloadingKey(null);
+      if (res.ok) {
+        toast.success(t('publicAppDownloadDone'), { description: res.filename });
+      } else {
+        toast.error(t('publicAppDownloadFailed'), { description: res.error || `HTTP ${res.status}` });
+      }
+    },
+    [t],
+  );
+
+  const doDownloadSelected = useCallback(async () => {
+    if (selected.size === 0) return;
+    setBatchDownloading(true);
+    const paths = [...selected].map((key) => `app-versions/${key}`);
+    const res = await downloadAdminStorageBatch(paths);
+    setBatchDownloading(false);
+    if (res.ok) {
+      toast.success(t('publicAppDownloadBatchDone'), { description: `${selected.size} · ${res.filename}` });
+      clearSelection();
+    } else {
+      toast.error(t('publicAppDownloadBatchFailed'), { description: res.error || `HTTP ${res.status}` });
+    }
+  }, [selected, clearSelection, t]);
 
   // ── Upload flow ──
   const openUpload = useCallback(() => {
@@ -667,6 +738,26 @@ export function InstallersTab() {
             </div>
           )}
 
+          {/* 0.6.147 — multi-select batch download bar (appears when rows are selected) */}
+          {!loading && selected.size > 0 && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2">
+              <Badge variant="secondary" className="rounded-full">{selected.size}</Badge>
+              <span className="text-xs text-muted-foreground">{t('publicAppSelectedCount')}</span>
+              <Button
+                size="sm"
+                className="h-8 text-xs ms-auto"
+                disabled={batchDownloading}
+                onClick={() => void doDownloadSelected()}
+              >
+                {batchDownloading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                {t('publicAppDownloadSelected')}
+              </Button>
+              <Button variant="ghost" size="sm" className="h-8 text-xs" onClick={clearSelection} disabled={batchDownloading}>
+                {t('publicAppClearSelection')}
+              </Button>
+            </div>
+          )}
+
           {/* Loading skeleton */}
           {loading && (
             <div className="space-y-3" aria-busy="true">
@@ -755,6 +846,18 @@ export function InstallersTab() {
                     <Table>
                       <TableHeader>
                         <TableRow>
+                          <TableHead className="w-8 text-xs">
+                            <Checkbox
+                              checked={group.rows.length > 0 && group.rows.every((r) => selected.has(r.storageKey))
+                                ? true
+                                : group.rows.some((r) => selected.has(r.storageKey))
+                                  ? 'indeterminate'
+                                  : false}
+                              onCheckedChange={(v) => toggleGroup(group.rows, v === true)}
+                              aria-label={t('publicAppSelectAll')}
+                              className="h-3.5 w-3.5"
+                            />
+                          </TableHead>
                           <TableHead className="text-xs">{t('publicAppColFile')}</TableHead>
                           <TableHead className="text-xs">{t('publicAppColPushedAt')}</TableHead>
                           <TableHead className="text-xs">{t('publicAppColSize')}</TableHead>
@@ -768,18 +871,44 @@ export function InstallersTab() {
                           const active = isActiveInstaller(file);
                           const linked = !!file.version && !active;
                           const busy = activatingKey === file.storageKey;
+                          const downloading = downloadingKey === file.storageKey;
                           // Delta patches + asar/outref release references are
                           // support artifacts — they can never be activated.
                           const notInstallable = file.kind === 'delta' || file.kind === 'ref';
+                          // 0.6.147 — the folder path between the device group and
+                          // the file (release/apk, play-store/aab, installer, patch…)
+                          // — empty for pre-reorg legacy keys.
+                          const subpath = storageSubpathOf(file);
+                          const convertible = isConvertibleBundle(file);
 
                           return (
                             <TableRow key={file.storageKey} className={active ? 'bg-emerald-500/5' : undefined}>
-                              <TableCell className="max-w-[260px] sm:max-w-[320px]">
-                                <div className="flex items-center gap-2 min-w-0">
-                                  <FileArchive className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                                  <span className="text-xs font-mono truncate" dir="ltr" title={file.name}>
-                                    {file.name}
-                                  </span>
+                              <TableCell className="w-8">
+                                <Checkbox
+                                  checked={selected.has(file.storageKey)}
+                                  onCheckedChange={(v) => toggleSelected(file.storageKey, v === true)}
+                                  aria-label={`${t('publicAppSelectForDownload')} ${file.name}`}
+                                  className="h-3.5 w-3.5"
+                                />
+                              </TableCell>
+                              <TableCell className="max-w-[220px] sm:max-w-[300px]">
+                                <div className="space-y-1 min-w-0">
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <FileArchive className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                                    <span className="text-xs font-mono truncate" dir="ltr" title={file.name}>
+                                      {file.name}
+                                    </span>
+                                  </div>
+                                  {subpath && (
+                                    <Badge
+                                      variant="outline"
+                                      className="text-[9px] h-4 px-1.5 rounded-full font-mono max-w-full"
+                                      dir="ltr"
+                                      title={`app-versions/${file.storageKey}`}
+                                    >
+                                      {subpath}
+                                    </Badge>
+                                  )}
                                 </div>
                               </TableCell>
                               <TableCell className="text-xs whitespace-nowrap">
@@ -815,24 +944,55 @@ export function InstallersTab() {
                                 )}
                               </TableCell>
                               <TableCell className="text-end">
-                                {!active && !notInstallable && (
+                                <div className="flex items-center justify-end gap-1">
+                                  {/* 0.6.147 — AAB → sideload APK conversion (Play bundles) */}
+                                  {convertible && (
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      className="h-8 text-xs"
+                                      disabled={!!activatingKey || downloading}
+                                      onClick={() => setConvertSource({ storageKey: file.storageKey, name: file.name, version: file.parsed?.version ?? file.version?.version ?? null })}
+                                    >
+                                      <Repeat className="h-3.5 w-3.5" />
+                                      {t('publicAppConvertAction')}
+                                    </Button>
+                                  )}
+                                  {/* 0.6.147 — per-file download (single-file, browser save) */}
                                   <Button
+                                    variant="ghost"
                                     size="sm"
-                                    variant="outline"
-                                    className="h-8 text-xs"
-                                    disabled={busy || !!activatingKey}
-                                    onClick={() => requestActivate(file)}
+                                    className="h-8 w-8 p-0"
+                                    aria-label={`${t('publicAppDownloadBtn')} ${file.name}`}
+                                    title={t('publicAppDownloadBtn')}
+                                    disabled={downloading}
+                                    onClick={() => void doDownload(file)}
                                   >
-                                    {busy ? (
-                                      <>
-                                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                        {t('publicAppActivating')}
-                                      </>
+                                    {downloading ? (
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
                                     ) : (
-                                      t('publicAppActivate')
+                                      <Download className="h-3.5 w-3.5" />
                                     )}
                                   </Button>
-                                )}
+                                  {!active && !notInstallable && (
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      className="h-8 text-xs"
+                                      disabled={busy || !!activatingKey || downloading}
+                                      onClick={() => requestActivate(file)}
+                                    >
+                                      {busy ? (
+                                        <>
+                                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                          {t('publicAppActivating')}
+                                        </>
+                                      ) : (
+                                        t('publicAppActivate')
+                                      )}
+                                    </Button>
+                                  )}
+                                </div>
                               </TableCell>
                             </TableRow>
                           );
@@ -1051,6 +1211,14 @@ export function InstallersTab() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* ─── 0.6.147 — AAB → universal sideload APK conversion ─── */}
+      <ConvertDialog
+        source={convertSource}
+        open={!!convertSource}
+        onOpenChange={(open) => { if (!open) setConvertSource(null); }}
+        onConverted={() => fetchFiles(true)}
+      />
     </div>
   );
 }

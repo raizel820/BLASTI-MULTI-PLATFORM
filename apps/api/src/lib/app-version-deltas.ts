@@ -34,6 +34,8 @@ import {
 } from '@blasti/binary-delta'
 import { db } from '@blasti/db'
 import { STORAGE_ROOT } from './storage'
+// 0.6.147 — canonical type-aware storage keys (desktop/patch/, mobile/<variant>/patch/)
+import { artifactStorageKey } from './app-version-layout'
 
 const DELTA_DIR = path.join(STORAGE_ROOT, 'app-versions')
 
@@ -51,8 +53,12 @@ const DESKTOP_PLATFORMS = new Set(['windows', 'mac', 'linux', 'electron'])
 const APK_PLATFORMS = new Set(['android', 'android-debug'])
 
 function deltaStorageKey(platform: string, from: string, to: string): string {
-  const group = DESKTOP_PLATFORMS.has(platform) ? 'desktop' : 'mobile'
-  return `${group}/delta-${platform}-${from}-to-${to}-${Date.now()}.patch`
+  const baseName = `delta-${platform}-${from}-to-${to}-${Date.now()}.patch`
+  // 0.6.147 — canonical type-aware layout: desktop/patch/ and
+  // mobile/<release|debug|play-store>/patch/ (lib/app-version-layout.ts).
+  // Flat fallback keeps unknown platforms resolvable (defensive — generation
+  // only runs for the delta-capable platform sets below).
+  return artifactStorageKey(platform, 'delta', baseName) ?? `${DESKTOP_PLATFORMS.has(platform) ? 'desktop' : 'mobile'}/${baseName}`
 }
 
 interface VersionRowLike {

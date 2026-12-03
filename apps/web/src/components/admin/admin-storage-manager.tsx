@@ -42,7 +42,7 @@
 
 import { apiFetch } from '@/lib/api-fetch';
 import { buildCloudUrl } from '@/lib/api-client';
-import { downloadAdminStorageFile } from '@/lib/admin-download';
+import { downloadAdminStorageFile, downloadAdminStorageBatch } from '@/lib/admin-download';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useLanguage } from '@/hooks/use-language';
 import { Button } from '@/components/ui/button';
@@ -902,6 +902,8 @@ export function AdminStorageManager() {
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
   const [batchDeleting, setBatchDeleting] = useState(false);
+  // 0.6.147 — batch ZIP download of the selected FILES
+  const [batchZipDownloading, setBatchZipDownloading] = useState(false);
 
   // ── Overview fetch ──
   const fetchOverview = useCallback(async (isRefresh = false) => {
@@ -1396,6 +1398,23 @@ export function AdminStorageManager() {
   const allVisibleFilesSelected = filteredFiles.length > 0 && filteredFiles.every((f) => selectedPaths.has(f.storagePath));
   const someVisibleFilesSelected = !allVisibleFilesSelected && filteredFiles.some((f) => selectedPaths.has(f.storagePath));
 
+  // ── 0.6.147 — batch download of the selected files as ONE zip archive ──
+  const downloadSelectedZip = useCallback(async () => {
+    const paths = selectedFileRows.map((f) => f.storagePath);
+    if (paths.length === 0 || batchZipDownloading) {
+      if (paths.length === 0) toast.error(t('storageDownloadBatchNoFiles'));
+      return;
+    }
+    setBatchZipDownloading(true);
+    const result = await downloadAdminStorageBatch(paths);
+    setBatchZipDownloading(false);
+    if (!result.ok) {
+      toast.error(result.error || t('storageDownloadBatchFailed'));
+      return;
+    }
+    toast.success(t('storageDownloadBatchStarted', { count: String(paths.length) }));
+  }, [selectedFileRows, batchZipDownloading, t]);
+
   const toggleSelectAllFiles = () => {
     setSelectedPaths((prev) => {
       const next = new Set(prev);
@@ -1758,6 +1777,21 @@ export function AdminStorageManager() {
                 >
                   <FolderInput className="h-3.5 w-3.5 me-1" />
                   {t('storageBatchMove')}
+                </Button>
+                {/* 0.6.147 — download the selected FILES as one zip archive */}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-11 sm:h-8 rounded-lg"
+                  disabled={batchZipDownloading || loadingBrowse}
+                  onClick={() => void downloadSelectedZip()}
+                >
+                  {batchZipDownloading ? (
+                    <Loader2 className="h-3.5 w-3.5 me-1 animate-spin" />
+                  ) : (
+                    <Download className="h-3.5 w-3.5 me-1" />
+                  )}
+                  {t('storageDownloadBatch')}
                 </Button>
                 <Button
                   variant="outline"

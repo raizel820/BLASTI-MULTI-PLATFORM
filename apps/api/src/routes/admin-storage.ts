@@ -13,8 +13,18 @@
  *     receipt/<yyyy>/<mm>/...                   → payment receipts / invoices
  *     document/<yyyy>/<mm>/...                  → documents (pdf, docs, ...)
  *     general/<yyyy>/<mm>/...                   → general uploads
- *     app-binary/<name>                         → desktop-synced app binaries
- *     app-versions/<group>/<name>               → app version downloads
+ *   app-binary/<name>                         → desktop-synced app binaries
+ *     app-versions/                            → app version downloads
+ *       desktop/installer/<name>               → desktop installers (exe/dmg/deb…)
+ *       desktop/patch/<name>                   → desktop release patches
+ *       desktop/ref/<name>                     → asar/outref refs + blockmaps
+ *       mobile/release/apk|ipa/<name>          → release APKs / iOS artifacts
+ *       mobile/debug/apk/<name>                → debug-keystore APKs
+ *       mobile/play-store/aab/<name>           → Play-upload bundles (AAB)
+ *       mobile/<release|debug>/patch/<name>    → android delta patches
+ *                                                (0.6.147 type-aware layout;
+ *                                                 legacy group-flat + flat keys
+ *                                                 keep resolving)
  *     <any folder>/...                          → admin-managed folders
  *
  * Endpoints (every route requires SUPER_ADMIN):
@@ -52,6 +62,15 @@
  *                                   single-range 206, 416 on bad range, weak
  *                                   ETag + 304, Content-Disposition:
  *                                   attachment with RFC 5987 filename*)
+ *   POST   /download-batch {paths,name}
+ *                                 → MULTI-SELECT batch download (0.6.147):
+ *                                   streams ONE zip archive of the selected
+ *                                   files (stored level 0 — artifacts are
+ *                                   already-compressed binaries, double
+ *                                   compression would burn the 2-core CPU).
+ *                                   Per-path validation — one bad path fails
+ *                                   the whole request with its key in the
+ *                                   error (the UI never offers invalid rows).
  *   GET    /flat?bucket=...       → recursive flat listing of one bucket
  *   DELETE /file                  → delete a file by storagePath (disk unlink +
  *                                   FileAsset tombstone, mirrors upload.ts;
@@ -105,6 +124,7 @@ import fs from 'fs'
 import path from 'path'
 import { Readable } from 'stream'
 import { randomUUID } from 'crypto'
+import { ZipArchive } from 'archiver'
 import { db } from '@blasti/db'
 import { requireAdmin, authErrorResponse } from '../lib/auth'
 import { invalidateResponseCacheTag } from '../lib/response-cache'
@@ -1319,6 +1339,102 @@ app.get('/download', async (c) => {
     })
     const webStream = Readable.toWeb(nodeStream) as unknown as ReadableStream<Uint8Array>
     return new Response(webStream, { status, headers })
+  } catch (e) {
+    const err = authErrorResponse(e)
+    return c.json({ success: false, error: err.error }, err.status as 400)
+  }
+})
+
+// ─── POST /download-batch { paths, name? } — MULTI-SELECT batch download ────
+//
+// 0.6.147 (user request: "download any or multi of them"): streams ONE zip
+// archive of the selected files. Stored compression (level 0) on purpose —
+// APK/AAB/EXE are already-compressed binaries; deflating them again would
+// burn minutes of the 2-core ARM VPS CPU for ~0% size gain. Names inside the
+// archive are deduped with a numeric suffix when two folders hold the same
+// basename (mobile/release/apk/x.apk + mobile/debug/apk/x.apk).
+
+const MAX_BATCH_FILES = 100
+const MAX_BATCH_BYTES = 4 * 1024 * 1024 * 1024 // 4 GB — archiver handles zip64
+
+app.post('/download-batch', async (c) => {
+  try {
+    await requireAdmin(c)
+    const body = await c.req.json().catch(() => ({}))
+    const rawPaths: unknown = body?.paths
+    if (!Array.isArray(rawPaths) || rawPaths.length === 0) {
+      return c.json({ success: false, error: 'paths (non-empty array) is required' }, 400)
+    }
+    if (rawPaths.length > MAX_BATCH_FILES) {
+      return c.json({ success: false, error: `Too many files — select up to ${MAX_BATCH_FILES} per archive` }, 400)
+    }
+
+    // Resolve + validate EVERY path up front: one bad row fails the request
+    // with that key in the message (the UI only offers real files, so this
+    // is a guard against stale selections, not a normal path).
+    const resolved: Array<{ abs: string; name: string; size: number }> = []
+    const seen = new Set<string>()
+    let totalBytes = 0
+    for (const p of rawPaths) {
+      if (typeof p !== 'string' || !p.trim()) continue
+      const abs = resolveManagerPath(p)
+      if (!abs) {
+        return c.json({ success: false, error: `Invalid storage path: ${p}` }, 400)
+      }
+      if (seen.has(abs)) continue
+      let st: fs.Stats
+      try {
+        st = fs.statSync(abs)
+        if (!st.isFile()) throw new Error('not a file')
+      } catch {
+        return c.json({ success: false, error: `File not found on disk: ${p}` }, 404)
+      }
+      seen.add(abs)
+      totalBytes += st.size
+      resolved.push({ abs, name: abs.split(path.sep).pop() || 'file', size: st.size })
+    }
+    if (resolved.length === 0) {
+      return c.json({ success: false, error: 'No valid files selected' }, 400)
+    }
+    if (totalBytes > MAX_BATCH_BYTES) {
+      return c.json({ success: false, error: `Selection too large (${(totalBytes / (1024 * 1024 * 1024)).toFixed(1)} GB) — download in smaller batches` }, 413)
+    }
+
+    // Dedupe archive-internal names (numeric suffix before the extension).
+    const used = new Map<string, number>()
+    const zipNames = resolved.map((f) => {
+      const n = used.get(f.name.toLowerCase()) ?? 0
+      used.set(f.name.toLowerCase(), n + 1)
+      if (n === 0) return f.name
+      const dot = f.name.lastIndexOf('.')
+      return dot > 0 ? `${f.name.slice(0, dot)}-${n + 1}${f.name.slice(dot)}` : `${f.name}-${n + 1}`
+    })
+
+    // archiver v8 — ZipArchive class (pure ESM); level 0 = STORE so the
+    // already-compressed binaries are never deflated again on the 2-core CPU.
+    const archive = new ZipArchive({ zlib: { level: 0 } })
+    archive.on('warning', (err) => console.warn('[admin-storage] download-batch warning:', (err as Error).message))
+    archive.on('error', (err) => console.error('[admin-storage] download-batch error:', (err as Error).message))
+    for (const [i, f] of resolved.entries()) {
+      archive.file(f.abs, { name: zipNames[i] })
+    }
+    void archive.finalize()
+
+    const rawName = typeof body?.name === 'string' ? body.name.trim() : ''
+    const zipName = (rawName || `blasti-artifacts-${new Date().toISOString().slice(0, 10)}`).slice(0, 120)
+    const finalName = zipName.toLowerCase().endsWith('.zip') ? zipName : `${zipName}.zip`
+
+    const nodeStream = archive as unknown as Readable
+    const webStream = Readable.toWeb(nodeStream) as unknown as ReadableStream<Uint8Array>
+    return new Response(webStream, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/zip',
+        'Content-Disposition': contentDispositionFor(finalName),
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'no-store',
+      },
+    })
   } catch (e) {
     const err = authErrorResponse(e)
     return c.json({ success: false, error: err.error }, err.status as 400)

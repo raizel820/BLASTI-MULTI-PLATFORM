@@ -18,6 +18,8 @@ import {
   signingBuildEnv,
 } from '../lib/signing-config'
 import { applyUpdateMessageNotes } from '../lib/update-messages'
+// 0.6.147 — canonical type-aware storage keys (mobile/release/apk, mobile/play-store/aab)
+import { artifactStorageKey } from '../lib/app-version-layout'
 
 /**
  * app-builds — SERVER-SIDE RELEASE BUILDER (0.6.134, Public Apps Settings →
@@ -344,7 +346,12 @@ async function registerArtifact(
   const buffer = fs.readFileSync(builtPath)
   const hash = crypto.createHash('sha256').update(buffer).digest('hex')
   const originalName = path.basename(builtPath)
-  const storageKey = `mobile/${platform}-${version}-${Date.now()}-${originalName.replace(/[^a-zA-Z0-9._-]/g, '_')}`
+  // 0.6.147 — canonical type-aware layout (lib/app-version-layout.ts):
+  //   'android'        → mobile/release/apk/   (FULL edition, payments ON)
+  //   'android-bundle' → mobile/play-store/aab/ (PLAY edition for Google Play)
+  const storageKey =
+    artifactStorageKey(platform, 'installer', `${platform}-${version}-${Date.now()}-${originalName.replace(/[^a-zA-Z0-9._-]/g, '_')}`) ??
+    `mobile/${platform}-${version}-${Date.now()}-${originalName.replace(/[^a-zA-Z0-9._-]/g, '_')}`
   const targetPath = path.join(STORAGE_ROOT, 'app-versions', storageKey)
   fs.mkdirSync(path.dirname(targetPath), { recursive: true })
   fs.writeFileSync(targetPath, buffer)

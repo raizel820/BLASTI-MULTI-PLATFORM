@@ -589,7 +589,7 @@ function injectSigningEnvFromConfig() {
 
 // ─── 0.6.144 — register built artifacts into the API storage bucket ────────
 // The admin Storage Manager (and the Public Apps → Installers tab) lists the
-// API's storage bucket: STORAGE_ROOT/app-versions/<group>/<file> where
+// API's storage bucket: STORAGE_ROOT/app-versions/<subpath>/<file> where
 // STORAGE_ROOT = $BLASTI_STORAGE_DIR, default <repo>/apps/api/uploads.
 // Only TWO flows ever wrote there (the server-side "Build on server" route
 // and POST /api/app-versions/upload) — a plain CLI build (`bun run
@@ -598,16 +598,36 @@ function injectSigningEnvFromConfig() {
 // visible in storage manager"). This copies every finished artifact into the
 // bucket using the API's parser convention
 //   <platform>-<version>-<timestamp>-<name>
-// (apps/api/src/routes/app-versions.ts classifyBucketFile) so the file shows
-// up — correctly platform-labeled — in BOTH admin views immediately.
+// (apps/api/src/lib/app-version-layout.ts classifyBucketFile) so the file
+// shows up — correctly platform-labeled — in BOTH admin views immediately.
+// 0.6.147 — CANONICAL TYPE-AWARE LAYOUT (mirror of apps/api/src/lib/
+// app-version-layout.ts artifactStorageKey()): the FOLDERS carry
+// group + channel + type, so the manager tree separates
+//   mobile/release/apk · mobile/debug/apk · mobile/play-store/aab ·
+//   mobile/release/patch (deltas) · desktop/installer · desktop/patch
+// instead of mixing installers, bundles and patches in one folder.
 function storageRootForCli() {
   if (process.env.BLASTI_STORAGE_DIR) return path.resolve(process.env.BLASTI_STORAGE_DIR);
   return path.join(ROOT, 'apps', 'api', 'uploads');
 }
 
+function artifactSubpathFor(platform) {
+  switch (platform) {
+    case 'android': return ['mobile', 'release', 'apk'];
+    case 'android-debug': return ['mobile', 'debug', 'apk'];
+    case 'android-bundle': return ['mobile', 'play-store', 'aab'];
+    case 'ios': return ['mobile', 'release', 'ipa'];
+    case 'windows':
+    case 'mac':
+    case 'linux':
+    case 'electron': return ['desktop', 'installer'];
+    default: return ['mobile'];
+  }
+}
+
 function registerArtifactInStorageBucket(platform, version, finalPath) {
   try {
-    const bucket = path.join(storageRootForCli(), 'app-versions', 'mobile');
+    const bucket = path.join(storageRootForCli(), 'app-versions', ...artifactSubpathFor(platform));
     fs.mkdirSync(bucket, { recursive: true });
     const base = path.basename(finalPath).replace(/[^a-zA-Z0-9._-]/g, '_');
     const target = path.join(bucket, `${platform}-${version}-${Date.now()}-${base}`);
@@ -615,7 +635,7 @@ function registerArtifactInStorageBucket(platform, version, finalPath) {
     console.log(`  Registered into the app storage bucket:`);
     console.log(`    ${target}`);
     console.log('  → visible under Admin → Database & Storage → Storage Manager');
-    console.log('    (app-versions/mobile) and Admin → Public Apps Settings → Installers.');
+    console.log(`    (app-versions/${artifactSubpathFor(platform).join('/')}) and Admin → Public Apps Settings → Installers.`);
   } catch (err) {
     warn(`Could not register the artifact into the storage bucket (${err.message}).`);
   }
@@ -679,7 +699,8 @@ function reportBundle(variant, version) {
   console.log('  Users of this bundle pay via the website APK / desktop / web app.');
   console.log('  The Android App Bundle is the Google Play upload format —');
   console.log('  upload it in the Play Console (or distribute it manually;');
-  console.log('  sideloading an AAB needs bundletool: build-apks + install-apks).');
+  console.log('  sideloading: convert it to a universal APK — Admin → Public Apps');
+  console.log('  Settings → Installers → AAB → APK conversion).');
   console.log('  It can also be attached to the matching version from');
   console.log('  Admin → Public Apps Settings → Installers (Upload).');
   console.log('══════════════════════════════════════════════════════════');

@@ -9,6 +9,7 @@ import { splitAdditions06137ByLanguage } from './06137-additions';
 import { splitAdditions06142ByLanguage } from './06142-additions';
 import { splitAdditions06143ByLanguage } from './06143-additions';
 import { splitAdditions06144ByLanguage } from './06144-additions';
+import { splitAdditions06147ByLanguage } from './06147-additions';
 
 // 0.6.128 — the reservation-redesign/language-controls release ships its 16
 // new strings as a standalone additions module (see 06128-additions.ts —
@@ -38,10 +39,11 @@ const ADDITIONS_06137 = splitAdditions06137ByLanguage();
 const ADDITIONS_06142 = splitAdditions06142ByLanguage();
 const ADDITIONS_06143 = splitAdditions06143ByLanguage();
 const ADDITIONS_06144 = splitAdditions06144ByLanguage();
+const ADDITIONS_06147 = splitAdditions06147ByLanguage();
 const ADDITIONS = {
-  ar: { ...ADDITIONS_06128.ar, ...ADDITIONS_06129.ar, ...ADDITIONS_06133.ar, ...ADDITIONS_06134.ar, ...ADDITIONS_06136.ar, ...ADDITIONS_06137.ar, ...ADDITIONS_06142.ar, ...ADDITIONS_06143.ar, ...ADDITIONS_06144.ar },
-  fr: { ...ADDITIONS_06128.fr, ...ADDITIONS_06129.fr, ...ADDITIONS_06133.fr, ...ADDITIONS_06134.fr, ...ADDITIONS_06136.fr, ...ADDITIONS_06137.fr, ...ADDITIONS_06142.fr, ...ADDITIONS_06143.fr, ...ADDITIONS_06144.fr },
-  en: { ...ADDITIONS_06128.en, ...ADDITIONS_06129.en, ...ADDITIONS_06133.en, ...ADDITIONS_06134.en, ...ADDITIONS_06136.en, ...ADDITIONS_06137.en, ...ADDITIONS_06142.en, ...ADDITIONS_06143.en, ...ADDITIONS_06144.en },
+  ar: { ...ADDITIONS_06128.ar, ...ADDITIONS_06129.ar, ...ADDITIONS_06133.ar, ...ADDITIONS_06134.ar, ...ADDITIONS_06136.ar, ...ADDITIONS_06137.ar, ...ADDITIONS_06142.ar, ...ADDITIONS_06143.ar, ...ADDITIONS_06144.ar, ...ADDITIONS_06147.ar },
+  fr: { ...ADDITIONS_06128.fr, ...ADDITIONS_06129.fr, ...ADDITIONS_06133.fr, ...ADDITIONS_06134.fr, ...ADDITIONS_06136.fr, ...ADDITIONS_06137.fr, ...ADDITIONS_06142.fr, ...ADDITIONS_06143.fr, ...ADDITIONS_06144.fr, ...ADDITIONS_06147.fr },
+  en: { ...ADDITIONS_06128.en, ...ADDITIONS_06129.en, ...ADDITIONS_06133.en, ...ADDITIONS_06134.en, ...ADDITIONS_06136.en, ...ADDITIONS_06137.en, ...ADDITIONS_06142.en, ...ADDITIONS_06143.en, ...ADDITIONS_06144.en, ...ADDITIONS_06147.en },
 };
 
 export type TranslationKeys = ArTranslationKeys
@@ -172,7 +174,22 @@ export type TranslationKeys = ArTranslationKeys
   | 'vstepErrNoPendingCode' | 'vstepErrResendCooldown' | 'vstepErrAlreadyVerified'
   | 'vstepErrIncomplete' | 'vstepErrUsernameConflict' | 'vstepErrEmailConflict'
   | 'vstepErrPhoneConflict' | 'vstepErrCloudUnreachable' | 'vstepErrGeneric'
-  | 'vstepRemainingAttempts' | 'vstepTokenInvalid';
+  | 'vstepRemainingAttempts' | 'vstepTokenInvalid'
+  // 0.6.147 — storage reorg + AAB→APK conversion + download buttons
+  | 'publicAppTabSigningBuild' | 'publicAppTabRelease' | 'publicAppTabInsights'
+  | 'publicAppSelectedCount' | 'publicAppSelectAll' | 'publicAppSelectForDownload'
+  | 'publicAppDownloadBtn' | 'publicAppDownloadDone' | 'publicAppDownloadFailed'
+  | 'publicAppDownloadSelected' | 'publicAppDownloadBatchDone'
+  | 'publicAppDownloadBatchFailed' | 'publicAppClearSelection'
+  | 'publicAppConvertAction' | 'publicAppConvertTitle' | 'publicAppConvertDesc'
+  | 'publicAppConvertNote' | 'publicAppConvertRunning'
+  | 'publicAppConvertStep_queued' | 'publicAppConvertStep_resolve'
+  | 'publicAppConvertStep_bundletool' | 'publicAppConvertStep_extract'
+  | 'publicAppConvertStep_register'
+  | 'publicAppConvertSuccess' | 'publicAppConvertFailed' | 'publicAppConvertCancel'
+  | 'publicAppConvertDownload' | 'publicAppConvertActivate' | 'publicAppConvertSignature'
+  | 'storageDownloadBatch' | 'storageDownloadBatchStarted'
+  | 'storageDownloadBatchFailed' | 'storageDownloadBatchNoFiles';
 
 export type Language = 'ar' | 'fr' | 'en';
 
