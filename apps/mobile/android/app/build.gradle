@@ -150,8 +150,8 @@ android {
         applicationId "com.blasti.dz"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 6144
-        versionName "0.6.144"
+        versionCode 6145
+        versionName "0.6.145"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -247,6 +247,14 @@ dependencies {
     // against ONE compatible version set — no per-library pins to drift.
     implementation platform('com.google.firebase:firebase-bom:35.2.0')
     implementation 'com.google.firebase:firebase-analytics'
+    // 0.6.145 — firebase-messaging as a DIRECT compile dependency:
+    // BlastiFirebaseMessagingService (the call-style turn-notification
+    // renderer, extends the Capacitor MessagingService) needs
+    // FirebaseMessagingService/RemoteMessage at COMPILE time. The plugin's
+    // `implementation` scope does not leak them to this module — that is why
+    // every earlier attempt to commit the service failed. Runtime classpath
+    // was already provided by the plugin, so this adds no new runtime code.
+    implementation 'com.google.firebase:firebase-messaging'
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"

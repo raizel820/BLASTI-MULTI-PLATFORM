@@ -75,6 +75,14 @@ model User {
   /// Phase 2b: Timestamp of the last role change. JWTs issued before this time
   /// have stale role claims and must be rejected to prevent privilege escalation.
   lastRoleChangeAt       DateTime       @default(now())
+  /// 0.6.145 — SINGLE-DEVICE SESSION ENFORCEMENT. The `sid` claim of the
+  /// ONLY session JWT allowed to use this account. Set at every fresh
+  /// login / register-verify mint; verification rejects any token whose sid
+  /// differs (older login, other device) or that predates the claim. Null =
+  /// no login since the feature shipped, so legacy tokens stay valid until
+  /// the next login anywhere. This is what enforces "the same account
+  /// cannot be opened on two devices" — the newest login always wins.
+  activeSessionId        String?
   createdAt               DateTime       @default(now())
   updatedAt               DateTime       @updatedAt
   ownedAgencies           Agency[]

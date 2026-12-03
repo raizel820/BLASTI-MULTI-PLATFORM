@@ -1594,15 +1594,54 @@ public class BlastiNativeStatus extends Plugin {
                     android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
                 builder.setContentIntent(contentPi);
 
-                // Device locked → wake the screen and show OVER the keyguard —
-                // ONLY when the caller explicitly opted in (web preference
-                // lockscreenTakeover, synced to native SharedPreferences and
-                // applied by MainActivity/applyLaunchPreferences + the
-                // setLockscreenTakeover plugin method). With the manifest
-                // flags removed, the DEFAULT is full separation: tapping the
-                // notification while locked shows the keyguard first; the app
-                // paints only after unlock.
-                if (wantFullScreen && locked) {
+                // Device locked → wake the screen and show OVER the keyguard.
+                //
+                // 0.6.145 — TWO-TIER full-screen policy (user spec, Task:
+                // "if the app is closed or in background and the screen is
+                // locked, show a full screen notification similar to phone
+                // calls with the ticket information and a stop slid button"):
+                //   • turn CALL (callStyle:true) → the dedicated
+                //     BlastiTurnCallActivity (phone-call screen: ticket card
+                //     + slide-to-stop, looping ring + vibration). This is the
+                //     ONLY surface allowed over the keyguard, so the whole
+                //     app never paints above the lock (the regression the
+                //     manifest comment documents). The legacy
+                //     lockscreenTakeover preference no longer gates the
+                //     call-like takeover — the user's explicit requirement
+                //     makes the call screen unconditional for calls.
+                //   • otherwise (approaching alerts with the takeover
+                //     preference ON) → the previous behavior: launch the app
+                //     itself over the keyguard.
+                boolean callStyle = call.getBoolean("callStyle", false);
+                if (wantFullScreen && locked && callStyle) {
+                    try {
+                        android.content.Intent callScreen = new android.content.Intent(
+                            getContext(), BlastiTurnCallActivity.class);
+                        callScreen.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                            | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                        callScreen.putExtra(BlastiTurnCallActivity.EXTRA_TITLE, title);
+                        callScreen.putExtra(BlastiTurnCallActivity.EXTRA_BODY, body == null ? "" : body);
+                        callScreen.putExtra(BlastiTurnCallActivity.EXTRA_TICKET,
+                            call.getString("ticketNumber"));
+                        String stopLabel = call.getString("stopLabel");
+                        callScreen.putExtra(BlastiTurnCallActivity.EXTRA_STOP_LABEL,
+                            stopLabel == null || stopLabel.trim().isEmpty()
+                                ? "اسحب لإيقاف التنبيه / Slide to stop" : stopLabel);
+                        callScreen.putExtra(BlastiTurnCallActivity.EXTRA_NOTIFICATION_ID, id);
+                        String tag = call.getString("tag");
+                        if (tag != null) callScreen.putExtra(BlastiTurnCallActivity.EXTRA_NOTIFICATION_TAG, tag);
+                        android.app.PendingIntent fullPi = android.app.PendingIntent.getActivity(
+                            getContext(), id + 3, callScreen,
+                            android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+                        builder.setFullScreenIntent(fullPi, true);
+                    } catch (Throwable t) {
+                        Log.w(TAG, "turn-call FSI build failed — falling back to app launch", t);
+                        android.app.PendingIntent fullPi = android.app.PendingIntent.getActivity(
+                            getContext(), id + 1, launch,
+                            android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+                        builder.setFullScreenIntent(fullPi, true);
+                    }
+                } else if (wantFullScreen && locked) {
                     android.app.PendingIntent fullPi = android.app.PendingIntent.getActivity(
                         getContext(), id + 1, launch,
                         android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);

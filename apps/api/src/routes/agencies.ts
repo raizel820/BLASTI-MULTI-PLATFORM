@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { Hono } from 'hono'
 import { db, Prisma } from '@blasti/db'
-import { requireRole, requireAgencyAccess, authErrorResponse, createSessionToken, resolveClientPlatform } from '../lib/auth'
+import { requireRole, requireAgencyAccess, authErrorResponse, createSessionToken, resolveClientPlatform, readSessionIdFromContext } from '../lib/auth'
 import { adminCreateAgencySchema, updateAgencyProfileSchema, validateBody, wilayaCodeRegex } from '../lib/validations'
 // Task 5-a (0.6.120) — owner consent ledger for self-service agency creation.
 import { recordUserConsents } from '../lib/legal-server'
@@ -1255,7 +1255,10 @@ app.post('/', async (c) => {
       // Security-0.6.13 — the upgraded token keeps the minting client's
       // platform claim (an app session stays an app session: still barred
       // from the admin API; web sessions keep full admin access).
-      sessionToken = await createSessionToken({ ...user, agencyId: agency.id }, undefined, resolveClientPlatform(c))
+      // 0.6.145 — and keeps the CALLER'S session id: this is an in-place
+      // upgrade of the same session (requireRole just verified it), so the
+      // single-device gate must keep accepting it.
+      sessionToken = await createSessionToken({ ...user, agencyId: agency.id }, undefined, resolveClientPlatform(c), readSessionIdFromContext(c))
     } catch (tokErr) {
       console.warn('[agencies] session token re-issue failed (non-fatal):', (tokErr as Error)?.message)
     }

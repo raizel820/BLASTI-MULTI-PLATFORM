@@ -66,6 +66,46 @@
             android:name=".BlastiNotificationDismissReceiver"
             android:exported="false" />
 
+        <!-- 0.6.145 — TURN-CALL full-screen activity (Task: "if the app is
+             closed or in background and the screen is locked, show a full
+             screen notification similar to phone calls with the ticket
+             information and a stop slid button"). The ONLY surface allowed
+             over the keyguard: showWhenLocked + turnScreenOn live HERE, not
+             on MainActivity (which deliberately lost them — see its manifest
+             comment — so the whole app can never paint over the lock
+             screen). Launched exclusively by the turn-call notification's
+             full-screen intent (notifyLockscreen: locked && callStyle); the
+             user lands here only when a turn call fired while the device was
+             locked. Slide-to-stop dismisses and returns to the keyguard. -->
+        <activity
+            android:name=".BlastiTurnCallActivity"
+            android:exported="false"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoTitleBar.Fullscreen" />
+
+        <!-- 0.6.145 — BLASTI MESSAGING SERVICE (Task: native phone-call
+             notifications when the turn is called). The 0.6.126 comment below
+             records that the CallStyle service was never committed — the
+             stock Capacitor service discarded DATA-ONLY turn-call pushes
+             (sendTurnCallPush / notification-worker) when no JS was alive,
+             so the closed-app scenarios produced NO notification. This
+             service EXTENDS the stock one (token + JS event plumbing
+             preserved) and renders:
+               • TURN_CALL → heads-up call notification (+ full-screen
+                 BlastiTurnCallActivity over the keyguard when LOCKED),
+               • TURN_APPROACHING → minimal heads-up with Stop action. -->
+        <service
+            android:name=".BlastiFirebaseMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
         <!-- 0.6.126 — CALL-STYLE turn notifications: the planned custom
              BlastiFirebaseMessagingService (CallStyle shade + full-screen
              intent) was NEVER committed — the 0.6.126 recovery shipped only

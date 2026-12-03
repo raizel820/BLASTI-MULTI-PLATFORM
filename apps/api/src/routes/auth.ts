@@ -14,7 +14,7 @@
 import { Hono } from 'hono'
 import { setCookie, deleteCookie } from 'hono/cookie'
 import { db } from '@blasti/db'
-import { createSessionToken, getSessionUser, requireAuth, AuthError, REMEMBER_ME_MAX_AGE, resolveClientPlatform, assertPlatformLoginAllowed, type ClientPlatform, type SessionUser } from '../lib/auth'
+import { createSessionToken, getSessionUser, requireAuth, AuthError, REMEMBER_ME_MAX_AGE, resolveClientPlatform, assertPlatformLoginAllowed, readSessionIdFromContext, type ClientPlatform, type SessionUser } from '../lib/auth'
 import { verifyPassword, hashPassword } from '../lib/password'
 import crypto from 'crypto'
 import { getConnInfo } from '@hono/node-server/conninfo'
@@ -155,8 +155,12 @@ async function setSessionCookie(
   c: import('hono').Context,
   user: SessionUser,
   platform: ClientPlatform = 'web',
+  sessionId?: string,
 ): Promise<void> {
-  const token = await createSessionToken(user, SESSION_MAX_AGE, platform)
+  // 0.6.145 — when the caller minted a session id (fresh login/verify), the
+  // cookie token must carry the SAME sid as the JSON token or the single-
+  // device gate would reject whichever copy the client presents first.
+  const token = await createSessionToken(user, SESSION_MAX_AGE, platform, sessionId)
   const secure = isSecureCookie()
   const cookieName = getCookieName()
 
@@ -423,7 +427,13 @@ app.post('/login', async (c) => {
     // POST /auth/refresh (which re-issues 3-day tokens), but the total
     // lifetime never exceeds 3 days from login.
     const sessionMaxAge = rememberMe ? REMEMBER_ME_MAX_AGE : SESSION_MAX_AGE
-    const token = await createSessionToken(sessionUser, sessionMaxAge, clientPlatform)
+    // 0.6.145 — SINGLE-DEVICE SESSION: this login becomes the account's ONLY
+    // valid session. The minted sid is persisted on the User row; every
+    // OTHER device's token (older sid or no sid) fails verification from now
+    // on and is returned to its login screen by the client's 401 handling.
+    const sessionId = globalThis.crypto.randomUUID()
+    await db.user.update({ where: { id: sessionUser.id }, data: { activeSessionId: sessionId } })
+    const token = await createSessionToken(sessionUser, sessionMaxAge, clientPlatform, sessionId)
     await setCookie(c, getCookieName(), token, {
       httpOnly: true,
       secure: isSecureCookie(),
@@ -491,7 +501,10 @@ app.post('/refresh', async (c) => {
     // being kept alive from an app whose platform forbids its role dies here.
     const refreshPlatform = resolveClientPlatform(c)
     assertPlatformLoginAllowed(refreshPlatform, user.role)
-    const token = await createSessionToken(user, maxAge, refreshPlatform)
+    // 0.6.145 — a refresh KEEPS the caller's session id (requireAuth just
+    // verified it): the sliding-window renewal must never trip the
+    // single-device gate on the device that legitimately owns the session.
+    const token = await createSessionToken(user, maxAge, refreshPlatform, readSessionIdFromContext(c))
 
     await setCookie(c, getCookieName(), token, {
       httpOnly: true,
@@ -791,8 +804,12 @@ app.post('/register', async (c) => {
         // console; the mobile/desktop apps never receive one.
         const registerPlatform = resolveClientPlatform(c)
         assertPlatformLoginAllowed(registerPlatform, sessionUser.role)
-        const token = await createSessionToken(sessionUser, SESSION_MAX_AGE, registerPlatform)
-        await setSessionCookie(c, sessionUser, registerPlatform)
+        // 0.6.145 — SINGLE-DEVICE SESSION: registration completion is a fresh
+        // login — it becomes the account's only valid session.
+        const sessionId = globalThis.crypto.randomUUID()
+        await db.user.update({ where: { id: sessionUser.id }, data: { activeSessionId: sessionId } })
+        const token = await createSessionToken(sessionUser, SESSION_MAX_AGE, registerPlatform, sessionId)
+        await setSessionCookie(c, sessionUser, registerPlatform, sessionId)
 
         await db.auditLog.create({
           data: { userId: user.id, action: 'REGISTERED', entityType: 'USER', entityId: user.id },
@@ -1169,8 +1186,12 @@ app.post('/verify', async (c) => {
         agencyId: pendingAgencyId,
       }
       assertPlatformLoginAllowed(verifyPlatform, sessionUser.role)
-      const token = await createSessionToken(sessionUser, SESSION_MAX_AGE, verifyPlatform)
-      await setSessionCookie(c, sessionUser, verifyPlatform)
+      // 0.6.145 — SINGLE-DEVICE SESSION: OTP verification completing IS the
+      // login — the account's only valid session starts here.
+      const sessionId = globalThis.crypto.randomUUID()
+      await db.user.update({ where: { id: sessionUser.id }, data: { activeSessionId: sessionId } })
+      const token = await createSessionToken(sessionUser, SESSION_MAX_AGE, verifyPlatform, sessionId)
+      await setSessionCookie(c, sessionUser, verifyPlatform, sessionId)
 
       return c.json({
         success: true,
@@ -1288,8 +1309,12 @@ app.post('/verify', async (c) => {
       agencyId: agencyId ?? null,
     }
     assertPlatformLoginAllowed(verifyPlatform, sessionUser.role)
-    const token = await createSessionToken(sessionUser, SESSION_MAX_AGE, verifyPlatform)
-    await setSessionCookie(c, sessionUser, verifyPlatform)
+    // 0.6.145 — SINGLE-DEVICE SESSION: account verification IS the login —
+    // the account's only valid session starts here.
+    const sessionId = globalThis.crypto.randomUUID()
+    await db.user.update({ where: { id: sessionUser.id }, data: { activeSessionId: sessionId } })
+    const token = await createSessionToken(sessionUser, SESSION_MAX_AGE, verifyPlatform, sessionId)
+    await setSessionCookie(c, sessionUser, verifyPlatform, sessionId)
 
     await db.auditLog.create({
       data: { userId: user.id, action: 'ACCOUNT_VERIFIED', entityType: 'USER', entityId: user.id },
@@ -1728,7 +1753,10 @@ app.post('/refresh-session', async (c) => {
     // policy (a customer session healing inside the desktop app dies here).
     const healPlatform = resolveClientPlatform(c)
     assertPlatformLoginAllowed(healPlatform, freshUser.role)
-    const token = await createSessionToken(freshUser, SESSION_MAX_AGE, healPlatform)
+    // 0.6.145 — the heal re-mints the SAME session (the caller just passed
+    // the single-device gate inside getSessionUser): carry the sid so the
+    // healed token stays valid instead of kicking its own device.
+    const token = await createSessionToken(freshUser, SESSION_MAX_AGE, healPlatform, readSessionIdFromContext(c))
     // UID-0.6.14 — the immutable identifier rides every session (re)issue so
     // a healed session never drops it.
     return c.json({ success: true, token, user: { ...freshUser, uid: dbUser.uid ?? null } })

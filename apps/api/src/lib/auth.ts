@@ -6,7 +6,7 @@
  * The token format is compatible with the existing NextAuth session cookie.
  */
 
-import { jwtVerify, SignJWT } from 'jose'
+import { jwtVerify, SignJWT, decodeJwt } from 'jose'
 import type { Context } from 'hono'
 // Secrecy-0.6.48 — HMAC attestation: proof that a native-platform claim
 // really comes from the genuine desktop (Electron) / mobile (Android) binary.
@@ -42,6 +42,11 @@ export interface SessionToken {
   agencyId: string
   platform?: ClientPlatform
   iat?: number  // Phase 2b: issued-at claim for stale JWT detection
+  /// 0.6.145 — SINGLE-DEVICE SESSION ENFORCEMENT: the id of the session this
+  /// JWT belongs to. The account's `activeSessionId` (User row) is the ONLY
+  /// accepted value once set — any other token (older login, other device)
+  /// fails verification and the device is returned to its login screen.
+  sid?: string
 }
 
 // ─── Client Platform Policy (Security-0.6.13) ──────────────────────────────
@@ -169,7 +174,7 @@ function getSecretKey(): Uint8Array {
  * token (default 'web' for legacy callers) so requireAdmin can deny admin-API
  * access to sessions minted inside the mobile/desktop apps.
  */
-export async function createSessionToken(user: SessionUser, maxAgeSeconds: number = SESSION_MAX_AGE, platform: ClientPlatform = 'web'): Promise<string> {
+export async function createSessionToken(user: SessionUser, maxAgeSeconds: number = SESSION_MAX_AGE, platform: ClientPlatform = 'web', sessionId?: string): Promise<string> {
   const secret = getSecretKey()
   const token = await new SignJWT({
     id: user.id,
@@ -180,6 +185,10 @@ export async function createSessionToken(user: SessionUser, maxAgeSeconds: numbe
     avatarUrl: user.avatarUrl ?? null,
     agencyId: user.agencyId ?? '',
     platform,
+    // 0.6.145 — single-device enforcement: ride the session id when the
+    // caller minted one. Tokens without sid stay valid only while the
+    // account has no activeSessionId (legacy tokens until the next login).
+    ...(sessionId ? { sid: sessionId } : {}),
   })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
@@ -230,11 +239,14 @@ export async function verifySessionToken(token: string, options?: { checkStaleRo
       }
     }
 
-    // Phase 2b: Stale JWT escalation check
-    if (options?.checkStaleRole && sessionToken.id) {
+    // Phase 2b/0.6.145: ONE user fetch per verified token serves both the
+    // stale-role check (option-gated, unchanged) and the SINGLE-DEVICE
+    // session gate (always on — this is what makes a second login anywhere
+    // invalidate every other device's session for the account).
+    if (sessionToken.id) {
       const user = await db.user.findUnique({
         where: { id: sessionToken.id },
-        select: { lastRoleChangeAt: true, passwordHash: true },
+        select: { lastRoleChangeAt: true, passwordHash: true, activeSessionId: true },
       })
       if (!user) {
         // Ghost session guard: the JWT signature is valid, but the account it
@@ -252,8 +264,25 @@ export async function verifySessionToken(token: string, options?: { checkStaleRo
         return null
       }
       if (user) {
+        // ── 0.6.145 — SINGLE-DEVICE SESSION GATE (always on) ──────────────
+        // Once the account has an activeSessionId (set at every fresh
+        // login/verify mint), only the token carrying THAT sid verifies.
+        // Everything else — a login on another phone, an older browser
+        // session, a token minted before the feature — is rejected, which
+        // is what enforces "the same account cannot be opened on two
+        // devices": the newest login wins, the older device is returned to
+        // its login screen by the client's standard 401 handling.
+        if (user.activeSessionId && sessionToken.sid !== user.activeSessionId) {
+          console.warn(
+            `[AUTH] Session replaced (single-device): user=${sessionToken.id} (${sessionToken.username ?? 'unknown'}) ` +
+            `tokenSid=${sessionToken.sid ?? 'none'} != activeSession=${user.activeSessionId} — forcing re-authentication`,
+          )
+          return null
+        }
         const iat = sessionToken.iat // seconds since epoch
-        if (iat && user.lastRoleChangeAt) {
+        // Phase 2b — stale-role rejection stays OPTION-GATED exactly as
+        // before (0.6.145 only widened the FETCH, not this rejection rule).
+        if (options?.checkStaleRole && iat && user.lastRoleChangeAt) {
           // Round 15 FIX: compare in SECONDS on both sides. The JWT `iat`
           // claim has second resolution (floored), while lastRoleChangeAt
           // carries milliseconds — a token issued in the SAME second as the
@@ -280,7 +309,7 @@ export async function verifySessionToken(token: string, options?: { checkStaleRo
   }
 }
 
-// ─── Session Extraction from Hono Context ──────────────────────────────────
+// ─── Session Extraction from Hono Context ──────────────────────────────
 
 const SESSION_COOKIE_NAME = 'next-auth.session-token'
 const SECURE_COOKIE_NAME = '__Secure-next-auth.session-token'
@@ -308,6 +337,36 @@ function extractTokenFromRequest(c: Context): string | null {
   }
 
   return null
+}
+
+/**
+ * 0.6.145 — SINGLE-DEVICE SESSION ENFORCEMENT helpers.
+ *
+ * Read the `sid` claim off a session JWT WITHOUT verifying it. Callers use
+ * this AFTER the request's authenticity was already established (requireAuth
+ * / getSessionUser passed) to carry the SAME session id into a re-minted
+ * token (refresh / refresh-session heal / agency-creation upgrade) — so a
+ * kept-alive or upgraded session never fails the single-device gate.
+ */
+export function readSessionIdFromToken(token: string | null | undefined): string | undefined {
+  if (!token) return undefined
+  try {
+    const payload = decodeJwt(token) as { sid?: string }
+    return payload?.sid || undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Read the caller's session id from the request context (cookie or Bearer).
+ */
+export function readSessionIdFromContext(c: Context): string | undefined {
+  try {
+    return readSessionIdFromToken(extractTokenFromRequest(c))
+  } catch {
+    return undefined
+  }
 }
 
 /**

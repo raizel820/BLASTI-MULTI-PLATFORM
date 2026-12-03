@@ -65,16 +65,36 @@ export const viewport: Viewport = {
 const BOOT_WATCHDOG_SNIPPET = `(function(){try{
 var KEY='blasti-boot-reloads',n=0;
 try{n=parseInt(sessionStorage.getItem(KEY)||'0',10)||0;}catch(e){}
-if(n<2){setTimeout(function(){try{if(window.__BLASTI_BOOTED__)return;
+var armReload=function(){try{
+if(window.__BLASTI_BOOTED__)return;
 try{sessionStorage.setItem(KEY,String(n+1));}catch(e){}
-location.reload();},15000);}
-setTimeout(function(){try{if(window.__BLASTI_BOOTED__)return;
+location.reload();
+}catch(e){}};
+if(n<2){setTimeout(armReload,15000);}
+setTimeout(function(){try{
+if(window.__BLASTI_BOOTED__)return;
 if(document.getElementById('blasti-boot-note'))return;
 var el=document.createElement('div');el.id='blasti-boot-note';
 el.setAttribute('style','position:fixed;left:0;right:0;bottom:14vh;text-align:center;font-family:system-ui,-apple-system,sans-serif;font-size:14px;color:#64748b;z-index:2147483647;direction:rtl');
-el.innerHTML='<button onclick="location.reload()" style="cursor:pointer;font:inherit;font-size:15px;padding:10px 26px;border-radius:9999px;border:1px solid #d1d5db;background:#fff;color:#059669;font-weight:600">'+('\\u062A\\u0639\\u0630\\u0651\\u0631 \\u062A\\u062D\\u0645\\u064A\\u0644 \\u0627\\u0644\\u062A\\u0637\\u0628\\u064A\\u0642 \\u2014 \\u0625\\u0636\\u063A\\u0637 \\u0644\\u0644\\u0645\\u062D\\u0627\\u0648\\u0644\\u0629 \\u0645\\u062C\\u062F\\u062F\\u0627')+'</button>';
-(document.body||document.documentElement).appendChild(el);},25000);
+el.innerHTML='<button onclick="location.reload()" style="cursor:pointer;font:inherit;font-size:15px;padding:10px 26px;border-radius:9999px;border:1px solid #d1d5db;background:#fff;color:#059669;font-weight:600">'+('\\u062A\\u0639\\u062F\\u0651\\u0631 \\u062A\\u062D\\u0645\\u064A\\u0644 \\u0627\\u0644\\u062A\\u0637\\u0628\\u064A\\u0642 \\u2014 \\u0625\\u0636\\u063A\\u0637 \\u0644\\u0644\\u0645\\u062D\\u0627\\u0648\\u0644\\u0629 \\u0645\\u062C\\u062F\\u062F\\u0627')+'</button>';
+(document.body||document.documentElement).appendChild(el);
+}catch(e){}},25000);
 }catch(e){}})();`;
+
+// BUILD-TIME PARSE GUARD — layout.tsx module scope is evaluated during
+// `next build` prerendering, so a syntactically broken snippet FAILS THE
+// BUILD (the deploy script keeps the live site untouched) instead of
+// silently disabling the production recovery path forever. 0.6.145: the
+// 0.6.144 snippet shipped with "Missing catch or finally after try" — the
+// browser refused to parse it, the watchdog NEVER armed, and every boot
+// failure degraded back into the infinite loading hang it exists to fix.
+try {
+  new Function(BOOT_WATCHDOG_SNIPPET);
+} catch (err) {
+  throw new Error(
+    `BOOT_WATCHDOG_SNIPPET does not parse — refusing to ship a dead boot watchdog: ${(err as Error).message}`,
+  );
+}
 
 export default function RootLayout({
   children,

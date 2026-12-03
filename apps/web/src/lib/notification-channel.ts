@@ -205,6 +205,8 @@ function getBlastiNativeStatusPlugin(): {
     callStyle?: boolean;
     /** Opt-in full-screen app launch over the keyguard (default false). */
     fullScreen?: boolean;
+    /** 0.6.145 — ticket number for the locked-scenario call screen hero. */
+    ticketNumber?: string;
     /** Label for the native "Stop" action button (default "إيقاف / Stop"). */
     stopLabel?: string;
   }) => Promise<{ ok?: boolean; id?: number; fullScreen?: boolean }>;
@@ -307,6 +309,10 @@ export async function showLockscreenNotification(
       tag: opts?.tag,
       callStyle: opts?.callStyle,
       fullScreen: opts?.fullScreen ?? lockscreenTakeoverEnabled(),
+      // 0.6.145 — the ticket number rides to the native layer so the
+      // LOCKED scenario's full-screen BlastiTurnCallActivity (phone-call
+      // screen) can show the ticket as its hero element.
+      ticketNumber,
       // Lock-screen "Stop" action button — swipe/stop parity with the
       // in-app banner. Bilingual default matches the alert title style.
       stopLabel,

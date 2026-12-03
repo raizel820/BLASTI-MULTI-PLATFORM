@@ -35,6 +35,24 @@ function isNativeShell(): boolean {
     return false;
   }
 }
+
+/**
+ * 0.6.145 — HARD WEBAPP-HOMEPAGE BAN for native shells (user request:
+ * "make the webapp homepage forbidden for desktop app and mobile app" — the
+ * APK/desktop exe still flashed the marketing landing page occasionally).
+ *
+ * EVERY runtime path that can select the landing view in a native shell is
+ * funneled through this guard — setView(), goBack(), sanitizeViewName's
+ * invalid-view fallback, the logout reset and the persist migrate fallback —
+ * so the marketing homepage becomes UNREACHABLE inside the mobile app and
+ * the desktop app no matter which code path (hashchange to '#/', stale
+ * persisted view, invalid view name) tries to select it. 'landing' resolves
+ * to the shell's dedicated sign-in screen instead. Plain web is untouched.
+ */
+function forbidLandingInNative(view: ViewName): ViewName {
+  if (view !== 'landing' || !isNativeShell()) return view;
+  return 'login';
+}
 // Task 33-E — fresh auth must re-enable everything the revocation guards
 // locked (authz flag + sync engine). authz-state is dependency-free (no
 // cycles); sync.ts does not statically import this store (dynamic import only).
@@ -579,9 +597,11 @@ const VALID_VIEW_NAMES: Set<string> = new Set<string>([
  */
 function sanitizeViewName(view: unknown): ViewName {
   if (typeof view === 'string' && VALID_VIEW_NAMES.has(view)) {
-    return view as ViewName;
+    return forbidLandingInNative(view as ViewName);
   }
-  return 'landing';
+  // Invalid view name: 'landing' on web, the dedicated sign-in on native
+  // shells (the webapp homepage is forbidden there — 0.6.145).
+  return forbidLandingInNative('landing');
 }
 
 /**
@@ -823,7 +843,11 @@ export const useAppStore = create<AppState>()(
           .catch(() => { /* logger unavailable — boot logging continues */ });
       },
 
-      setView: (view) => {
+      setView: (rawView) => {
+        // 0.6.145 — native shells can never navigate to the marketing
+        // landing page (see forbidLandingInNative). Centralized here so no
+        // caller can bypass the ban.
+        const view = forbidLandingInNative(rawView);
         set((state) => ({
           currentView: view,
           previousView: state.currentView,
@@ -844,7 +868,9 @@ export const useAppStore = create<AppState>()(
 
       goBack: () => {
         set((state) => {
-          const newView = state.previousView || state.currentView;
+          // 0.6.145 — a stale previousView must not resurrect the banned
+          // landing page inside native shells.
+          const newView = forbidLandingInNative(state.previousView || state.currentView);
           // Sync hash
           updateHashForView(newView);
           return {
@@ -917,7 +943,9 @@ export const useAppStore = create<AppState>()(
           // Task 37-e: never leak the previous account's authority cache into
           // the next session.
           agencyAuthority: null,
-          currentView: 'landing',
+          // 0.6.145 — native shells land on their sign-in after logout,
+          // never the forbidden webapp homepage.
+          currentView: forbidLandingInNative('landing'),
           previousView: null,
           sidebarOpen: false,
           pendingAgencyCode: null,
@@ -1023,7 +1051,8 @@ export const useAppStore = create<AppState>()(
           return {
             user: null,
             isAuthenticated: false,
-            currentView: 'landing',
+            // 0.6.145 — native shells never adopt the forbidden landing view.
+            currentView: forbidLandingInNative('landing'),
             pendingAgencyCode: null,
             onboarded: false,
             sessionToken: '',

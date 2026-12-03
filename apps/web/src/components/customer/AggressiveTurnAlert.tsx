@@ -32,7 +32,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useLanguage } from '@/hooks/use-language';
-import { BellRing, UserCheck, Volume2, VolumeX, X } from 'lucide-react';
+import { BellRing, ChevronsRight, UserCheck, Volume2, VolumeX, X } from 'lucide-react';
 import { startNotificationSound, stopNotificationSound } from '@/lib/sounds';
 import { closeTurnNotifications } from '@/lib/turn-alert-sleep';
 
@@ -214,9 +214,18 @@ export function AggressiveTurnAlert({ visible, ticketNumber, agencyName, counter
             </motion.div>
           </div>
 
-          {/* ── Bottom: call-action buttons (answer / decline) ── */}
+          {/* ── Bottom: SLIDE-TO-STOP (user-required "stop slid toggle") +
+              answer / decline call buttons ── */}
           <div className="w-full px-8 pb-[max(2rem,env(safe-area-inset-bottom))] z-10">
-            <div className="mx-auto flex max-w-md items-end justify-center gap-16 sm:gap-24">
+            {/* 0.6.145 — slide-to-stop track: drag the thumb to the end of
+                the track (right in LTR, left in RTL) to stop the alert —
+                mirrors the incoming-call "slide to answer" gesture and the
+                native lock-screen call screen's slide control. */}
+            <SlideToStop
+              label={t('turnAlertStop')}
+              onComplete={handleDismiss}
+            />
+            <div className="mx-auto mt-6 flex max-w-md items-end justify-center gap-16 sm:gap-24">
               {/* Decline — Stop the call/alert */}
               <div className="flex flex-col items-center gap-3">
                 <motion.button
@@ -249,5 +258,59 @@ export function AggressiveTurnAlert({ visible, ticketNumber, agencyName, counter
         </motion.div>
       )}
     </AnimatePresence>
+  );
+}
+
+/**
+ * 0.6.145 — SlideToStop: draggable thumb on a rounded track. Completing
+ * the drag (≥85% of the track, either direction — RTL users slide left)
+ * fires onComplete and the alert stops; releasing early snaps the thumb
+ * back. Direction-agnostic so the same control works in ltr and rtl.
+ */
+function SlideToStop({ label, onComplete }: { label: string; onComplete: () => void }) {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const THUMB = 56;
+  const [done, setDone] = useState(false);
+
+  const handleDragEnd = useCallback(
+    (_e: unknown, info: { offset: { x: number } }) => {
+      const width = trackRef.current?.offsetWidth ?? 320;
+      const max = Math.max(1, width - THUMB - 8);
+      if (Math.abs(info.offset.x) >= max * 0.85) {
+        setDone(true);
+        onComplete();
+      }
+    },
+    [onComplete],
+  );
+
+  return (
+    <div
+      ref={trackRef}
+      className="relative mx-auto h-14 w-full max-w-md overflow-hidden rounded-full border border-white/20 bg-white/10 backdrop-blur-sm"
+      role="slider"
+      aria-label={label}
+      aria-valuenow={done ? 1 : 0}
+      aria-valuemin={0}
+      aria-valuemax={1}
+    >
+      <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-sm font-bold text-white/70">
+        {label}
+      </span>
+      <motion.button
+        type="button"
+        drag="x"
+        dragConstraints={trackRef}
+        dragElastic={0.05}
+        dragMomentum={false}
+        onDragEnd={handleDragEnd}
+        whileTap={{ scale: 1.05 }}
+        className="absolute start-1 top-1 flex h-12 w-12 items-center justify-center rounded-full shadow-xl"
+        style={{ background: '#dc2626', touchAction: 'none' }}
+        aria-label={label}
+      >
+        <ChevronsRight className="h-6 w-6 text-white rtl:rotate-180" />
+      </motion.button>
+    </div>
   );
 }
