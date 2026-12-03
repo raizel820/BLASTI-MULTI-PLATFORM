@@ -180,10 +180,47 @@ EOF
 # --------------------------------------------------------------------
 # ON-VPS helpers
 # --------------------------------------------------------------------
-env_set() { # env_set <file> <KEY> <value>
-  local file="$1" key="$2" value="$3"
-  if grep -q "^${key}=" "$file" 2>/dev/null; then
-    sed -i "s|^${key}=.*|${key}=${value}|" "$file"
+env_get_last() { # env_get_last <file> <KEY> -> value of the LAST KEY= line
+  grep "^${2}=" "$1" 2>/dev/null | tail -1 | cut -d= -f2- || true
+}
+
+env_dedupe() { # env_dedupe <file> — collapse duplicate KEY= lines (LAST wins)
+  # 0.6.146 production incident (2026-12-03): a duplicated KEY= line made
+  # `grep KEY=` return two values joined by a newline; the multiline value
+  # aborted the Caddy render mid-update with "unterminated `s' command" and
+  # left the update half-applied. Later occurrences win (same semantics as
+  # env_get_last), non-key lines (comments/blank) keep their order.
+  local file="$1" tmp
+  [ -f "$file" ] || return 0
+  tmp="$(mktemp)"
+  if tac "$file" | awk -F= '
+      /^[A-Za-z_][A-Za-z0-9_]*=/ { key=$1; if (seen[key]++) next }
+      { print }
+    ' | tac > "$tmp"; then
+    mv "$tmp" "$file"   # mktemp file is 0600 — the env file keeps its perms
+  else
+    rm -f "$tmp"
+    die "env_dedupe: could not rewrite $file"
+  fi
+}
+
+env_set() { # env_set <file> <KEY> <value> — leaves exactly ONE KEY= line
+  local file="$1" key="$2" value="$3" tmp
+  if [ -f "$file" ] && grep -q "^${key}=" "$file" 2>/dev/null; then
+    tmp="$(mktemp)"
+    if KEY="$key" NEWVAL="$value" awk '
+        $0 ~ "^" ENVIRON["KEY"] "=" {
+          if (!done) { print ENVIRON["KEY"] "=" ENVIRON["NEWVAL"]; done = 1 }
+          next
+        }
+        { print }
+        END { if (!done) print ENVIRON["KEY"] "=" ENVIRON["NEWVAL"] }
+      ' "$file" > "$tmp"; then
+      mv "$tmp" "$file"   # mktemp file is 0600 — the env file keeps its perms
+    else
+      rm -f "$tmp"
+      die "env_set: could not rewrite $file"
+    fi
   else
     printf '%s=%s\n' "$key" "$value" >> "$file"
   fi
@@ -202,6 +239,57 @@ derive_domain_from_site() { # derive_domain_from_site <site-string>
   case "$host" in
     *[[:alpha:]]*) printf '%s' "$host" ;;   # DNS names contain letters, IPs don't
   esac
+}
+
+# 0.6.146 — recover a usable public site address when SITE_ADDRESS is missing.
+# The watcher-driven server-update used to fall back to ":80" in that case and
+# silently re-render the gateway HTTP-only, killing production HTTPS
+# (blastidz.online outage 2026-12-03: the env file literally held
+# SITE_ADDRESS=:80). Sources, first hit wins:
+#   1. https://DNS entries in CORS_ORIGIN / ALLOWED_ORIGINS
+#   2. a domain site block in the live Caddyfile or one of its backups
+# Prints "https://DOMAIN[,http://PUB_IP]" (install's dual-door default) or "".
+# ALWAYS returns 0 — the caller decides to fail loudly when the value is empty.
+recover_site_address() { # recover_site_address <env-file>
+  local env_file="$1" key origins candidate host found="" cf pub_ip
+  for key in CORS_ORIGIN ALLOWED_ORIGINS; do
+    origins="$(env_get_last "$env_file" "$key")"
+    origins="${origins//,/ }"
+    for candidate in $origins; do
+      case "$candidate" in
+        https://*)
+          host="${candidate#https://}"; host="${host%%/*}"
+          case "$host" in
+            *[[:alpha:]]*) if [ -z "$found" ]; then found="https://$host"; fi ;;
+          esac
+        ;;
+      esac
+      if [ -n "$found" ]; then break; fi
+    done
+    if [ -n "$found" ]; then break; fi
+  done
+  if [ -z "$found" ]; then
+    for cf in /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-*; do
+      [ -f "$cf" ] || continue
+      host="$(grep -oE '^[[:space:]]*(https://[A-Za-z0-9.-]+|[A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,}).*\{' "$cf" 2>/dev/null | head -1 | tr -d ' {' || true)"
+      case "$host" in
+        https://*) found="$host" ;;
+        www.*)
+          host="${host#www.}"
+          if [ -n "$host" ]; then found="https://$host"; fi
+        ;;
+        *.*[[:alpha:]]) found="https://$host" ;;
+      esac
+      if [ -n "$found" ]; then break; fi
+    done
+  fi
+  if [ -z "$found" ]; then return 0; fi
+  pub_ip="$(detect_public_ip 2>/dev/null || true)"
+  case "$pub_ip" in
+    '' | 10.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].* | 192.168.*) : ;; # unknown/private — domain only
+    *) found="$found,http://$pub_ip" ;;   # keep the legacy cleartext IP door
+  esac
+  printf '%s' "$found"
 }
 
 origin_list_add() { # origin_list_add <csv-list> <entry> -> list with <entry> appended once
@@ -358,13 +446,24 @@ render_caddyfile() { # repo template → /etc/caddy/Caddyfile with localhost ups
   local root="$1" site="$2" domain site_render pub_ip ip_esc
   [ -f "$root/ops/Caddyfile" ] || die "ops/Caddyfile missing in $root"
   mkdir -p /etc/caddy
+  # 0.6.146 — guard the exact production failure of 2026-12-03: a multiline
+  # site value (from duplicate KEY= env lines) aborted the sed below with
+  # "unterminated `s' command" mid-update.
+  case "$site" in
+    *$'\n'*) die "site address spans multiple lines — duplicate SITE_ADDRESS= lines in $ENV_FILE? keep exactly one" ;;
+  esac
   # Caddyfile site-address lists need a SPACE after each comma
   # ("https://d, http://ip") — a bare comma reads as one invalid address.
   site_render="${site//,/, }"
+  # 0.6.146 — validate FIRST, swap SECOND: render to a temp file, validate it,
+  # back up the live config, then atomically move it in. A broken render must
+  # never leave /etc/caddy/Caddyfile without a working gateway config (the old
+  # flow wrote the live file directly and only validated afterwards).
+  local tmp_cf="/etc/caddy/Caddyfile.render"
   sed -e "s|{\$SITE_ADDRESS}|${site_render}|g" \
       -e 's|reverse_proxy api:3003|reverse_proxy 127.0.0.1:3003|g' \
       -e 's|reverse_proxy web:3000|reverse_proxy 127.0.0.1:3000|g' \
-      "$root/ops/Caddyfile" > /etc/caddy/Caddyfile
+      "$root/ops/Caddyfile" > "$tmp_cf"
 
   # ── www alias: own auto-TLS certificate + 308 redirect to the apex ──────
   # Domain installs get a second site block so www.DOMAIN is a real,
@@ -377,13 +476,13 @@ render_caddyfile() { # repo template → /etc/caddy/Caddyfile with localhost ups
     '' | www.*) : ;;   # :80 / raw-IP site, or the domain already IS a www host
     *)
       dom_esc="$(printf '%s' "$domain" | sed 's/\./\\./g')"
-      if grep -q "www\.${dom_esc}" /etc/caddy/Caddyfile; then
+      if grep -q "www\.${dom_esc}" "$tmp_cf"; then
         : # www is already a serving door inside the SITE_ADDRESS list — a
           # second site block for the same host would make the whole
           # config invalid (same guard as the raw-IP block below)
       else
         log "www alias: www.$domain -> https://$domain (own auto-TLS cert + 308 redirect)"
-        cat >> /etc/caddy/Caddyfile <<EOF
+        cat >> "$tmp_cf" <<EOF
 
 # www -> apex canonical redirect (appended by deploy-oracle-vps.sh).
 # Caddy obtains and renews a separate certificate for www.${domain}.
@@ -412,11 +511,11 @@ EOF
         '' | 10.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].* | 192.168.*) : ;; # unknown/private — skip
         *)
           ip_esc="$(printf '%s' "$pub_ip" | sed 's/\./\\./g')"
-          if grep -q "http://$ip_esc" /etc/caddy/Caddyfile; then
+          if grep -q "http://$ip_esc" "$tmp_cf"; then
             : # the IP is already a serving door (dual-door bridge) — leave it alone
           else
             log "raw-IP rescue: http://$pub_ip -> https://$domain (308, redirect-only)"
-            cat >> /etc/caddy/Caddyfile <<EOF
+            cat >> "$tmp_cf" <<EOF
 
 # legacy raw-IP clients -> canonical apex (appended by deploy-oracle-vps.sh).
 # Cleartext door is redirect-only: no app or API is served over plain HTTP.
@@ -429,6 +528,20 @@ EOF
       esac
     ;;
   esac
+
+  # 0.6.146 — gate: the rendered file must validate BEFORE it becomes live
+  if ! caddy validate --adapter caddyfile --config "$tmp_cf" >/dev/null 2>&1; then
+    caddy validate --adapter caddyfile --config "$tmp_cf" 2>&1 | grep -v '"level":"info"' | tail -15 >&2 || true
+    rm -f "$tmp_cf"
+    die "rendered Caddyfile failed validation — live /etc/caddy/Caddyfile left untouched"
+  fi
+  # timestamped backup of the live config (keep the last 10), then atomic swap
+  if [ -f /etc/caddy/Caddyfile ]; then
+    cp -a /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.bak-$(date +%F-%H%M%S)"
+    ls -1t /etc/caddy/Caddyfile.bak-* 2>/dev/null | tail -n +11 | xargs -r rm -f --
+  fi
+  mv "$tmp_cf" /etc/caddy/Caddyfile
+  chmod 644 /etc/caddy/Caddyfile
 }
 
 wait_healthy() {
@@ -800,8 +913,19 @@ EOF
       SITE="https://$DOMAIN"; ORIGIN="$(origin_list_add "https://$DOMAIN" "https://$WWW_ALIAS")"
     fi
   else
-    [ -n "$PUB_IP" ] || die "could not detect the public IP — pass --ip <PUBLIC_IP> or --domain"
-    SITE=":80"; ORIGIN="http://$PUB_IP"
+    # 0.6.146 — re-running install WITHOUT --domain used to reset the gateway
+    # to HTTP-only :80 even on domain installs (env_set then overwrote the
+    # SITE_ADDRESS line). Inherit the existing public address instead; only a
+    # genuinely fresh install falls back to :80.
+    SITE="$(env_get_last "$ENV_FILE" SITE_ADDRESS)"
+    if [ -n "$SITE" ] && [ "$SITE" != ":80" ]; then
+      warn "no --domain passed — keeping the existing SITE_ADDRESS=$SITE from $ENV_FILE"
+      ORIGIN="$(env_get_last "$ENV_FILE" CORS_ORIGIN)"
+      [ -n "$ORIGIN" ] || ORIGIN="$SITE"
+    else
+      [ -n "$PUB_IP" ] || die "could not detect the public IP — pass --ip <PUBLIC_IP> or --domain"
+      SITE=":80"; ORIGIN="http://$PUB_IP"
+    fi
   fi
   env_set "$ENV_FILE" SITE_ADDRESS "$SITE"
   env_set "$ENV_FILE" CORS_ORIGIN "$ORIGIN"
@@ -979,21 +1103,43 @@ cmd_update() {
   ensure_deploy_token
 
   # -- 5. restart services + re-render Caddy (ships ops/Caddyfile changes) -------
+  # 0.6.146 — production HTTPS outage fix (blastidz.online, 2026-12-03): the
+  # watcher runs server-update on EVERY push and the old code fell back to
+  # SITE=":80" whenever SITE_ADDRESS was missing — silently re-rendering the
+  # gateway HTTP-only. Now: (a) duplicate KEY= lines are collapsed (a dup made
+  # grep return two values joined by a newline → sed "unterminated `s'
+  # command"); (b) a missing SITE_ADDRESS is RECOVERED from CORS/ALLOWED_ORIGINS
+  # or a Caddyfile backup; (c) if nothing is recoverable the update FAILS
+  # LOUDLY instead of downgrading a production box to HTTP-only.
   local SITE UPD_DOMAIN UPD_CORS key
-  SITE="$(grep '^SITE_ADDRESS=' "$ENV_FILE" | cut -d= -f2- || true)"
-  [ -n "$SITE" ] || SITE=":80"
+  env_dedupe "$ENV_FILE"
+  SITE="$(env_get_last "$ENV_FILE" SITE_ADDRESS)"
+  if [ -z "$SITE" ]; then
+    SITE="$(recover_site_address "$ENV_FILE")"
+    if [ -n "$SITE" ]; then
+      env_set "$ENV_FILE" SITE_ADDRESS "$SITE"
+      ok "SITE_ADDRESS was missing — recovered the public site from CORS/Caddyfile: $SITE"
+    fi
+  fi
+  if [ -z "$SITE" ]; then
+    die "SITE_ADDRESS missing in $ENV_FILE and no domain recoverable — refusing to render an HTTP-only gateway on a public server. Fix with: echo 'SITE_ADDRESS=https://YOUR_DOMAIN' | sudo tee -a $ENV_FILE && bash $0 update  (or: bash $0 update --domain YOUR_DOMAIN)"
+  fi
+  case "$SITE" in
+    *$'\n'*) die "SITE_ADDRESS in $ENV_FILE spans multiple lines — keep exactly one 'SITE_ADDRESS=...' line, then re-run the update" ;;
+  esac
+  env_set "$ENV_FILE" SITE_ADDRESS "$SITE"   # normalize: exactly one line
 
-  # www alias in CORS — idempotent, also on watcher-driven updates that
-  # carry no --domain: a domain-mode install gets https://www.DOMAIN added
-  # to both origin lists exactly once.
+  # apex + www in CORS — idempotent, also on watcher-driven updates that
+  # carry no --domain: a domain-mode install gets BOTH https://DOMAIN and
+  # https://www.DOMAIN added to both origin lists exactly once.
   UPD_DOMAIN="$(derive_domain_from_site "$SITE")"
   case "$UPD_DOMAIN" in
     '' | www.*) : ;;
     *)
       for key in CORS_ORIGIN ALLOWED_ORIGINS; do
-        UPD_CORS="$(grep "^${key}=" "$ENV_FILE" | tail -1 | cut -d= -f2- || true)"
+        UPD_CORS="$(env_get_last "$ENV_FILE" "$key")"
         [ -n "$UPD_CORS" ] || UPD_CORS="https://$UPD_DOMAIN"
-        UPD_CORS="$(origin_list_add "$UPD_CORS" "https://www.$UPD_DOMAIN")"
+        UPD_CORS="$(origin_list_add "$(origin_list_add "$UPD_CORS" "https://$UPD_DOMAIN")" "https://www.$UPD_DOMAIN")"
         env_set "$ENV_FILE" "$key" "$UPD_CORS"
       done
     ;;
@@ -1102,6 +1248,29 @@ cmd_doctor() {
   echo
   printf 'caddy:80   -> '; curl -fsS -m 4 http://127.0.0.1/api/health 2>/dev/null | head -c 200 || echo 'FAILED / no answer'
   echo
+
+  echo; echo "── 7b. gateway HTTPS (public site address) ───────────"
+  # 0.6.146 — catches the silent HTTP-only gateway regression (2026-12-03:
+  # blastidz.online served :80 only because a watcher update re-rendered the
+  # Caddyfile from an env file without a domain SITE_ADDRESS).
+  local DOC_SITE DOC_DOMAIN
+  DOC_SITE="$(env_get_last "$ENV_FILE" SITE_ADDRESS 2>/dev/null || true)"
+  DOC_DOMAIN="$(derive_domain_from_site "$DOC_SITE")"
+  if [ -z "$DOC_DOMAIN" ]; then
+    echo "site  : HTTP-only (${DOC_SITE:-unset}) — no domain configured, HTTPS checks skipped"
+  else
+    echo "site  : $DOC_SITE"
+    printf 'caddy:443  -> '
+    if ss -tln 2>/dev/null | grep -q ':443 '; then echo 'LISTENING'; else echo 'NOT LISTENING — gateway is HTTP-only; check journalctl -u caddy'; fi
+    if curl -fsSI -m 8 "https://$DOC_DOMAIN/" >/dev/null 2>&1; then
+      echo "https      -> OK (https://$DOC_DOMAIN answers over TLS)"
+    else
+      echo "https      -> FAILED — check DNS, Oracle VCN ingress TCP 443, cert state: journalctl -u caddy | tail -30"
+    fi
+    printf 'http->https -> '
+    (curl -sSI -m 8 "http://$DOC_DOMAIN/" 2>/dev/null | grep -iE '^(HTTP|location)' | head -2 | tr '\n' ' ' || true)
+    echo
+  fi
 
   echo; echo "── 8. blasti-api logs (last 30 lines) ─────────────────"
   journalctl -u blasti-api -n 30 --no-pager 2>/dev/null | tail -30 || true
