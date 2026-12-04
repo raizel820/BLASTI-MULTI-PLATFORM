@@ -995,6 +995,9 @@ model DeviceRegistration {
   deviceId           String   // Unique device identifier
   deviceFingerprint  String?  // Browser/device fingerprint for verification
   appVersion         String?
+  // 0.6.129 — cloud-owned per-device onboarding marker (client parity only;
+  // the first-session dialog gate runs entirely on the cloud API).
+  onboardingCompletedAt DateTime?
   lastActiveAt       DateTime @default(now())
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
@@ -1085,6 +1088,10 @@ model AgencyDevice {
   deviceToken     String?   @unique
   /// Auto-discovery enabled for this device
   autoDiscovery   Boolean   @default(true)
+  /// 0.6.131 — the agency's (or branch's) DEFAULT casting display: exactly one
+  /// TV/DISPLAY row per agency (per branch scope) carries the flag; the
+  /// "Cast to default TV" action and /discovery/default-tv resolve it.
+  isDefaultDisplay Boolean  @default(false)
   /// Display settings as JSON: fontSize, theme, language, showAds, showLogo, rotationSec, etc.
   displaySettings String    @default("{}")
   /// Printer configuration as JSON: paperSize, autoCut, copies, darkMode, logoUrl

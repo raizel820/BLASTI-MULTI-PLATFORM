@@ -64,6 +64,16 @@ export interface AppUpdateInfo {
   pushMessageAr?: string;
   pushMessageFr?: string;
   /**
+   * 0.6.137 — ADMIN-EDITED UPDATE MESSAGES (Public Apps Settings → Update
+   * Messages): per-language templates for app / delta / push updates.
+   * Absent on older servers → the releaseNotes/pushMessage fields are used.
+   */
+  updateMessages?: {
+    app?: { en: string; ar: string; fr: string };
+    delta?: { en: string; ar: string; fr: string };
+    push?: { en: string; ar: string; fr: string };
+  } | null;
+  /**
    * DELTA UPDATES (0.6.30) — differential hop chain offered by /check.
    * Desktop: release patches applied onto app.asar + the out tree. Android:
    * raw APK binary-deltas applied onto the installed base.apk. Absent/null →
@@ -176,6 +186,12 @@ interface CheckResponse {
   deltaUnavailableReason?: string;
   /** 0.6.31 — API compatibility map evaluation (absent on older servers). */
   compat?: CompatEvaluation | null;
+  /** 0.6.137 — admin-edited update messages (absent on older servers). */
+  updateMessages?: {
+    app?: { en: string; ar: string; fr: string };
+    delta?: { en: string; ar: string; fr: string };
+    push?: { en: string; ar: string; fr: string };
+  } | null;
 }
 
 /** Shape of the server's compat block (apps/api/src/lib/api-compat.ts). */
@@ -584,6 +600,7 @@ function createAppUpdateStore() {
               delta: res.delta && res.delta.supported && Array.isArray(res.delta.hops) && res.delta.hops.length > 0 ? res.delta : null,
               deltaUnavailableReason: res.deltaUnavailableReason || undefined,
               compat: res.compat ?? null,
+              updateMessages: res.updateMessages ?? null,
             };
             // COMPATIBILITY MAP (0.6.31): a CRITICAL gate (or an API-level
             // floor breach) means the app CANNOT run against this server —
@@ -615,6 +632,7 @@ function createAppUpdateStore() {
               delta: res.delta && res.delta.supported && Array.isArray(res.delta.hops) && res.delta.hops.length > 0 ? res.delta : null,
               deltaUnavailableReason: res.deltaUnavailableReason || undefined,
               compat: res.compat ?? null,
+              updateMessages: res.updateMessages ?? null,
             };
             // COMPATIBILITY MAP (0.6.31): critical gates escalate to mandatory.
             if (info.compat?.updateRequired) info.isMandatory = true;

@@ -100,7 +100,8 @@ edit `.env.production` → rebuild → reinstall.
 ## 🔔 Enabling real FCM push
 
 1. Create a Firebase project, add an **Android app** with package
-   `com.blasti.mobile`, download `google-services.json` into
+   `com.blasti.dz` (0.6.139 — migrated from `com.blasti.mobile`), download
+   `google-services.json` into
    `apps/mobile/android/app/` (the Gradle build picks it up automatically).
 2. Generate a service-account private key (Firebase console → Project settings
    → Service accounts) and give it to the API either inline:

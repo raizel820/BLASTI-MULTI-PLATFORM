@@ -34,6 +34,11 @@
 
 const crypto = require('crypto')
 const net = require('node:net')
+// 0.6.119 — deleted-fingerprint blocklist: a manager-deleted device must not
+// resurrect itself through the register routes (ghost kiosk devices).
+const deviceTombstones = require('./device-tombstones')
+// 0.6.122 — preset LAN port registry (raw-print probe port etc.).
+const { BLASTI_LAN_PORTS } = require('./lan-ports')
 
 // ─── Helpers (mirror cloud route) ────────────────────────────────────────────
 
@@ -72,19 +77,79 @@ async function requireDeviceAuth(db, c) {
 }
 
 // ─── Watchdog-lite: flip stale ONLINE devices OFFLINE (90s, 120s grace) ─────
+// 0.6.123 — PRINTER rows are EXCLUDED from the blind stale sweep (field fault
+// 2026-11-25: the Canon G2010 kept printing while its registered row showed
+// "not connected" — a printer can never heartbeat for itself, so 90s after
+// registration the sweep flipped it OFFLINE). Printer liveness now rides its
+// HOST PC: the heartbeat routes touch printer rows at the host's address, and
+// the printer pass below flips a printer OFFLINE only when that host row is
+// itself stale. Loopback / host-unknown printers are never blind-flipped.
 let lastWatchdogRun = 0
 async function runHeartbeatWatchdog(db) {
   const staleThreshold = new Date(Date.now() - 90_000)
   const graceThreshold = new Date(Date.now() - 120_000)
   try {
     await db.agencyDevice.updateMany({
-      where: { lastHeartbeatAt: { lt: staleThreshold }, status: 'ONLINE', createdAt: { lt: graceThreshold } },
+      where: { lastHeartbeatAt: { lt: staleThreshold }, status: 'ONLINE', createdAt: { lt: graceThreshold }, type: { not: 'PRINTER' } },
       data: { status: 'OFFLINE', statusChangedAt: new Date() },
     })
     await db.agencyDevice.updateMany({
       where: { lastHeartbeatAt: { lt: staleThreshold }, status: 'PAIRING', agencyId: null, createdAt: { lt: graceThreshold } },
       data: { status: 'OFFLINE', statusChangedAt: new Date() },
     })
+    // PRINTER-DETERMINED LIVENESS (0.6.123): flip a printer OFFLINE only when
+    // the (non-printer) device row at its HOST address is itself stale. No
+    // host row → cannot prove the host is dead → leave the row untouched
+    // (the local API process running this sweep IS the host being alive).
+    const printers = await db.agencyDevice.findMany({
+      where: { type: 'PRINTER', status: 'ONLINE' },
+      select: { id: true, agencyId: true, ipAddress: true },
+      take: 200,
+    })
+    for (const p of printers) {
+      const hostIp = typeof p.ipAddress === 'string' ? p.ipAddress : ''
+      if (!hostIp || hostIp === '127.0.0.1' || hostIp === 'localhost' || hostIp === '::1') continue
+      const host = await db.agencyDevice.findFirst({
+        where: { ipAddress: hostIp, type: { not: 'PRINTER' }, ...(p.agencyId ? { agencyId: p.agencyId } : {}) },
+        select: { id: true, lastHeartbeatAt: true },
+        orderBy: { lastHeartbeatAt: 'desc' },
+      })
+      if (!host || !host.lastHeartbeatAt) continue
+      if (host.lastHeartbeatAt < staleThreshold) {
+        await db.agencyDevice.update({
+          where: { id: p.id },
+          data: { status: 'OFFLINE', statusChangedAt: new Date() },
+        }).catch(() => null)
+      }
+    }
+  } catch { /* best-effort */ }
+}
+
+/**
+ * 0.6.123 — PRINTER TOUCH (shared by every local heartbeat route): whenever a
+ * device AT AN ADDRESS beats, PRINTER rows registered at that same address
+ * (their HOST PC) are alive too — refresh their lastHeartbeatAt and bring
+ * OFFLINE rows back ONLINE so the manager sees "connected" while the printer
+ * actually prints. DISABLED rows stay disabled.
+ */
+async function touchPrintersForHost(db, agencyId, hostIp) {
+  if (!db || !hostIp || !agencyId) return
+  try {
+    const printers = await db.agencyDevice.findMany({
+      where: { agencyId, type: 'PRINTER', ipAddress: hostIp, status: { not: 'DISABLED' } },
+      select: { id: true, status: true },
+      take: 20,
+    })
+    const now = new Date()
+    for (const pr of printers) {
+      const bringOnline = pr.status !== 'ONLINE'
+      await db.agencyDevice.update({
+        where: { id: pr.id },
+        data: bringOnline
+          ? { lastHeartbeatAt: now, status: 'ONLINE', statusChangedAt: now }
+          : { lastHeartbeatAt: now },
+      }).catch(() => null)
+    }
   } catch { /* best-effort */ }
 }
 
@@ -406,7 +471,17 @@ function registerDeviceBoardRoutes(app, ctx) {
         })
       }
 
-      // 3. Create new
+      // 3. Create new — BUT a fingerprint the manager deliberately deleted
+      // must never resurrect itself here (the kiosk auto-registers on every
+      // mount with its saved branch code; without this gate every deletion
+      // was undone within seconds and the ghost returned).
+      if (deviceFingerprint && deviceTombstones.isDeviceTombstoned(deviceFingerprint)) {
+        return c.json({
+          success: false,
+          error: 'DEVICE_REMOVED_BY_MANAGER',
+          removed: true,
+        }, 409)
+      }
       const pairingCode = generatePairingCode()
       const deviceToken = crypto.randomBytes(32).toString('hex')
       const screenLayout = deviceType === 'KIOSK' ? 'SERVICE_SELECTOR' : 'QUEUE_BOARD'
@@ -583,6 +658,9 @@ function registerDeviceBoardRoutes(app, ctx) {
         select: { id: true, status: true, lastHeartbeatAt: true, totalUptimeSec: true, appVersion: true, ipAddress: true },
       })
 
+      // 0.6.123 — the host PC's beat keeps its USB printers "connected".
+      await touchPrintersForHost(db, device.agencyId, updated.ipAddress)
+
       await expireOldDeliveredCommands(db, device.id)
 
       // Pending commands with TTL filtering (parity with cloud)
@@ -649,86 +727,15 @@ function registerDeviceBoardRoutes(app, ctx) {
   //  cloud exactly; writes go to the local SQLite mirror.
   // ═════════════════════════════════════════════════════════════════════════
 
-  // ─── POST /public/discover-register — "Wait for Discovery" (no agency) ────
-  // Creates an ORPHAN device (agencyId: null) in PAIRING status. The agency
-  // manager later sends a pairing request (:id/pairing-request in
-  // agency-devices.js, already ported) and the kiosk accepts it below.
-  app.post('/api/agency-devices/public/discover-register', async (c) => {
-    const db = getDb()
-    if (!db) return c.json({ success: false, error: 'Local database not ready' }, 503)
-    try {
-      const body = await c.req.json().catch(() => ({}))
-      // 0.6.102 — audit fix: PHONE joins the orphan whitelist so a phone
-      // running the BLASTI app (agency account opened) can register as a
-      // "PHONE WITH BLASTI APP" device waiting for approval — its pairing
-      // requests then reach it through the same device-status/pairing-wait
-      // channels the kiosk uses.
-      const deviceType = ['KIOSK', 'TV', 'DISPLAY', 'PRINTER', 'APP', 'PHONE'].includes(body.deviceType) ? body.deviceType : 'KIOSK'
-      const connectionType = ['LAN', 'WIFI', 'CABLE', 'MANUAL'].includes(body.connectionType) ? body.connectionType : 'LAN'
-      const deviceFingerprint = typeof body.deviceFingerprint === 'string' && body.deviceFingerprint ? body.deviceFingerprint.slice(0, 200) : null
-      const effectiveName = typeof body.deviceName === 'string' && body.deviceName.trim()
-        ? body.deviceName.trim().slice(0, 100)
-        : 'BLASTI Kiosk (Discovering)'
-
-      // Same fingerprint already waiting for discovery? re-issue its token.
-      let existingDevice = null
-      if (deviceFingerprint) {
-        try {
-          existingDevice = await db.agencyDevice.findFirst({
-            where: { deviceFingerprint, status: 'PAIRING' },
-          })
-        } catch { /* non-fatal */ }
-      }
-
-      if (existingDevice) {
-        let token = existingDevice.deviceToken
-        if (!token) {
-          token = crypto.randomBytes(32).toString('hex')
-          await db.agencyDevice.update({
-            where: { id: existingDevice.id },
-            data: { deviceToken: token, connectionType, name: effectiveName, type: deviceType },
-          })
-          return c.json({ success: true, device: { id: existingDevice.id, name: effectiveName, type: deviceType, status: 'PAIRING' }, deviceToken: token })
-        }
-        return c.json({
-          success: true,
-          device: { id: existingDevice.id, name: existingDevice.name, type: existingDevice.type, status: existingDevice.status },
-          deviceToken: token,
-        })
-      }
-
-      // Create a new orphan device (no agencyId — that's the whole point).
-      const deviceToken = crypto.randomBytes(32).toString('hex')
-      const newDevice = await db.agencyDevice.create({
-        data: {
-          name: effectiveName,
-          type: deviceType,
-          status: 'PAIRING',
-          connectionType,
-          deviceToken,
-          deviceFingerprint,
-          screenLayout: deviceType === 'KIOSK' ? 'SERVICE_SELECTOR' : 'QUEUE_BOARD',
-          offlineCapable: deviceType === 'KIOSK',
-          autoDiscovery: true,
-          lastHeartbeatAt: new Date(),
-        },
-      })
-
-      // 0.6.101 — the historic `broadcast('device:registered', { agencyId:
-      // 'discovery' })` went to room agency:discovery, which NO client ever
-      // joins — dead air. Removed; the manager's unpaired strip refreshes on
-      // its 10s poll, and pairing requests now use the pairing-wait rooms.
-
-      return c.json({
-        success: true,
-        device: { id: newDevice.id, name: newDevice.name, type: newDevice.type, status: newDevice.status },
-        deviceToken,
-      }, 201)
-    } catch (err) {
-      log('discover-register failed:', errorMessage(err))
-      return c.json({ success: false, error: errorMessage(err) }, 500)
-    }
-  })
+  // ─── POST /public/discover-register — REMOVED (0.6.119, ghost fix) ───────
+  // This old status-filtered copy (`status: 'PAIRING'` match) was SHADOWING
+  // the 0.6.115 status-independent handler in agency-devices.js (Hono serves
+  // the FIRST registered route). Every kiosk re-announce after the local
+  // watchdog aged its row out of PAIRING minted ANOTHER orphan row — the
+  // batch ghost pattern (cmwu9l… / cmwubl… / cmwubmn…) in the field logs.
+  // The single canonical handler (with the 0.6.119 tombstone gate) lives in
+  // agency-devices.js; device-kiosk.tsx needs zero changes — the response
+  // shape is identical.
 
   // ─── POST /public/pairing-offer — LAN DIRECT pairing delivery (0.6.99) ────
   // THE missing half of "pairing request is not reaching to the kiosk device":
@@ -794,6 +801,10 @@ function registerDeviceBoardRoutes(app, ctx) {
         try {
           device = await db.agencyDevice.findFirst({ where: { deviceFingerprint: fingerprint } })
         } catch { /* non-fatal */ }
+        // A manager-delivered offer is explicit consent to (re)pair — lift the
+        // deleted-device blocklist for this fingerprint (unless the row was
+        // already deleted AND the operator re-sent the request on purpose).
+        if (device && fingerprint) deviceTombstones.clearDeviceTombstone(fingerprint)
       }
       if (!device) {
         // Legacy fallback: the newest unpaired orphan heartbeat (≤90s) — the
@@ -815,6 +826,7 @@ function registerDeviceBoardRoutes(app, ctx) {
         // fingerprint rides the offer) — then the native dialog asks the
         // operator to accept.
         try {
+          if (fingerprint) deviceTombstones.clearDeviceTombstone(fingerprint)
           device = await db.agencyDevice.create({
             data: {
               name: typeof body.deviceName === 'string' && body.deviceName.trim()
@@ -1380,7 +1392,13 @@ function registerDeviceBoardRoutes(app, ctx) {
       if (device) queueEventData.deviceId = device.id
       try {
         broadcast('queue:walk-in', queueEventData)
-        broadcast('kiosk:kiosk:update', {
+        // 0.6.126 — REALTIME EVENT-NAME FIX: the old 'kiosk:kiosk:update' is a
+        // typo channel NO client ever joins (use-realtime listens for
+        // 'kiosk:update', the cloud emits 'kiosk:update'). Kiosks pinned to
+        // the LAN master silently lost every push from this site and fell
+        // back to their 10s/30s polls — the "customer takes time to appear /
+        // update" report. Same payload shape as the cloud emit.
+        broadcast('kiosk:update', {
           agencyId,
           action: 'kiosk-join',
           displayNumber: reservation.displayNumber,
@@ -1516,6 +1534,10 @@ function registerDeviceBoardRoutes(app, ctx) {
           error: 'Registration could not be persisted — access token not granted',
         }, 500)
       }
+
+      // 0.6.119 — the pair is live: lift any deleted-device blocklist so a
+      // previously deleted (ghosted) fingerprint can exist again.
+      try { if (device.deviceFingerprint) deviceTombstones.clearDeviceTombstone(device.deviceFingerprint) } catch { /* non-fatal */ }
 
       const services = await db.service.findMany({
         where: { agencyId, isActive: true },
@@ -1796,7 +1818,9 @@ function registerDeviceBoardRoutes(app, ctx) {
         return c.json({ success: true, reachable: true, target: body.usbPath, detail: 'USB device — locally attached' })
       }
       if (!body.ip) return c.json({ success: false, reachable: false, error: 'ip or usbPath is required' }, 400)
-      const port = Number(body.port) > 0 ? Number(body.port) : 9100
+      // 0.6.122 — the probe's default raw-print port comes from the preset
+      // registry (lib/lan-ports.js PRINTER_JETDIRECT), not a literal.
+      const port = Number(body.port) > 0 ? Number(body.port) : BLASTI_LAN_PORTS.PRINTER_JETDIRECT
       const timeoutMs = Number(body.timeoutMs) > 0 ? Math.min(Number(body.timeoutMs), 10000) : 3000
       const startedAt = Date.now()
 
@@ -1853,10 +1877,9 @@ function registerDeviceBoardRoutes(app, ctx) {
   // 0.6.103 — OS-print helpers moved to lib/os-print.js so the discovery
   // print route (agency-devices.js) shares ONE implementation for USB/loopback
   // printers (raw JetDirect :9100 can never reach a locally-attached printer).
-  const osPrint = require('./os-print')
-  const buildReceiptHtml = osPrint.buildReceiptHtml
-  const printHtmlSilent = osPrint.printHtmlSilent
-  const printEscposRaw = osPrint.printEscposRaw
+  // 0.6.122 — receipt printing goes through print-relay-handler →
+  // os-print.printLocalTicket; the HTML/QR builders stay internal to that
+  // module (locally-generated QR, offline-safe).
 
   function hostPrintLimiterCheck(ip) {
     const now = Date.now()

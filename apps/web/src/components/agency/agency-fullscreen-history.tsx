@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useAppStore } from '@/store/use-app-store';
 import { useLanguage } from '@/hooks/use-language';
 import { useIsMobile } from '@/hooks/use-mobile';
-import { isRTL } from '@/i18n';
+import { isRTL, type TranslationKeys } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -846,9 +846,9 @@ export function AgencyFullscreenHistory() {
         <Dialog open={detailOpen} onOpenChange={setDetailOpen}>
           <DialogContent className="bg-gray-950 border-gray-800 text-white max-h-[85vh] overflow-y-auto sm:max-w-lg">
             <DialogHeader>
-              <DialogTitle className="text-white">Reservation Details</DialogTitle>
+              <DialogTitle className="text-white">{t('reservationDetailsTitle' as TranslationKeys)}</DialogTitle>
               <DialogDescription className="text-gray-500 dark:text-gray-400">
-                Full details for the selected reservation
+                {t('reservationDetailsDesc' as TranslationKeys)}
               </DialogDescription>
             </DialogHeader>
             {selected && <DetailCard res={selected} />}

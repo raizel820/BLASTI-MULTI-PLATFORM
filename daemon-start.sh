@@ -63,16 +63,16 @@
     fi
   fi
 
-  # ── Next.js on port 3000 (skip if already serving; heap-capped Node runtime) ──
-  if curl -sf -m 3 -o /dev/null http://127.0.0.1:3000/; then
-    echo "[$(date)] Next.js already serving on :3000 — skipping (no duplicate instance)" >> /tmp/services.log
+  # ── Next.js on port 3000 (single web authority, TCP probe) ─────────────────
+  # 0.6.149 — an HTTP GET here killed healthy-but-compiling servers and four
+  # supervisors spawned competing dev servers (EADDRINUSE → preview dead).
+  # TCP liveness + the flock-guarded dev-web-spawn.sh make this idempotent.
+  if (exec 3<>/dev/tcp/127.0.0.1/3000) 2>/dev/null; then
+    exec 3>&- 3<&- 2>/dev/null || true
+    echo "[$(date)] Next.js already has a listener on :3000 — skipping (no duplicate instance)" >> /tmp/services.log
   else
-    cd /home/z/my-project/apps/web
-    # Dev server via the shared launcher (scripts/dev-web.mjs is env-driven:
-    # PORT + HOST). Heap cap comes from NODE_OPTIONS below when set.
-    PORT=3000 HOST=0.0.0.0 NODE_OPTIONS="--max-old-space-size=2048" node ../../scripts/dev-web.mjs > /tmp/next-dev.log 2>&1 &
-    NEXT_PID=$!
-    echo "[$(date)] Next.js started (PID $NEXT_PID, heap-capped)" >> /tmp/services.log
+    bash /home/z/my-project/scripts/dev-web-spawn.sh >> /tmp/services.log 2>&1
+    echo "[$(date)] Next.js spawn delegated to dev-web-spawn.sh" >> /tmp/services.log
   fi
 
   # Wait for Next.js

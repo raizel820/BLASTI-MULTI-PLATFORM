@@ -47,6 +47,16 @@ import {
   invalidateResponseCacheTag,
   responseCacheStats,
 } from './lib/response-cache'
+// 0.6.148 — stuck-loading forensics: the "works after a rebuild, degrades later"
+// incident needs runtime evidence (event-loop lag, in-flight requests, memory
+// trend, DB latency) recorded WHILE it happens, not after the next restart.
+import {
+  startRuntimeWatchdog,
+  stopRuntimeWatchdog,
+  beginApiRequest,
+  endApiRequest,
+  getRuntimeHealthSnapshot,
+} from './lib/runtime-watchdog'
 
 // ─── API version — single source of truth ──────────────────────────────────
 // Read live from apps/api/package.json. This was previously hardcoded as
@@ -61,6 +71,9 @@ const API_VERSION = (
 // ─── Route Modules ──────────────────────────────────────────────────────────
 
 import { authRoutes } from './routes/auth'
+// 0.6.148 — public boot-stall ingest (stuck-loading reports from stuck, and
+// therefore UNAUTHENTICATED, web clients) + SUPER_ADMIN forensics read.
+import { diagnosticsRoutes } from './routes/diagnostics'
 import { agencyRoutes } from './routes/agency'
 import { lanTopologyRoutes } from './routes/lan-topology'
 import { adminRoutes } from './routes/admin'
@@ -114,10 +127,23 @@ import { ensureCategoryDictionary } from './lib/ensure-category-dictionary'
 // UID-0.6.14 — boot-time backfill: every account without a UID gets one
 // (legacy VPS users, freshly seeded users) each time the API (re)starts.
 import { ensureUserUids } from './lib/uid-generator'
+// 0.6.142 — subscription benefits engine: tier-appropriate defaults for
+// catalogs created before the rebuild (guarded idempotent backfill).
+import { ensureSeededPlanBenefits } from './lib/plan-benefits'
+// Task 5-a (0.6.120) — Legal & Agreements routes + default-document seeding.
+import { legalDocumentRoutes } from './routes/legal-documents'
+import { ensureDefaultLegalDocuments } from './lib/legal-server'
 import { adminServicePolicyRoutes } from './routes/admin-service-policies'
 // P0-5: kiosk routes MOUNTED (mount-or-delete decision) — offline-queue.ts calls /api/kiosk/join; unmounted it 404'd
 import { kioskRoutes } from './routes/kiosk'
 import { appVersionRoutes } from './routes/app-versions'
+// 0.6.133 — release signing-key management (Public Apps Settings → App Signing):
+// the admin uploads the keystore + passwords; the AAB/APK release build reads it.
+import { appSigningRoutes } from './routes/app-signing'
+// 0.6.134 — SERVER-SIDE release builder (AAB + release APK pair): the VPS
+// builds and signs both artifacts with the uploaded key — GitHub never sees
+// the key material and never builds release artifacts.
+import { appBuildRoutes } from './routes/app-builds'
 // Delta Updates (0.6.59) — boot-time self-heal of missing hop patches
 import { scheduleBootDeltaSelfHeal } from './lib/app-version-deltas'
 // Public App Settings rebuild — real device install tracking + update pusher
@@ -136,7 +162,7 @@ import { initialSyncRoutes } from './routes/initial-sync'
 import { idempotencyGuard } from './lib/idempotency-middleware'
 import { setSyncNotifyIo, startSyncNotifyTimer } from './lib/sync-notify'
 import { installSyncTracking, pruneSyncChanges } from './lib/sync-helpers'
-import { cancelPendingCustomerAlerts } from './lib/cancel-pending-alerts'
+import { cancelAllPendingAlertsForUser } from './lib/cancel-pending-alerts'
 import { startNotificationWorker, stopNotificationWorker } from './workers/notification-worker'
 // r21-7 — counter control sweeper: frees stale counter control (heartbeat TTL)
 // and expires/auto-approves takeover requests past their 60s window.
@@ -188,6 +214,35 @@ if (!POSTGRES_URL_RE.test(DATABASE_URL)) {
   process.exit(1)
 }
 
+// ─── SECURITY (0.6.126 audit T1-2): fail-closed production secrets ──────────
+// The auth/encryption/QR libs keep DEVELOPMENT fallback secrets so a fresh
+// clone boots in dev, but in PRODUCTION a missing or known dev secret means
+// anyone who read the public repo can forge session JWTs offline. Boot is
+// refused instead of running with a forgeable trust root.
+const KNOWN_DEV_SECRETS = new Set([
+  'blast1-d3v-s3cr3t-k3y-f0r-d3v3l0pm3nt-0nly',
+  'blast1-dev-s3cr3t-k3y-f0r-d3v3l0pm3nt-0nly',
+  'blast1-qr-dev-key',
+  'blast1-qr-hm4c-s3cr3t-f0r-t1ck3t5',
+  'fallback-dev-key-not-secure',
+])
+function assertProductionSecret(name: string, value: string | undefined): void {
+  if (!value || KNOWN_DEV_SECRETS.has(value.trim())) {
+    console.error(`\n❌ FATAL: ${name} is missing or equals a known development secret.`)
+    console.error('   In production every deployment MUST generate unique secrets, e.g.:')
+    console.error('     export ' + name + '="$(openssl rand -hex 32)"')
+    console.error('   The deploy script writes them into /etc/blasti/blasti.env — never reuse')
+    console.error('   a value from the repository or another environment.')
+    process.exit(1)
+  }
+}
+if (process.env.NODE_ENV === 'production') {
+  assertProductionSecret('NEXTAUTH_SECRET', process.env.NEXTAUTH_SECRET)
+  assertProductionSecret('ENCRYPTION_KEY', process.env.ENCRYPTION_KEY || process.env.NEXTAUTH_SECRET)
+  assertProductionSecret('QR_HMAC_SECRET', process.env.QR_HMAC_SECRET || process.env.NEXTAUTH_SECRET)
+  console.log('[boot] production secret check: NEXTAUTH_SECRET / ENCRYPTION_KEY / QR_HMAC_SECRET ok')
+}
+
 // Phase 1c: Allowed origins for CSWSH protection
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || 'http://localhost:3000').split(',').map(o => o.trim())
 
@@ -196,44 +251,62 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || 'http://localhost:3000')
 const app = new Hono()
 
 // Global middleware
-// Phase 4: Explicitly allow capacitor://localhost and file:// origins for native CORS
-// IMPORTANT: When CORS_ORIGIN is '*', Hono sends Access-Control-Allow-Origin: * which
-// is incompatible with credentials: true per the CORS spec. For Electron (page at
-// localhost:3000, API at localhost:3003), we must echo the request Origin header
-// instead of sending '*'. We use a function to dynamically set the origin.
+// SECURITY (0.6.126 audit T1-4): the default CORS_ORIGIN='*' mode used to
+// REFLECT ANY Origin header together with credentials:true — a textbook
+// misconfiguration that blessed every origin on the internet. Now '*' and an
+// unset env BOTH resolve to the built-in allowlist below (production domains,
+// native shells, loopback desktop origins). A comma-separated CORS_ORIGIN
+// EXTENDS the allowlist; reflecting arbitrary origins is no longer possible.
+const BUILTIN_CORS_ORIGINS = [
+  // Phase 4: Native app origins
+  'capacitor://localhost',
+  'http://localhost',
+  'file://',
+  // Task 70: Android Capacitor PRODUCTION shells run under androidScheme
+  // 'https' (capacitor.config.ts) so the WebView origin is https://localhost —
+  // NOT capacitor://localhost (iOS) and NOT http://localhost (old http scheme).
+  // Missing it meant every REST call from a real Android phone against the VPS
+  // died at CORS preflight while the same app worked in a desktop browser.
+  'https://localhost',
+  // Task 75: the PACKAGED desktop app serves its renderer from the embedded
+  // local API, so its page origin is http://127.0.0.1:3080 (or localhost:3080)
+  // — the machine's own loopback. The renderer's cloud health probe and any
+  // direct renderer→cloud fetch are CROSS-ORIGIN from that origin; without
+  // these entries an explicit CORS_ORIGIN allowlist silently rejected every
+  // probe and the desktop banner showed "local mode / offline" while login
+  // (same-origin to :3080, proxied server-side) worked fine. These origins
+  // are fixed and local to the user's machine — always safe to allow.
+  'http://127.0.0.1:3080',
+  'http://localhost:3080',
+  // 0.6.129 — the WEB DEV origin. The browser talks to the cloud API
+  // DIRECTLY (no rewrite proxy), so `bun run dev` on a fresh clone sends
+  // cross-origin requests from http://localhost:3000 (and 127.0.0.1:3000).
+  // The CSWSH allowlist above already defaulted to localhost:3000 — the REST
+  // allowlist silently missed it, so every browser call died at CORS
+  // ("Failed to fetch") on a fresh environment. Loopback-only — always safe.
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+  // 0.6.36 — PRODUCTION DOMAIN, hardcoded so the API keeps accepting the
+  // production origins even when the VPS env (CORS_ORIGIN/ALLOWED_ORIGINS)
+  // is missing or stale. https://blastidz.online is the canonical origin
+  // (www included; it 308-redirects to the apex).
+  // 0.6.41 — STRICT-HTTPS: the http:// origin entry was removed. Caddy
+  // 308-redirects every cleartext request before a page can even load,
+  // so no client can ever send a preflight from that origin anyway.
+  'https://blastidz.online',
+  'https://www.blastidz.online',
+]
+const CORS_ALLOWLIST = [
+  ...BUILTIN_CORS_ORIGINS,
+  ...(CORS_ORIGIN && CORS_ORIGIN !== '*'
+    ? CORS_ORIGIN.split(',').map(o => o.trim()).filter(Boolean)
+    : []),
+]
+if (CORS_ORIGIN === '*' && process.env.NODE_ENV === 'production') {
+  console.warn('[security] CORS_ORIGIN="*" is no longer supported — the built-in origin allowlist applies. Add extra origins via CORS_ORIGIN="https://a.example,https://b.example".')
+}
 app.use('*', cors({
-  origin: CORS_ORIGIN === '*' ? ((origin) => origin || '*') : [
-    ...CORS_ORIGIN.split(',').map(o => o.trim()),
-    // Phase 4: Native app origins
-    'capacitor://localhost',
-    'http://localhost',
-    'file://',
-    // Task 70: Android Capacitor PRODUCTION shells run under androidScheme
-    // 'https' (capacitor.config.ts) so the WebView origin is https://localhost —
-    // NOT capacitor://localhost (iOS) and NOT http://localhost (old http scheme).
-    // Missing it meant every REST call from a real Android phone against the VPS
-    // died at CORS preflight while the same app worked in a desktop browser.
-    'https://localhost',
-    // Task 75: the PACKAGED desktop app serves its renderer from the embedded
-    // local API, so its page origin is http://127.0.0.1:3080 (or localhost:3080)
-    // — the machine's own loopback. The renderer's cloud health probe and any
-    // direct renderer→cloud fetch are CROSS-ORIGIN from that origin; without
-    // these entries an explicit CORS_ORIGIN allowlist silently rejected every
-    // probe and the desktop banner showed "local mode / offline" while login
-    // (same-origin to :3080, proxied server-side) worked fine. These origins
-    // are fixed and local to the user's machine — always safe to allow.
-    'http://127.0.0.1:3080',
-    'http://localhost:3080',
-    // 0.6.36 — PRODUCTION DOMAIN, hardcoded so the API keeps accepting the
-    // production origins even when the VPS env (CORS_ORIGIN/ALLOWED_ORIGINS)
-    // is missing or stale. https://blastidz.online is the canonical origin
-    // (www included; it 308-redirects to the apex).
-    // 0.6.41 — STRICT-HTTPS: the http:// origin entry was removed. Caddy
-    // 308-redirects every cleartext request before a page can even load,
-    // so no client can ever send a preflight from that origin anyway.
-    'https://blastidz.online',
-    'https://www.blastidz.online',
-  ],
+  origin: (origin) => (origin && CORS_ALLOWLIST.includes(origin) ? origin : undefined),
   allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   // Task 55: x-blasti-network (web network-type attribution) + x-blasti-device
   // (device attribution) MUST be allowed or every browser request carrying
@@ -250,6 +323,21 @@ app.use('*', cors({
   credentials: true,
   maxAge: 86400,
 }))
+
+// SECURITY (0.6.126 audit T1-4): baseline hardening headers on every API
+// response. nosniff stops content-type-sniffing of user uploads (e.g. an
+// attacker-renamed .html served as text/plain still won't execute), DENY
+// blocks clickjacking of API-served pages, and HSTS matters when the API is
+// reached directly over HTTPS (Caddy terminates TLS in front of the web app).
+app.use('*', async (c, next) => {
+  await next()
+  c.header('X-Content-Type-Options', 'nosniff')
+  c.header('X-Frame-Options', 'DENY')
+  c.header('Referrer-Policy', 'strict-origin-when-cross-origin')
+  if (process.env.NODE_ENV === 'production') {
+    c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
+  }
+})
 // Request logging is pure I/O overhead on the production VPS (every request
 // wrote a line to journald on a 2-core box). Enabled by default ONLY in
 // development; set BLASTI_HTTP_LOG=1 to force it back on in production.
@@ -303,7 +391,20 @@ app.use('/api/*', async (c, next) => {
     return
   }
   const componentBytesIn = Number(c.req.header('content-length') ?? 0)
-  await next()
+  // 0.6.148 — runtime-watchdog in-flight tracking: requests that never answer
+  // (handler hang, DB pool exhausted, event loop starved) are the exact
+  // signature of the "loading screen forever" incident. The watchdog dumps
+  // anything older than 10s every 30s so the stuck route is in the log.
+  const watchId = beginApiRequest(c.req.method, c.req.path)
+  try {
+    await next()
+  } finally {
+    try {
+      endApiRequest(watchId, c.res?.status ?? 0)
+    } catch {
+      // tracking bug — never the response
+    }
+  }
   try {
     const res = c.res
     const contentLength = res?.headers?.get('content-length')
@@ -596,6 +697,10 @@ app.get('/health', (c) => {
     // Performance Round — response-cache introspection (entries, single-flight
     // in-flight count, invalidation tags currently indexed).
     cache: responseCacheStats(),
+    // 0.6.148 — stuck-loading forensics: event-loop lag, memory trend, DB
+    // latency, in-flight/stuck requests. `runtime.verdict === 'DEGRADED'`
+    // means the API is heading toward (or is in) the loading-screen state.
+    runtime: getRuntimeHealthSnapshot(),
   })
 })
 
@@ -609,6 +714,15 @@ app.get('/api/health', (c) => c.json({
   bootId: BOOT_ID,
   sync: SYNC_HEALTH,
   uptime: Math.floor(process.uptime()),
+  // 0.6.148 — compact degradation verdict for client-side stall reports: the
+  // boot-stall reporter attaches `verdict` + loop lag so "server degraded" vs
+  // "client broke" is decidable from one stuck-boot report.
+  runtime: {
+    verdict: getRuntimeHealthSnapshot().verdict,
+    uptimeSec: getRuntimeHealthSnapshot().uptimeSec,
+    inflight: getRuntimeHealthSnapshot().requests.inflight,
+    dbConsecutiveFailures: getRuntimeHealthSnapshot().db.consecutiveFailures,
+  },
 }))
 
 // ─── DEV-ONLY: Web Dev Server Supervisor (sandbox lifecycle fix, Task 53) ──
@@ -651,10 +765,17 @@ if (process.env.NODE_ENV !== 'production' && fs.existsSync('/home/z/my-project/.
     webSpawnTimer = setTimeout(() => {
       webSpawnTimer = null
       try {
+        // 0.6.149 — spawn through the SINGLE web authority (scripts/dev-web-spawn.sh)
+        // instead of `bun run dev:web`. Four supervisors used to probe :3000 and
+        // spawn their own dev server; two overlapping spawns crash with
+        // `listen EADDRINUSE :3000` and the preview stays dead. The script is
+        // flock-guarded, re-probes the port under the lock (TCP, never an HTTP
+        // GET that would kill a healthy-but-compiling server), cleans stale
+        // holders, and only then spawns. Every supervisor now delegates.
         const result = spawnSync(
           'sh',
-          ['-c', 'cd /home/z/my-project && setsid nohup bun run dev:web >> dev.log 2>&1 < /dev/null & echo spawned-pid $!'],
-          { stdin: 'ignore' as const, timeout: 10000 },
+          ['-c', 'bash /home/z/my-project/scripts/dev-web-spawn.sh'],
+          { stdin: 'ignore' as const, timeout: 15000 },
         )
         console.log('[dev-tools] web dev server spawn requested →', String(result.stdout || '').trim() || 'no output')
       } catch (err) {
@@ -728,6 +849,8 @@ app.route('/api/admin/backups', adminBackupRoutes)
 app.route('/api/admin/reset', adminResetRoutes)
 // logs-1 — account log vault: POST /api/logs (ingest), GET /api/logs[/uid[/file]] (admin browse)
 app.route('/api/logs', logRoutes)
+// 0.6.148 — boot-stall ingest (public POST) + SUPER_ADMIN forensics (GET)
+app.route('/api/diagnostics', diagnosticsRoutes)
 // 0.6.59 — server-logs section: /api/logs/server (sources/view/download/analysis)
 // MUST be mounted on a DIFFERENT base than logRoutes' param routes — /api/logs/server
 // would otherwise be captured by GET /api/logs/:uid. Separate mount keeps both live.
@@ -739,6 +862,9 @@ app.route('/api/admin/service-policies', adminServicePolicyRoutes)
 // P0-5: public kiosk walk-in surface (device tokens handled inside)
 app.route('/api/kiosk', kioskRoutes)
 app.route('/api/agencies', agenciesRoutes)
+// Task 5-a (0.6.120) — Legal & Agreements: public active-document reads +
+// SUPER_ADMIN publish/activate/rollback + proof-of-consent ledger.
+app.route('/api/legal-documents', legalDocumentRoutes)
 app.route('/api/reservations', reservationsRoutes)
 app.route('/api/queue', queueRoutes)
 app.route('/api/notifications', notificationRoutes)
@@ -782,6 +908,9 @@ app.route('/api/lan-topology', lanTopologyRoutes)
 // Task 42-b — user-created agency fields/industries (global dictionary).
 app.route('/api/agency-categories', agencyCategoriesRoutes)
 app.route('/api/app-versions', appVersionRoutes)
+app.route('/api/app-signing', appSigningRoutes)
+// 0.6.134 — server-side signed release builder (AAB + APK pair)
+app.route('/api/app-builds', appBuildRoutes)
 // Public App Settings rebuild — device telemetry + update pusher
 app.route('/api/app-installs', appInstallRoutes)
 app.route('/api/system', systemStatusRoutes)
@@ -963,9 +1092,21 @@ function broadcastEvent(event: Record<string, unknown>): number {
     if (agencyId) {
       const room = `agency:${agencyId}`
       io.to(room).emit(type, { ...event, timestamp })
+      // 0.6.127 — CUSTOMER DELIVERY: customers are NEVER in agency rooms
+      // (join:agency is staff/owner/device-only), so customer-affecting
+      // queue events (queue:called, queue:position-changed, …) never reached
+      // the customer's phone — their "people ahead" counter only moved on
+      // the poll tick. The queue emitters carry the affected user inside
+      // data.userId; fan out to that customer's own room so the customer UI
+      // updates INSTANTLY with everyone else.
+      const data = (event.data && typeof event.data === 'object' ? event.data : {}) as Record<string, unknown>
+      const userId = typeof data.userId === 'string' ? data.userId : (event.userId as string | undefined)
+      if (userId) {
+        io.to(`customer:${userId}`).emit(type, { ...event, timestamp })
+      }
       const sockets = io.sockets.adapter.rooms.get(room)
       const count = sockets ? sockets.size : 0
-      console.log(`[${type}] → ${room} (${count} recipients)`)
+      console.log(`[${type}] → ${room} (${count} recipients)${userId ? ` + customer:${userId}` : ''}`)
       return count
     }
   }
@@ -1344,38 +1485,28 @@ setSyncNotifyIo(io)
 startSyncNotifyTimer()
 setInterval(() => {
   pruneSyncChanges(14).catch(() => {})
+  // 0.6.127 — bounded retention for DataUsageEvent: one row per API request
+  // (+ per realtime emit) with NO prune existed — the table grew unboundedly
+  // on busy deployments and the admin analytics scans got slower every week.
+  // 90-day retention, indexed by createdAt.
+  db.dataUsageEvent
+    .deleteMany({ where: { createdAt: { lt: new Date(Date.now() - 90 * 24 * 60 * 60 * 1000) } } })
+    .catch((err: unknown) => console.warn('[prune] DataUsageEvent prune failed:', err))
 }, 6 * 60 * 60 * 1000).unref()
 
-// Phase 3: Agency Presence Tracking — Heartbeat system
-const AGENCY_HEARTBEAT_INTERVAL = 30000 // 30 seconds
-const AGENCY_HEARTBEAT_TIMEOUT = 90000  // 90 seconds (3 missed heartbeats)
-
+// Phase 3: Agency Presence Tracking
+// 0.6.127 — the 30s offline-watcher interval was REMOVED: no client ever
+// emitted 'heartbeat:agency' (grep-verified across web/desktop/mobile), so
+// the timer did nothing but emit a spurious `queue:agency-offline` to every
+// agency room ~90s after each join (no client listens for it either) — pure
+// wire noise and timer work. The join/leave bookkeeping below stays so the
+// heartbeat can be revived with real senders later.
 interface AgencyHeartbeat {
   lastBeat: number
   socketIds: Set<string>
 }
 
 const agencyHeartbeats = new Map<string, AgencyHeartbeat>()
-
-// Periodically check for offline agencies
-setInterval(() => {
-  if (!io) return
-  const now = Date.now()
-  for (const [agencyId, hb] of agencyHeartbeats.entries()) {
-    if (now - hb.lastBeat > AGENCY_HEARTBEAT_TIMEOUT && hb.socketIds.size > 0) {
-      console.log(`[PRESENCE] Agency ${agencyId} appears offline (last heartbeat ${Math.round((now - hb.lastBeat) / 1000)}s ago)`)
-      // Emit offline event to all customers waiting for this agency
-      io.to(`agency:${agencyId}`).emit('queue:agency-offline', {
-        type: 'queue:agency-offline',
-        agencyId,
-        timestamp: now,
-        data: { message: 'Agency is temporarily offline' },
-      })
-      // Clear the heartbeat since we've notified
-      hb.socketIds.clear()
-    }
-  }
-}, AGENCY_HEARTBEAT_INTERVAL)
 
 // Socket.IO connection handling
 io.on('connection', async (socket) => {
@@ -1406,14 +1537,11 @@ io.on('connection', async (socket) => {
       // connect; updateMany silently matches zero rows instead.
       await db.user.updateMany({ where: { id: authUser.id }, data: { isAppOnline: true } })
 
-      // Cancel any pending delayed alerts for this user's active reservations
-      const activeReservations = await db.reservation.findMany({
-        where: { userId: authUser.id, status: { in: ['WAITING', 'CALLED'] } },
-        select: { id: true },
-      })
-      for (const res of activeReservations) {
-        await cancelPendingCustomerAlerts(authUser.id, res.id)
-      }
+      // 0.6.127 — one bulk cancel instead of findMany + N sequential
+      // updateManys. Reconnect storms (flaky mobile networks, API restart
+      // with hundreds of devices) used to serialize DB writes on the
+      // connect path against the queue-critical API.
+      await cancelAllPendingAlertsForUser(authUser.id)
     } catch (error) {
       console.error('[socket] Error cancelling pending alerts on connect:', error)
     }
@@ -1456,14 +1584,61 @@ io.on('connection', async (socket) => {
   }
 
 
+  // ─── 0.6.127 — MID-SESSION AUTH UPGRADE ──────────────────────────────
+  // Clients connect PRE-LOGIN (the landing/auth views mount useRealtime with
+  // no session yet) and then log in via a SPA view switch — no page reload.
+  // The client emits 'auth' so the pre-login socket can become authenticated;
+  // the desktop local server has had this exact upgrade path since day one
+  // (local-realtime.js). The cloud never implemented it — the emit was
+  // silently dropped and every subsequent join:agency / join:customer was
+  // evaluated against _authUser = null and REJECTED, leaving web/mobile
+  // realtime dead for the entire session until a manual reload.
+  socket.on('auth', async (payload: unknown, ack?: (result: { ok: boolean; error?: string }) => void) => {
+    const token = payload && typeof payload === 'object'
+      ? String((payload as { token?: unknown }).token ?? '')
+      : ''
+    if (!token) {
+      ack?.({ ok: false, error: 'missing token' })
+      return
+    }
+    try {
+      const session = await verifySessionToken(token)
+      ;(socket as any)._authUser = session
+      ;(socket as any)._isAuthenticated = true
+      ack?.({ ok: true })
+      console.log(`[AUTH] Socket ${socket.id} authenticated via 'auth' upgrade (user: ${session.username}, role: ${session.role})`)
+    } catch {
+      ack?.({ ok: false, error: 'invalid or expired token' })
+    }
+  })
+
   // ─── Phase 1b: Secure Room Joining ────────────────────────────────────
 
   socket.on('join:room', async (room: string) => {
     if (room && typeof room === 'string') {
-      // Phase 1b: Validate access to sensitive rooms
-      if (room.startsWith('admin:global') && !isAuthenticated) {
-        console.warn(`[AUTH] Unauthenticated socket ${socket.id} tried to join admin:global — rejected`)
-        return
+      // SECURITY (0.6.126 audit T1-5): join:room used to let ANY authenticated
+      // user join ANY customer:<userId> room (other users' notifications /
+      // payment events) and admin:global with nothing but a valid session.
+      // The dedicated join:customer / join:admin handlers always enforced
+      // ownership — join:room now enforces the SAME rules instead of a bare
+      // isAuthenticated check.
+      if (room.startsWith('admin:')) {
+        // 0.6.127 — live auth state (see join:customer note above)
+        const liveAuth = (socket as any)._authUser as SessionToken | null
+        if (!liveAuth || liveAuth.role !== 'SUPER_ADMIN') {
+          console.warn(`[AUTH] Socket ${socket.id} (${liveAuth?.username || 'anon'}) tried join:room ${room} without SUPER_ADMIN — rejected`)
+          return
+        }
+      }
+      if (room.startsWith('customer:')) {
+        const roomUserId = room.substring('customer:'.length)
+        // 0.6.127 — live auth state (see join:customer note above)
+        const liveAuth = (socket as any)._authUser as SessionToken | null
+        const owns = !!(socket as any)._isAuthenticated && !!liveAuth && (liveAuth.id === roomUserId || liveAuth.role === 'SUPER_ADMIN')
+        if (!owns) {
+          console.warn(`[AUTH] Socket ${socket.id} (user: ${liveAuth?.username || 'anon'}) tried join:room customer:${roomUserId} without ownership — rejected`)
+          return
+        }
       }
       if (room.startsWith('agency:')) {
         const roomAgencyId = room.substring('agency:'.length)
@@ -1473,8 +1648,10 @@ io.on('connection', async (socket) => {
           return
         }
       }
-      if (room.startsWith('customer:') && !isAuthenticated) {
-        console.warn(`[AUTH] Unauthenticated socket ${socket.id} tried to join customer room via join:room — rejected`)
+      if (room.startsWith('pairing-wait:')) {
+        // Pre-pairing rooms have their own handler (join:pairing-wait) that
+        // sanitizes the room key — craftable keys must not enter through here.
+        console.warn(`[AUTH] Socket ${socket.id} tried join:room on a pairing-wait room — use join:pairing-wait`)
         return
       }
       socket.join(room)
@@ -1520,16 +1697,23 @@ io.on('connection', async (socket) => {
   })
 
   socket.on('join:customer', (id: string) => {
+    // 0.6.127 — read the LIVE auth state from the socket, not the
+    // connection-time closure: a socket that authenticated via the 'auth'
+    // upgrade (pre-login connect → SPA login) still had null closure values
+    // here, so its customer-room join was REJECTED after a successful auth
+    // ack. Same for join:room's customer/admin branches below.
+    const liveAuth = (socket as any)._authUser as SessionToken | null
+    const liveAuthed = !!(socket as any)._isAuthenticated
     // Phase 1b: Customers can only join their own room unless admin
     if (id) {
-      if (isAuthenticated && authUser && (authUser.id === id || authUser.role === 'SUPER_ADMIN')) {
+      if (liveAuthed && liveAuth && (liveAuth.id === id || liveAuth.role === 'SUPER_ADMIN')) {
         socket.join(`customer:${id}`)
-      } else if (!isAuthenticated) {
+      } else if (!liveAuthed) {
         // Reject unauthenticated customer room joins
         console.warn(`[AUTH] Unauthenticated socket ${socket.id} tried to join customer:${id} — rejected`)
         return
       } else {
-        console.warn(`[AUTH] Socket ${socket.id} (user: ${authUser?.username}) tried to join customer:${id} — not authorized`)
+        console.warn(`[AUTH] Socket ${socket.id} (user: ${liveAuth?.username}) tried to join customer:${id} — not authorized`)
         return
       }
     }
@@ -1600,26 +1784,53 @@ io.on('connection', async (socket) => {
       return // REJECTED
     }
 
-    // Join device-specific room
+    // SECURITY (0.6.126 audit T1-5): room membership now follows device
+    // status. A DISABLED (revoked) device is denied the realtime gate
+    // completely; a PAIRING device (created by the unauthenticated public
+    // register route, before manager approval) must NOT hear the agency's
+    // live queue/staff/counter stream — it only gets its own device room.
+    // Only PAIRED devices enter agency:<id> and kiosk:<id>.
+    if (device.status === 'DISABLED') {
+      console.warn(`[AUTH] Socket ${socket.id} tried join:device for DISABLED device ${device.id} — rejected`)
+      appendDeviceEvent({
+        event: 'socket_auth_failed',
+        message: 'join:device rejected — device is DISABLED (revoked)',
+        level: 'warn',
+        deviceId: device.id,
+        deviceType: device.type,
+        agencyId: device.agencyId,
+      })
+      return // REJECTED
+    }
+
+    // Join device-specific room (own identity — always allowed)
     socket.join(`device:${device.id}`)
-    // Also join agency room for queue updates
-    socket.join(`agency:${device.agencyId}`)
-    // Also join kiosk room for backwards compatibility
-    socket.join(`kiosk:${device.agencyId}`)
+    if (device.status === 'PAIRED' || device.status === 'ONLINE') {
+      // Also join agency room for queue updates
+      socket.join(`agency:${device.agencyId}`)
+      // Also join kiosk room for backwards compatibility
+      socket.join(`kiosk:${device.agencyId}`)
+    } else {
+      console.log(`[AUTH] Device ${device.id} joined with status ${device.status} — own room only (no agency stream)`)
+    }
 
     // Store device info on socket
     ;(socket as any)._deviceId = device.id
     ;(socket as any)._deviceAgencyId = device.agencyId
     ;(socket as any)._isDevice = true
 
-    // Update device status to ONLINE (H7: only if not DISABLED)
-    if (device.status !== 'DISABLED') {
+    // Update device status to ONLINE (H7: DISABLED already rejected above).
+    // SECURITY (T1-5): only a PAIRED device may transition to ONLINE — the
+    // old `status !== 'DISABLED'` check silently PROMOTED a PAIRING device
+    // to ONLINE on first socket connect, which would have re-opened the
+    // agency-room eavesdrop via the PAIRED/ONLINE check above.
+    if (device.status === 'PAIRED' || device.status === 'ONLINE') {
       await db.agencyDevice.update({
         where: { id: device.id },
         data: { status: 'ONLINE', lastHeartbeatAt: new Date(), statusChangedAt: new Date() }
       })
     } else {
-      // Still update heartbeat but don't change status
+      // PAIRING / other statuses: record the heartbeat only, keep status
       await db.agencyDevice.update({
         where: { id: device.id },
         data: { lastHeartbeatAt: new Date() }
@@ -1636,7 +1847,7 @@ io.on('connection', async (socket) => {
       agencyId: device.agencyId,
       status: device.status,
     })
-    if (device.status !== 'DISABLED') {
+    if (device.status === 'PAIRED' || device.status === 'ONLINE') {
       appendDeviceEvent({
         event: 'device_online',
         message: `Device marked ONLINE via socket join`,
@@ -1686,12 +1897,11 @@ io.on('connection', async (socket) => {
     // Mark user as offline when they disconnect
     const disconnectUser = (socket as any)._authUser as SessionToken | null
     if (disconnectUser) {
-      try {
-        // updateMany — same ghost-token tolerance as the connect handler.
-        await db.user.updateMany({ where: { id: disconnectUser.id }, data: { isAppOnline: false } })
-      } catch (error) {
-        console.error('[socket] Error marking user offline on disconnect:', error)
-      }
+      // updateMany — same ghost-token tolerance as the connect handler.
+      // 0.6.127 — fire-and-forget: a slow DB must not stall socket teardown
+      // during disconnect storms.
+      db.user.updateMany({ where: { id: disconnectUser.id }, data: { isAppOnline: false } })
+        .catch((error: unknown) => console.error('[socket] Error marking user offline on disconnect:', error))
     }
 
     // Phase 3: Clean up presence tracking
@@ -1766,12 +1976,28 @@ httpServer.listen(PORT, HOST, async () => {
   ensureUserUids().catch((e) => {
     console.error('[UID] boot backfill failed:', e instanceof Error ? e.message : e)
   })
+  // 0.6.142 — bring pre-0.6.142 plan catalogs up to tier-appropriate benefit
+  // defaults (guarded WHERE — admin-tuned plans are never overwritten).
+  ensureSeededPlanBenefits().catch((e) => {
+    console.error('[plan-benefits] boot backfill failed:', e instanceof Error ? e.message : e)
+  })
   // 0.6.61 — AI Translation Agent: dictionary-first batched translation
   // windows (default every 5 minutes). Never blocks boot; failures only log.
   startTranslationAgentScheduler()
+  // Task 5-a (0.6.120) — Legal & Agreements: seed the four default documents
+  // (or refresh still-system-default v1 rows to the current audited master
+  // text). Fire-and-forget: every read path re-ensures as a fallback.
+  ensureDefaultLegalDocuments().catch((e) => {
+    console.error('[LEGAL] boot seeding failed:', e instanceof Error ? e.message : e)
+  })
   // Server analyzer collector: 60s VPS resource samples + per-component
   // counters + boot outage records (SUPER ADMIN analytics → Server section).
   startServerMetricsCollector()
+  // 0.6.148 — runtime watchdog: event-loop lag probes, in-flight/stuck request
+  // dumps, memory + leak-trend sampling, DB latency probe, 60s heartbeat line.
+  // This is the evidence trail for the recurring "stuck on the loading screen
+  // until the server restarts" incident.
+  startRuntimeWatchdog()
   console.log(`🚀 @blasti/api server running on port ${PORT} (bootId: ${BOOT_ID.substring(0, 8)}…)`)
   console.log(`   API:    http://localhost:${PORT}/ (bound to ${HOST})`)
   console.log(`   Health: http://localhost:${PORT}/health`)
@@ -1843,6 +2069,7 @@ process.on('SIGTERM', () => {
   stopNotificationWorker()
   stopCounterControlSweeper()
   stopBackupScheduler()
+  stopRuntimeWatchdog()
   if (io) io.close()
   process.exit(0)
 })
@@ -1850,6 +2077,7 @@ process.on('SIGINT', () => {
   stopNotificationWorker()
   stopCounterControlSweeper()
   stopBackupScheduler()
+  stopRuntimeWatchdog()
   if (io) io.close()
   process.exit(0)
 })

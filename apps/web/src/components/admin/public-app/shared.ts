@@ -14,6 +14,7 @@ import {
   Apple,
   Laptop,
   Globe,
+  Package,
   type LucideIcon,
 } from 'lucide-react';
 import type { InstallerPlatform } from '@/lib/admin-upload';
@@ -190,6 +191,9 @@ export const PLATFORM_META: {
   icon: LucideIcon;
 }[] = [
   { key: 'android', labelAr: 'أندرويد', labelEn: 'Android', icon: Smartphone },
+  // 0.6.134 — Play-upload AAB channel: never sideloaded, never in public
+  // update checks, no delta patches (Play builds its own from the bundle).
+  { key: 'android-bundle', labelAr: 'حزمة Play (AAB)', labelEn: 'Play Bundle (AAB)', icon: Package },
   // Debug-APK channel: debug-keystore build, installable on any device without
   // signing secrets. Kept OUT of public update checks — tester distribution only.
   { key: 'android-debug', labelAr: 'أندرويد (تجريبي)', labelEn: 'Android Debug', icon: Smartphone },
@@ -320,6 +324,29 @@ export function isDeltaRelated(file: InstallerDiskFile): boolean {
   return file.kind === 'delta' || file.kind === 'ref';
 }
 
+// ─── 0.6.147 — type-aware bucket layout helpers ────────────────────────────
+
+/**
+ * The folder path BETWEEN the device group and the file — the canonical
+ * 0.6.147 hierarchy (mobile/release/apk, mobile/play-store/aab,
+ * mobile/debug/apk, desktop/installer, desktop/patch, desktop/ref …).
+ * Legacy flat keys ("desktop/<name>", "<name>") return '' — the badge is
+ * simply not rendered for them.
+ */
+export function storageSubpathOf(file: Pick<InstallerDiskFile, 'storageKey'>): string {
+  const parts = file.storageKey.replace(/\\/g, '/').split('/').filter(Boolean);
+  if (parts.length <= 2) return ''; // <group>/<file> or flat legacy root
+  return parts.slice(1, -1).join('/');
+}
+
+/** True when this disk file is a Play-upload bundle the admin can convert. */
+export function isConvertibleBundle(file: InstallerDiskFile): boolean {
+  if (file.kind && file.kind !== 'installer') return false;
+  const platform = file.platform || file.parsed?.platform || '';
+  if (platform === 'android-bundle') return file.name.toLowerCase().endsWith('.aab');
+  return platform === '' && file.name.toLowerCase().endsWith('.aab');
+}
+
 /** The artifact's own version (server-parsed or the linked AppVersion row). */
 export function fileVersionOf(file: InstallerDiskFile): string {
   return file.parsed?.version || file.version?.version || '';
@@ -350,7 +377,13 @@ export const ARTIFACT_CATEGORIES: ArtifactCategory[] = [
   'desktop-ref',
 ];
 
-const MOBILE_GROUP_PLATFORMS = new Set(['android', 'android-debug', 'ios']);
+/**
+ * Device group of a bucket file — 'mobile' | 'desktop' | null (unknown platform).
+ * 0.6.147 FIX: 'android-bundle' was missing here while the server's
+ * PLATFORM_GROUP maps it to 'mobile' — AAB files landed in the DESKTOP
+ * categories of the Installers-tab artifact filter.
+ */
+const MOBILE_GROUP_PLATFORMS = new Set(['android', 'android-debug', 'android-bundle', 'ios']);
 
 /** Device group of a bucket file — 'mobile' | 'desktop' | null (unknown platform). */
 export function artifactGroupOf(file: InstallerDiskFile): 'desktop' | 'mobile' | null {

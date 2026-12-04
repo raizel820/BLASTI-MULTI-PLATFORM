@@ -29,6 +29,11 @@ import { useDatabase, useDatabaseReady } from '@/db/provider';
 import { useLanguage } from '@/hooks/use-language';
 import { diag, diagReset } from '@/lib/diag-log';
 import { useAppUpdateStore } from '@/store/use-app-update-store';
+// 0.6.148 — stuck-loading forensics: a gate that released via the 25s cap or
+// the DB-not-ready fallback is a SEMI-stuck boot (the user got through, but
+// something took far longer than it should). Report it with the same public
+// boot-stall pipeline so the server timeline shows near-misses too.
+import { reportBootStall } from '@/lib/boot-stall-reporter';
 
 const MIN_DISPLAY_MS = 900;
 const DB_WAIT_CAP_MS = 6000;
@@ -49,6 +54,15 @@ export function BootGate({ onDone }: { onDone: () => void }) {
   const [phase, setPhase] = useState<BootPhase>('preparing');
   const [showSlowNote, setShowSlowNote] = useState(false);
 
+  // 0.6.127 — PLAIN-WEB DETECTION: the web UI paints from the ApiClient
+  // GET-cache (persisted snapshot + ETag revalidation), never from
+  // WatermelonDB. Waiting up to 25s for the first sync cycle added pure
+  // blank-splash time to every reload on plain web. Electron and Capacitor
+  // shells keep the full offline-first gate (they render offline).
+  const isPlainWeb = typeof window !== 'undefined'
+    && !(window as any).electronAPI
+    && !(window as any).Capacitor?.isNativePlatform?.();
+
   const doneRef = useRef(false);
   const onDoneRef = useRef(onDone);
   useEffect(() => {
@@ -57,6 +71,14 @@ export function BootGate({ onDone }: { onDone: () => void }) {
 
   useEffect(() => {
     let cancelled = false;
+    // 0.6.128 dev fix — React 18 StrictMode (reactStrictMode: true) mounts →
+    // unmounts → remounts the component while PRESERVING refs. Without
+    // re-arming here, mount #1's finish() left doneRef=true, its onDone timer
+    // was cancelled by the StrictMode cleanup, and mount #2's finish() bailed
+    // on the stale doneRef → onDone never fired → the gate trapped the user
+    // behind the splash forever (dev only; production never double-invokes).
+    // Re-arm on every effect run: onDone is idempotent (setBootReady(true)).
+    doneRef.current = false;
     const startedAt = Date.now();
     const timers: ReturnType<typeof setTimeout>[] = [];
 
@@ -72,6 +94,12 @@ export function BootGate({ onDone }: { onDone: () => void }) {
       // Record WHY the gate released — the "waiting for syncing" splash
       // releasing before the sync finished is diagnosed from this event.
       diag('boot-gate-release', { reason, elapsedMs: Date.now() - startedAt });
+      // 0.6.148 — bounded-release reporting: these two reasons mean the gate
+      // gave up rather than finished (stalled sync, DB init failure). The
+      // report fires fire-and-forget; the reporter dedupes per reason.
+      if (reason === 'max-wait-elapsed' || reason === 'db-not-ready') {
+        void reportBootStall(`boot-gate:${reason}`);
+      }
       // App-update delivery: one update check per sync cycle (throttled in
       // the store; no-ops on plain web). The check is PUBLIC — works even
       // when this boot has no session yet.
@@ -99,6 +127,15 @@ export function BootGate({ onDone }: { onDone: () => void }) {
         console.warn('[BootGate] Offline DB not ready in time — proceeding without initial sync');
         finish('db-not-ready');
       }, DB_WAIT_CAP_MS));
+    } else if (isPlainWeb) {
+      // 0.6.127 — plain-web fast boot: kick the first sync cycle in the
+      // BACKGROUND and release the gate after the minimum splash time. The
+      // dashboard mounts with cached/API data immediately; nothing on plain
+      // web reads WatermelonDB for rendering, so blocking on the pull only
+      // delayed first paint (up to MAX_WAIT_MS on slow links).
+      setPhase('syncing');
+      void syncEngine.runSyncAndWait(database).catch(() => {});
+      finish('plain-web-fast-boot');
     } else {
       setPhase('syncing');
       let syncErrorMessage: string | null = null;
@@ -118,7 +155,9 @@ export function BootGate({ onDone }: { onDone: () => void }) {
       cancelled = true;
       timers.forEach(clearTimeout);
     };
-  }, [dbReady, database]);
+    // isPlainWeb is stable per mount (window doesn't change type) — the lint
+    // exhaustive-deps rule would demand it; include for correctness.
+  }, [dbReady, database, isPlainWeb]);
 
   const phaseLabel =
     phase === 'syncing'

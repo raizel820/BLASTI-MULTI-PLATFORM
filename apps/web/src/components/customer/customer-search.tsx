@@ -374,6 +374,21 @@ export function CustomerSearch() {
     useAppStore.getState().setBranchProfileId(branch.id);
     setView('customer-branch-profile');
   };
+  // 0.6.128 — redesigned card actions: the "Reserve now" button opens the
+  // DEDICATED reservation page (service list → reservation-now vs
+  // more-settings). Branch cards book the parent agency's queue (services
+  // are agency-level); the branch name rides along for context.
+  const openReservation = (agency: AgencyListItem) => {
+    useAppStore.getState().setReservationTarget({ agencyId: agency.id });
+    setView('customer-reservation');
+  };
+  const openBranchReservation = (branch: BranchListItem) => {
+    useAppStore.getState().setReservationTarget({
+      agencyId: branch.agency.id,
+      branchName: branch.specialName || branch.name,
+    });
+    setView('customer-reservation');
+  };
 
   const handleSearchKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && searchQuery.trim()) {
@@ -568,6 +583,7 @@ export function CustomerSearch() {
                       lang={lang}
                       t={t}
                       onSelectBranch={openBranchProfile}
+                      onReserveBranch={openBranchReservation}
                       distanceKm={distanceByBranchId?.[branch.id] ?? null}
                     />
                   ))}
@@ -644,10 +660,7 @@ export function CustomerSearch() {
                       t={t}
                       onSelect={openAgencyJoinFlow}
                       onToggleFavorite={toggleFavorite}
-                      onQuickJoin={(agencyId) => {
-                        const target = filteredAgencies.find((a) => a.id === agencyId);
-                        if (target) openAgencyJoinFlow(target);
-                      }}
+                      onReserve={openReservation}
                       distanceKm={distanceByAgencyId?.[agency.id] ?? null}
                       onViewProfile={openAgencyProfile}
                     />

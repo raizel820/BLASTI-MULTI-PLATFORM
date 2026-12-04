@@ -6,6 +6,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useRealtime } from '@/hooks/use-realtime';
 import { useOnlineStatus } from '@/hooks/use-online-status';
 import { useOfflineSync } from '@/hooks/use-offline-sync';
+import { useLanguage } from '@/hooks/use-language';
 import { getApiBaseUrl } from '@/lib/api-client';
 import { detectPlatform } from '@/lib/platform';
 
@@ -400,6 +401,7 @@ function getEffectiveMode(
  */
 export function ConnectionStatus() {
   const { isConnected, connectionStatus } = useRealtime();
+  const { t } = useLanguage();
   const isBrowserOnline = useOnlineStatus();
   const { cloudReachable, lanReachable } = useApiHealthStatus();
   const [showRestored, setShowRestored] = useState(false);
@@ -490,23 +492,23 @@ export function ConnectionStatus() {
               {showRestored ? (
                 <>
                   <Wifi className="h-3.5 w-3.5" />
-                  <span>Connection restored</span>
+                  <span>{t('connectionRestored')}</span>
                   {pendingCount > 0 && (
-                    <span className="opacity-80">· Syncing {pendingCount} pending item{pendingCount > 1 ? 's' : ''}...</span>
+                    <span className="opacity-80">{t('syncPendingItems', { n: String(pendingCount) })}</span>
                   )}
                 </>
               ) : mode === 'offline' ? (
                 <>
                   <WifiOff className="h-3.5 w-3.5" />
-                  <span>You&apos;re offline — some features may be unavailable</span>
+                  <span>{t('offlineBanner')}</span>
                   {pendingCount > 0 && (
-                    <span className="opacity-80">· {pendingCount} pending item{pendingCount > 1 ? 's' : ''}</span>
+                    <span className="opacity-80">{t('syncPendingItems', { n: String(pendingCount) })}</span>
                   )}
                 </>
               ) : mode === 'local-mode' ? (
                 <>
                   <Monitor className="h-3.5 w-3.5" />
-                  <span>Running in local mode — cloud sync paused</span>
+                  <span>{t('localModeBanner')}</span>
                   <Server className="h-3 w-3 opacity-70" />
                 </>
               ) : isReconnecting ? (
@@ -517,7 +519,7 @@ export function ConnectionStatus() {
                   >
                     <RefreshCw className="h-3.5 w-3.5" />
                   </motion.div>
-                  <span>Reconnecting...</span>
+                  <span>{t('reconnecting')}</span>
                 </>
               ) : null}
             </div>
@@ -532,12 +534,12 @@ export function ConnectionStatus() {
                   className="h-6 px-2 rounded-full flex items-center gap-1 bg-white/20 hover:bg-white/30 transition-colors text-[11px] font-medium"
                 >
                   <Stethoscope className="h-3 w-3" />
-                  Diagnose
+                  {t('diagnose')}
                 </button>
                 <button
                   onClick={() => setDismissBanner(true)}
                   className="h-5 w-5 rounded-full flex items-center justify-center hover:bg-white/20 transition-colors"
-                  aria-label="Dismiss"
+                  aria-label={t('dismiss')}
                 >
                   <X className="h-3 w-3" />
                 </button>

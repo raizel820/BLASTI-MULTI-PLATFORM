@@ -9,6 +9,16 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { STORAGE_ROOT } from '../lib/storage'
+// 0.6.137 — the VPS overview page shows the BUILD TOOLCHAIN state too (JDK,
+// keytool, Android SDK + installed packages) resolved through the SAME
+// precedence the release builder uses.
+import {
+  resolveJavaHome,
+  resolveAndroidSdk,
+  resolveKeytool,
+  jdkMajorVersion,
+  readAndroidEnvFile,
+} from '../lib/android-env'
 
 const execFileAsync = promisify(execFile)
 
@@ -436,6 +446,155 @@ app.post('/deploy-heartbeat', async (c) => {
 
 // ─── GET /api/system/vps-status — live server resources + served build ─────
 
+// ── 0.6.137 — Installed packages/kits/tools + OS details + build toolchain ──
+// The Platform Settings → VPS Server page renders these directly. Probing
+// every tool on each 15 s poll would be wasteful, so the result is cached
+// for TOOLS_CACHE_MS (tools rarely change; the admin can press refresh — the
+// cache is invalidated after ~5 min anyway).
+
+interface ToolInfo {
+  name: string
+  installed: boolean
+  version: string | null
+  path: string | null
+}
+
+const TOOLS_CACHE_MS = 5 * 60_000
+let toolsCache: { at: number; tools: ToolInfo[] } | null = null
+
+/** The tool list the overview page shows — display order. */
+const PROBED_TOOLS: Array<{ name: string; cmd: string; versionArgs: string[] }> = [
+  { name: 'bun', cmd: 'bun', versionArgs: ['--version'] },
+  { name: 'node', cmd: 'node', versionArgs: ['--version'] },
+  { name: 'git', cmd: 'git', versionArgs: ['--version'] },
+  { name: 'java (JDK)', cmd: 'java', versionArgs: ['-version'] },
+  { name: 'javac', cmd: 'javac', versionArgs: ['-version'] },
+  { name: 'keytool', cmd: 'keytool', versionArgs: ['-help'] },
+  { name: 'adb', cmd: 'adb', versionArgs: ['version'] },
+  { name: 'sdkmanager', cmd: 'sdkmanager', versionArgs: ['--version'] },
+  { name: 'ffmpeg', cmd: 'ffmpeg', versionArgs: ['-version'] },
+  { name: 'caddy', cmd: 'caddy', versionArgs: ['version'] },
+  { name: 'nginx', cmd: 'nginx', versionArgs: ['-v'] },
+  { name: 'python3', cmd: 'python3', versionArgs: ['--version'] },
+  { name: 'sqlite3', cmd: 'sqlite3', versionArgs: ['--version'] },
+  { name: 'openssl', cmd: 'openssl', versionArgs: ['version'] },
+  { name: 'zip', cmd: 'zip', versionArgs: ['--version'] },
+  { name: 'unzip', cmd: 'unzip', versionArgs: ['-version'] },
+  { name: 'curl', cmd: 'curl', versionArgs: ['--version'] },
+  { name: 'rsync', cmd: 'rsync', versionArgs: ['--version'] },
+]
+
+async function probeTool(tool: { name: string; cmd: string; versionArgs: string[] }): Promise<ToolInfo> {
+  // 1. Resolve the binary on PATH.
+  let binPath: string | null = null
+  try {
+    const { stdout } = await execFileAsync('which', [tool.cmd], { timeout: 4000 })
+    binPath = stdout.trim().split(/\r?\n/)[0] || null
+  } catch {
+    return { name: tool.name, installed: false, version: null, path: null }
+  }
+  // 2. Best-effort version line (java prints its version on stderr).
+  let version: string | null = null
+  try {
+    const res = await execFileAsync(tool.cmd, tool.versionArgs, { timeout: 6000 })
+    version = `${res.stdout || ''}\n${res.stderr || ''}`
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find((l) => l.length > 0) || null
+    if (version) version = version.slice(0, 120)
+  } catch (err) {
+    const e = err as { stdout?: string; stderr?: string }
+    version = `${e.stdout || ''}\n${e.stderr || ''}`
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find((l) => l.length > 0)?.slice(0, 120) || null
+  }
+  return { name: tool.name, installed: true, version, path: binPath }
+}
+
+async function collectTools(force = false): Promise<ToolInfo[]> {
+  if (!force && toolsCache && Date.now() - toolsCache.at < TOOLS_CACHE_MS) return toolsCache.tools
+  const tools = await Promise.all(PROBED_TOOLS.map(probeTool))
+  toolsCache = { at: Date.now(), tools }
+  return tools
+}
+
+interface SdkPackages {
+  platforms: string[]
+  buildTools: string[]
+  platformTools: boolean
+  cmdlineTools: boolean
+  sources: boolean
+}
+
+function readSdkPackages(sdk: string): SdkPackages {
+  const safeReaddir = (dir: string): string[] => {
+    try {
+      return fs.readdirSync(dir).filter((d) => !d.startsWith('.')).sort()
+    } catch {
+      return []
+    }
+  }
+  return {
+    platforms: safeReaddir(path.join(sdk, 'platforms')),
+    buildTools: safeReaddir(path.join(sdk, 'build-tools')),
+    platformTools: fs.existsSync(path.join(sdk, 'platform-tools', 'adb')) || fs.existsSync(path.join(sdk, 'platform-tools')),
+    cmdlineTools: fs.existsSync(path.join(sdk, 'cmdline-tools')),
+    sources: fs.existsSync(path.join(sdk, 'sources')),
+  }
+}
+
+interface BuildToolchain {
+  javaHome: string | null
+  javaVersion: number | null
+  javaVersionFromEnvFile: number | null
+  keytoolPath: string | null
+  androidSdk: string | null
+  sdkPackages: SdkPackages | null
+  gradleWrapperVersion: string | null
+  /** true when JDK + SDK + keytool all resolve — the release builder can run. */
+  ready: boolean
+}
+
+function collectBuildToolchain(repoRoot: string | null): BuildToolchain {
+  const androidDir = process.env.BLASTI_ANDROID_DIR?.trim()
+    ? path.resolve(process.env.BLASTI_ANDROID_DIR.trim())
+    : repoRoot
+      ? path.join(repoRoot, 'apps', 'mobile', 'android')
+      : null
+  const javaHome = resolveJavaHome(repoRoot || undefined)
+  const keytoolPath = resolveKeytool(repoRoot || undefined)
+  const androidSdk = androidDir ? resolveAndroidSdk(androidDir, repoRoot || undefined) : resolveAndroidSdk(undefined, repoRoot || undefined)
+  const envFile = readAndroidEnvFile(repoRoot || undefined)
+  let gradleWrapperVersion: string | null = null
+  try {
+    const props = androidDir ? fs.readFileSync(path.join(androidDir, 'gradle', 'wrapper', 'gradle-wrapper.properties'), 'utf8') : ''
+    gradleWrapperVersion = /distributionUrl=.*gradle-([\d.]+)-/.exec(props)?.[1] ?? null
+  } catch {
+    gradleWrapperVersion = null
+  }
+  return {
+    javaHome,
+    javaVersion: javaHome ? jdkMajorVersion(javaHome) : null,
+    javaVersionFromEnvFile: envFile?.javaVersion ?? null,
+    keytoolPath,
+    androidSdk: androidSdk,
+    sdkPackages: androidSdk ? readSdkPackages(androidSdk) : null,
+    gradleWrapperVersion,
+    ready: !!(javaHome && keytoolPath && androidSdk),
+  }
+}
+
+function readDistro(): string | null {
+  try {
+    const txt = fs.readFileSync('/etc/os-release', 'utf8')
+    const pretty = /^PRETTY_NAME="?([^"\n]+)"?/m.exec(txt)?.[1]
+    return pretty ?? null
+  } catch {
+    return null
+  }
+}
+
 app.get('/vps-status', async (c) => {
   try {
     await requireAdmin(c)
@@ -457,6 +616,11 @@ app.get('/vps-status', async (c) => {
     const bunGlobal = (globalThis as { Bun?: { version?: string } }).Bun
     const runtime = bunGlobal ? `Bun ${bunGlobal.version ?? ''}`.trim() : `Node ${process.version}`
 
+    // 0.6.137 — richer overview: OS details, installed tools, build toolchain.
+    // Tool probing is cached (5 min); everything else is computed in-process.
+    const tools = await collectTools()
+    const buildEnv = collectBuildToolchain(repoRoot)
+
     return c.json({
       success: true,
       vps: {
@@ -477,6 +641,15 @@ app.get('/vps-status', async (c) => {
         apiVersion: getApiVersion(),
         nodeEnv: process.env.NODE_ENV ?? null,
         repo,
+        // ── 0.6.137 — new overview fields ──
+        osInfo: {
+          distro: readDistro(),
+          arch: os.arch(),
+          timezone: process.env.TZ || Intl.DateTimeFormat().resolvedOptions().timeZone || null,
+          serverTime: new Date().toISOString(),
+        },
+        tools,
+        buildEnv,
         now: new Date().toISOString(),
       },
     })

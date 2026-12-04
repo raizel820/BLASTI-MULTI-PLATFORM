@@ -76,10 +76,22 @@ const CORS_ORIGINS = [
 
 let db = null
 let httpServer = null
+// 0.6.124 — the ACTUAL local API HTTP port, mirrored here at module scope.
+// WHY: the agency-device routes (registered at module scope, before
+// startLocalApi runs) embed `ctx.getHttpPort()` in every device-to-device
+// pairing offer. The callback used to close over `port` — a parameter of
+// startLocalApi that does NOT exist in that scope — so the FIRST pairing
+// click threw `ReferenceError: port is not defined` and the route answered
+// 500 before any UDP/LAN offer left the machine (field fault 2026-11-25:
+// "LAN/Wi-Fi only mode — cannot send pairing request, multiple different
+// errors"). startLocalApi mirrors the real port here on every boot.
+let localApiHttpPort = 3080
 // 0.6.117 — UDP :3082 device-to-device pairing receiver (PC-side offer intake).
 let pairingOfferUdpReceiver = null
 // 0.6.118 — dedicated print-relay listener (:3083) + runtime refs.
 let printRelayListener = null
+// 0.6.121 — dedicated offline voice-calling listener (:3084).
+let voiceListener = null
 let sessionToken = null
 let sessionUser = null
 
@@ -3287,6 +3299,49 @@ function createApp() {
   const pendingVerificationPasswords = new Map()
 
   /**
+   * Legal & Agreements cloud proxy (0.6.120). The desktop keeps NO legal
+   * tables: the versioned agreements (per-role user agreements + privacy
+   * policy) and the proof-of-consent ledger live in the cloud database.
+   * Every /api/legal-documents* verb is forwarded transparently:
+   *   - GET  /api/legal-documents            — public active documents
+   *     (register forms, staff-create dialog, create-agency wizard viewers)
+   *   - GET/POST /api/legal-documents/admin, PUT …/admin/activate,
+   *     GET …/admin/consents — SUPER_ADMIN Legal console (auth header
+   *     forwarded unchanged; the cloud's requireAdmin enforces the role).
+   * Offline → 503 CLOUD_UNREACHABLE; the consent block keeps its checkboxes
+   * usable in that case and the server still gates the actual submission.
+   */
+  const legalDocsProxy = async (c) => {
+    const search = new URL(c.req.url).search
+    const method = c.req.method.toUpperCase()
+    try {
+      const headers = { 'Content-Type': 'application/json' }
+      const auth = c.req.header('authorization')
+      if (auth) headers.Authorization = auth
+      const init = { method, headers }
+      if (method !== 'GET' && method !== 'HEAD') {
+        const raw = await c.req.text()
+        init.body = raw
+      }
+      const res = await cloudFetchWithRetry(c.req.path + search, init, { timeoutMs: 12000, attempts: 1 })
+      const text = await res.text()
+      let data = null
+      try { data = JSON.parse(text) } catch { data = null }
+      if (data !== null) return c.json(data, res.status)
+      return c.newResponse(text, res.status, { 'Content-Type': res.headers.get('content-type') || 'text/plain' })
+    } catch (err) {
+      console.warn('[LocalAPI] Legal-documents proxy: cloud unreachable:', err?.message || err)
+      return c.json({
+        success: false,
+        error: 'Legal documents require an internet connection — the cloud API is unreachable',
+        code: 'CLOUD_UNREACHABLE',
+      }, 503)
+    }
+  }
+  app.get('/api/legal-documents', legalDocsProxy)
+  app.all('/api/legal-documents/*', legalDocsProxy)
+
+  /**
    * Register a new account — CLOUD-NATIVE operation proxied through the
    * local API. The desktop UI always targets 127.0.0.1:3080 (local-first
    * contract), so without this route account creation was impossible in the
@@ -4714,6 +4769,47 @@ function createApp() {
         return c.json({ success: false, error: 'Token and user required' }, 400)
       }
 
+      // ── SECURITY (0.6.126 audit T1-7): import-session takeover fix ──────
+      // This route used to accept ANY body { token, user } from ANY LAN host
+      // with no auth: a non-JWT token skipped cloud validation entirely and
+      // a JWT-shaped token was accepted offline — the caller then held a
+      // local session with attacker-chosen role/agencyId. Now:
+      //   • non-loopback callers MUST present a real cloud session JWT;
+      //   • when the cloud is unreachable, the JWT signature is verified
+      //     LOCALLY (HS256 + NEXTAUTH_SECRET, timing-safe) before any
+      //     offline import;
+      //   • user claims for non-loopback callers are derived from the
+      //     verified JWT payload, never from the request body.
+      // Loopback callers (the Electron renderer itself) keep today's
+      // offline-first behavior.
+      const incomingReq = (c.env && c.env.incoming) || null
+      const remoteAddr = incomingReq && incomingReq.socket ? String(incomingReq.socket.remoteAddress || '') : ''
+      const isLoopbackRequest = /^(127\.0\.0\.1$|::1$|::ffff:127\.0\.0\.1$)/.test(remoteAddr)
+      const looksLikeCloudJwtT1 = typeof token === 'string' &&
+        token.split('.').length === 3 && token.indexOf('eyJ') === 0
+
+      const verifyHs256JwtLocally = (jwt) => {
+        try {
+          const secret = process.env.NEXTAUTH_SECRET
+          if (!secret) return null
+          const parts = String(jwt).split('.')
+          if (parts.length !== 3) return null
+          const b64 = (s) => Buffer.from(s.replace(/-/g, '+').replace(/_/g, '/'), 'base64')
+          const expected = createHmac('sha256', secret).update(parts[0] + '.' + parts[1]).digest()
+          const sig = b64(parts[2])
+          if (sig.length !== expected.length || !timingSafeEqual(sig, expected)) return null
+          const payload = JSON.parse(b64(parts[1]).toString('utf8'))
+          if (!payload || typeof payload !== 'object' || !payload.id) return null
+          if (typeof payload.exp === 'number' && payload.exp * 1000 < Date.now()) return null
+          return payload
+        } catch { return null }
+      }
+
+      if (!isLoopbackRequest && !looksLikeCloudJwtT1) {
+        console.warn(`[LocalAPI] import-session REFUSED — non-loopback caller (${remoteAddr}) presented a non-JWT token`)
+        return c.json({ success: false, error: 'import-session refused — non-loopback callers must present a cloud session token' }, 403)
+      }
+
       // ── Task 33-C: workspace-LOCK gate (closes the re-import hole) ──────
       // A locked workspace must never be resurrected by re-importing the
       // stale token (the loading-screen fallback and a renderer rehydration
@@ -4738,6 +4834,7 @@ function createApp() {
       // first — never block on unavailability). Validation is capped at ~5s
       // per hop so reloads stay snappy.
       let adopted = null
+      let offlineVerifiedPayload = null
       try {
         // Task 67: a LOCAL-ONLY token (offline device unlock / legacy unlock)
         // is raw hex — the cloud can NEVER recognize it. Validating it used to
@@ -4759,7 +4856,21 @@ function createApp() {
         }
 
         if (!cloudReachable) {
-          console.log('[LocalAPI] Cloud unreachable — importing session offline (offline-first)')
+          if (isLoopbackRequest) {
+            console.log('[LocalAPI] Cloud unreachable — importing session offline (loopback renderer, offline-first)')
+          } else {
+            // SECURITY (T1-7): a non-loopback offline import MUST present a
+            // cryptographically verifiable cloud JWT — signature + expiry
+            // checked against NEXTAUTH_SECRET right here. Previously any
+            // LAN host could inject an arbitrary session while the cloud
+            // was unreachable ("offline-first") with attacker-chosen claims.
+            offlineVerifiedPayload = verifyHs256JwtLocally(token)
+            if (!offlineVerifiedPayload) {
+              console.warn(`[LocalAPI] import-session REFUSED — cloud unreachable and the token could not be verified locally (caller ${remoteAddr})`)
+              return c.json({ success: false, error: 'Cloud unreachable — session token could not be verified' }, 403)
+            }
+            console.log('[LocalAPI] Cloud unreachable — importing session offline from a LOCALLY-VERIFIED cloud JWT (non-loopback caller)')
+          }
         } else {
           let vStatus = 0
           let vData = null
@@ -4809,7 +4920,21 @@ function createApp() {
       }
 
       const finalToken = adopted ? adopted.token : token
-      const finalUser = adopted ? adopted.user : user
+      // SECURITY (T1-7): for a non-loopback offline import the user identity
+      // is derived from the VERIFIED JWT payload — body claims are ignored.
+      const finalUser = adopted
+        ? adopted.user
+        : (offlineVerifiedPayload
+          ? {
+              id: offlineVerifiedPayload.id,
+              username: offlineVerifiedPayload.username || offlineVerifiedPayload.fullName || 'imported',
+              fullName: offlineVerifiedPayload.fullName || '',
+              role: offlineVerifiedPayload.role || 'CUSTOMER',
+              language: offlineVerifiedPayload.language || 'ar',
+              avatarUrl: offlineVerifiedPayload.avatarUrl || null,
+              agencyId: offlineVerifiedPayload.agencyId || null,
+            }
+          : user)
 
       // Set session with the CLOUD token (so LAN failover works with the same token)
       // Task 41 — assignSession records the rotation (stale renderer token
@@ -7994,6 +8119,50 @@ function createApp() {
       // position reassignment loop removed — position is not a schema field
 
       emitEvent('queue:completed', { agencyId, reservation })
+      // 0.6.134 — OFFLINE STATS RECORDING: feed the completed ACTIVE duration
+      // (calledAt → completedAt) into the local ServiceDurationStats mirror so
+      // the offline deterministic ETA engine (lib/eta-local.js, eta-core v2)
+      // self-learns on this desktop exactly like the cloud does. Fire-and-
+      // forget — a stats failure must never affect the business write.
+      try {
+        const etaLocal = require('./lib/eta-local')
+        const durationMinutes =
+          existing && existing.calledAt
+            ? (now.getTime() - new Date(existing.calledAt).getTime()) / 60000
+            : undefined
+        if (Number.isFinite(durationMinutes) && durationMinutes > 0) {
+          let staffId = null
+          if (reservation.counterId) {
+            try {
+              const counterRow = await db.counter.findUnique({
+                where: { id: reservation.counterId },
+                select: { staffId: true },
+              })
+              staffId = counterRow ? counterRow.staffId : null
+            } catch { /* staff tier optional */ }
+          }
+          // businessDefaultMinutes feeds the engine's hard-bounds gate — the
+          // agency average when readable, else the engine default (10).
+          let businessDefaultMinutes
+          try {
+            const agencyRow = await db.agency.findUnique({
+              where: { id: agencyId },
+              select: { averageServiceTime: true },
+            })
+            businessDefaultMinutes = agencyRow ? agencyRow.averageServiceTime : undefined
+          } catch { /* hard-bounds default kicks in */ }
+          etaLocal
+            .recordLocalCompletion(db, {
+              agencyId,
+              serviceId: reservation.serviceId,
+              staffId,
+              businessDefaultMinutes,
+              durationMinutes,
+              completedAt: now,
+            })
+            .catch(() => { /* best-effort */ })
+        }
+      } catch { /* stats recording must never break the completion */ }
       // 0.6.89 — QUEUE event: local completion (service time when calledAt
       // survived on the pre-read).
       require('./lib/queue-event').queueEvent(
@@ -9353,6 +9522,19 @@ function createApp() {
         return c.json({ success: false, error: 'Service and name are required' }, 400)
       }
 
+      // 0.6.149 — manual walk-in CUSTOM SLOT (parity with the cloud route):
+      // optional reservedDate (YYYY-MM-DD, not in the past) + preferredTime
+      // (HH:MM 24h). The ticket is WAITING either way; the callable criteria
+      // (FUTURE_DATE / FIXED_TIME_LATER) keep it non-callable until the slot.
+      const slotReservedDate = typeof body.reservedDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.reservedDate) ? body.reservedDate : ''
+      const slotPreferredTime = typeof body.preferredTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(body.preferredTime) ? body.preferredTime : ''
+      if (slotReservedDate) {
+        const p = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+        if (slotReservedDate < p) {
+          return c.json({ success: false, error: 'Walk-in reservation date cannot be in the past' }, 400)
+        }
+      }
+
       // Task 37-d: open/paused/full gates (mirror of the cloud walk-in path).
       const issuanceGate = await checkQueueIssuanceGates(agencyId)
       if (issuanceGate) return c.json(issuanceGate.body, issuanceGate.status)
@@ -9378,7 +9560,14 @@ function createApp() {
         const central = await callCentralQueueApi(
           'POST',
           '/api/agency/queue/walk-in',
-          { agencyId, serviceId, customerName },
+          {
+            agencyId,
+            serviceId,
+            customerName,
+            // 0.6.149 — forward the custom slot to the central transaction.
+            ...(slotReservedDate ? { reservedDate: slotReservedDate } : {}),
+            ...(slotPreferredTime ? { preferredTime: slotPreferredTime } : {}),
+          },
           { idempotencyKey: walkInIdempotencyKey },
         )
         if (central.ok && central.data && central.data.success && central.data.reservation) {
@@ -9426,6 +9615,12 @@ function createApp() {
             isWalkIn: true,
             joinedAt: now,
             estimatedWait: 0,
+            // 0.6.149 — offline custom-slot parity: same columns, same callable
+            // criteria as the cloud, so an offline scheduled walk-in can never
+            // be called early after a later sync/replay.
+            reservedDate: slotReservedDate || null,
+            preferredTime: slotPreferredTime || null,
+            fixedTimeEnabled: !!slotPreferredTime,
           },
         })
         // Keep the global issued-number cursor in lockstep (same transaction).
@@ -13535,7 +13730,10 @@ function createApp() {
     // this desktop's LAN address + local API port in every offer so the
     // discovered device can accept DIRECTLY over the LAN (no cloud hop).
     getLanIp: () => (LAN_ENABLED ? bestLanIp() : null),
-    getHttpPort: () => port,
+    // 0.6.124 — was `() => port` (ReferenceError at module scope — see the
+    // localApiHttpPort declaration). Every pairing offer now carries the
+    // real listening port again.
+    getHttpPort: () => localApiHttpPort,
     // 0.6.104 — kiosk public routes (local-first): the module's new
     // /public/join-queue issues tickets with the SAME queue-issuance plumbing
     // the staff walk-in route above uses — branch queue write lock, outbox
@@ -13561,6 +13759,10 @@ function createApp() {
     const pathMod = require('path')
     const fsMod = require('fs')
     const STATIC_UI_ROOT = pathMod.resolve(__dirname, '..', 'out')
+    // 0.6.127 — LRU for immutable /_next/static chunks (content-hashed →
+    // never change). Caps at 24 entries × ≤2MB each.
+    const STATIC_UI_CACHE_MAX = 24
+    const staticUiCache = new Map()
     const STATIC_MIME = {
       html: 'text/html; charset=utf-8',
       js: 'text/javascript; charset=utf-8',
@@ -13613,7 +13815,7 @@ function createApp() {
       }
       return null
     }
-    app.get('*', (c) => {
+    app.get('*', async (c) => {
       const file = resolveStaticUiFile(c.req.url)
       if (!file) {
         return c.json({ success: false, error: 'Not found', path: c.req.path }, 404)
@@ -13621,16 +13823,36 @@ function createApp() {
       const ext = pathMod.extname(file).slice(1).toLowerCase()
       const mime = STATIC_MIME[ext] || 'application/octet-stream'
       const isHtml = mime.startsWith('text/html')
+      const isImmutableStatic = file.includes(pathMod.join('_next', 'static'))
       const cacheControl = isHtml
         ? 'no-cache'
-        : file.includes(pathMod.join('_next', 'static'))
+        : isImmutableStatic
           ? 'public, max-age=31536000, immutable'
           : 'no-cache'
+      // 0.6.127 perf — this handler serves EVERY lazy view chunk / HTML /
+      // RSC payload the SPA fetches during page navigation, and it used to
+      // do a SYNCHRONOUS fs.readFileSync inside the Electron main process —
+      // blocking the very thread the renderer needs for IPC at exactly the
+      // moment of a navigation (multiplied by the handful of chunk requests
+      // a view switch fires). Async read + a small LRU for immutable
+      // content-hashed chunks keeps navigations smooth.
+      const cached = staticUiCache.get(file)
+      if (cached) {
+        staticUiCache.delete(file)
+        staticUiCache.set(file, cached)
+        return c.body(cached, 200, { 'Content-Type': mime, 'Cache-Control': cacheControl })
+      }
       try {
-        return c.body(fsMod.readFileSync(file), 200, {
-          'Content-Type': mime,
-          'Cache-Control': cacheControl,
-        })
+        const buf = await fsMod.promises.readFile(file)
+        if (isImmutableStatic && buf.length > 0 && buf.length <= 2 * 1024 * 1024) {
+          staticUiCache.set(file, buf)
+          while (staticUiCache.size > STATIC_UI_CACHE_MAX) {
+            const oldest = staticUiCache.keys().next().value
+            if (oldest === undefined) break
+            staticUiCache.delete(oldest)
+          }
+        }
+        return c.body(buf, 200, { 'Content-Type': mime, 'Cache-Control': cacheControl })
       } catch (err) {
         return c.json({ success: false, error: 'Static read failed', detail: err.message }, 500)
       }
@@ -13663,6 +13885,9 @@ function createApp() {
 async function startLocalApi(dbPath, port, options) {
   port = port || DEFAULT_PORT
   options = options || {}
+  // 0.6.124 — mirror the live port for the module-scope route context
+  // (see the localApiHttpPort declaration above).
+  localApiHttpPort = port
 
   // ── Authoritative local DB startup (spec §3/§28) ────────────────────────
   // Resolves the single authoritative path, migrates a legacy database if
@@ -13766,6 +13991,14 @@ async function startLocalApi(dbPath, port, options) {
       // pauses when the Device Manager switch puts this branch in strict
       // LAN/Wi-Fi-only mode (the cloud is not part of the device protocol).
       isCloudAllowed: () => require('./lib/connection-mode').isCloudAllowed(db),
+      // 0.6.124 — push the deleted-device blocklist to the cloud (~every 90s
+      // of successful reports) so a delete made while offline STILL revokes
+      // the device's cloud-store access (join/heartbeat/print).
+      listTombstones: () => {
+        try {
+          return require('./lib/device-tombstones').listDeviceTombstones()
+        } catch { return [] }
+      },
       diag: diagLog,
     })
     // 0.6.100 — the master machine ASKS ITS OPERATOR: when an unknown device
@@ -14092,12 +14325,37 @@ async function startLocalApi(dbPath, port, options) {
     }
     printRelayListener = printRelayHandler.startPrintRelayListener({
       port: BLASTI_LAN_PORTS.PRINT_RELAY,
+      // SECURITY (T1-8): bind like the main API (BLASTI_LAN_BIND) — a
+      // loopback-only desktop no longer exposes the print relay to the LAN.
+      hostname: BIND_ADDRESS,
       verifyCaller: verifyPrintRelayCaller,
       getDb: () => db,
       log: (m) => console.log('[LocalAPI] [PRINT-RELAY] ' + m),
     })
   } catch (err) {
     console.warn('[LocalAPI] print-relay listener unavailable (non-fatal):', err && err.message)
+  }
+
+  // 0.6.121 — DEDICATED OFFLINE VOICE-CALLING SERVICE (user mandate: "to the
+  // tv screen add voice calling in all three languages — dedicated service,
+  // free and open source tools, works offline locally"): bind the tiny
+  // espeak-ng-WASM synthesizer listener on the predetermined port :3084
+  // (lib/lan-ports.js). TV boards fetch announcement WAVs (ar/fr/en) from
+  // this LAN port instead of depending on any cloud TTS. A failed bind
+  // degrades gracefully — the TV falls back to its browser voice.
+  try {
+    const { startVoiceService } = require('./lib/voice-service')
+    const { BLASTI_LAN_PORTS: voicePorts } = require('./lib/lan-ports')
+    voiceListener = startVoiceService({
+      port: voicePorts.VOICE_TTS,
+      // SECURITY (T1-8): bind like the main API + token-gate /speak for
+      // non-loopback callers (device token or session token).
+      hostname: BIND_ADDRESS,
+      verifyCaller: verifyPrintRelayCaller,
+      log: (m) => console.log('[LocalAPI] [VOICE] ' + m),
+    })
+  } catch (err) {
+    console.warn('[LocalAPI] voice service unavailable (non-fatal):', err && err.message)
   }
 
   // 0.6.67 — warm the cloud connection NOW (background, non-blocking): the
@@ -14320,6 +14578,66 @@ async function startLocalApi(dbPath, port, options) {
         } catch { /* log only */ }
       }
     })
+
+    // 0.6.126 — CLOUD DEVICE REVOCATION: a device deleted or unpaired in the
+    // CLOUD registry must lose access on the LAN too. The desktop keeps a
+    // MIRROR row with the SAME canonical token; without this handler the
+    // deleted kiosk kept heartbeating to the desktop and issuing tickets
+    // forever (field fault: "the deleted devices from registered devices list
+    // still can connect and access and create reservations normally"). The
+    // mirror row is deleted (commands wiped), the fingerprint tombstoned (a
+    // discover-register can never mint it again), and the manager UI is told
+    // instantly. The kiosk's next heartbeat 401s → it clears its credentials
+    // and returns to the waiting-for-pairing state.
+    localRealtime.setCloudDeviceRevocationHandler(async (event) => {
+      try {
+        if (!db || !event || typeof event !== 'object') return
+        const fingerprint = typeof event.deviceFingerprint === 'string' && event.deviceFingerprint ? event.deviceFingerprint : ''
+        const revokedId = typeof event.deviceId === 'string' && event.deviceId ? event.deviceId : ''
+        const revokedIp = typeof event.ipAddress === 'string' && event.ipAddress ? event.ipAddress : ''
+        const deviceName = typeof event.deviceName === 'string' ? event.deviceName : (revokedId || 'device')
+        const deviceType = typeof event.deviceType === 'string' ? event.deviceType : undefined
+        const reason = typeof event.reason === 'string' ? event.reason : 'revoked-in-cloud'
+        // Match the mirror row: the cloud row's id NEVER equals the local id,
+        // so the fingerprint is the primary key; token/ip/name are fallbacks.
+        let row = null
+        if (fingerprint) {
+          row = await db.agencyDevice.findFirst({ where: { deviceFingerprint: fingerprint } }).catch(() => null)
+        }
+        if (!row && revokedIp) {
+          row = await db.agencyDevice.findFirst({ where: { ipAddress: revokedIp, status: { not: 'DISABLED' } } }).catch(() => null)
+        }
+        if (!row) return // no local mirror — nothing to revoke here
+        const revokedAgencyId = row.agencyId || 'system'
+        await db.deviceCommand.deleteMany({ where: { deviceId: row.id } }).catch(() => null)
+        await db.agencyDevice.delete({ where: { id: row.id } }).catch(() => null)
+        if (fingerprint) {
+          try {
+            require('./lib/device-tombstones').addDeviceTombstone(fingerprint, {
+              name: row.name,
+              type: row.type,
+              ipAddress: row.ipAddress,
+              agencyId: row.agencyId,
+            })
+          } catch { /* tombstone best-effort */ }
+        }
+        localRealtime.broadcastLocalRealtime('agency-device:disconnected', {
+          agencyId: revokedAgencyId,
+          deviceId: revokedId,
+          deviceName: row.name || deviceName,
+          deviceType: deviceType || row.type,
+          reason: 'revoked-' + reason,
+        })
+        try {
+          require('./lib/device-event').deviceEvent('revoke_applied',
+            `Device revoked in the cloud — local mirror deleted: ${row.name || row.id}`,
+            { deviceId: row.id, deviceName: row.name || deviceName, deviceType: deviceType || row.type, agencyId: revokedAgencyId, status: 'REVOKED', reason })
+        } catch { /* log only */ }
+        if (diagLog) diagLog('AGENCY-DEVICE cloud revocation applied to local mirror: ' + (row.name || row.id))
+      } catch (revApplyErr) {
+        console.warn('[LocalAPI] cloud device-revocation handler failed (non-fatal):', revApplyErr && revApplyErr.message)
+      }
+    })
   } catch (rtErr) {
     console.warn('[LocalAPI] Local realtime init failed (non-fatal — interval sync unaffected):', rtErr.message)
   }
@@ -14376,6 +14694,13 @@ function stopLocalApi() {
     if (printRelayListener && typeof printRelayListener.stop === 'function') {
       printRelayListener.stop()
       printRelayListener = null
+    }
+  } catch { /* non-fatal */ }
+  // 0.6.121 — release the dedicated voice-calling listener (:3084).
+  try {
+    if (voiceListener && typeof voiceListener.stop === 'function') {
+      voiceListener.stop()
+      voiceListener = null
     }
   } catch { /* non-fatal */ }
   // r21-8: release counters controlled by the closing session BEFORE the DB

@@ -35,6 +35,9 @@ import {
   RefreshCw,
   Clock,
   Terminal,
+  Wrench,
+  Layers,
+  Info,
 } from 'lucide-react';
 
 // ─── Types ─────────────────────────────────────────────────────────
@@ -52,6 +55,32 @@ interface VpsRepo {
   error?: string;
 }
 
+interface ToolInfo {
+  name: string;
+  installed: boolean;
+  version: string | null;
+  path: string | null;
+}
+
+interface SdkPackages {
+  platforms: string[];
+  buildTools: string[];
+  platformTools: boolean;
+  cmdlineTools: boolean;
+  sources: boolean;
+}
+
+interface BuildToolchain {
+  javaHome: string | null;
+  javaVersion: number | null;
+  javaVersionFromEnvFile: number | null;
+  keytoolPath: string | null;
+  androidSdk: string | null;
+  sdkPackages: SdkPackages | null;
+  gradleWrapperVersion: string | null;
+  ready: boolean;
+}
+
 interface VpsData {
   vps: {
     hostname: string;
@@ -66,6 +95,10 @@ interface VpsData {
     apiVersion: string;
     nodeEnv: string | null;
     repo: VpsRepo | null;
+    // 0.6.137 — richer overview (older API servers omit these entirely)
+    osInfo?: { distro: string | null; arch: string; timezone: string | null; serverTime: string };
+    tools?: ToolInfo[];
+    buildEnv?: BuildToolchain;
     now: string;
   };
 }
@@ -329,6 +362,125 @@ export function AdminVpsStatus() {
               </p>
             </div>
           </div>
+
+          {/* ── 0.6.137 — System details (OS / kernel / arch / timezone) ── */}
+          {v.osInfo && (
+            <div className="rounded-xl border border-border/60 bg-muted/30 p-3 space-y-2">
+              <span className="text-xs font-medium flex items-center gap-1.5">
+                <Info className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                {isRTL ? 'تفاصيل النظام' : 'System details'}
+              </span>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1.5 text-[11px]">
+                {([
+                  [isRTL ? 'التوزيعة' : 'Distro', v.osInfo.distro ?? '—'],
+                  [isRTL ? 'النواة' : 'Kernel', v.osRelease],
+                  [isRTL ? 'المعمارية' : 'Arch', v.osInfo.arch],
+                  [isRTL ? 'المنطقة الزمنية' : 'Timezone', v.osInfo.timezone ?? '—'],
+                  [isRTL ? 'بيئة التشغيل' : 'Runtime', v.runtime],
+                  ['API', `v${v.apiVersion}${v.nodeEnv ? ` · ${v.nodeEnv}` : ''}`],
+                ] as Array<[string, string]>).map(([label, value]) => (
+                  <div key={label} className="min-w-0">
+                    <p className="text-muted-foreground">{label}</p>
+                    <p className="font-medium truncate" title={value}>{value}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* ── 0.6.137 — Android build toolchain (JDK / keytool / SDK) ── */}
+          {v.buildEnv && (
+            <div className="rounded-xl border border-border/60 bg-muted/30 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-xs font-medium flex items-center gap-1.5">
+                  <Layers className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                  {isRTL ? 'بيئة بناء Android (AAB/APK)' : 'Android build toolchain (AAB/APK)'}
+                </span>
+                {v.buildEnv.ready ? (
+                  <Badge className="bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400 text-[10px] px-1.5 py-0">
+                    {isRTL ? 'جاهز' : 'ready'}
+                  </Badge>
+                ) : (
+                  <Badge className="bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400 text-[10px] px-1.5 py-0">
+                    {isRTL ? 'غير مكتمل' : 'incomplete'}
+                  </Badge>
+                )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-[11px]">
+                <div className="min-w-0">
+                  <p className="text-muted-foreground">{isRTL ? 'جافا (JDK)' : 'Java (JDK)'}</p>
+                  <p className="font-medium truncate" title={v.buildEnv.javaHome ?? undefined}>
+                    {v.buildEnv.javaHome
+                      ? `JDK ${v.buildEnv.javaVersion ?? v.buildEnv.javaVersionFromEnvFile ?? '?'}${v.buildEnv.gradleWrapperVersion ? ` · Gradle ${v.buildEnv.gradleWrapperVersion}` : ''}`
+                      : isRTL ? 'غير مثبت' : 'not installed'}
+                  </p>
+                  {v.buildEnv.javaHome && <p className="text-[10px] text-muted-foreground truncate" dir="ltr">{v.buildEnv.javaHome}</p>}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-muted-foreground">keytool</p>
+                  <p className="font-medium truncate" title={v.buildEnv.keytoolPath ?? undefined}>
+                    {v.buildEnv.keytoolPath ? (isRTL ? 'متوفر' : 'available') : isRTL ? 'غير متوفر' : 'missing'}
+                  </p>
+                </div>
+                <div className="min-w-0">
+                  <p className="text-muted-foreground">Android SDK</p>
+                  <p className="font-medium truncate" title={v.buildEnv.androidSdk ?? undefined}>
+                    {v.buildEnv.androidSdk ?? (isRTL ? 'غير مثبت' : 'not installed')}
+                  </p>
+                </div>
+                <div className="min-w-0">
+                  <p className="text-muted-foreground">{isRTL ? 'حزم SDK' : 'SDK packages'}</p>
+                  {v.buildEnv.sdkPackages ? (
+                    <p className="font-medium truncate" dir="ltr" title={v.buildEnv.sdkPackages.platforms.concat(v.buildEnv.sdkPackages.buildTools).join(', ')}>
+                      {[
+                        ...v.buildEnv.sdkPackages.platforms,
+                        ...v.buildEnv.sdkPackages.buildTools.map((bt) => `build-tools ${bt}`),
+                        v.buildEnv.sdkPackages.platformTools ? 'platform-tools' : '',
+                        v.buildEnv.sdkPackages.cmdlineTools ? 'cmdline-tools' : '',
+                      ].filter(Boolean).join(' · ') || '—'}
+                    </p>
+                  ) : (
+                    <p className="font-medium">—</p>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ── 0.6.137 — Installed packages, kits & tools ── */}
+          {v.tools && v.tools.length > 0 && (
+            <div className="rounded-xl border border-border/60 bg-muted/30 p-3 space-y-2">
+              <span className="text-xs font-medium flex items-center gap-1.5">
+                <Wrench className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                {isRTL ? 'الحزم والأدوات المثبتة' : 'Installed packages, kits & tools'}
+              </span>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-1.5 max-h-56 overflow-y-auto custom-scrollbar pe-1">
+                {v.tools.map((tool) => (
+                  <div
+                    key={tool.name}
+                    className={`rounded-lg border p-2 space-y-0.5 ${
+                      tool.installed
+                        ? 'border-green-200/60 dark:border-green-800/40 bg-green-50/40 dark:bg-green-900/10'
+                        : 'border-border/60 bg-background/40'
+                    }`}
+                    title={tool.path ?? undefined}
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {tool.installed ? (
+                        <CheckCircle2 className="h-3 w-3 text-green-600 shrink-0" />
+                      ) : (
+                        <span className="h-3 w-3 rounded-full border border-muted-foreground/40 shrink-0" />
+                      )}
+                      <span className="text-[11px] font-medium truncate" dir="ltr">{tool.name}</span>
+                    </div>
+                    <p className="text-[10px] text-muted-foreground truncate" dir="ltr">
+                      {tool.installed ? (tool.version ?? (isRTL ? 'مثبت' : 'installed')) : (isRTL ? 'غير مثبت' : 'not installed')}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* ── Currently served build ── */}
           <div className="rounded-xl border border-border/60 bg-muted/30 p-3 space-y-2">

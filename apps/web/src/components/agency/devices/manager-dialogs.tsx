@@ -14,6 +14,8 @@
  */
 
 import { useState, useEffect } from 'react';
+import { type TranslationKeys } from '@/i18n';
+import { useLanguage } from '@/hooks/use-language';
 import QRCode from 'qrcode';
 import { Button } from '@/components/ui/button';
 import {
@@ -25,11 +27,15 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
+import { Switch } from '@/components/ui/switch';
+import { Slider } from '@/components/ui/slider';
 import {
-  Copy, ExternalLink, Loader2, QrCode, Monitor, Unplug, Trash2, RefreshCw,
+  Copy, ExternalLink, Loader2, QrCode, Monitor, Unplug, Trash2, RefreshCw, Volume2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { TranslationKeys } from '@/i18n';
+// 0.6.121 — voice-calling settings + live test (dedicated offline TTS service).
+import { parseVoiceCalling, playTestAnnouncement, type VoiceCallingConfig } from '@/lib/tv-voice';
 import {
   type AgencyDevice, type Branch, type DeviceType, type ConnectionType,
   type DeviceStatus, type ScreenLayout, type CommandType, type DisplaySettings,
@@ -74,6 +80,38 @@ export function EditDeviceDialog({
 }) {
   const isTvLike = form.type === 'TV' || form.type === 'DISPLAY';
 
+  // ── 0.6.121 — voice-calling form state (rides in displaySettings JSON) ──
+  const vc: VoiceCallingConfig = (form.displaySettings && typeof form.displaySettings === 'object'
+    ? (form.displaySettings as { voiceCalling?: VoiceCallingConfig }).voiceCalling
+    : undefined) || {};
+  const [voiceTesting, setVoiceTesting] = useState(false);
+  const updateVc = (patch: Partial<VoiceCallingConfig>) => {
+    onFormChange({
+      displaySettings: {
+        ...form.displaySettings,
+        voiceCalling: { ...vc, ...patch },
+      },
+    });
+  };
+  const vcLangs = vc.languages ?? ['ar', 'fr', 'en'];
+  const toggleVcLang = (l: 'ar' | 'fr' | 'en') => {
+    const next = vcLangs.includes(l) ? vcLangs.filter((x) => x !== l) : [...vcLangs, l];
+    if (next.length === 0) return; // at least one language must stay on
+    // Canonical cycle order (ar → fr → en) regardless of toggle order.
+    updateVc({ languages: (['ar', 'fr', 'en'] as const).filter((x) => next.includes(x)) });
+  };
+  const testVoiceCalling = async () => {
+    setVoiceTesting(true);
+    try {
+      const ok = await playTestAnnouncement(parseVoiceCalling(form.displaySettings));
+      if (!ok) toast.error(t('dmVoiceUnavailable'));
+    } catch {
+      toast.error(t('dmVoiceUnavailable'));
+    } finally {
+      setVoiceTesting(false);
+    }
+  };
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto" dir={rtl ? 'rtl' : 'ltr'}>
@@ -85,7 +123,7 @@ export function EditDeviceDialog({
         <div className="space-y-4">
           <div className="grid gap-2">
             <Label htmlFor="dev-name">{t('deviceName')}</Label>
-            <Input id="dev-name" value={form.name} onChange={(e) => onFormChange({ name: e.target.value })} placeholder="Reception TV" />
+            <Input id="dev-name" value={form.name} onChange={(e) => onFormChange({ name: e.target.value })} placeholder={t('deviceNameTvPlaceholder' as TranslationKeys)} />
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -152,6 +190,87 @@ export function EditDeviceDialog({
                   })}
               </div>
               <p className="text-xs text-muted-foreground">{t('dmScreenStyleHint')}</p>
+            </div>
+          )}
+
+          {/* 0.6.121 — VOICE CALLING (TV screens): the owner enables the offline
+              announcement voice, picks the language cycle (Arabic / French /
+              English), tunes volume + speech rate, and hears a live test —
+              all persisted in displaySettings.voiceCalling on the TV row. */}
+          {isTvLike && (
+            <div className="grid gap-3 rounded-xl border bg-muted/30 p-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="space-y-0.5">
+                  <Label htmlFor="dev-voice-calling">{t('dmVoiceCalling')}</Label>
+                  <p className="text-xs text-muted-foreground">{t('dmVoiceDesc')}</p>
+                </div>
+                <Switch
+                  id="dev-voice-calling"
+                  checked={vc.enabled !== false}
+                  onCheckedChange={(v) => updateVc({ enabled: v })}
+                />
+              </div>
+              {vc.enabled !== false && (
+                <>
+                  <div className="grid gap-1.5">
+                    <Label className="text-xs">{t('dmVoiceLanguages')}</Label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(['ar', 'fr', 'en'] as const).map((l) => {
+                        const active = vcLangs.includes(l);
+                        return (
+                          <button
+                            key={l}
+                            type="button"
+                            onClick={() => toggleVcLang(l)}
+                            className={`rounded-lg border px-2 py-1.5 text-xs transition-colors ${
+                              active
+                                ? 'border-emerald-500 bg-emerald-50 font-medium text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                                : 'bg-background text-muted-foreground hover:bg-muted/60'
+                            }`}
+                          >
+                            {l === 'ar' ? t('dmVoiceLangAr') : l === 'fr' ? t('dmVoiceLangFr') : t('dmVoiceLangEn')}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="grid gap-1.5">
+                    <Label className="text-xs">
+                      {t('dmVoiceVolume')} · {Math.round((vc.volume ?? 0.9) * 100)}%
+                    </Label>
+                    <Slider
+                      value={[Math.round((vc.volume ?? 0.9) * 100)]}
+                      min={0}
+                      max={100}
+                      step={5}
+                      onValueChange={(vals) => updateVc({ volume: (Array.isArray(vals) ? vals[0] : vals) / 100 })}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="grid gap-1.5">
+                      <Label className="text-xs">{t('dmVoiceSpeed')}</Label>
+                      <Select
+                        value={vc.speed ?? 'normal'}
+                        onValueChange={(v) => updateVc({ speed: v as VoiceCallingConfig['speed'] })}
+                      >
+                        <SelectTrigger><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="slow">{t('dmVoiceSpeedSlow')}</SelectItem>
+                          <SelectItem value="normal">{t('dmVoiceSpeedNormal')}</SelectItem>
+                          <SelectItem value="fast">{t('dmVoiceSpeedFast')}</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="grid gap-1.5">
+                      <Label className="text-xs">{t('dmVoiceTest')}</Label>
+                      <Button type="button" variant="outline" className="gap-1.5" onClick={testVoiceCalling} disabled={voiceTesting}>
+                        {voiceTesting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Volume2 className="h-4 w-4" />}
+                        {t('dmVoiceTestPlay')}
+                      </Button>
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
           )}
 
@@ -390,6 +509,8 @@ export function KioskCredDialog({
   onCopyField: (text: string, field: string) => void;
   onRegenerate: () => void;
 }) {
+  // 0.6.143 i18n audit — this dialog has no t prop; resolve from the language store.
+  const { t } = useLanguage();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md" dir={rtl ? 'rtl' : 'ltr'}>
@@ -406,7 +527,7 @@ export function KioskCredDialog({
                 <p className="text-xs text-muted-foreground">{getLocalizedString('رمز الاقتران', 'Code d\'appariement', 'Pairing code', lang)}</p>
                 <p className="text-2xl font-black tracking-[0.2em] tabular-nums" dir="ltr">{pairingCode}</p>
               </div>
-              <Button variant="ghost" size="icon" onClick={() => onCopyField(pairingCode, 'code')} aria-label="copy code">
+              <Button variant="ghost" size="icon" onClick={() => onCopyField(pairingCode, 'code')} aria-label={t('copyCode' as TranslationKeys)}>
                 {copiedField === 'code' ? <Copy className="h-4 w-4 text-emerald-500" /> : <Copy className="h-4 w-4" />}
               </Button>
             </div>
@@ -421,7 +542,7 @@ export function KioskCredDialog({
                     ? getLocalizedString('إخفاء', 'Masquer', 'Hide', lang)
                     : getLocalizedString('إظهار', 'Afficher', 'Show', lang)}
                 </Button>
-                <Button variant="ghost" size="icon" onClick={() => onCopyField(token, 'token')} aria-label="copy token">
+                <Button variant="ghost" size="icon" onClick={() => onCopyField(token, 'token')} aria-label={t('copyToken' as TranslationKeys)}>
                   {copiedField === 'token' ? <Copy className="h-4 w-4 text-emerald-500" /> : <Copy className="h-4 w-4" />}
                 </Button>
               </div>
@@ -460,6 +581,8 @@ export function CreateKioskDialog({
   onSubmit: () => void;
   onCopyField: (text: string, field: string) => void;
 }) {
+  // 0.6.143 i18n audit — this dialog has no t prop; resolve from the language store.
+  const { t } = useLanguage();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md" dir={rtl ? 'rtl' : 'ltr'}>
@@ -474,13 +597,13 @@ export function CreateKioskDialog({
                 <p className="text-xs text-muted-foreground">{getLocalizedString('رمز الاقتران', 'Code', 'Pairing code', lang)}</p>
                 <p className="text-2xl font-black tracking-[0.2em] tabular-nums" dir="ltr">{result.pairingCode}</p>
               </div>
-              <Button variant="ghost" size="icon" onClick={() => onCopyField(result.pairingCode, 'code')} aria-label="copy">
+              <Button variant="ghost" size="icon" onClick={() => onCopyField(result.pairingCode, 'code')} aria-label={t('copy' as TranslationKeys)}>
                 <Copy className="h-4 w-4" />
               </Button>
             </div>
             <div className="flex items-center justify-between rounded-xl border p-3">
               <p className="truncate font-mono text-xs" dir="ltr">{result.deviceToken}</p>
-              <Button variant="ghost" size="icon" onClick={() => onCopyField(result.deviceToken, 'token')} aria-label="copy">
+              <Button variant="ghost" size="icon" onClick={() => onCopyField(result.deviceToken, 'token')} aria-label={t('copy' as TranslationKeys)}>
                 <Copy className="h-4 w-4" />
               </Button>
             </div>
@@ -493,7 +616,7 @@ export function CreateKioskDialog({
             <div className="space-y-4 py-2">
               <div className="grid gap-2">
                 <Label htmlFor="kiosk-name">{getLocalizedString('اسم الكيوسك', 'Nom du kiosque', 'Kiosk name', lang)}</Label>
-                <Input id="kiosk-name" value={name} onChange={(e) => onNameChange(e.target.value)} placeholder="Entrance kiosk" />
+                <Input id="kiosk-name" value={name} onChange={(e) => onNameChange(e.target.value)} placeholder={t('deviceNameKioskPlaceholder' as TranslationKeys)} />
               </div>
               <div className="grid gap-2">
                 <Label>{getLocalizedString('الفرع', 'Succursale', 'Branch', lang)}</Label>
@@ -535,6 +658,8 @@ export function TvPreviewDialog({
   onOpenChange: (open: boolean) => void;
   onCopyUrl: (url: string) => void;
 }) {
+  // 0.6.143 i18n audit — this dialog has no t prop; resolve from the language store.
+  const { t } = useLanguage();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg" dir={rtl ? 'rtl' : 'ltr'}>
@@ -548,10 +673,10 @@ export function TvPreviewDialog({
         <div className="space-y-3 py-2">
           <div className="flex items-center gap-2">
             <Input readOnly value={boardUrl} dir="ltr" className="text-xs" />
-            <Button variant="outline" size="icon" onClick={() => onCopyUrl(boardUrl)} aria-label="copy url">
+            <Button variant="outline" size="icon" onClick={() => onCopyUrl(boardUrl)} aria-label={t('copyUrl' as TranslationKeys)}>
               <Copy className="h-4 w-4" />
             </Button>
-            <Button size="icon" onClick={() => window.open(boardUrl, '_blank')} aria-label="open url">
+            <Button size="icon" onClick={() => window.open(boardUrl, '_blank')} aria-label={t('openUrl' as TranslationKeys)}>
               <ExternalLink className="h-4 w-4" />
             </Button>
           </div>

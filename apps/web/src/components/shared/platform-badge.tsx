@@ -48,7 +48,7 @@ function PlatformBadgeInner() {
   return (
     <Badge
       variant="outline"
-      className={`gap-1 text-[10px] font-medium px-2 py-0.5 ${colorMap[currentPlatform]}`}
+      className={`gap-1 text-[10px] font-medium px-2 py-0.5 hidden xl:inline-flex ${colorMap[currentPlatform]}`}
     >
       <span className="text-xs">{getPlatformIcon(currentPlatform)}</span>
       {getPlatformLabel(currentPlatform)}

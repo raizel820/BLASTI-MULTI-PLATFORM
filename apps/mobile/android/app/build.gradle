@@ -1,3 +1,4 @@
+import groovy.json.JsonSlurper
 apply plugin: 'com.android.application'
 
 // Optional release signing via environment variables (used by CI).
@@ -30,18 +31,127 @@ def blastiKeystoreConfigured = blastiKeystorePath != null && !blastiKeystorePath
 //       -keypass blasti-mobile -keyalg RSA -keysize 2048 -validity 10950 \
 //       -dname "CN=BLASTI Mobile, O=BLASTI, C=NG"
 // A per-run key still wins when BLASTI_KEYSTORE_PATH is provided (see above).
+
+// ─── UPLOADED RELEASE KEY (0.6.133 — Public Apps Settings → App Signing) ────
+// The admin can upload a signing keystore + its passwords from the cloud
+// admin UI (POST /api/app-signing). Since 0.6.137 the API stores the key
+// OUTSIDE the repo (~/.blasti/signing/release-key.<ext>, 0600) and its
+// passwords AES-256-GCM-ENCRYPTED in blasti-release-signing.json
+// (storePasswordEnc/keyPasswordEnc — "enc:v1:…"). build.gradle therefore
+// reads ONLY the plaintext password fields when present (legacy v1 config);
+// for the v2 encrypted format the API build route and scripts/gradle.js
+// decrypt IN MEMORY and pass BLASTI_KEYSTORE_PASSWORD / BLASTI_KEY_PASSWORD
+// — this signingConfig falls back to them so the JSON on disk never needs
+// plaintext secrets. The config and the key path are GITIGNORED / machine-
+// local — they never travel by git.
+//   legacy v1 (local dev): { "storeFile": "uploaded-signing/<name>",
+//     "storeType": "PKCS12"|"JKS", "storePassword": "...", "keyAlias": "...",
+//     "keyPassword": "...", "originalName": "...", "sha256": "…", "updatedAt": "…" }
+// PRIORITY (release buildType): uploaded key > CI env vars > stable keystore.
+// The admin explicitly chose their key in the UI, so it outranks the
+// machine-local env/stable sources. bundleRelease (AAB) and assembleRelease
+// (APK) both sign with whatever this resolves to. The config and the key
+// material are GITIGNORED — they never leave the build machine by git.
+
+def signingCfgFile = rootProject.file('blasti-release-signing.json')
+def uploadedSigning = null
+def uploadedKeystoreFile = null
+if (signingCfgFile.exists()) {
+    try {
+        def parsed = new JsonSlurper().parseText(signingCfgFile.text)
+        // 0.6.138 FIX: bare String(...) is not a callable method in Groovy —
+        // it threw MissingMethodException ("Could not find method String()
+        // for arguments […]") that this catch swallowed, so the UPLOADED key
+        // was silently IGNORED and release signing fell through to the env/
+        // stable sources (visible in build-1796118899501: "present but
+        // unreadable"). Plain property access + toString() instead.
+        def storeFileValue = parsed?.storeFile ? parsed.storeFile.toString() : ''
+        def candidate = storeFileValue ? rootProject.file(storeFileValue) : null
+        if (parsed && storeFileValue && candidate != null && candidate.exists()) {
+            uploadedSigning = parsed
+            uploadedKeystoreFile = candidate
+        }
+    } catch (Exception ignored) {
+        logger.warn("blasti-release-signing.json is present but unreadable — ignored (${ignored.message})")
+    }
+}
+def uploadedSigningConfigured = uploadedSigning != null
+
 def stableKeystoreFile = file('blasti-signing.p12')
 def stableKeystoreExists = stableKeystoreFile.exists()
 
+// ─── WEB BUNDLE FLAVOR GUARD (0.6.141 — "Android Studio gave me a DEV app") ─
+// The Android WebView bundle (app/src/main/assets/public/) is NOT committed —
+// it is produced by the Next.js static export + `cap sync`. Its flavor
+// depends on HOW that export ran:
+//   PRODUCTION (BLASTI_MOBILE_BUILD=1): apps/mobile/.env.production applied —
+//       baked https://blastidz.online + NEXT_PUBLIC_SERVER_DISCOVERY=0
+//       (production lock: no LAN scan, no manual server-address prompt).
+//   DEV (no marker / flag off): emulator defaults + full runtime discovery —
+//       the login screen asks for the server address manually. This is the
+//       "development version" users got from Android Studio release builds:
+//       ▶ Run / Generate Signed APK does NOT rebuild the web bundle, so it
+//       packaged whatever dev-flavored assets were last synced.
+// next.config.ts bakes blasti-edition.json into the export (cap sync copies
+// it into the assets) recording `mobileRelease` + `serverDiscoveryLocked`.
+// RELEASE builds REFUSE a missing/dev marker BEFORE compiling anything;
+// debug builds (the emulator workflow) only warn.
+// Escape hatch (know what you are doing): -Pblasti.allowDevWebBundle=true
+// or BLASTI_ALLOW_DEV_WEBBUNDLE=1.
+def webBundleMarker = file('src/main/assets/public/blasti-edition.json')
+def webBundleMarkerText = ''
+def webBundleIsProduction = false
+if (webBundleMarker.exists()) {
+    try {
+        def marker = new JsonSlurper().parseText(webBundleMarker.text)
+        def markerEdition = marker?.edition ? marker.edition.toString() : '?'
+        def markerVersion = marker?.version ? marker.version.toString() : '?'
+        def markerApiUrl = marker?.apiUrl ? marker.apiUrl.toString() : ''
+        webBundleIsProduction = (marker?.mobileRelease == true) && (marker?.serverDiscoveryLocked == true)
+        webBundleMarkerText = "edition=${markerEdition} version=${markerVersion}${markerApiUrl ? " api=${markerApiUrl}" : ''}"
+    } catch (Exception ignored) {
+        logger.warn("blasti-edition.json in the web bundle is unreadable — treated as a DEV bundle (${ignored.message})")
+    }
+}
+def allowDevWebBundle = String.valueOf(
+    project.findProperty('blasti.allowDevWebBundle') ?: System.getenv('BLASTI_ALLOW_DEV_WEBBUNDLE') ?: ''
+).toLowerCase() in ['1', 'true']
+
+tasks.matching { it.name in ['assembleRelease', 'bundleRelease'] }.configureEach {
+    doFirst {
+        if (!webBundleMarker.exists()) {
+            throw new GradleException(
+                "RELEASE build refused: the synced web bundle carries NO build marker (src/main/assets/public/blasti-edition.json missing) — the WebView assets were not produced by the release pipeline. " +
+                "Fix in one command, then build release again:  bun run build:mobile"
+            )
+        }
+        if (!webBundleIsProduction && !allowDevWebBundle) {
+            throw new GradleException(
+                "RELEASE build refused: the synced web bundle is a DEV flavor (${webBundleMarkerText}) — it ships the emulator defaults + LAN discovery with a MANUAL server-address prompt instead of the baked production server (https://blastidz.online, discovery locked). " +
+                "Fix in one command, then build release again:  bun run build:mobile   " +
+                "(escape hatch if you really want a dev-flavored release: -Pblasti.allowDevWebBundle=true)"
+            )
+        }
+        logger.lifecycle("Web bundle verified: PRODUCTION flavor (${webBundleMarkerText}).")
+    }
+}
+tasks.matching { it.name in ['assembleDebug', 'bundleDebug'] }.configureEach {
+    doFirst {
+        if (!webBundleIsProduction) {
+            logger.warn("WEB BUNDLE IS A DEV FLAVOR (${webBundleMarkerText ?: 'no blasti-edition.json marker'}) — continuing the DEBUG build (emulator/dev workflow). Release builds REFUSE this bundle: run 'bun run build:mobile' to bake the production server config first.")
+        }
+    }
+}
+
 android {
-    namespace = "com.blasti.mobile"
+    namespace = "com.blasti.dz"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.blasti.mobile"
+        applicationId "com.blasti.dz"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 6118
-        versionName "0.6.118"
+        versionCode 6149
+        versionName "0.6.149"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -67,6 +177,35 @@ android {
                 keyPassword System.getenv("BLASTI_KEY_PASSWORD") ?: System.getenv("BLASTI_KEYSTORE_PASSWORD")
             }
         }
+        if (uploadedSigningConfigured) {
+            // 0.6.137 — passwords resolve v2-encrypted-config → env fallback:
+            //   1. plaintext JSON fields (legacy v1 config, local dev),
+            //   2. env vars injected by routes/app-builds.ts or scripts/gradle.js
+            //      after decrypting the AES-256-GCM ciphertext in memory,
+            //   3. empty (a real Gradle signing failure with a clear message —
+            //      e.g. when someone runs ./gradlew directly on the VPS without
+            //      the supported runners that inject the env).
+            // 0.6.138 FIX: String(...) → toString() (bare String(...) also
+            // threw MissingMethodException here, inside the config block).
+            def uploadedStorePass = uploadedSigning.storePassword ? uploadedSigning.storePassword.toString() : ''
+            if (uploadedStorePass.trim().isEmpty()) {
+                uploadedStorePass = System.getenv("BLASTI_KEYSTORE_PASSWORD") ?: ''
+            }
+            def uploadedKeyPass = uploadedSigning.keyPassword ? uploadedSigning.keyPassword.toString() : ''
+            if (uploadedKeyPass.trim().isEmpty()) {
+                uploadedKeyPass = System.getenv("BLASTI_KEY_PASSWORD") ?: uploadedStorePass
+            }
+            if (uploadedStorePass.trim().isEmpty()) {
+                logger.warn("UPLOADED signing key has no resolvable password (v2 encrypted config without the injected env, or empty fields) — release artifacts will fail to sign. Run the build via the server builder or scripts/gradle.js.")
+            }
+            blastiUploaded {
+                storeFile uploadedKeystoreFile
+                storeType (uploadedSigning.storeType ?: 'PKCS12').toString()
+                storePassword uploadedStorePass
+                keyAlias (uploadedSigning.keyAlias ?: 'blasti').toString()
+                keyPassword uploadedKeyPass
+            }
+        }
     }
     buildTypes {
         debug {
@@ -81,7 +220,10 @@ android {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
-            if (blastiKeystoreConfigured) {
+            // Priority: uploaded key (admin UI) > CI env > stable keystore.
+            if (uploadedSigningConfigured) {
+                signingConfig signingConfigs.blastiUploaded
+            } else if (blastiKeystoreConfigured) {
                 signingConfig signingConfigs.ciRelease
             } else if (stableKeystoreExists) {
                 signingConfig signingConfigs.blastiStable
@@ -98,6 +240,21 @@ repositories {
 
 dependencies {
     implementation fileTree(include: ['*.jar'], dir: 'libs')
+    // 0.6.139 — Firebase BoM (the Firebase console "Add the Google services
+    // Gradle plugin + Firebase SDKs" step): EVERY Firebase client library in
+    // this module (firebase-analytics declared here; firebase-messaging
+    // arrives transitively via @capacitor/push-notifications) resolves
+    // against ONE compatible version set — no per-library pins to drift.
+    implementation platform('com.google.firebase:firebase-bom:35.2.0')
+    implementation 'com.google.firebase:firebase-analytics'
+    // 0.6.145 — firebase-messaging as a DIRECT compile dependency:
+    // BlastiFirebaseMessagingService (the call-style turn-notification
+    // renderer, extends the Capacitor MessagingService) needs
+    // FirebaseMessagingService/RemoteMessage at COMPILE time. The plugin's
+    // `implementation` scope does not leak them to this module — that is why
+    // every earlier attempt to commit the service failed. Runtime classpath
+    // was already provided by the plugin, so this adds no new runtime code.
+    implementation 'com.google.firebase:firebase-messaging'
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"

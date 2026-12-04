@@ -45,7 +45,7 @@ import {
   Loader2, Tv, Printer, Plus, Settings, Square, CheckCheck, Wifi,
   AlertTriangle, RadioTower, Usb, X, Search, MonitorPlay, Trash2, Unplug,
   Plug, Send, Smartphone, Laptop, Router as RouterIcon, Cpu,
-  Cloud, CloudOff,
+  Cloud, CloudOff, ShieldX, Unlock, Star,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useDiscoveryService } from '@/hooks/use-discovery-service';
@@ -158,7 +158,17 @@ export function DeviceManager() {
 
   const [savedTvIps, setSavedTvIps] = useState<Set<string>>(new Set());
   const [defaultPrinterIp, setDefaultPrinterIp] = useState<string | null>(null);
+  // 0.6.131 — default-TV flag: the registered TV row carrying isDefaultDisplay
+  // (exactly one per agency, or per branch when rows are branch-scoped).
+  // Derived from the devices list — no extra fetch, refreshes with it.
+  const defaultTvDevice = useMemo(
+    () => devices.find((d) => (d.type === 'TV' || d.type === 'DISPLAY') && d.isDefaultDisplay === true) ?? null,
+    [devices],
+  );
   const [busyDeviceId, setBusyDeviceId] = useState<string | null>(null);
+  // 0.6.119 — TV cast screen template: which design a discovery-card cast
+  // opens (rides the cast URL as &layout=… and persists on the TV row).
+  const [tvCastLayout, setTvCastLayout] = useState<ScreenLayout>('TV_CLASSIC');
 
   // 0.6.78 — connect protocol + raw print states (per discovered-device id)
   const [connectingId, setConnectingId] = useState<string | null>(null);
@@ -310,6 +320,9 @@ export function DeviceManager() {
       realtime.subscribe('device:status-changed', fetchDevicesDebounced),
       realtime.subscribe('device:online', fetchDevicesDebounced),
       realtime.subscribe('agency-device:connected', fetchDevicesDebounced),
+      // 0.6.131 — instant default-TV star sync across every open manager
+      // (set/clear broadcasts agency-device:updated from cloud + desktop).
+      realtime.subscribe('agency-device:updated', fetchDevicesDebounced),
     ];
     return () => unsubs.forEach((u) => u());
   }, [agencyId, fetchDevicesDebounced, realtime]);
@@ -413,7 +426,72 @@ export function DeviceManager() {
     ),
     [discoveredDevices, dismissedIds, unpairedKeys, registeredKeys],
   );
-  const hasDiscoveryContent = scanState.scanning || visibleDiscovered.length > 0 || unpairedDevices.length > 0;
+  // 0.6.126 — CROSS-SOURCE COLLAPSE: one card per physical app. A phone can
+  // be reported by the UDP beacon (fingerprint X) AND by an mDNS/TCP probe
+  // (fingerprint undefined) AND sit in the unpaired strip — three cards for
+  // one app. Collapse candidates by stable identity (fingerprint, then IP)
+  // keeping the RICHER card (BLASTI-announced > scan-probe). Field fault:
+  // "discovery still duplicate devices".
+  const collapsedDiscovered = useMemo(() => {
+    const byFp = new Map<string, RealDiscoveredDevice>();
+    const byIp = new Map<string, RealDiscoveredDevice>();
+    const blastiScore = (d: RealDiscoveredDevice) =>
+      (d.blastiMode ? 8 : 0) + (d.blastiInfo ? 4 : 0)
+      + (String(d.source || '').toLowerCase() === 'udp-beacon' ? 6 : 0)
+      + (d.fingerprint ? 2 : 0)
+      + (typeof d.confidence === 'number' ? d.confidence / 100 : 0);
+    const out: RealDiscoveredDevice[] = [];
+    for (const d of visibleDiscovered) {
+      const fp = (d.fingerprint || d.blastiInfo?.fingerprint || d.blastiInfo?.instanceId || '').toLowerCase();
+      const ipKey = d.ip && d.ip !== '127.0.0.1' ? d.ip.toLowerCase() : '';
+      const existingFp = fp ? byFp.get(fp) : undefined;
+      const existingIp = ipKey ? byIp.get(ipKey) : undefined;
+      const existing = existingFp || existingIp;
+      if (existing) {
+        // Keep the richer card; the loser disappears from the results.
+        if (blastiScore(d) > blastiScore(existing)) {
+          const idx = out.indexOf(existing);
+          if (idx >= 0) out[idx] = d;
+          if (existingFp && fp) byFp.set(fp, d);
+          if (existingIp && ipKey) byIp.set(ipKey, d);
+        }
+        continue;
+      }
+      out.push(d);
+      if (fp) byFp.set(fp, d);
+      if (ipKey) byIp.set(ipKey, d);
+    }
+    return out;
+  }, [visibleDiscovered]);
+  // 0.6.124 — ROW SPLIT (field fault: "in LAN/Wi-Fi only mode the manager
+  // discovers the phone running BLASTI but shows it in the SAME row as
+  // printers"). The discovered grid mixed app cards and hardware cards in
+  // one flex grid; which row a card landed in was pure DOM luck. Split by
+  // identity: cards that ANSWERED a BLASTI signal (beacon/registry — a phone,
+  // kiosk shell or desktop app running BLASTI) render in their OWN labeled
+  // row ABOVE the hardware row (printers/TVs/peripherals) — matching the
+  // cloud-mode layout where the kiosk appears in the upper strip.
+  // 0.6.126 — a PHONE is never hardware: an mDNS/TCP-discovered phone
+  // (category NETWORK, no beacon heard on a cross-subnet LAN) landed in the
+  // hardware row under printers. Types PHONE/APP/KIOSK always go to the app
+  // row; only printers/TVs/displays stay hardware.
+  const isBlastiAppCard = useCallback((d: RealDiscoveredDevice) => {
+    const cat = String(d.category || '').toUpperCase();
+    const type = String(d.type || '').toUpperCase();
+    const src = String(d.source || '').toLowerCase();
+    const sharedType = String(d.deviceTypeShared || '').toUpperCase();
+    const appish = cat === 'BLASTI' || !!d.blastiMode || !!d.blastiInfo
+      || type === 'PHONE' || type === 'APP' || type === 'KIOSK'
+      || sharedType === 'PHONE' || sharedType === 'KIOSK'
+      || src === 'udp-beacon' || src === 'live-beacon' || src === 'database';
+    // Registry printer rows (cloud BLASTI_PRINTER cards) and TV/display rows
+    // stay in the HARDWARE row — only phones/kiosks/PC-apps go up top.
+    const hardwareType = type === 'PRINTER' || type === 'BLASTI_PRINTER' || type === 'TV' || type === 'DISPLAY';
+    return appish && !hardwareType;
+  }, []);
+  const discoveredBlastiApps = useMemo(() => collapsedDiscovered.filter(isBlastiAppCard), [collapsedDiscovered, isBlastiAppCard]);
+  const discoveredHardware = useMemo(() => collapsedDiscovered.filter((d) => !isBlastiAppCard(d)), [collapsedDiscovered, isBlastiAppCard]);
+  const hasDiscoveryContent = scanState.scanning || collapsedDiscovered.length > 0 || unpairedDevices.length > 0;
 
   const filteredDevices = useMemo(() => {
     switch (filter) {
@@ -562,15 +640,45 @@ export function DeviceManager() {
       const res = await apiFetch(`${API_BASE}/${confirmState.device.id}`, { method: 'DELETE' });
       const data = await res.json().catch(() => ({}));
       if (data.success) {
-        toast.success(getLocalizedString('تم حذف الجهاز', 'Appareil supprimé', 'Device deleted', lang));
+        // 0.6.119 — the delete now tombstones the fingerprint (the device can
+        // no longer resurrect itself); surface that to the manager.
+        toast.success(
+          data.tombstoned
+            ? getLocalizedString('تم حذف الجهاز ومنع إعادة تسجيله', 'Appareil supprimé — réenregistrement bloqué', 'Device deleted — re-registration blocked', lang)
+            : getLocalizedString('تم حذف الجهاز', 'Appareil supprimé', 'Device deleted', lang),
+        );
         setConfirmState(null);
         fetchDevices();
+        fetchUnpaired();
       } else {
         toast.error(data.error || getLocalizedString('فشل الحذف', 'Échec de la suppression', 'Delete failed', lang));
       }
     } catch {
       toast.error(getLocalizedString('حدث خطأ', 'Une erreur est survenue', 'An error occurred', lang));
     } finally { setConfirmLoading(false); }
+  };
+
+  // ─── 0.6.119 — deleted-device tombstones (ghost fix) ─────────────────
+  // "Allow re-discovery": lift the removed-device blocklist for one
+  // fingerprint so the physical device can register again (manager action on
+  // the unpaired strip's blocked chips).
+  const handleClearTombstone = async (fingerprint: string) => {
+    setBusyDeviceId('tombstone-' + fingerprint);
+    try {
+      const res = await apiFetch(`${API_BASE}/tombstones/clear`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fingerprint }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (data.success) {
+        toast.success(getLocalizedString('تم السماح بإعادة الاكتشاف', 'Redécouverte autorisée', 'Re-discovery allowed', lang));
+        fetchUnpaired();
+      } else {
+        toast.error(data.error || getLocalizedString('فشل التنفيذ', 'Échec de l\'opération', 'Operation failed', lang));
+      }
+    } catch {
+      toast.error(getLocalizedString('حدث خطأ', 'Une erreur est survenue', 'An error occurred', lang));
+    } finally { setBusyDeviceId(null); }
   };
 
   const handleConfirmUnpair = async () => {
@@ -735,12 +843,16 @@ export function DeviceManager() {
           ip: device.ip, port: device.port, mac: device.mac,
           manufacturer: device.manufacturer || device.macVendor, model: device.model,
           ssdpLocation: device.ssdpLocation, mdnsService: device.mdnsService, source: device.source,
+          // 0.6.119 — saving also REGISTERS the TV (AgencyDevice row) so it
+          // appears in the registered list with a configurable screen template.
+          screenLayout: tvCastLayout,
         }),
       });
       const data = await res.json();
       if (data.success) {
         toast.success(getLocalizedString('تم حفظ التلفاز', 'Téléviseur enregistré', 'TV saved', lang));
         setSavedTvIps((prev) => new Set(prev).add(device.ip));
+        fetchDevices();
       } else {
         toast.error(data.error || getLocalizedString('فشل الحفظ', 'Échec de la sauvegarde', 'Save failed', lang));
       }
@@ -759,6 +871,9 @@ export function DeviceManager() {
           manufacturer: device.manufacturer || device.macVendor,
           name: device.name, ssdpLocation: device.ssdpLocation,
           mdnsService: device.mdnsService,
+          // 0.6.119 — the chosen screen template rides the cast (the route
+          // appends &layout=… and persists it on the registered TV row).
+          screenLayout: tvCastLayout,
         }),
       });
       const data = await res.json();
@@ -775,11 +890,130 @@ export function DeviceManager() {
             : 'Cast successful via ' + String(data.protocol || ''),
           lang,
         ));
+        // 0.6.119 — the cast target is now a REGISTERED device: refresh so it
+        // appears in the registered list immediately.
+        if (data.registered || data.deviceId) fetchDevices();
       } else {
         toast.error(data.message || data.error || getLocalizedString(
           'فشل البث — لا توجد بروتوكولات متاحة على هذا التلفاز',
           'Échec de la diffusion — aucun protocole disponible sur cette TV',
           'Cast failed — no protocol reachable on this TV',
+          lang,
+        ));
+      }
+    } catch {
+      toast.error(getLocalizedString('حدث خطأ أثناء البث', 'Erreur de diffusion', 'Error casting', lang));
+    } finally { setBusyDeviceId(null); }
+  };
+
+  // ─── 0.6.131 — DEFAULT-TV flag (set / clear / cast-to-default) ───────────
+  // Mirrors the DefaultPrinter pattern: the flag lives on the registered TV
+  // row (isDefaultDisplay); POST /discovery/default-tv moves it, DELETE
+  // clears it, and POST /discovery/cast { useDefault: true } casts to the
+  // flagged TV in one click (direct CAST_URL or vendor protocols by IP).
+  const handleSetDefaultTvRegistered = async (device: AgencyDevice) => {
+    setBusyDeviceId(device.id);
+    try {
+      const res = await apiFetch(deviceApi('/discovery/default-tv'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deviceId: device.id }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success(getLocalizedString(
+          `"${device.name}" هي الآن الشاشة الافتراضية للبث`,
+          `« ${device.name} » est maintenant l'écran de diffusion par défaut`,
+          `"${device.name}" is now the default casting screen`,
+          lang,
+        ));
+        fetchDevices(true);
+      } else {
+        toast.error(data.error || getLocalizedString('فشل تعيين الشاشة الافتراضية', 'Échec de la définition', 'Failed to set default TV', lang));
+      }
+    } catch {
+      toast.error(getLocalizedString('حدث خطأ', 'Une erreur est survenue', 'An error occurred', lang));
+    } finally { setBusyDeviceId(null); }
+  };
+
+  // A DISCOVERED TV may not be registered yet: save it first (same upsert
+  // the Save button uses), then flag the created/updated row as default.
+  const handleSetDefaultTvDiscovered = async (device: RealDiscoveredDevice) => {
+    setBusyDeviceId(device.id);
+    try {
+      if (!savedTvIps.has(device.ip)) {
+        const saveRes = await apiFetch(deviceApi('/discovery/saved-tvs'), {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: device.name, nameAr: device.nameAr, nameFr: device.nameFr,
+            ip: device.ip, port: device.port, mac: device.mac,
+            manufacturer: device.manufacturer || device.macVendor, model: device.model,
+            ssdpLocation: device.ssdpLocation, mdnsService: device.mdnsService, source: device.source,
+            screenLayout: tvCastLayout,
+          }),
+        });
+        const saveData = await saveRes.json();
+        if (saveData.success) setSavedTvIps((prev) => new Set(prev).add(device.ip));
+      }
+      const res = await apiFetch(deviceApi('/discovery/default-tv'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ip: device.ip }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success(getLocalizedString(
+          `"${device.name}" هي الآن الشاشة الافتراضية للبث`,
+          `« ${device.name} » est maintenant l'écran de diffusion par défaut`,
+          `"${device.name}" is now the default casting screen`,
+          lang,
+        ));
+        fetchDevices(true);
+      } else {
+        toast.error(data.error || getLocalizedString('فشل تعيين الشاشة الافتراضية', 'Échec de la définition', 'Failed to set default TV', lang));
+      }
+    } catch {
+      toast.error(getLocalizedString('حدث خطأ', 'Une erreur est survenue', 'An error occurred', lang));
+    } finally { setBusyDeviceId(null); }
+  };
+
+  const handleClearDefaultTv = async () => {
+    if (!defaultTvDevice) return;
+    setBusyDeviceId(defaultTvDevice.id);
+    try {
+      const res = await apiFetch(deviceApi('/discovery/default-tv'), { method: 'DELETE' });
+      const data = await res.json().catch(() => null);
+      if (res.ok && (!data || data.success !== false)) {
+        toast.success(getLocalizedString('تم إلغاء الشاشة الافتراضية', 'Écran par défaut retiré', 'Default screen cleared', lang));
+        fetchDevices(true);
+      } else {
+        toast.error((data && data.error) || getLocalizedString('فشل الإلغاء', 'Échec', 'Failed', lang));
+      }
+    } catch {
+      toast.error(getLocalizedString('حدث خطأ', 'Une erreur est survenue', 'An error occurred', lang));
+    } finally { setBusyDeviceId(null); }
+  };
+
+  // ONE-CLICK cast to whatever TV the agency flagged as its default screen.
+  const handleCastDefaultTv = async () => {
+    setBusyDeviceId('__default_tv__');
+    try {
+      const res = await apiFetch(deviceApi('/discovery/cast'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ useDefault: true, screenLayout: tvCastLayout }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success(data.message || getLocalizedString(
+          'تم إرسال البث إلى الشاشة الافتراضية',
+          'Diffusion envoyée à l\'écran par défaut',
+          'Cast sent to the default screen',
+          lang,
+        ));
+        fetchDevices(true);
+      } else {
+        toast.error(data.message || data.error || getLocalizedString(
+          'فشل البث — لا توجد شاشة افتراضية محددة',
+          'Échec — aucun écran par défaut défini',
+          'Cast failed — no default screen set',
           lang,
         ));
       }
@@ -795,6 +1029,11 @@ export function DeviceManager() {
   // Accept/Reject cards, a PC pops a native dialog / lands in the master's
   // approval queue). This button only DELIVERS the request.
   const [pairRequestedIds, setPairRequestedIds] = useState<Set<string>>(new Set());
+  // 0.6.126 — the DELIVERY PROTOCOL per card id ('d2d' | 'lan' | 'cloud' | combined):
+  // user requirement "in discovery result and devices card add used protocol
+  // and whether its cloud or LAN/WIFI request and connection" — the chip on
+  // the card shows HOW the pairing request actually reached the device.
+  const [pairDeliveryById, setPairDeliveryById] = useState<Record<string, string>>({});
   const handlePairByIdentity = async (device: RealDiscoveredDevice) => {
     setBusyDeviceId(device.id);
     try {
@@ -822,6 +1061,14 @@ export function DeviceManager() {
       const data = await res.json().catch(() => null);
       if (data?.success) {
         setPairRequestedIds((prev) => new Set(prev).add(device.id));
+        // 0.6.126 — remember the delivery protocol for the card badge.
+        {
+          const viaUdp = Boolean(data.delivery?.udpOffer);
+          const viaLan = Boolean(data.delivery?.lanOffer);
+          const viaCloud = Boolean(data.delivery?.cloudRelay);
+          const parts = [viaUdp ? 'device-to-device (UDP)' : null, viaLan ? 'LAN/WiFi (HTTP)' : null, viaCloud ? 'Cloud relay' : null].filter(Boolean);
+          setPairDeliveryById((prev) => ({ ...prev, [device.id]: parts.length > 0 ? parts.join(' + ') : 'sent' }));
+        }
         if (data.autoConnected) {
           toast.success(getLocalizedString(
             `تم الاتصال التلقائي بـ ${device.name}`,
@@ -1288,6 +1535,24 @@ export function DeviceManager() {
                 <DropdownMenuContent align="end" className="w-64">
                   <DropdownMenuLabel>{getLocalizedString('بث مباشر — بلا متصفح', 'Diffusion directe — sans navigateur', 'Direct cast — no browser', lang)}</DropdownMenuLabel>
                   <DropdownMenuSeparator />
+                  {/* 0.6.131 — ONE-CLICK cast to the agency's default screen */}
+                  <DropdownMenuItem
+                    onClick={handleCastDefaultTv}
+                    disabled={!defaultTvDevice || busyDeviceId === '__default_tv__'}
+                  >
+                    {busyDeviceId === '__default_tv__'
+                      ? <Loader2 className="h-4 w-4 me-2 animate-spin" />
+                      : <Star className="h-4 w-4 me-2 text-amber-500 fill-amber-400" />}
+                    <div className="min-w-0">
+                      <div>{getLocalizedString('بث إلى الشاشة الافتراضية', 'Diffuser sur l\'écran par défaut', 'Cast to default TV', lang)}</div>
+                      <div className="text-xs text-muted-foreground truncate">
+                        {defaultTvDevice
+                          ? getLocalizedName(defaultTvDevice, lang)
+                          : getLocalizedString('لم يتم تعيين شاشة افتراضية بعد', 'Aucun écran par défaut défini', 'No default screen set yet', lang)}
+                      </div>
+                    </div>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
                   <DropdownMenuItem onClick={handleHdmi}>
                     <Cable className="h-4 w-4 me-2" />
                     <div>
@@ -1478,57 +1743,173 @@ export function DeviceManager() {
                     {getLocalizedString('أجهزة تنتظر الموافقة', 'Appareils en attente', 'Devices waiting for approval', lang)}
                   </p>
                   <div className="flex flex-wrap gap-2">
-                    {unpairedDevices.map((d) => (
-                      <div key={d.id} className="flex items-center gap-2 rounded-xl border border-amber-300/60 bg-amber-50/60 dark:border-amber-900/40 dark:bg-amber-950/20 px-3 py-2">
-                        <StatusDot status="PAIRING" />
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium truncate max-w-40">{getLocalizedName(d, lang)}</p>
-                          <p className="text-[11px] text-muted-foreground" dir="ltr">{d.ipAddress || d.deviceFingerprint?.slice(0, 12) || '—'}</p>
+                    {unpairedDevices.map((d) => {
+                      // 0.6.119 — deliberately deleted fingerprints arrive as
+                      // blocked chips: re-registration is TOMBSTONED server-side;
+                      // the manager can explicitly allow re-discovery.
+                      const blocked = !!(d as UnpairedDevice & { tombstoned?: boolean }).tombstoned;
+                      return (
+                        <div key={d.id} className={`flex items-center gap-2 rounded-xl border px-3 py-2 ${
+                          blocked
+                            ? 'border-red-300/60 bg-red-50/60 dark:border-red-900/40 dark:bg-red-950/20'
+                            : 'border-amber-300/60 bg-amber-50/60 dark:border-amber-900/40 dark:bg-amber-950/20'
+                        }`}>
+                          {blocked ? <ShieldX className="h-4 w-4 text-red-500" /> : <StatusDot status="PAIRING" />}
+                          <div className="min-w-0">
+                            {/* 0.6.126 — full device name (break-words, no more
+                                max-w-40 collapse for multi-word names). */}
+                            <p className="break-words text-sm font-medium leading-snug max-w-56" title={getLocalizedName(d, lang)}>{getLocalizedName(d, lang)}</p>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <p className="text-[11px] text-muted-foreground" dir="ltr">
+                                {blocked
+                                  ? getLocalizedString('محذوف — إعادة التسجيل محظورة', 'Supprimé — réenregistrement bloqué', 'Removed — re-registration blocked', lang)
+                                  : (d.ipAddress || d.deviceFingerprint?.slice(0, 12) || '—')}
+                              </p>
+                              {/* 0.6.126 — PROTOCOL chip: this strip row lives on
+                                  the LOCAL store (LAN) or was merged from the
+                                  CLOUD registry (cloudDevice rows). */}
+                              <span className={`rounded-full px-1.5 py-px text-[9px] font-medium ${
+                                d.cloudDevice
+                                  ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400'
+                                  : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400'
+                              }`}>
+                                {d.cloudDevice
+                                  ? getLocalizedString('سحابة', 'Cloud', 'Cloud', lang)
+                                  : getLocalizedString('شبكة محلية', 'LAN/WiFi', 'LAN/WiFi', lang)}
+                              </span>
+                            </div>
+                          </div>
+                          {blocked ? (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 gap-1 border-red-300 text-xs text-red-700 hover:bg-red-100 dark:border-red-800 dark:text-red-300"
+                              disabled={busyDeviceId === d.id || !(d as UnpairedDevice & { deviceFingerprint?: string }).deviceFingerprint}
+                              onClick={() => handleClearTombstone(String((d as UnpairedDevice & { deviceFingerprint?: string }).deviceFingerprint || ''))}
+                            >
+                              {busyDeviceId === d.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Unlock className="h-3.5 w-3.5" />}
+                              {getLocalizedString('اسمح بإعادة الاكتشاف', 'Autoriser la redécouverte', 'Allow re-discovery', lang)}
+                            </Button>
+                          ) : (
+                            <Button size="sm" className="h-7 gap-1 text-xs" disabled={busyDeviceId === d.id} onClick={() => handleSendPairingRequest(d.id)}>
+                              {busyDeviceId === d.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <CheckCheck className="h-3.5 w-3.5" />}
+                              {getLocalizedString('ربط', 'Associer', 'Pair', lang)}
+                            </Button>
+                          )}
                         </div>
-                        <Button size="sm" className="h-7 gap-1 text-xs" disabled={busyDeviceId === d.id} onClick={() => handleSendPairingRequest(d.id)}>
-                          {busyDeviceId === d.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <CheckCheck className="h-3.5 w-3.5" />}
-                          {getLocalizedString('ربط', 'Associer', 'Pair', lang)}
-                        </Button>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
 
-              {/* Discovered network devices */}
-              {visibleDiscovered.length > 0 && (
+              {/* Discovered network devices — 0.6.124: BLASTI-app row first,
+                  hardware row below (no more phones mixed into the printer row). */}
+              {(discoveredBlastiApps.length > 0 || discoveredHardware.length > 0) && (
                 <div className="space-y-2">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    {getLocalizedString('مكتشف على الشبكة', 'Découverts sur le réseau', 'Discovered on the network', lang)} ({visibleDiscovered.length})
-                  </p>
-                  <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-                    {visibleDiscovered.map((d) => (
-                      <DiscoveredCard
-                        key={d.id}
-                        device={d}
-                        lang={lang}
-                        busy={busyDeviceId === d.id}
-                        tvSaved={savedTvIps.has(d.ip)}
-                        isDefaultPrinter={!!defaultPrinterIp && defaultPrinterIp === d.ip}
-                        connecting={connectingId === d.id}
-                        connectVerified={connectResults[d.id]}
-                        printingTest={printingTestId === d.id}
-                        registeredPeripheral={registeredPeripheralKeys.has(d.id)}
-                        savedAsDevice={(() => { const k = printerDeviceKey(d); return !!k && savedPrinterKeys.has(k); })()}
-                        onSaveTv={() => handleSaveTv(d)}
-                        onCast={() => handleCastTv(d)}
-                        onPair={() => handlePairByIdentity(d)}
-                        pairRequested={pairRequestedIds.has(d.id)}
-                        onSavePrinter={() => handleSavePrinter(d)}
-                        onSavePrinterAsDevice={() => handleSavePrinterAsDevice(d)}
-                        onRegisterPeripheral={() => handleRegisterPeripheral(d)}
-                        onTestPrinter={() => handleTestPrinter(d)}
-                        onPrintTest={() => handlePrintTestPage(d)}
-                        onConnect={() => handleConnectDevice(d)}
-                        onDismiss={() => setDismissedIds((prev) => new Set(prev).add(d.id))}
-                      />
-                    ))}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      {getLocalizedString('مكتشف على الشبكة', 'Découverts sur le réseau', 'Discovered on the network', lang)} ({collapsedDiscovered.length})
+                    </p>
+                    {/* 0.6.119 — TV cast screen template: the design the cast
+                        opens and the registered TV row stores. */}
+                    <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      {getLocalizedString('نمط شاشة البث', 'Style de diffusion TV', 'TV cast layout', lang)}
+                      <select
+                        value={tvCastLayout}
+                        onChange={(e) => setTvCastLayout(e.target.value as ScreenLayout)}
+                        className="rounded-md border border-input bg-background px-2 py-1 text-xs"
+                      >
+                        {(['TV_CLASSIC', 'TV_COUNTERS', 'TV_FOCUS', 'TV_MINIMAL', 'QUEUE_BOARD'] as ScreenLayout[]).map((l) => {
+                          const cfg = SCREEN_LAYOUT_CONFIG[l];
+                          return (
+                            <option key={l} value={l}>
+                              {lang === 'ar' ? cfg.labelAr : lang === 'fr' ? (cfg.labelFr || cfg.labelEn) : cfg.labelEn}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </label>
                   </div>
+                  {/* 0.6.124 — UPPER ROW: devices running the BLASTI app
+                      (phones / kiosk shells / desktop apps). */}
+                  {discoveredBlastiApps.length > 0 && (
+                    <div className="space-y-2">
+                      <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                        {getLocalizedString('أجهزة تشغّل بلاصتي', 'Appareils exécutant BLASTI', 'Devices running BLASTI', lang)} ({discoveredBlastiApps.length})
+                      </p>
+                      <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                        {discoveredBlastiApps.map((d) => (
+                          <DiscoveredCard
+                            key={d.id}
+                            device={d}
+                            lang={lang}
+                            busy={busyDeviceId === d.id}
+                            tvSaved={savedTvIps.has(d.ip)}
+                            isDefaultPrinter={!!defaultPrinterIp && defaultPrinterIp === d.ip}
+                            connecting={connectingId === d.id}
+                            connectVerified={connectResults[d.id]}
+                            printingTest={printingTestId === d.id}
+                            registeredPeripheral={registeredPeripheralKeys.has(d.id)}
+                            savedAsDevice={(() => { const k = printerDeviceKey(d); return !!k && savedPrinterKeys.has(k); })()}
+                            onSaveTv={() => handleSaveTv(d)}
+                            onCast={() => handleCastTv(d)}
+                            isDefaultTv={!!defaultTvDevice && defaultTvDevice.ipAddress === d.ip}
+                            onSetDefaultTv={() => handleSetDefaultTvDiscovered(d)}
+                            onPair={() => handlePairByIdentity(d)}
+                            pairRequested={pairRequestedIds.has(d.id)}
+                            pairDelivery={pairDeliveryById[d.id]}
+                            onSavePrinter={() => handleSavePrinter(d)}
+                            onSavePrinterAsDevice={() => handleSavePrinterAsDevice(d)}
+                            onRegisterPeripheral={() => handleRegisterPeripheral(d)}
+                            onTestPrinter={() => handleTestPrinter(d)}
+                            onPrintTest={() => handlePrintTestPage(d)}
+                            onConnect={() => handleConnectDevice(d)}
+                            onDismiss={() => setDismissedIds((prev) => new Set(prev).add(d.id))}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {/* 0.6.124 — HARDWARE ROW: printers, TVs and peripherals. */}
+                  {discoveredHardware.length > 0 && (
+                    <div className="space-y-2">
+                      <p className="text-xs font-medium text-muted-foreground">
+                        {getLocalizedString('طابعات وشاشات وأجهزة', 'Imprimantes, écrans et matériels', 'Printers, TVs & hardware', lang)} ({discoveredHardware.length})
+                      </p>
+                      <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                        {discoveredHardware.map((d) => (
+                          <DiscoveredCard
+                            key={d.id}
+                            device={d}
+                            lang={lang}
+                            busy={busyDeviceId === d.id}
+                            tvSaved={savedTvIps.has(d.ip)}
+                            isDefaultPrinter={!!defaultPrinterIp && defaultPrinterIp === d.ip}
+                            connecting={connectingId === d.id}
+                            connectVerified={connectResults[d.id]}
+                            printingTest={printingTestId === d.id}
+                            registeredPeripheral={registeredPeripheralKeys.has(d.id)}
+                            savedAsDevice={(() => { const k = printerDeviceKey(d); return !!k && savedPrinterKeys.has(k); })()}
+                            onSaveTv={() => handleSaveTv(d)}
+                            onCast={() => handleCastTv(d)}
+                            isDefaultTv={!!defaultTvDevice && defaultTvDevice.ipAddress === d.ip}
+                            onSetDefaultTv={() => handleSetDefaultTvDiscovered(d)}
+                            onPair={() => handlePairByIdentity(d)}
+                            pairRequested={pairRequestedIds.has(d.id)}
+                            pairDelivery={pairDeliveryById[d.id]}
+                            onSavePrinter={() => handleSavePrinter(d)}
+                            onSavePrinterAsDevice={() => handleSavePrinterAsDevice(d)}
+                            onRegisterPeripheral={() => handleRegisterPeripheral(d)}
+                            onTestPrinter={() => handleTestPrinter(d)}
+                            onPrintTest={() => handlePrintTestPage(d)}
+                            onConnect={() => handleConnectDevice(d)}
+                            onDismiss={() => setDismissedIds((prev) => new Set(prev).add(d.id))}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </CardContent>
@@ -1626,6 +2007,8 @@ export function DeviceManager() {
                 lang={lang}
                 busy={busyDeviceId === device.id}
                 printers={registeredPrinters}
+                isDefaultTv={device.isDefaultDisplay === true}
+                onSetDefaultTv={() => (device.isDefaultDisplay ? handleClearDefaultTv() : handleSetDefaultTvRegistered(device))}
                 onSetDefaultPrinter={(printerId) => handleSetKioskDefaultPrinter(device, printerId)}
                 onQuickRefresh={() => sendCommand(device, 'REFRESH')}
                 onPreview={() => setTvPreviewDevice(device)}
@@ -1732,7 +2115,7 @@ export function DeviceManager() {
 // ─── Connected device card ──────────────────────────────────────────────────
 
 function ManagerDeviceCard({
-  device, lang, busy, printers, onSetDefaultPrinter,
+  device, lang, busy, printers, isDefaultTv, onSetDefaultTv, onSetDefaultPrinter,
   onQuickRefresh, onPreview, onCast, onCredentials, onEdit, onPair, onUnpair, onCommand,
   onToggleEnable, onDelete,
 }: {
@@ -1741,6 +2124,10 @@ function ManagerDeviceCard({
   busy: boolean;
   /** 0.6.104 — agency's registered printers (per-kiosk default selector). */
   printers: AgencyDevice[];
+  /** 0.6.131 — this TV is the agency's default casting display. */
+  isDefaultTv: boolean;
+  /** 0.6.131 — toggle the default-TV flag (set when off / clear when on). */
+  onSetDefaultTv: () => void;
   /** 0.6.104 — persist the kiosk default-printer assignment ('' = agency default). */
   onSetDefaultPrinter: (printerId: string) => void;
   onQuickRefresh: () => void;
@@ -1802,6 +2189,21 @@ function ManagerDeviceCard({
                   <QrCode className="h-4 w-4 me-2" />
                   {getLocalizedString('رمز الربط', 'Code de jumelage', 'Pairing code', lang)}
                 </DropdownMenuItem>
+                {/* 0.6.131 — default casting display (TV cards only): the star
+                    moves the flag; the starred TV is what "Cast to default TV"
+                    targets. */}
+                {isTvLike && (
+                  <DropdownMenuItem
+                    onClick={onSetDefaultTv}
+                    disabled={busy}
+                    className={isDefaultTv ? 'text-amber-600 dark:text-amber-400' : ''}
+                  >
+                    <Star className={`h-4 w-4 me-2 ${isDefaultTv ? 'fill-amber-400 text-amber-500' : ''}`} />
+                    {isDefaultTv
+                      ? getLocalizedString('إلغاء الشاشة الافتراضية', 'Retirer écran par défaut', 'Remove default screen', lang)
+                      : getLocalizedString('تعيين كشاشة افتراضية', 'Définir écran par défaut', 'Set as default screen', lang)}
+                  </DropdownMenuItem>
+                )}
                 {device.status !== 'DISABLED' ? (
                   <DropdownMenuItem onClick={onToggleEnable}>
                     <X className="h-4 w-4 me-2" />
@@ -1847,6 +2249,30 @@ function ManagerDeviceCard({
               <StatusDot status={device.status} />
               {getLocalizedLabel(statusCfg, lang)}
             </Badge>
+            {/* 0.6.126 — PROTOCOL BADGE (user requirement): whether this
+                registered device connects over the LAN/WiFi (device-to-device
+                against the branch desktop) or via the Cloud API server. */}
+            {(() => {
+              const ct = String(device.connectionType || '').toUpperCase();
+              const isLan = ct === 'LAN' || ct === 'WIFI';
+              return (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 ${
+                    isLan
+                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400'
+                      : 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400'
+                  }`}
+                  title={isLan
+                    ? getLocalizedString('جهاز إلى جهاز عبر الشبكة المحلية', 'Appareil à appareil via le réseau local', 'Device-to-device over the LAN/WiFi', lang)
+                    : getLocalizedString('عبر خادم السحابة', 'Via le serveur cloud', 'Via the Cloud API server', lang)}
+                >
+                  {isLan ? <Wifi className="h-3 w-3" /> : <Cloud className="h-3 w-3" />}
+                  {isLan
+                    ? getLocalizedString('شبكة محلية', 'LAN/WiFi', 'LAN/WiFi', lang)
+                    : getLocalizedString('سحابة', 'Cloud', 'Cloud', lang)}
+                </span>
+              );
+            })()}
             {device.ipAddress && (
               <span className="inline-flex items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 font-mono" dir="ltr">
                 {device.connectionType === 'WIFI' ? <Wifi className="h-3 w-3" /> : <Cable className="h-3 w-3" />}
@@ -1857,6 +2283,16 @@ function ManagerDeviceCard({
               <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-1.5 py-0.5 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400">
                 <MonitorPlay className="h-3 w-3" />
                 {getLocalizedLabel(layoutCfg, lang)}
+              </span>
+            )}
+            {/* 0.6.131 — default casting display badge on TV cards */}
+            {isTvLike && isDefaultTv && (
+              <span
+                className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-1.5 py-0.5 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400"
+                title={getLocalizedString('الشاشة الافتراضية لبث اللوحة', 'Écran de diffusion par défaut', 'Default casting screen', lang)}
+              >
+                <Star className="h-3 w-3 fill-amber-400 text-amber-500" />
+                {getLocalizedString('افتراضية', 'par défaut', 'default', lang)}
               </span>
             )}
             {/* 0.6.104 — current default-printer assignment on kiosk cards */}
@@ -1917,6 +2353,24 @@ function ManagerDeviceCard({
                   <ExternalLink className="h-3 w-3" />
                   {getLocalizedString('معاينة', 'Aperçu', 'Preview', lang)}
                 </Button>
+                {/* 0.6.131 — one-click default-screen flag right on the card */}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className={`h-7 gap-1 text-xs ${
+                    isDefaultTv
+                      ? 'border-amber-300/60 bg-amber-50 text-amber-700 hover:bg-amber-100 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-400 dark:hover:bg-amber-950/50'
+                      : 'text-muted-foreground hover:text-amber-600 dark:hover:text-amber-400'
+                  }`}
+                  disabled={busy}
+                  onClick={onSetDefaultTv}
+                  title={isDefaultTv
+                    ? getLocalizedString('إلغاء الشاشة الافتراضية', 'Retirer écran par défaut', 'Remove default screen', lang)
+                    : getLocalizedString('تعيين كشاشة افتراضية', 'Définir écran par défaut', 'Set as default screen', lang)}
+                >
+                  {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Star className={`h-3 w-3 ${isDefaultTv ? 'fill-amber-400 text-amber-500' : ''}`} />}
+                  {getLocalizedString('افتراضية', 'Défaut', 'Default', lang)}
+                </Button>
                 {/* 0.6.96 — direct cast: the TV's BLASTI board app navigates to
                     the board (CAST_URL command) — no browser, no Chromecast tab. */}
                 {onCast && (
@@ -1966,8 +2420,8 @@ function DiscoveredTypeIcon({ device }: { device: RealDiscoveredDevice }) {
 }
 
 function DiscoveredCard({
-  device, lang, busy, tvSaved, isDefaultPrinter,
-  connecting, connectVerified, printingTest, pairRequested,
+  device, lang, busy, tvSaved, isDefaultPrinter, isDefaultTv, onSetDefaultTv,
+  connecting, connectVerified, printingTest, pairRequested, pairDelivery,
   registeredPeripheral, savedAsDevice,
   onSaveTv, onCast, onPair, onSavePrinter, onSavePrinterAsDevice, onRegisterPeripheral, onTestPrinter, onPrintTest, onConnect, onDismiss,
 }: {
@@ -1976,11 +2430,17 @@ function DiscoveredCard({
   busy: boolean;
   tvSaved: boolean;
   isDefaultPrinter: boolean;
+  /** 0.6.131 — this discovered TV is the agency's default casting display. */
+  isDefaultTv?: boolean;
+  /** 0.6.131 — flag this discovered TV as the default casting display. */
+  onSetDefaultTv?: () => void;
   connecting: boolean;
   connectVerified: 'verified' | 'failed' | undefined;
   printingTest: boolean;
   /** 0.6.96 — pairing request already sent from this card. */
   pairRequested?: boolean;
+  /** 0.6.126 — the protocol the pairing request actually used (card badge). */
+  pairDelivery?: string;
   /** 0.6.100 — this USB peripheral printer is already registered. */
   registeredPeripheral?: boolean;
   /** 0.6.105 — this printer already exists as a registered PRINTER device. */
@@ -2016,15 +2476,35 @@ function DiscoveredCard({
   const typeCfg = device.type !== 'UNKNOWN' ? DEVICE_TYPE_CONFIG[device.type as keyof typeof DEVICE_TYPE_CONFIG] : null;
   const confidence = typeof device.confidence === 'number' ? device.confidence : undefined;
   const isBlasti = device.category === 'BLASTI';
+  // 0.6.126 — PROTOCOL BADGE (user requirement: "in discovery result and
+  // devices card add used protocol and whether its cloud or LAN/WIFI request
+  // and connection"). A scan card was reached over the LOCAL NETWORK — the
+  // transport protocol rides the source; the badge always names LAN/WiFi.
+  const protocol = 'LAN/WiFi';
+  const protocolDetail = (() => {
+    const src = String(device.source || '').toLowerCase();
+    if (src === 'udp-beacon' || src === 'live-beacon') return 'UDP beacon';
+    if (src.startsWith('mdns')) return 'mDNS';
+    if (src === 'ssdp' || src === 'upnp') return 'SSDP/UPnP';
+    if (src === 'ws-discovery') return 'WS-Discovery';
+    if (src === 'tcp-sweep' || src === 'tcp') return 'TCP probe';
+    if (src === 'ping' || src === 'arp') return 'ICMP/ARP';
+    if (src === 'peripheral-report') return 'USB (via host)';
+    return undefined;
+  })();
 
   return (
-    <div className={`flex items-center gap-2.5 rounded-xl border bg-background px-3 py-2.5 ${isBlasti ? 'border-emerald-300/60 dark:border-emerald-900/50' : ''}`}>
+    // 0.6.126 — flex-wrap + min-w-0 + break-words: a multi-word device name
+    // ("Canon G2010 series", "Xiaomi Redmi Note 13 Pro") squeezed the action
+    // buttons to a sliver and collapsed the card. The middle block now keeps
+    // a floor width and the name wraps instead of truncating to nothing.
+    <div className={`flex flex-wrap items-center gap-x-2.5 gap-y-2 rounded-xl border bg-background px-3 py-2.5 ${isBlasti ? 'border-emerald-300/60 dark:border-emerald-900/50' : ''}`}>
       <div className={`p-2 rounded-lg shrink-0 ${typeCfg?.color ?? sourceCfg?.color ?? 'bg-muted'}`}>
         <DiscoveredTypeIcon device={device} />
       </div>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <p className="truncate text-sm font-medium">{device.name}</p>
+      <div className="flex-1 basis-48">
+        <div className="flex items-start gap-1.5 min-w-0">
+          <p className="break-words text-sm font-medium leading-snug" title={device.name}>{device.name}</p>
           {device.cached && device.status !== 'ONLINE' && (
             <span className="shrink-0 rounded-full bg-muted px-1.5 py-px text-[9px] text-muted-foreground">
               {getLocalizedString('سابق', 'cache', 'cached', lang)}
@@ -2080,6 +2560,16 @@ function DiscoveredCard({
               {device.platform}
             </span>
           )}
+          {/* 0.6.126 — PROTOCOL + TRANSPORT chip: how this card was reached and
+              over which network family (LAN/WiFi vs Cloud). */}
+          <span className="rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 px-1.5 py-px text-[9px] font-medium">
+            {getLocalizedString('شبكة محلية', 'Réseau local', protocol, lang)}{protocolDetail ? ` · ${protocolDetail}` : ''}
+          </span>
+          {pairRequested && pairDelivery && (
+            <span className="rounded-full bg-sky-100 text-sky-700 dark:bg-sky-950/40 dark:text-sky-400 px-1.5 py-px text-[9px]" dir="ltr" title={pairDelivery}>
+              {getLocalizedString('عبر', 'via', 'via', lang)} {pairDelivery}
+            </span>
+          )}
           {/* 0.6.100 — CASCADE PERIPHERAL chip: this printer hangs off another PC */}
           {isPeripheralPrinter && (
             <span className="rounded-full bg-sky-100 text-sky-700 dark:bg-sky-950/40 dark:text-sky-400 px-1.5 py-px text-[9px]" dir="ltr">
@@ -2100,6 +2590,7 @@ function DiscoveredCard({
           {' · '}
           <SourceIcon className="inline h-3 w-3" /> {sourceCfg?.labelEn ?? device.source}
           {isDefaultPrinter ? ` · ${getLocalizedString('افتراضية', 'défaut', 'default', lang)}` : ''}
+          {isTv && isDefaultTv ? ` · ${getLocalizedString('الشاشة الافتراضية', 'écran par défaut', 'default screen', lang)}` : ''}
         </div>
       </div>
       <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
@@ -2132,6 +2623,29 @@ function DiscoveredCard({
               <Button variant="outline" size="sm" className="h-7 text-xs" onClick={onSaveTv}>
                 {getLocalizedString('حفظ', 'Enregistrer', 'Save', lang)}
               </Button>
+            )}
+            {/* 0.6.131 — DEFAULT-TV flag on discovered TV cards: available as
+                soon as the TV is saved/registered (the flag lives on the
+                registered row); a starred card shows "default ✓" instead. */}
+            {isDefaultTv ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-1 text-[10px] font-medium text-amber-700 dark:bg-amber-950/40 dark:text-amber-400">
+                <Star className="h-3 w-3 fill-amber-400 text-amber-500" />
+                {getLocalizedString('افتراضية ✓', 'par défaut ✓', 'default ✓', lang)}
+              </span>
+            ) : (
+              tvSaved && onSetDefaultTv && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 gap-1 text-xs text-amber-600 hover:bg-amber-50 dark:text-amber-400 dark:hover:bg-amber-950/30"
+                  disabled={busy}
+                  onClick={onSetDefaultTv}
+                  title={getLocalizedString('تعيين كشاشة افتراضية للبث', 'Définir comme écran de diffusion par défaut', 'Set as default casting screen', lang)}
+                >
+                  <Star className="h-3 w-3" />
+                  {getLocalizedString('افتراضية', 'Défaut', 'Default', lang)}
+                </Button>
+              )
             )}
             <Button variant="outline" size="sm" className="h-7 gap-1 text-xs" onClick={onCast}>
               <Cast className="h-3 w-3" />

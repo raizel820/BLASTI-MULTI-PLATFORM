@@ -17,13 +17,13 @@
  */
 
 import { motion } from 'framer-motion';
-import { Building2, ChevronRight, MapPin, Navigation, Star } from 'lucide-react';
+import { Building2, ChevronRight, Clock, MapPin, Navigation, Star, Users, Zap } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { AgencyRatingDisplay } from '@/components/shared/agency-rating-display';
 import { formatDistance } from '@/lib/geo';
 import { getProxiedUrl } from '@/lib/utils';
 import type { TranslationKeys } from '@/i18n';
-import { categoryKeys, getCategoryLabel } from './types';
+import { categoryKeys, getCategoryLabel, getCardQueueStatus, getCardEtaRange } from './types';
 
 /** One row of the GET /api/agencies/branches payload (Task 83-a). */
 export interface BranchListItem {
@@ -61,6 +61,12 @@ export interface BranchListItem {
     workingHoursEnd?: string | null;
     workingDays?: string | null;
     subscriptionStatus?: string | null;
+    // 0.6.128 — queue-live fields for the redesigned branch card (status,
+    // waiting chip, ETA chip). Optional: older payloads omit them.
+    isPaused?: boolean | null;
+    waitingCount?: number | null;
+    averageServiceTime?: number | null;
+    estimatedWaitRange?: { minMinutes: number; maxMinutes: number } | null;
     // Not part of the current Task 83-a select, but the spec's address
     // fallback (branch address ?? agency address) stays future-proof.
     address?: string | null;
@@ -73,12 +79,15 @@ interface BranchCardProps {
   lang: string;
   t: (key: TranslationKeys, params?: Record<string, string>) => string;
   onSelectBranch: (branch: BranchListItem) => void;
+  /** 0.6.128 — the second explicit action: open the dedicated reservation
+   *  page for the branch's parent agency (services are agency-level). */
+  onReserveBranch?: (branch: BranchListItem) => void;
   /** Task 82 pattern — straight-line km from the customer, null when the
    *  location permission is not already granted (chip not rendered). */
   distanceKm?: number | null;
 }
 
-export function BranchCard({ branch, index, lang, t, onSelectBranch, distanceKm }: BranchCardProps) {
+export function BranchCard({ branch, index, lang, t, onSelectBranch, onReserveBranch, distanceKm }: BranchCardProps) {
   const { agency } = branch;
 
   const localeName = (name: string, nameFr?: string | null, nameAr?: string | null): string => {
@@ -92,6 +101,23 @@ export function BranchCard({ branch, index, lang, t, onSelectBranch, distanceKm 
   const CatIcon = categoryKeys.find((c) => c.value === agency.category.toUpperCase())?.icon ?? Building2;
   const showRating = (branch.branchReviewCount ?? 0) > 0 && (branch.branchAverageRating ?? 0) > 0;
   const addressLine = [branch.address ?? agency.address ?? '', branch.city].filter(Boolean).join(' · ');
+  // 0.6.128 — combined status + live queue chips from the parent agency
+  // (services/reservations are agency-level, so the queue state IS the
+  // agency's).
+  const queueStatus = getCardQueueStatus({
+    isQueueOpen: agency.isQueueOpen,
+    isPaused: agency.isPaused ?? false,
+    workingHoursStart: agency.workingHoursStart,
+    workingHoursEnd: agency.workingHoursEnd,
+    workingDays: agency.workingDays,
+  });
+  const eta = getCardEtaRange({
+    waitingCount: agency.waitingCount ?? 0,
+    avgServiceTime: agency.averageServiceTime ?? undefined,
+    estimatedWaitRange: agency.estimatedWaitRange ?? null,
+  });
+  const isActiveSub = (agency.subscriptionStatus ?? 'ACTIVE') === 'ACTIVE';
+  const reserveEnabled = onReserveBranch != null && isActiveSub && queueStatus === 'open';
 
   return (
     <motion.div
@@ -155,16 +181,26 @@ export function BranchCard({ branch, index, lang, t, onSelectBranch, distanceKm 
               )}
             </div>
           </div>
-          {/* Status dot + label (parent agency queue state) */}
+          {/* Status dot + label (parent agency queue state + days/hours) */}
           <span className="flex flex-col items-end gap-1 flex-shrink-0">
             <span className="flex items-center gap-1">
               <span className={`h-1.5 w-1.5 rounded-full flex-shrink-0 ${
-                agency.isQueueOpen ? 'bg-emerald-500' : 'bg-red-500'
+                queueStatus === 'open' ? 'bg-emerald-500' : queueStatus === 'paused' ? 'bg-yellow-500' : 'bg-red-500'
               }`} />
               <span className={`text-[9px] font-medium leading-none ${
-                agency.isQueueOpen ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'
+                queueStatus === 'open'
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : queueStatus === 'paused'
+                    ? 'text-yellow-600 dark:text-yellow-400'
+                    : 'text-red-600 dark:text-red-400'
               }`}>
-                {agency.isQueueOpen ? t('openNow') : t('closed')}
+                {agency.isPaused
+                  ? t('paused')
+                  : queueStatus === 'open'
+                    ? t('openNow')
+                    : queueStatus === 'closed' && agency.isQueueOpen
+                      ? t('closedToday')
+                      : t('closed')}
               </span>
             </span>
           </span>
@@ -204,25 +240,52 @@ export function BranchCard({ branch, index, lang, t, onSelectBranch, distanceKm 
               />
             </span>
           )}
+          {queueStatus === 'open' && typeof agency.waitingCount === 'number' && agency.waitingCount > 0 && (
+            <span className="flex items-center gap-1 text-[10px] font-medium text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/20 rounded-full px-1.5 py-0.5">
+              <Users className="h-2.5 w-2.5" />
+              {agency.waitingCount} {t('waiting')}
+            </span>
+          )}
+          {queueStatus === 'open' && (
+            <span className="flex items-center gap-1 text-[10px] text-teal-700 dark:text-teal-400 bg-teal-50 dark:bg-teal-900/20 rounded-full px-1.5 py-0.5">
+              <Clock className="h-2.5 w-2.5" />
+              {eta.min < eta.max
+                ? t('estWaitRange').replace('{min}', String(eta.min)).replace('{max}', String(eta.max))
+                : `~${eta.min} ${t('min')}`}
+            </span>
+          )}
           <span className="flex items-center gap-1 text-[10px] font-medium text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-800 rounded-full px-1.5 py-0.5">
             <CatIcon className="h-2.5 w-2.5 flex-shrink-0" />
             {getCategoryLabel(agency.category, t)}
           </span>
         </div>
 
-        {/* Row 3: actions */}
-        <div className="mt-2.5 pt-2.5 border-t border-border/70 flex items-center justify-between">
-          <span className="text-[10px] font-medium text-amber-600 dark:text-amber-400 truncate">
-            {agency.isSponsored ? t('sponsored') : ''}
-          </span>
+        {/* Row 3: TWO explicit actions — branch profile + reserve now */}
+        <div className="mt-2.5 pt-2.5 border-t border-border/70 flex items-center justify-between gap-2">
           <button
             onClick={(e) => { e.stopPropagation(); onSelectBranch(branch); }}
-            className="h-8 px-2.5 rounded-full flex items-center gap-1 text-[10px] font-medium bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors flex-shrink-0"
+            className="h-8 px-2.5 rounded-full flex items-center gap-1 text-[10px] font-semibold border border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 bg-emerald-50/60 dark:bg-emerald-900/20 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors flex-shrink-0"
             aria-label={t('viewBranchProfile')}
           >
+            <Building2 className="h-3 w-3" />
             {t('viewBranchProfile')}
             <ChevronRight className="h-3 w-3 rtl:rotate-180" />
           </button>
+          {onReserveBranch && (
+            <button
+              onClick={(e) => { e.stopPropagation(); if (reserveEnabled) onReserveBranch(branch); }}
+              disabled={!reserveEnabled}
+              className={`h-8 px-3 rounded-full flex items-center gap-1 text-[10px] font-bold transition-colors flex-shrink-0 ${
+                !reserveEnabled
+                  ? 'bg-gray-200 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed'
+                  : 'bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white shadow-sm'
+              }`}
+              aria-label={t('reserveNow')}
+            >
+              <Zap className="h-3 w-3" />
+              {!isActiveSub ? t('inactiveAgency') : queueStatus === 'open' ? t('reserveNow') : t('closed')}
+            </button>
+          )}
         </div>
       </div>
     </motion.div>

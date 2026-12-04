@@ -8,6 +8,17 @@ import { requireAuth, authErrorResponse, AuthError } from '../lib/auth'
 import { z } from 'zod'
 import { recordSyncChange } from '../lib/sync-helpers'
 import crypto from 'crypto'
+// 0.6.122 — PRESET LAN protocol constants (ports/channels/protocols of the
+// reservation-receipt pipeline): the cloud dials host PCs through the SAME
+// port ladder as the desktop's own print-relay sender — dedicated :3083
+// first, compat :3080 second. Canonical registry: @blasti/core/lan-protocol
+// (value-mirrored in apps/desktop/local-api/lib/lan-ports.js).
+import {
+  LAN_HTTP_API_PORT,
+  PRINT_RELAY_TARGET_PORTS,
+  PRINT_RELAY_ATTEMPT_TIMEOUT_MS,
+  printRelayRequestPath,
+} from '@blasti/core/lan-protocol'
 import { validateBody, kioskJoinSchema } from '../lib/validations'
 import { emitQueueEvent, emitKioskEvent, emitAgencyDeviceEvent, emitPairingWaitEvent } from '../lib/realtime-emit'
 // Task 2-a — device walk-in joins create reservations → invalidate cached
@@ -25,6 +36,19 @@ import {
 import { calculateETA, getEffectiveServiceTime, filterGhostTickets } from '../lib/eta-calculator'
 import { appendDeviceEvent } from '../lib/device-event-log'
 import { todayLocalDateString } from '../lib/queue-waiting'
+// 0.6.119 — deleted-fingerprint blocklist (ghost kiosk fix): a manager-deleted
+// device must never resurrect itself through the register routes, and the
+// /unpaired strip keeps showing it so the manager can allow re-discovery.
+import {
+  isDeviceTombstoned,
+  addDeviceTombstone,
+  clearDeviceTombstone,
+  listDeviceTombstones,
+  mergeDeviceTombstones,
+} from '../lib/device-tombstones'
+// 0.6.124 — host-side spooler queues (OneNote / PDF / XPS / fax) must never
+// appear as discovered/registered printers on any cloud surface either.
+import { isVirtualPrinterName, filterVirtualPrinterDevices } from '../lib/virtual-printers'
 import {
   runDiscoveryScan,
   getLocalSubnets,
@@ -57,6 +81,10 @@ import {
   type CastResult,
   type CastTarget,
 } from '../lib/discovery/cast-service'
+// 0.6.142 — subscription BENEFITS ENGINE: device-slot caps (kiosks/printers),
+// walk-in ticket caps on the kiosk join path, and the dormant gate on device
+// pairing / kiosk sessions.
+import { assertOperational, checkPlanBenefit, planLimitResponse } from '../lib/plan-benefits'
 
 // 0.6.78 — the printAuth middleware on POST /discovery/print resolves the
 // kiosk device from the X-Device-Token header and hands it to the route
@@ -116,7 +144,10 @@ const createDeviceSchema = z.object({
   port: z.number().int().min(1).max(65535).optional(),
   autoDiscovery: z.boolean().default(true),
   screenLayout: z.enum(SCREEN_LAYOUT_VALUES, { message: 'Invalid screen layout' }).default('QUEUE_BOARD'),
-  branchId: z.string().optional(),
+  // 0.6.131 — the manager's "no branch" sends explicit null (device-manager
+  // submitForm: `branchId: form.branchId || null`); optional alone rejected it
+  // and EVERY branch-less device creation 400'd ("Invalid input").
+  branchId: z.string().nullable().optional(),
   displaySettings: z.record(z.any()).default({}),
   printerConfig: z.record(z.any()).default({}),
   serviceFilter: z.string().default(''),
@@ -222,6 +253,7 @@ const DEVICE_SELECT = {
   deviceFingerprint: true,
   appVersion: true,
   autoDiscovery: true,
+  isDefaultDisplay: true,
   displaySettings: true,
   printerConfig: true,
   screenLayout: true,
@@ -243,13 +275,17 @@ const DEVICE_INCLUDE = {
 
 // ─── Device Auth Middleware ─────────────────────────────────────────────────
 // Authenticates via `Authorization: Bearer <deviceToken>` (NOT JWT).
+// SECURITY (0.6.126 audit T1-5): DISABLED (revoked) devices no longer
+// authenticate to ANY device route — the token resolves to null, so every
+// call site's existing `if (!device) → 401` becomes a revocation enforcement
+// point (previously a revoked device kept full device API access forever).
 
 async function requireDeviceAuth(c: Context) {
   const authHeader = c.req.header('Authorization')
   if (!authHeader?.startsWith('Bearer ')) return null
   const token = authHeader.slice(7)
-  const device = await db.agencyDevice.findUnique({
-    where: { deviceToken: token },
+  const device = await db.agencyDevice.findFirst({
+    where: { deviceToken: token, status: { not: 'DISABLED' } },
     include: DEVICE_INCLUDE,
   })
   return device
@@ -264,19 +300,49 @@ async function runHeartbeatWatchdog() {
   const graceThreshold = new Date(Date.now() - 120_000)
 
   // Mark stale ONLINE devices as OFFLINE (respecting grace period)
-  const result = await db.agencyDevice.updateMany({
-    where: { lastHeartbeatAt: { lt: staleThreshold }, status: 'ONLINE', createdAt: { lt: graceThreshold } },
+  // 0.6.123 — PRINTER rows are EXCLUDED from this blind sweep. Field fault
+  // 2026-11-25 ("the printer is connected and I can use it to print but shows
+  // as not connected in registered devices"): a printer is PASSIVE hardware —
+  // it can never send its own heartbeat, so 90s after registration the sweep
+  // flipped every PRINTER row to OFFLINE while the Canon was printing fine.
+  // Printer liveness now rides its HOST PC: see the printer pass below and
+  // the heartbeat-side touch (POST /device/heartbeat).
+  await db.agencyDevice.updateMany({
+    where: { lastHeartbeatAt: { lt: staleThreshold }, status: 'ONLINE', createdAt: { lt: graceThreshold }, type: { not: 'PRINTER' } },
     data: { status: 'OFFLINE', statusChangedAt: new Date() },
   })
-  if (result.count > 0) {
-    const offlineDevices = await db.agencyDevice.findMany({
-      where: { lastHeartbeatAt: { lt: staleThreshold }, status: 'OFFLINE' },
-      select: { id: true, agencyId: true, name: true, type: true },
+
+  // 0.6.123 — PRINTER-DETERMINED LIVENESS: a PRINTER row goes OFFLINE only
+  // when its HOST PC is itself stale. The host is the (non-printer) device row
+  // registered at the same ipAddress (register-peripheral writes the host's
+  // address into the printer row's ipAddress column). Loopback printers and
+  // printers with no matching host row are left untouched — no host row means
+  // we cannot prove the host is dead, and the user's printer must not show
+  // "not connected" while it prints.
+  try {
+    const printers = await db.agencyDevice.findMany({
+      where: { type: 'PRINTER', status: 'ONLINE' },
+      select: { id: true, agencyId: true, ipAddress: true },
+      take: 200,
     })
-    for (const d of offlineDevices) {
-      emitAgencyDeviceEvent('agency-device:updated', d.agencyId, { deviceId: d.id, deviceName: d.name, deviceType: d.type })
+    for (const p of printers) {
+      const hostIp = typeof p.ipAddress === 'string' ? p.ipAddress : ''
+      if (!hostIp || hostIp === '127.0.0.1' || hostIp === 'localhost' || hostIp === '::1') continue
+      const host = await db.agencyDevice.findFirst({
+        where: { ipAddress: hostIp, type: { not: 'PRINTER' }, ...(p.agencyId ? { agencyId: p.agencyId } : {}) },
+        select: { id: true, lastHeartbeatAt: true },
+        orderBy: { lastHeartbeatAt: 'desc' },
+      })
+      if (!host || !host.lastHeartbeatAt) continue
+      if (host.lastHeartbeatAt < staleThreshold) {
+        await db.agencyDevice.update({
+          where: { id: p.id },
+          data: { status: 'OFFLINE', statusChangedAt: new Date() },
+        }).catch(() => null)
+        emitAgencyDeviceEvent('agency-device:updated', p.agencyId, { deviceId: p.id, deviceType: 'PRINTER', hostStale: true })
+      }
     }
-  }
+  } catch { /* printer pass is best-effort */ }
 
   // Mark stale PAIRING devices (unpaired) as OFFLINE so they disappear from /unpaired (respecting grace period)
   await db.agencyDevice.updateMany({
@@ -359,6 +425,31 @@ app.post('/public/register', async (c) => {
     const effectiveConnectionType = connectionType || 'LAN'
     const effectiveName = deviceName || 'Auto-Kiosk'
 
+    // 0.6.142 benefits engine — device registration is part of pairing:
+    // a dormant agency cannot attach hardware. The kiosk/printer slot caps
+    // apply ONLY to NEW rows — an existing kiosk re-registering with its
+    // fingerprint must never be locked out by its own cap.
+    const registerOp = assertOperational(agency)
+    if (!registerOp.ok) {
+      return planLimitResponse(registerOp)
+    }
+    const isNewDeviceRow = !deviceFingerprint
+      ? true
+      : (await db.agencyDevice.findFirst({
+          where: { agencyId: agency.id, type: effectiveDeviceType, deviceFingerprint },
+          select: { id: true },
+        })) === null
+    if (isNewDeviceRow) {
+      const slotBenefit = effectiveDeviceType === 'KIOSK'
+        ? await checkPlanBenefit(agency.id, 'kiosks', { proposed: 1 })
+        : effectiveDeviceType === 'PRINTER'
+          ? await checkPlanBenefit(agency.id, 'printers', { proposed: 1 })
+          : null
+      if (slotBenefit && !slotBenefit.ok) {
+        return planLimitResponse(slotBenefit)
+      }
+    }
+
     // 2. Check if an AgencyDevice already exists (only match fingerprint when provided)
     const result = await db.$transaction(async (tx) => {
       const existingDevice = deviceFingerprint
@@ -385,7 +476,12 @@ app.post('/public/register', async (c) => {
         return { type: 'existing' as const, device: existingDevice, token }
       }
 
-      // 4. Create new AgencyDevice
+      // 4. Create new AgencyDevice — BUT a fingerprint the manager
+      // deliberately deleted must never resurrect itself here (the kiosk
+      // auto-registers on every mount with its saved branch code).
+      if (deviceFingerprint && (await isDeviceTombstoned(deviceFingerprint))) {
+        return { type: 'removed' as const }
+      }
       const pairingCode = generatePairingCode()
       const deviceToken = crypto.randomBytes(32).toString('hex')
 
@@ -409,6 +505,10 @@ app.post('/public/register', async (c) => {
       })
       return { type: 'new' as const, device: newDevice, token: deviceToken }
     })
+
+    if (result.type === 'removed') {
+      return c.json({ success: false, error: 'DEVICE_REMOVED_BY_MANAGER', removed: true }, 409)
+    }
 
     if (result.type === 'existing') {
       return c.json({
@@ -448,11 +548,22 @@ app.post('/public/register', async (c) => {
 })
 
 // ─── POST /public/join-queue — Walk-in customer joins queue ────────────────
-// (dual auth: deviceToken OR IP rate-limit)
+// (0.6.124 — KIOSK DEVICE AUTH REQUIRED: paired device rows only; anonymous
+//  callers are answered 401 DEVICE_AUTH_REQUIRED. See the route body.)
 
 app.post('/public/join-queue', async (c) => {
   let clientIp: string | undefined
   try {
+    // 0.6.124 — REVOCATION ENFORCEMENT (field fault: "unpair/delete should
+    // revoke device access but the kiosk can connect normally after been
+    // deleted"). The kiosk-only join route used to admit ANY caller: an
+    // unauthenticated request passed the IP rate limit, and an authenticated
+    // orphan (agencyId null — exactly what remains after a manager deletes or
+    // unpairs the device) was silently AUTO-BOUND to the requested agency, so
+    // a deleted kiosk kept issuing tickets forever. Tickets now require a
+    // device row that STILL exists in this store AND is paired to THIS
+    // agency. Walk-in customers keep their own channels (staff walk-in,
+    // QR import, mobile app) — this route is the kiosk's.
     const device = await requireDeviceAuth(c)
     let deviceId: string | undefined = undefined
 
@@ -461,6 +572,11 @@ app.post('/public/join-queue', async (c) => {
       console.log(`[DEVICE/PUBLIC/JOIN] Trusted device: ${device.name} (${device.id})`)
     } else {
       clientIp = enforceRateLimit(c, KIOSK_RATE_LIMIT)
+      return c.json({
+        success: false,
+        error: 'Device not authenticated — this kiosk must be paired with the branch desktop before it can issue tickets',
+        code: 'DEVICE_AUTH_REQUIRED',
+      }, 401)
     }
 
     const body = await c.req.json()
@@ -472,29 +588,14 @@ app.post('/public/join-queue', async (c) => {
 
     const { agencyId, serviceId, customerName } = validation.data
 
-    // C1: Cross-Agency Queue Join — a device already bound to a DIFFERENT
-    // agency may never join this one.
-    // 0.6.95 — orphan auto-bind (the "Kiosk join failed: Device not
-    // authorized for this agency" CRITICAL from the field logs): a freshly
-    // discovered kiosk registers with agencyId=null (status PAIRING) and
-    // immediately joins the queue it was launched for. The old strict check
-    // 403'd every such join — the kiosk rendered it as a permissions failure
-    // and pairing never completed. Bind the orphan to the requested agency
-    // instead (it stays PAIRING until the manager approves), while a device
-    // already bound elsewhere stays rejected.
-    if (device && !device.agencyId) {
-      try {
-        await db.agencyDevice.update({
-          where: { id: device.id },
-          data: { agencyId, updatedAt: new Date() },
-        })
-        device.agencyId = agencyId
-        console.log(`[DEVICE/PUBLIC/JOIN] Orphan device ${device.name} (${device.id}) auto-bound to agency ${agencyId} (still PAIRING)`)
-      } catch (bindErr) {
-        console.error('[DEVICE/PUBLIC/JOIN] orphan auto-bind failed:', bindErr)
-      }
-    } else if (device && agencyId !== device.agencyId) {
-      return c.json({ success: false, error: 'Device not authorized for this agency' }, 403)
+    // C1: Cross-Agency Queue Join — STRICT pairing gate (no auto-bind).
+    // 0.6.95 had bound orphan rows to the requested agency on first join;
+    // that auto-bind is precisely the revocation hole. A device bound to a
+    // DIFFERENT agency is rejected, and an unpaired device (deleted,
+    // unpaired, freshly registered) must be paired by the manager first —
+    // it stays visible in /unpaired so the manager can approve it.
+    if (agencyId !== device.agencyId) {
+      return c.json({ success: false, error: 'Device not authorized for this agency', code: 'DEVICE_NOT_PAIRED' }, 403)
     }
 
     const agency = await db.agency.findUnique({
@@ -505,6 +606,22 @@ app.post('/public/join-queue', async (c) => {
     if (!agency) return c.json({ success: false, error: 'Agency not found' }, 404)
     if (!agency.isQueueOpen) return c.json({ success: false, error: 'Queue is currently closed' }, 400)
     if (agency.queueSettings.length > 0 && agency.queueSettings[0].isPaused) return c.json({ success: false, error: 'Queue is currently paused' }, 400)
+
+    // 0.6.142 benefits engine — kiosk-device dispensing is operational:
+    // dormant agencies cannot issue tickets. Kiosk tickets are walk-ins →
+    // the plan's walk-in switch + the whole-agency monthly ticket cap apply.
+    const deviceJoinOp = assertOperational(agency)
+    if (!deviceJoinOp.ok) {
+      return planLimitResponse(deviceJoinOp)
+    }
+    const deviceWalkIn = await checkPlanBenefit(agencyId, 'walkInReservation')
+    if (!deviceWalkIn.ok) {
+      return planLimitResponse(deviceWalkIn)
+    }
+    const deviceTickets = await checkPlanBenefit(agencyId, 'monthlyTickets')
+    if (!deviceTickets.ok) {
+      return planLimitResponse(deviceTickets)
+    }
 
     const service = await db.service.findUnique({ where: { id: serviceId, agencyId } })
     if (!service || !service.isActive) return c.json({ success: false, error: 'Service not found or inactive' }, 404)
@@ -1040,6 +1157,7 @@ app.post('/public/kiosk-auth', async (c) => {
             customCode: true, category: true, logoUrl: true,
             isQueueOpen: true, isActive: true,
             workingHoursStart: true, workingHoursEnd: true,
+            subscriptionStatus: true, subscriptionExpiresAt: true,
             queueSettings: { select: { isPaused: true, currentServingNumber: true }, take: 1, orderBy: { updatedAt: 'desc' } },
             services: { where: { isActive: true }, select: { id: true, name: true, nameAr: true, nameFr: true, prefix: true } },
           },
@@ -1084,6 +1202,15 @@ app.post('/public/kiosk-auth', async (c) => {
     if (!foundDevice.agency.isActive) {
       if (clientIp) recordFailedRequest(clientIp)
       return c.json({ success: false, error: 'Agency is not active' }, 403)
+    }
+
+    // 0.6.142 benefits engine — a kiosk SESSION is operational: a dormant
+    // agency's kiosks cannot come online (402, the kiosk shows the renew
+    // posture instead of the service selector).
+    const kioskAuthOp = assertOperational(foundDevice.agency)
+    if (!kioskAuthOp.ok) {
+      if (clientIp) recordFailedRequest(clientIp)
+      return planLimitResponse(kioskAuthOp)
     }
 
     // Mark device as ONLINE
@@ -1243,6 +1370,14 @@ app.post('/public/discover-register', async (c) => {
 
     // Create new orphan device
     const deviceToken = crypto.randomBytes(32).toString('hex')
+    // ── 0.6.119 — GHOST GATE (discover-register) ──
+    // A fingerprint the manager deliberately deleted never re-registers:
+    // the kiosk's 10s waiting-mode retry would otherwise mint a fresh row
+    // seconds after every delete. 409 + removed:true lets the kiosk clear
+    // its stored identity and stop the retry loop.
+    if (deviceFingerprint && (await isDeviceTombstoned(deviceFingerprint))) {
+      return c.json({ success: false, error: 'DEVICE_REMOVED_BY_MANAGER', removed: true }, 409)
+    }
     let newDevice: any = null
     try {
       newDevice = await db.agencyDevice.create({
@@ -1466,6 +1601,37 @@ app.post('/device/heartbeat', async (c) => {
       select: { id: true, status: true, lastHeartbeatAt: true, totalUptimeSec: true, appVersion: true, ipAddress: true },
     })
 
+    // ── 0.6.123 — PRINTER LIVENESS RIDES THE HOST HEARTBEAT ──
+    // A PRINTER row can never heartbeat for itself (passive hardware). Every
+    // PRINTER registered via cascade discovery carries its HOST PC's address
+    // in the ipAddress column, so whenever a device AT THAT ADDRESS beats,
+    // its printers are alive too: touch their lastHeartbeatAt and bring any
+    // OFFLINE row back ONLINE. The watchdog's printer pass then flips them
+    // OFFLINE only when this host goes quiet — "connected" finally mirrors
+    // reality instead of turning red 90s after registration.
+    if (updated.ipAddress && device.agencyId) {
+      try {
+        const printers = await db.agencyDevice.findMany({
+          where: { agencyId: device.agencyId, type: 'PRINTER', ipAddress: updated.ipAddress, status: { not: 'DISABLED' } },
+          select: { id: true, status: true },
+          take: 20,
+        })
+        const touchNow = new Date()
+        for (const pr of printers) {
+          const bringOnline = pr.status !== 'ONLINE'
+          await db.agencyDevice.update({
+            where: { id: pr.id },
+            data: bringOnline
+              ? { lastHeartbeatAt: touchNow, status: 'ONLINE', statusChangedAt: touchNow }
+              : { lastHeartbeatAt: touchNow },
+          }).catch(() => null)
+          if (bringOnline) {
+            emitAgencyDeviceEvent('agency-device:updated', device.agencyId, { deviceId: pr.id, deviceType: 'PRINTER', via: 'host-heartbeat' })
+          }
+        }
+      } catch { /* printer touch is best-effort */ }
+    }
+
     // ── Expire old DELIVERED commands ──
     await expireOldDeliveredCommands(device.id)
 
@@ -1541,7 +1707,7 @@ app.post('/device/pair', async (c) => {
     const targetDevice = await db.agencyDevice.findUnique({
       where: { pairingCode },
       include: {
-        agency: { select: { id: true, name: true, nameAr: true, nameFr: true, logoUrl: true, category: true } },
+        agency: { select: { id: true, name: true, nameAr: true, nameFr: true, logoUrl: true, category: true, subscriptionStatus: true, subscriptionExpiresAt: true } },
         branch: { select: { id: true, name: true, nameAr: true, nameFr: true, address: true, phone: true } },
       },
     })
@@ -1558,6 +1724,26 @@ app.post('/device/pair', async (c) => {
     // problem. An orphan may now adopt the target's agency via pairing code.
     if (targetDevice.agencyId && device.agencyId && targetDevice.agencyId !== device.agencyId) {
       return c.json({ success: false, error: 'Pairing code not valid for your agency' }, 403)
+    }
+
+    // 0.6.142 benefits engine — pairing consumes a device slot on the target
+    // agency: dormant agencies cannot attach hardware, and kiosk/printer
+    // caps apply only when this device is NOT already bound to that agency.
+    if (targetDevice.agencyId) {
+      const pairOp = assertOperational(targetDevice.agency)
+      if (!pairOp.ok) {
+        return planLimitResponse(pairOp)
+      }
+      if (device.agencyId !== targetDevice.agencyId) {
+        const pairSlot = device.type === 'KIOSK'
+          ? await checkPlanBenefit(targetDevice.agencyId, 'kiosks', { proposed: 1 })
+          : device.type === 'PRINTER'
+            ? await checkPlanBenefit(targetDevice.agencyId, 'printers', { proposed: 1 })
+            : null
+        if (pairSlot && !pairSlot.ok) {
+          return planLimitResponse(pairSlot)
+        }
+      }
     }
 
     // Validate device type matches (if target has a type restriction set)
@@ -1731,12 +1917,36 @@ app.get('/device/config', async (c) => {
 
 app.post('/device/accept-pairing', async (c) => {
   try {
-    const device = await requireDeviceAuth(c)
+    // 0.6.126 — BOOTSTRAP-TOLERANT AUTH (mirrors the desktop local API fix):
+    // 112× field 401s showed a first-time device CAN fail token-only auth on
+    // the one request whose purpose is to establish the token. A caller that
+    // presents the PAIRING_REQUEST command's own minted deviceToken (a
+    // secret delivered exclusively inside the pairing offer) IS the intended
+    // device — resolve it through the command when token lookup misses.
+    let device = await requireDeviceAuth(c)
+    const body = await c.req.json().catch(() => ({})) as { commandId?: string; agencyId?: string; branchId?: string }
+    if (!device && body.commandId) {
+      const cmd = await db.deviceCommand.findUnique({ where: { id: body.commandId } }).catch(() => null)
+      let minted = ''
+      if (cmd && cmd.type === 'PAIRING_REQUEST' && cmd.status === 'PENDING') {
+        try {
+          const payload = JSON.parse(cmd.payload || '{}') as { deviceToken?: string }
+          if (typeof payload.deviceToken === 'string') minted = payload.deviceToken
+        } catch { /* payload parse — stay unauthenticated */ }
+      }
+      const authHeader = c.req.header('Authorization') || ''
+      const presented = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : ''
+      if (cmd && minted && presented && presented === minted) {
+        device = await db.agencyDevice.findUnique({
+          where: { id: cmd.deviceId },
+          include: DEVICE_INCLUDE,
+        })
+      }
+    }
     if (!device) {
       return c.json({ success: false, error: 'Device not authenticated' }, 401)
     }
 
-    const body = await c.req.json().catch(() => ({}))
     const { commandId, agencyId, branchId } = body as { commandId?: string; agencyId?: string; branchId?: string }
 
     if (!agencyId) {
@@ -1746,10 +1956,28 @@ app.post('/device/accept-pairing', async (c) => {
     // Verify the agency exists
     const agency = await db.agency.findUnique({
       where: { id: agencyId, isActive: true },
-      select: { id: true, name: true, nameAr: true, nameFr: true, customCode: true, isQueueOpen: true, logoUrl: true, category: true, workingHoursStart: true, workingHoursEnd: true },
+      select: { id: true, name: true, nameAr: true, nameFr: true, customCode: true, isQueueOpen: true, logoUrl: true, category: true, workingHoursStart: true, workingHoursEnd: true, subscriptionStatus: true, subscriptionExpiresAt: true },
     })
     if (!agency) {
       return c.json({ success: false, error: 'Agency not found or inactive' }, 404)
+    }
+
+    // 0.6.142 benefits engine — accepting a pairing offer attaches the device
+    // to the agency: dormant agencies cannot pair, and the kiosk/printer slot
+    // caps apply only when the device is NOT already bound to this agency.
+    const acceptPairingOp = assertOperational(agency)
+    if (!acceptPairingOp.ok) {
+      return planLimitResponse(acceptPairingOp)
+    }
+    if (device.agencyId !== agencyId) {
+      const acceptPairingSlot = device.type === 'KIOSK'
+        ? await checkPlanBenefit(agencyId, 'kiosks', { proposed: 1 })
+        : device.type === 'PRINTER'
+          ? await checkPlanBenefit(agencyId, 'printers', { proposed: 1 })
+          : null
+      if (acceptPairingSlot && !acceptPairingSlot.ok) {
+        return planLimitResponse(acceptPairingSlot)
+      }
     }
 
     // Update device to belong to this agency
@@ -1808,6 +2036,10 @@ app.post('/device/accept-pairing', async (c) => {
         error: 'Registration could not be persisted — access token not granted',
       }, 500)
     }
+
+    // 0.6.119 — the pair is live: lift any deleted-device blocklist so a
+    // previously ghosted fingerprint can exist again.
+    try { if (device.deviceFingerprint) await clearDeviceTombstone(device.deviceFingerprint) } catch { /* non-fatal */ }
 
     // Fetch services for the kiosk
     const services = await db.service.findMany({
@@ -2263,6 +2495,30 @@ app.get('/unpaired', async (c) => {
       return true
     })
 
+    // ── 0.6.119 — BLOCKED (deleted) fingerprints stay visible ──
+    // Deliberately deleted devices no longer re-register; the strip shows a
+    // "Removed — re-registration blocked" chip with an explicit "allow
+    // re-discovery" action so re-pairing stays possible.
+    try {
+      const tombstones = await listDeviceTombstones()
+      for (const t of tombstones) {
+        if (collapsedDevices.some((d: any) => d.deviceFingerprint === t.fingerprint)) continue
+        if (t.agencyId && t.agencyId !== user.agencyId) continue
+        collapsedDevices.push({
+          id: 'tombstone-' + t.fingerprint,
+          name: t.name || 'Removed device',
+          type: t.type || 'KIOSK',
+          status: 'REMOVED',
+          connectionType: 'LAN',
+          ipAddress: t.ipAddress || null,
+          port: null,
+          deviceFingerprint: t.fingerprint,
+          tombstoned: true,
+          tombstonedAt: t.deletedAt,
+        })
+      }
+    } catch { /* display-only — never break the strip */ }
+
     return c.json({ success: true, devices: collapsedDevices })
   } catch (error: unknown) {
     const err = authErrorResponse(error)
@@ -2461,6 +2717,25 @@ app.post('/', async (c) => {
 
     const data = validation.data
 
+    // 0.6.142 benefits engine — manually adding a KIOSK/PRINTER consumes a
+    // device slot; a dormant agency cannot attach hardware.
+    const manualOpRow = await db.agency.findUnique({
+      where: { id: user.agencyId },
+      select: { subscriptionStatus: true, subscriptionExpiresAt: true },
+    })
+    const manualOp = assertOperational(manualOpRow)
+    if (!manualOp.ok) {
+      return planLimitResponse(manualOp)
+    }
+    const manualSlot = data.type === 'KIOSK'
+      ? await checkPlanBenefit(user.agencyId, 'kiosks', { proposed: 1 })
+      : data.type === 'PRINTER'
+        ? await checkPlanBenefit(user.agencyId, 'printers', { proposed: 1 })
+        : null
+    if (manualSlot && !manualSlot.ok) {
+      return planLimitResponse(manualSlot)
+    }
+
     // Generate unique pairing code
     let pairingCode = generatePairingCode()
     let attempts = 0
@@ -2535,6 +2810,28 @@ app.post('/auto-register', async (c) => {
 
     if (device.status !== 'PAIRING') {
       return c.json({ success: false, error: `Device is not in PAIRING status (current: ${device.status})` }, 409)
+    }
+
+    // 0.6.142 benefits engine — auto-register binds an orphan device to the
+    // caller's agency: dormant agencies cannot attach hardware, and the
+    // kiosk/printer slot cap applies only when this is a NEW attachment.
+    const autoRegisterOpRow = await db.agency.findUnique({
+      where: { id: user.agencyId },
+      select: { subscriptionStatus: true, subscriptionExpiresAt: true },
+    })
+    const autoRegisterOp = assertOperational(autoRegisterOpRow)
+    if (!autoRegisterOp.ok) {
+      return planLimitResponse(autoRegisterOp)
+    }
+    if (device.agencyId !== user.agencyId) {
+      const autoRegisterSlot = device.type === 'KIOSK'
+        ? await checkPlanBenefit(user.agencyId, 'kiosks', { proposed: 1 })
+        : device.type === 'PRINTER'
+          ? await checkPlanBenefit(user.agencyId, 'printers', { proposed: 1 })
+          : null
+      if (autoRegisterSlot && !autoRegisterSlot.ok) {
+        return planLimitResponse(autoRegisterSlot)
+      }
     }
 
     const updated = await db.agencyDevice.update({
@@ -2629,6 +2926,28 @@ app.post('/test-printer', async (c) => {
     return c.json({ success: err.success, error: err.error }, err.status as any)
   }
 })
+
+// ─── GET /tombstones — cloud blocklist → branch desktop pull (0.6.126) ────
+// The realtime 'agency-device:revoked' push only reaches a CONNECTED desktop.
+// When the branch was offline at delete time, its mirror row survived and
+// the deleted kiosk kept working device-to-device. The desktop now PULLS
+// this list on every (re)connect of its sync socket and applies it locally —
+// the offline-delete hole closes with the same data the push used.
+app.get('/tombstones', async (c) => {
+  try {
+    const user = await requireAuth(c)
+    const all = await listDeviceTombstones()
+    // Agency scoping mirrors /tombstones/sync: unscoped entries are global
+    // (an agency-less device row), agency-scoped entries only go home.
+    const visible = all.filter((t) => !t.agencyId || !user.agencyId || t.agencyId === user.agencyId)
+    return c.json({ success: true, tombstones: visible })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
+  }
+})
+// REGISTERED BEFORE GET /:id — Hono matches in registration order and the
+// /:id handler would otherwise capture "tombstones" as a device id.
 
 // ─── GET /:id — Get a single device ────────────────────────────────────────
 
@@ -2764,16 +3083,143 @@ app.delete('/:id', async (c) => {
     await dbRaw.deviceCommand.deleteMany({ where: { deviceId: c.req.param('id') } })
     await dbRaw.agencyDevice.delete({ where: { id: c.req.param('id') } })
 
+    // 0.6.119 — GHOST FIX: tombstone the fingerprint so discover-register /
+    // public-register can never mint the row again (the physical device keeps
+    // re-announcing with its stable fingerprint). Lifted automatically on a
+    // genuine re-pair or via POST /tombstones/clear.
+    if (existing.deviceFingerprint) {
+      await addDeviceTombstone(existing.deviceFingerprint, {
+        name: existing.name,
+        type: existing.type,
+        ipAddress: existing.ipAddress,
+        agencyId: existing.agencyId,
+      })
+    }
+
     // Emit realtime event
     emitAgencyDeviceEvent('agency-device:disconnected', existing.agencyId || 'system', { deviceId: existing.id, deviceName: existing.name, deviceType: existing.type })
+    // 0.6.126 — REVOCATION PROPAGATION: the branch desktop mirrors this device
+    // in its OWN local store (same canonical token). Without an explicit
+    // revocation push the deleted kiosk kept working device-to-device against
+    // the desktop forever — the desktop relay (local-realtime) deletes the
+    // mirror row + tombstones the fingerprint when this event lands.
+    emitAgencyDeviceEvent('agency-device:revoked', existing.agencyId || 'system', {
+      deviceId: existing.id,
+      deviceName: existing.name,
+      deviceType: existing.type,
+      deviceFingerprint: existing.deviceFingerprint || undefined,
+      ipAddress: existing.ipAddress || undefined,
+      reason: 'deleted',
+    })
 
-    return c.json({ success: true })
+    return c.json({ success: true, tombstoned: !!existing.deviceFingerprint })
   } catch (error: unknown) {
     console.error('[AgencyDevice] DELETE error:', error)
     if (error instanceof AuthError) {
       return c.json({ success: false, error: error.message }, error.statusCode as any)
     }
     return c.json({ success: false, error: 'Failed to delete device' }, 500)
+  }
+})
+
+// ─── POST /delete-by-fingerprint — cross-store delete (0.6.119) ──────────
+// The desktop's local DELETE proxies here (best-effort) so a ghost deleted
+// on the LAN manager is ALSO removed + tombstoned in the cloud store the
+// kiosk may be registering against. Idempotent: no rows → success.
+app.post('/delete-by-fingerprint', async (c) => {
+  try {
+    const user = await requireAuth(c)
+    const body = await c.req.json().catch(() => ({}))
+    const fingerprint = typeof body.fingerprint === 'string' ? body.fingerprint.trim().slice(0, 200) : ''
+    if (!fingerprint) {
+      return c.json({ success: false, error: 'fingerprint required' }, 400)
+    }
+    const whereClause: any = { deviceFingerprint: fingerprint }
+    if (user.agencyId) whereClause.agencyId = user.agencyId
+    const rows = await dbRaw.agencyDevice.findMany({ where: whereClause, select: { id: true, name: true, type: true, ipAddress: true, agencyId: true } })
+    let deleted = 0
+    for (const row of rows) {
+      await dbRaw.deviceCommand.deleteMany({ where: { deviceId: row.id } })
+      await dbRaw.agencyDevice.delete({ where: { id: row.id } })
+      deleted += 1
+    }
+    if (fingerprint) {
+      await addDeviceTombstone(fingerprint, rows[0] || { agencyId: user.agencyId })
+    }
+    if (rows[0]) {
+      emitAgencyDeviceEvent('agency-device:disconnected', rows[0].agencyId || 'system', { deviceId: rows[0].id, deviceName: rows[0].name, deviceType: rows[0].type })
+      // 0.6.126 — REVOCATION PROPAGATION (see DELETE /:id): the deleting side
+      // is usually the desktop itself, but the cloud row can also exist
+      // independently (cloud-registered kiosk) — push the revocation so the
+      // desktop's mirror dies with it.
+      emitAgencyDeviceEvent('agency-device:revoked', rows[0].agencyId || 'system', {
+        deviceId: rows[0].id,
+        deviceName: rows[0].name,
+        deviceType: rows[0].type,
+        deviceFingerprint: fingerprint,
+        ipAddress: rows[0].ipAddress || undefined,
+        reason: 'deleted-by-fingerprint',
+      })
+    }
+    return c.json({ success: true, deleted, tombstoned: true })
+  } catch (error: unknown) {
+    console.error('[AgencyDevice] DELETE-by-fingerprint error:', error)
+    if (error instanceof AuthError) {
+      return c.json({ success: false, error: error.message }, error.statusCode as any)
+    }
+    return c.json({ success: false, error: 'Failed to delete device' }, 500)
+  }
+})
+
+// ─── POST /tombstones/clear — "Allow re-discovery" (0.6.119) ──────────────
+// Lift the deleted-device blocklist for one fingerprint (manager UI action
+// on the unpaired strip; also called by the desktop proxy).
+app.post('/tombstones/clear', async (c) => {
+  try {
+    await requireAuth(c)
+    const body = await c.req.json().catch(() => ({}))
+    const fingerprint = typeof body.fingerprint === 'string' ? body.fingerprint.trim().slice(0, 200) : ''
+    if (!fingerprint) {
+      return c.json({ success: false, error: 'fingerprint required' }, 400)
+    }
+    const cleared = await clearDeviceTombstone(fingerprint)
+    return c.json({ success: true, cleared })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
+  }
+})
+
+// ─── POST /tombstones/sync — branch → cloud blocklist merge (0.6.124) ─────
+// A manager can delete a device while the branch desktop is OFFLINE: the
+// desktop tombstones locally and its delete-by-fingerprint relay fails, so
+// the cloud store never learns about the deletion and the kiosk's token
+// stays valid against its cloud row ("the kiosk can connect normally after
+// been deleted"). The branch desktop now pushes its full blocklist (LAN
+// status reporter tick + right after a failed delete relay); this route
+// MERGES it idempotently (newest deletedAt wins — replays are safe). Scoped
+// to the caller's agency so one branch can never blocklist another's
+// fingerprints: only entries whose meta.agencyId is null or matches.
+app.post('/tombstones/sync', async (c) => {
+  try {
+    const user = await requireAuth(c)
+    const body = await c.req.json().catch(() => ({})) as { tombstones?: Array<Record<string, unknown>> }
+    const incoming = Array.isArray(body.tombstones) ? body.tombstones : []
+    const scoped = incoming.filter((t) => {
+      if (!t || typeof t.fingerprint !== 'string' || !t.fingerprint.trim()) return false
+      if (typeof t.agencyId === 'string' && t.agencyId && user.agencyId && t.agencyId !== user.agencyId) return false
+      return true
+    }).map((t) => ({
+      ...t,
+      // Stamp the caller's agency on unscoped entries so the blocklist stays
+      // attributable (the desktop always sends its own agencyId).
+      agencyId: typeof t.agencyId === 'string' && t.agencyId ? t.agencyId : (user.agencyId || undefined),
+    }))
+    const applied = await mergeDeviceTombstones(scoped as any)
+    return c.json({ success: true, received: scoped.length, applied })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
   }
 })
 
@@ -2993,6 +3439,16 @@ app.post('/:id/unpair', async (c) => {
       deviceType: existing.type,
       reason: 'unpaired',
     })
+    // 0.6.126 — REVOCATION PROPAGATION: the branch desktop's mirror row keeps
+    // the same canonical token — it must detach its copy too (see DELETE /:id).
+    emitAgencyDeviceEvent('agency-device:revoked', user.agencyId, {
+      deviceId: existing.id,
+      deviceName: existing.name,
+      deviceType: existing.type,
+      deviceFingerprint: existing.deviceFingerprint || undefined,
+      ipAddress: existing.ipAddress || undefined,
+      reason: 'unpaired',
+    })
 
     return c.json({ success: true, device })
   } catch (error: unknown) {
@@ -3076,6 +3532,13 @@ app.post('/:id/refresh', async (c) => {
 
 app.post('/:id/cast', async (c) => {
   try {
+    // 0.6.131 — Hono matches THIS param route before the static
+    // /discovery/cast (it is registered earlier), so a cast request for a
+    // DISCOVERED TV (path id='discovery') landed here and 404'd. Delegate to
+    // the real discovered-TV cast handler.
+    if (c.req.param('id') === 'discovery') {
+      return handleDiscoveryCast(c)
+    }
     const user = await requireAuth(c)
     if (!user.agencyId) {
       return c.json({ success: false, error: 'No agency assigned' }, 403)
@@ -3542,6 +4005,16 @@ async function devicesResponseWithRegistry(
   agencyId: string | null | undefined,
 ) {
   const base = devicesResponse(category, status)
+  // 0.6.124 — strip host-side spooler queues from the scan/cache side too
+  // (cloud-saved discovery snapshots may pre-date the 0.6.123 filter).
+  const scanDeviceStr = (d: ScanDeviceRecord, key: string): string | null => {
+    const v = (d as unknown as Record<string, unknown>)[key]
+    return typeof v === 'string' ? v : null
+  }
+  base.devices = base.devices.filter((d) => {
+    const nameCandidates = [d.name, scanDeviceStr(d, 'cupsName'), scanDeviceStr(d, 'model'), scanDeviceStr(d, 'httpTitle')]
+    return !nameCandidates.some((s) => isVirtualPrinterName(s))
+  })
   if (!agencyId) return base
   try {
     const onlineWindow = new Date(Date.now() - 90 * 1000)
@@ -3571,6 +4044,10 @@ async function devicesResponseWithRegistry(
     )
     const registryCards = registryDevices
       .filter((dev: { ipAddress?: string | null }) => !(dev.ipAddress && blastiIps.has(dev.ipAddress)))
+      // 0.6.124 — rows saved BEFORE the virtual-printer guard (a manager
+      // could register "Send To OneNote 16" back then) must not resurface as
+      // discovery cards; the register route now blocks new ones.
+      .filter((dev: { name?: string | null }) => !isVirtualPrinterName(dev.name))
       .map((dev: typeof registryDevices[number]) => {
         const isOnline = !!dev.lastHeartbeatAt && dev.lastHeartbeatAt >= onlineWindow
         const type = ['TV', 'KIOSK', 'DISPLAY', 'PRINTER'].includes(dev.type)
@@ -4074,6 +4551,9 @@ app.post('/discovery/pairing-request-by-identity', async (c) => {
     if (!device && body.ip && fingerprint) {
       device = await db.agencyDevice.findFirst({ where: { ipAddress: body.ip, status: 'PAIRING' } })
     }
+    // 0.6.119 — the manager is explicitly pairing this fingerprint, which is
+    // consent: lift any deleted-device blocklist so the row can be created.
+    if (fingerprint) await clearDeviceTombstone(fingerprint)
 
     if (device && device.agencyId && device.agencyId !== user.agencyId) {
       return c.json({ success: false, error: 'Device is already paired with another agency' }, 409)
@@ -4282,7 +4762,32 @@ app.post('/discovery/register-peripheral', async (c) => {
       (typeof printer.hostIp === 'string' && printer.hostIp.trim() ? printer.hostIp.trim() : '')
     if (!name) return c.json({ success: false, error: 'printer.name is required' }, 400)
     if (!hostIp) return c.json({ success: false, error: 'hostIp is required (which PC owns the USB printer?)' }, 400)
-    const hostPort = Number(body.hostPort) > 0 ? Math.min(65535, Math.max(1, Math.floor(Number(body.hostPort)))) : 3080
+
+    // 0.6.142 benefits engine — registering a peripheral attaches a PRINTER
+    // to the agency: dormant agencies cannot attach hardware, and the printer
+    // slot cap applies only to NEW rows (re-registering an existing printer
+    // is idempotent and must never be blocked by its own cap).
+    const peripheralOpRow = await db.agency.findUnique({
+      where: { id: user.agencyId },
+      select: { subscriptionStatus: true, subscriptionExpiresAt: true },
+    })
+    const peripheralOp = assertOperational(peripheralOpRow)
+    if (!peripheralOp.ok) {
+      return planLimitResponse(peripheralOp)
+    }
+    // 0.6.124 — a host-side spooler queue ("Send To OneNote 16", "OneNote for
+    // Windows 10", PDF/XPS/fax writers) must never become a REGISTERED
+    // printer row in the cloud store. Same rule as the desktop register
+    // route (0.6.123 discovery filter + 0.6.124 register guard).
+    {
+      const cfgName = typeof printer.cupsName === 'string' ? printer.cupsName : ''
+      if (isVirtualPrinterName(name) || (cfgName && isVirtualPrinterName(cfgName))) {
+        return c.json({ success: false, error: `"${name.slice(0, 80)}" is a virtual/software printer queue, not a physical printer — it cannot be registered` }, 422)
+      }
+    }
+    // 0.6.122 — the compat print port default comes from the PRESET registry
+    // (LAN_HTTP_API_PORT, @blasti/core/lan-protocol) — never a bare literal.
+    const hostPort = Number(body.hostPort) > 0 ? Math.min(65535, Math.max(1, Math.floor(Number(body.hostPort)))) : LAN_HTTP_API_PORT
     const cupsName = typeof printer.cupsName === 'string' ? printer.cupsName.slice(0, 120) : null
     const usbVendorId = typeof printer.usbVendorId === 'string' ? printer.usbVendorId.slice(0, 20) : null
     const usbProductId = typeof printer.usbProductId === 'string' ? printer.usbProductId.slice(0, 20) : null
@@ -4303,6 +4808,12 @@ app.post('/discovery/register-peripheral', async (c) => {
     const existing = await db.agencyDevice.findFirst({
       where: { agencyId: user.agencyId, type: 'PRINTER', connectionType: 'USB', ipAddress: hostIp, name: name.slice(0, 100) },
     })
+    if (!existing) {
+      const peripheralSlot = await checkPlanBenefit(user.agencyId, 'printers', { proposed: 1 })
+      if (!peripheralSlot.ok) {
+        return planLimitResponse(peripheralSlot)
+      }
+    }
     let row
     if (existing) {
       row = await db.agencyDevice.update({
@@ -4739,54 +5250,99 @@ app.post('/discovery/print', printAuth, async (c) => {
             }
             if (pcfg.attachment === 'USB' && hostIp) {
               // USB-attached — first try the DIRECT LAN forward to the host
-              // PC's local API (works when the host is LAN-reachable from the
-              // requester's store); on failure fall back to the realtime
-              // relay (0.6.105) instead of a 502 — the active desktop app on
-              // the host still prints the receipt in the background.
-              const hostPort = Number(pcfg.hostPort) > 0 ? Number(pcfg.hostPort) : 3080
+              // PC's print services (works when the host is LAN-reachable
+              // from the requester's store); on failure fall back to the
+              // realtime relay (0.6.105) instead of a 502 — the active
+              // desktop app on the host still prints the receipt in the
+              // background.
+              //
+              // 0.6.122 — PRESET PORT LADDER (user mandate: "pre-set this
+              // services ports and channels and communication protocols"):
+              // the cloud now dials the host exactly like the desktop's own
+              // print-relay sender — the DEDICATED listener :3083 /print-job
+              // first, then the compat route :3080
+              // /api/agency-devices/host/print-job. Pre-0.6.122 the cloud
+              // dialed compat :3080 only, so a host whose firewall allows
+              // only the dedicated port (or vice versa) failed the direct
+              // leg and degraded to the realtime relay.
+              const configuredPort = Number(pcfg.hostPort) > 0 ? Number(pcfg.hostPort) : 0
+              // An explicitly configured NON-compat hostPort wins; a stored
+              // compat default (:3080 — what register-peripheral presets) or
+              // no port at all walks the preset ladder (dedicated :3083 →
+              // compat :3080), matching the desktop print-relay sender.
+              const targetPorts: number[] = configuredPort > 0 && configuredPort !== LAN_HTTP_API_PORT
+                ? [configuredPort]
+                : [...PRINT_RELAY_TARGET_PORTS]
               const hostToken = printerRow.deviceToken || ''
               if (!hostToken) {
                 // Not paired → the direct path cannot authenticate, but the
                 // relay path authenticates via the agency room membership.
                 return relayJob('host not paired — job relayed over realtime')
               }
-              const ctl = new AbortController()
-              const timer = setTimeout(() => ctl.abort(), 20_000)
+              const perAttemptCtl = () => {
+                const ctl = new AbortController()
+                const timer = setTimeout(() => ctl.abort(), PRINT_RELAY_ATTEMPT_TIMEOUT_MS)
+                return { ctl, clear: () => clearTimeout(timer) }
+              }
               try {
-                const fwd = await fetch(`http://${hostIp}:${hostPort}/api/agency-devices/host/print-job`, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${hostToken}` },
-                  body: JSON.stringify({
-                    printerName: (typeof pcfg.cupsName === 'string' && pcfg.cupsName)
-                      || (typeof pcfg.osPrinterName === 'string' && pcfg.osPrinterName)
-                      || printerRow.name
-                      || undefined,
-                    cupsName: (typeof pcfg.cupsName === 'string' && pcfg.cupsName) || undefined,
-                    ticket: printBody.ticket || undefined,
-                  }),
-                  signal: ctl.signal,
-                })
-                const fwdData = await fwd.json().catch(() => null) as { success?: boolean; error?: string } | null
-                if (fwd.ok && fwdData && fwdData.success) {
+                for (const targetPort of targetPorts) {
+                  const { ctl, clear } = perAttemptCtl()
                   try {
-                    appendDeviceEvent({
-                      event: 'print_job_done',
-                      message: `USB print job forwarded to host ${hostIp}:${hostPort} for ${printerRow.name}`,
-                      deviceId: printerRow.id,
-                      deviceName: printerRow.name,
-                      deviceType: 'PRINTER',
-                      agencyId: printerRow.agencyId,
-                      data: { source: 'usb-forward', kioskDeviceId: kioskDevice.id },
+                    const fwd = await fetch(`http://${hostIp}:${targetPort}${printRelayRequestPath(targetPort)}`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${hostToken}` },
+                      body: JSON.stringify({
+                        printerName: (typeof pcfg.cupsName === 'string' && pcfg.cupsName)
+                          || (typeof pcfg.osPrinterName === 'string' && pcfg.osPrinterName)
+                          || printerRow.name
+                          || undefined,
+                        cupsName: (typeof pcfg.cupsName === 'string' && pcfg.cupsName) || undefined,
+                        ticket: printBody.ticket || undefined,
+                      }),
+                      signal: ctl.signal,
                     })
-                  } catch { /* log only */ }
-                  return c.json({ success: true, via: 'host-forward', host: `${hostIp}:${hostPort}` })
+                    const fwdData = await fwd.json().catch(() => null) as { success?: boolean; error?: string } | null
+                    if (fwd.ok && fwdData && fwdData.success) {
+                      try {
+                        appendDeviceEvent({
+                          event: 'print_job_done',
+                          message: `USB print job forwarded to host ${hostIp}:${targetPort} for ${printerRow.name}`,
+                          deviceId: printerRow.id,
+                          deviceName: printerRow.name,
+                          deviceType: 'PRINTER',
+                          agencyId: printerRow.agencyId,
+                          data: { source: 'usb-forward', kioskDeviceId: kioskDevice.id },
+                        })
+                      } catch { /* log only */ }
+                      return c.json({ success: true, via: 'host-forward', host: `${hostIp}:${targetPort}` })
+                    }
+                    // A 4xx the host UNDERSTOOD means its listener is alive —
+                    // auth/payload problems will not improve on other ports.
+                    if (fwd.status === 400 || fwd.status === 401) {
+                      try {
+                        appendDeviceEvent({
+                          event: 'print_job_failed',
+                          message: `USB print job rejected by host ${hostIp}:${targetPort}: ${(fwdData && fwdData.error) || `status ${fwd.status}`}`,
+                          deviceId: printerRow.id,
+                          deviceName: printerRow.name,
+                          deviceType: 'PRINTER',
+                          agencyId: printerRow.agencyId,
+                          data: { source: 'usb-forward', kioskDeviceId: kioskDevice.id, status: fwd.status },
+                        })
+                      } catch { /* log only */ }
+                      return relayJob('direct host forward rejected the job — relayed over realtime')
+                    }
+                  } catch { /* port unreachable → next ladder port */ }
+                  finally { clear() }
                 }
-                // 0.6.105 — direct forward failed (host offline / LAN split) →
-                // realtime relay fallback; the job still reaches the active
-                // desktop app through the cloud socket.
+                // 0.6.105 — direct forward failed on every preset port (host
+                // offline / LAN split) → realtime relay fallback; the job
+                // still reaches the active desktop app through the socket.
                 return relayJob('direct host forward failed — job relayed over realtime')
               } finally {
-                clearTimeout(timer)
+                // Per-attempt timers are cleared in the loop above; nothing
+                // shared to clean here (kept for structural symmetry with the
+                // pre-0.6.122 guard rails).
               }
             }
             // Raw ESC/POS target for network printers (NOT for USB-local ones:
@@ -4935,6 +5491,42 @@ app.post('/discovery/saved-tvs', async (c) => {
         lastSeenAt: new Date(),
       },
     })
+    // ── 0.6.119 — "SAVE TV" ALSO REGISTERS THE DEVICE (desktop parity) ──
+    // The registered-devices list reads AgencyDevice; without this row the TV
+    // never appeared there and the screen-template picker was unreachable.
+    try {
+      const layoutInput = ['TV_CLASSIC', 'TV_COUNTERS', 'TV_FOCUS', 'TV_MINIMAL', 'QUEUE_BOARD'].includes(String(body.screenLayout || ''))
+        ? String(body.screenLayout)
+        : null
+      const existingDev = await db.agencyDevice.findFirst({
+        where: { agencyId: user.agencyId, type: { in: ['TV', 'DISPLAY'] }, ipAddress: v.ip },
+        select: { id: true },
+      })
+      if (existingDev) {
+        await db.agencyDevice.update({
+          where: { id: existingDev.id },
+          data: {
+            name: String(v.name || 'BLASTI TV').slice(0, 100),
+            ...(v.port > 0 ? { port: v.port } : {}),
+            ...(layoutInput ? { screenLayout: layoutInput } : {}),
+          },
+        })
+      } else {
+        await db.agencyDevice.create({
+          data: {
+            agencyId: user.agencyId,
+            name: String(v.name || 'BLASTI TV').slice(0, 100),
+            type: 'TV',
+            status: 'OFFLINE',
+            connectionType: 'LAN',
+            ipAddress: v.ip,
+            ...(v.port > 0 ? { port: v.port } : {}),
+            screenLayout: layoutInput || 'TV_CLASSIC',
+            autoDiscovery: true,
+          },
+        })
+      }
+    } catch { /* display-only — never fail the save */ }
     return c.json({ success: true, savedTv: tv })
   } catch (error: unknown) {
     const err = authErrorResponse(error)
@@ -5071,6 +5663,164 @@ app.delete('/discovery/default-printer', async (c) => {
   }
 })
 
+// ─── Default TV (per-agency / per-branch preferred casting display) ─────────
+//
+// 0.6.131 — cloud parity of the desktop local-api default-tv routes: exactly
+// ONE AgencyDevice row (type TV/DISPLAY) carries `isDefaultDisplay` per
+// agency — or per BRANCH when the rows are branch-scoped (each branch can
+// pin its own waiting-room screen). Resolves branch-preferred → agency-wide.
+
+/**
+ * Resolve the default TV row for an agency: the flagged TV of the given
+ * branch first (when branchId is provided), then any flagged TV of the
+ * agency. Returns the full row or null.
+ */
+async function resolveDefaultTv(agencyId: string, branchId?: string | null) {
+  if (branchId) {
+    const branchTv = await db.agencyDevice.findFirst({
+      where: { agencyId, type: { in: ['TV', 'DISPLAY'] }, isDefaultDisplay: true, branchId },
+      orderBy: { updatedAt: 'desc' },
+    }).catch(() => null)
+    if (branchTv) return branchTv
+  }
+  return db.agencyDevice.findFirst({
+    where: { agencyId, type: { in: ['TV', 'DISPLAY'] }, isDefaultDisplay: true },
+    orderBy: { updatedAt: 'desc' },
+  }).catch(() => null)
+}
+
+const setDefaultTvSchema = z.object({
+  deviceId: z.string().max(100).optional(),
+  ip: z.string().max(50).optional(),
+  branchId: z.string().max(100).optional(),
+})
+
+// POST /discovery/default-tv — flag a registered TV as the agency's (or
+// branch's) default casting display. Idempotent; re-flagging moves the flag.
+app.post('/discovery/default-tv', async (c) => {
+  try {
+    const user = await requireAuth(c)
+    if (!user.agencyId) {
+      return c.json({ success: false, error: 'No agency assigned' }, 403)
+    }
+    const body = await c.req.json().catch(() => ({}))
+    const validation = setDefaultTvSchema.safeParse(body)
+    if (!validation.success) {
+      return c.json({ success: false, error: 'Invalid input', details: validation.error.issues }, 400)
+    }
+    const { deviceId, ip, branchId: bodyBranchId } = validation.data
+    if (!deviceId && !ip) {
+      return c.json({ success: false, error: 'deviceId or ip is required' }, 400)
+    }
+    const target = deviceId
+      ? await db.agencyDevice.findFirst({
+          where: { id: deviceId, agencyId: user.agencyId, type: { in: ['TV', 'DISPLAY'] } },
+        }).catch(() => null)
+      : await db.agencyDevice.findFirst({
+          where: { agencyId: user.agencyId, type: { in: ['TV', 'DISPLAY'] }, ipAddress: ip },
+        }).catch(() => null)
+    if (!target) {
+      return c.json({ success: false, error: 'TV not found — save/register it first' }, 404)
+    }
+    // Scope: a branch-pinned TV unsets only its own branch's flag; a
+    // branch-less (agency-wide) TV unsets every flag of the agency.
+    const scope = target.branchId || bodyBranchId || null
+    await db.agencyDevice.updateMany({
+      where: {
+        agencyId: user.agencyId,
+        type: { in: ['TV', 'DISPLAY'] },
+        isDefaultDisplay: true,
+        ...(scope ? { branchId: scope } : {}),
+      },
+      data: { isDefaultDisplay: false },
+    })
+    const defaultTv = await db.agencyDevice.update({
+      where: { id: target.id },
+      data: { isDefaultDisplay: true },
+    }).catch(() => null)
+    if (!defaultTv) {
+      return c.json({ success: false, error: 'Failed to set default TV' }, 500)
+    }
+    // 0.6.131 — parity with the desktop local-api route: broadcast the flag
+    // change so every open device manager updates its default-TV star
+    // instantly (no polling delay).
+    emitAgencyDeviceEvent('agency-device:updated', user.agencyId, {
+      deviceId: defaultTv.id,
+      deviceName: defaultTv.name,
+      isDefaultDisplay: true,
+      defaultTvScope: scope || 'agency',
+    })
+    return c.json({ success: true, defaultTv, scope: scope || 'agency' })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
+  }
+})
+
+// GET /discovery/default-tv — branch-preferred resolution (kiosk/TV lookup
+// allowed via agencyId query, same contract as GET /discovery/default-printer)
+app.get('/discovery/default-tv', async (c) => {
+  try {
+    let agencyId: string | undefined = c.req.query('agencyId')
+    if (!agencyId) {
+      try {
+        const user = await requireAuth(c)
+        agencyId = user.agencyId || undefined
+      } catch {
+        return c.json({ success: false, error: 'agencyId required' }, 400)
+      }
+    }
+    if (!agencyId) {
+      return c.json({ success: false, error: 'agencyId required' }, 400)
+    }
+    const branchId = c.req.query('branchId') || null
+    const defaultTv = await resolveDefaultTv(agencyId, branchId)
+    return c.json({ success: true, defaultTv: defaultTv || null })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
+  }
+})
+
+// DELETE /discovery/default-tv — clear the default-TV flag (agency-wide, or
+// a single branch with ?branchId=)
+app.delete('/discovery/default-tv', async (c) => {
+  try {
+    const user = await requireAuth(c)
+    if (!user.agencyId) {
+      return c.json({ success: false, error: 'No agency assigned' }, 403)
+    }
+    const branchId = c.req.query('branchId') || null
+    const clearedScope = {
+      agencyId: user.agencyId,
+      type: { in: ['TV', 'DISPLAY'] },
+      isDefaultDisplay: true,
+      ...(branchId ? { branchId } : {}),
+    }
+    const previouslyFlagged = await db.agencyDevice.findMany({
+      where: clearedScope,
+      select: { id: true, name: true },
+      take: 5,
+    })
+    const result = await db.agencyDevice.updateMany({
+      where: clearedScope,
+      data: { isDefaultDisplay: false },
+    })
+    // 0.6.131 — parity broadcast (desktop emits the same event on clear).
+    if (previouslyFlagged.length > 0) {
+      emitAgencyDeviceEvent('agency-device:updated', user.agencyId, {
+        deviceId: previouslyFlagged[0].id,
+        deviceName: previouslyFlagged[0].name,
+        isDefaultDisplay: false,
+      })
+    }
+    return c.json({ success: true, cleared: result.count })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
+  }
+})
+
 // ─── Cast to TV ─────────────────────────────────────────────────────────────
 
 // Task 5-a — the old inline implementation POSTed plain HTTP to Samsung's
@@ -5157,17 +5907,33 @@ async function buildCastTarget(agencyId: string, ip: string, fields: {
 //     frontend (opened in a new tab / used by Chromecast or HDMI)
 // Response shape preserved: { success, message?, tvBoardUrl?, error? }
 // (+ castKind/protocol additively, same as the desktop implementation).
-app.post('/discovery/cast', async (c) => {
+// 0.6.131 — defined as a NAMED handler: Hono matches the earlier-registered
+// PARAM route `/:id/cast` before this STATIC `/discovery/cast`, so discovered-TV
+// casts (id='discovery') were answered by the registered-TV route with a 404
+// "Device not found". `/:id/cast` now delegates (guard below).
+const handleDiscoveryCast = async (c) => {
   try {
     const user = await requireAuth(c)
     if (!user.agencyId) {
       return c.json({ success: false, error: 'No agency assigned' }, 403)
     }
     const body = await c.req.json()
-    const ip = String(body.ip || '')
+    let ip = String(body.ip || '')
     const port = Number(body.port) || 0
-    const tvName = String(body.name || 'BLASTI TV')
+    let tvName = String(body.name || 'BLASTI TV')
     const protocol = normalizeCastProtocol(body.protocol ? String(body.protocol) : undefined)
+
+    // ── 0.6.131 — ONE-CLICK "CAST TO DEFAULT TV" (desktop parity) ──
+    // { useDefault: true } with no ip resolves the agency's (or branch's)
+    // flagged default TV row and casts to it.
+    if (body.useDefault === true && !ip) {
+      const defaultTv = await resolveDefaultTv(user.agencyId, typeof body.branchId === 'string' && body.branchId ? body.branchId : null)
+      if (!defaultTv) {
+        return c.json({ success: false, error: 'No default TV set — pick "Set as default screen" on a TV first' }, 404)
+      }
+      ip = defaultTv.ipAddress || ''
+      if (defaultTv.name) tvName = defaultTv.name
+    }
 
     if (!ip) {
       return c.json({ success: false, error: 'IP required' }, 400)
@@ -5185,6 +5951,54 @@ app.post('/discovery/cast', async (c) => {
         if (parsed.protocol === 'http:' || parsed.protocol === 'https:') tvBoardUrl = parsed.toString()
       } catch { /* invalid → keep the origin-built URL */ }
     }
+
+    // ── 0.6.119 — TEMPLATE + REGISTRATION (desktop parity) ──
+    // The manager's chosen screen style rides the cast URL, and the cast
+    // target is REGISTERED as an AgencyDevice (type TV, keyed by agency + IP)
+    // so it appears in the registered list and its template is configurable.
+    const layoutRaw = typeof body.screenLayout === 'string' ? body.screenLayout.trim().toUpperCase() : ''
+    const TV_LAYOUT_URL_PARAM: Record<string, string> = {
+      TV_CLASSIC: 'classic', TV_COUNTERS: 'counters', TV_FOCUS: 'focus', TV_MINIMAL: 'minimal', QUEUE_BOARD: 'board',
+    }
+    const layoutParam = TV_LAYOUT_URL_PARAM[layoutRaw] || null
+    if (layoutParam) {
+      try {
+        const boardUrl = new URL(tvBoardUrl)
+        boardUrl.searchParams.set('layout', layoutParam)
+        tvBoardUrl = boardUrl.toString()
+      } catch { /* keep the original URL */ }
+    }
+    try {
+      const layoutInput = ['TV_CLASSIC', 'TV_COUNTERS', 'TV_FOCUS', 'TV_MINIMAL', 'QUEUE_BOARD'].includes(layoutRaw) ? layoutRaw : null
+      const existingTv = await db.agencyDevice.findFirst({
+        where: { agencyId: user.agencyId, type: { in: ['TV', 'DISPLAY'] }, ipAddress: ip },
+        select: { id: true },
+      })
+      if (existingTv) {
+        await db.agencyDevice.update({
+          where: { id: existingTv.id },
+          data: {
+            ...(tvName && tvName !== 'BLASTI TV' ? { name: tvName.slice(0, 100) } : {}),
+            ...(port > 0 ? { port } : {}),
+            ...(layoutInput ? { screenLayout: layoutInput } : {}),
+          },
+        })
+      } else {
+        await db.agencyDevice.create({
+          data: {
+            agencyId: user.agencyId,
+            name: (tvName || `TV @ ${ip}`).slice(0, 100),
+            type: 'TV',
+            status: 'OFFLINE',
+            connectionType: 'LAN',
+            ipAddress: ip,
+            ...(port > 0 ? { port } : {}),
+            screenLayout: layoutInput || 'TV_CLASSIC',
+            autoDiscovery: true,
+          },
+        })
+      }
+    } catch { /* display-only — never block the cast */ }
 
     // 'url' → unchanged behavior: hand the URL to the frontend (it opens it
     // in a new tab so the user can navigate on the TV or use Chromecast/HDMI).
@@ -5278,7 +6092,9 @@ app.post('/discovery/cast', async (c) => {
     const err = authErrorResponse(error)
     return c.json({ success: err.success, error: err.error }, err.status as any)
   }
-})
+}
+
+app.post('/discovery/cast', handleDiscoveryCast)
 
 // Per-protocol cast endpoints the cast dialog calls on desktop (cloud parity —
 // Task 5-a). Same request/response contract as apps/desktop/local-api.

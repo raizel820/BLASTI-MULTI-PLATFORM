@@ -77,6 +77,8 @@ import {
   History,
   LifeBuoy,
   RefreshCw,
+  BookOpen,
+  QrCode,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { toast } from 'sonner';
@@ -274,6 +276,8 @@ export function AdaptiveAgencySidebar({ open, onClose }: { open: boolean; onClos
     { view: 'agency-history', icon: History, label: t('history') },
     { view: 'agency-employees', icon: UserCog, label: t('employeeManagement') },
     { view: 'agency-branches', icon: GitBranch, label: t('branchesCounters') },
+    // 0.6.142 — Branches Profile: per-branch code + QR print/share workflow.
+    { view: 'agency-branches-profile', icon: QrCode, label: t('branchProfiles' as TranslationKeys) },
     { view: 'agency-devices', icon: Monitor, label: t('devicesConnection') },
     { view: 'agency-reviews', icon: Star, label: t('reviewsPage') },
     // Support desk — file tickets to the super admin / track agency tickets.
@@ -695,6 +699,9 @@ export function AdaptiveAdminSidebar({ open, onClose }: { open: boolean; onClose
       ],
     },
     { view: 'admin-audit', icon: ClipboardList, label: t('auditLogsPage') },
+    // Legal & Agreements — SUPER_ADMIN trilingual legal-document console
+    // (edit-publish / download / rollback) + consent ledger.
+    { view: 'admin-legal', icon: BookOpen, label: t('adminLegalTitle') },
     { view: 'admin-users', icon: Users, label: t('userManagement') },
     // Support desk — triage/reply incoming complaints, suggestions,
     // questions and notes from customers and agencies.
@@ -729,7 +736,7 @@ export function AdaptiveAdminSidebar({ open, onClose }: { open: boolean; onClose
             </div>
             <div>
               <span className="font-bold text-gradient text-sm">BLASTI</span>
-              <p className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">Admin Panel</p>
+              <p className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">{t('adminPanel' as TranslationKeys)}</p>
             </div>
           </div>
           <Button variant="ghost" size="icon" className="lg:hidden h-8 w-8 relative" onClick={onClose}>

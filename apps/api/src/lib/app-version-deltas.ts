@@ -21,6 +21,7 @@
  */
 
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import {
   createDeltaFromFiles,
@@ -33,6 +34,8 @@ import {
 } from '@blasti/binary-delta'
 import { db } from '@blasti/db'
 import { STORAGE_ROOT } from './storage'
+// 0.6.147 — canonical type-aware storage keys (desktop/patch/, mobile/<variant>/patch/)
+import { artifactStorageKey } from './app-version-layout'
 
 const DELTA_DIR = path.join(STORAGE_ROOT, 'app-versions')
 
@@ -40,11 +43,22 @@ const DELTA_DIR = path.join(STORAGE_ROOT, 'app-versions')
 export const MAX_CHAIN_HOPS = 5
 
 const DESKTOP_PLATFORMS = new Set(['windows', 'mac', 'linux', 'electron'])
+// Delta-capable Android channels — RELEASE APK + debug APK. 0.6.134:
+// 'android-bundle' (the Play-upload AAB) is deliberately NOT here → any
+// delta request for it returns { ok: false, reason: 'platform-unsupported' }
+// and activation never generates patches for it. That is BY DESIGN: an AAB
+// is only ever uploaded to Google Play, which builds and serves its own
+// device-targeted deltas from the bundle — sideload delta hops for AAB
+// would be meaningless (AABs are not even installable outside Play).
 const APK_PLATFORMS = new Set(['android', 'android-debug'])
 
 function deltaStorageKey(platform: string, from: string, to: string): string {
-  const group = DESKTOP_PLATFORMS.has(platform) ? 'desktop' : 'mobile'
-  return `${group}/delta-${platform}-${from}-to-${to}-${Date.now()}.patch`
+  const baseName = `delta-${platform}-${from}-to-${to}-${Date.now()}.patch`
+  // 0.6.147 — canonical type-aware layout: desktop/patch/ and
+  // mobile/<release|debug|play-store>/patch/ (lib/app-version-layout.ts).
+  // Flat fallback keeps unknown platforms resolvable (defensive — generation
+  // only runs for the delta-capable platform sets below).
+  return artifactStorageKey(platform, 'delta', baseName) ?? `${DESKTOP_PLATFORMS.has(platform) ? 'desktop' : 'mobile'}/${baseName}`
 }
 
 interface VersionRowLike {
@@ -161,8 +175,23 @@ function resolveStored(key: string | null | undefined): string | null {
   if (!key) return null
   const root = path.resolve(DELTA_DIR)
   const full = path.resolve(root, key)
-  if (!full.startsWith(root + path.sep)) return null
-  try { return fs.statSync(full).isFile() ? full : null } catch { return null }
+  if (full.startsWith(root + path.sep)) {
+    try { return fs.statSync(full).isFile() ? full : null } catch { /* fall through */ }
+  }
+  // 0.6.143 — LEGACY-TMPDIR FALLBACK (same policy the download route has had
+  // since the Round-15 storage migration): binaries uploaded before the
+  // migration live in os.tmpdir()/blasti-app-uploads. Without this fallback a
+  // still-downloading predecessor APK could not serve as a delta BASE —
+  // generateDeltaBetween refused every hop with 'apk-file-missing' and the
+  // release APK got NO delta updates even though its predecessor was
+  // perfectly downloadable. (Files the OS already wiped stay unresolvable —
+  // the refusal then names the real cause.)
+  const legacyRoot = path.resolve(os.tmpdir(), 'blasti-app-uploads')
+  const legacy = path.resolve(legacyRoot, key)
+  if (legacy.startsWith(legacyRoot + path.sep)) {
+    try { return fs.statSync(legacy).isFile() ? legacy : null } catch { return null }
+  }
+  return null
 }
 
 /**

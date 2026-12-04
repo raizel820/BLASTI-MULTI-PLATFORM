@@ -1,0 +1,28 @@
+{
+  "name": "@blasti/eta-core",
+  "version": "0.1.0",
+  "private": true,
+  "description": "BLASTI Smart ETA Engine v2.0 — pure, zero-I/O duration math + discrete-event simulation shared by the cloud API (probabilistic authority) and the desktop local API (deterministic offline fallback).",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "default": "./src/index.ts"
+    },
+    "./types": {
+      "default": "./src/types.ts"
+    },
+    "./stats": {
+      "default": "./src/stats.ts"
+    },
+    "./simulate": {
+      "default": "./src/simulate.ts"
+    },
+    "./dist/eta-core.cjs": {
+      "default": "./dist/eta-core.cjs"
+    }
+  },
+  "scripts": {
+    "build:dist": "bun build ./src/index.ts --target=node --format=cjs --outfile=./dist/eta-core.cjs"
+  }
+}

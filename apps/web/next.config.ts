@@ -1,5 +1,5 @@
 import type { NextConfig } from "next";
-import { readFileSync } from "fs";
+import { readFileSync, writeFileSync, mkdirSync } from "fs";
 import { resolve } from "path";
 import { networkInterfaces } from "os";
 
@@ -15,9 +15,13 @@ const isExportMode = process.env.NEXT_BUILD_MODE === "export";
 // emulator/dev defaults). This is what bakes the VPS URL into the release
 // APK and ships NEXT_PUBLIC_SERVER_DISCOVERY=0 (no LAN scan, no manual
 // address UI — the app talks ONLY to the baked server).
-// Dev builds (build:mobile / build:android / build:android:debug / Android
-// Studio ▶ Run) do NOT set the marker → full discovery behaviour,
-// emulator defaults. NEXT_BUILD_MODE is filtered out: build scripts own it.
+// 0.6.141 — the ANDROID STUDIO entry points default to PRODUCTION now:
+//   root `mobile:android` and `apps/mobile build:android` both set the
+//   marker (so a Studio release build bakes https://blastidz.online and
+//   ships the discovery lock). The dev/emulator workflow that still needs
+//   full discovery moved to `mobile:android:dev` / `build:android:dev`,
+//   and build.gradle REFUSES a release build over a dev-flavored bundle.
+// NEXT_BUILD_MODE is filtered out: build scripts own it.
 const RESERVED_MOBILE_ENV_KEYS = new Set(["NEXT_BUILD_MODE"]);
 
 function parseEnvFileText(text: string): Record<string, string> {
@@ -60,6 +64,65 @@ const mobileReleaseEnv = readMobileReleaseEnv();
 // mobile file precedence; the `env:` key below re-asserts it for inlining.
 Object.assign(process.env, mobileReleaseEnv);
 
+// ─── 0.6.135 — BLASTI APP EDITION (Google Play policy) ──────────────
+// Resolution order: NEXT_PUBLIC_BLASTI_EDITION (explicit) > the mobile
+// release env file (just merged above) > BLASTI_EDITION (npm scripts use
+// the non-prefixed name) > 'direct' (full edition with payments).
+//   play   → Google Play AAB: every payment-starting surface is stripped.
+//   direct → website APK / desktop / web app: payments fully available.
+// scripts/gradle.js and apps/api app-builds.ts read the baked marker below
+// and REFUSE to produce release artifacts when edition and task disagree
+// (bundleRelease requires play, assembleRelease requires direct), so the
+// AAB/APK pair can never silently swap editions.
+const editionRaw = String(
+  process.env.NEXT_PUBLIC_BLASTI_EDITION ||
+  process.env.BLASTI_EDITION ||
+  "",
+).trim().toLowerCase();
+const BLASTI_EDITION = editionRaw === "play" ? "play" : "direct";
+process.env.NEXT_PUBLIC_BLASTI_EDITION = BLASTI_EDITION;
+
+// Bake a machine-readable marker INTO the export. `public/` is copied
+// verbatim into out/ (and from there into the Capacitor android assets by
+// `cap sync`), so every consumer reads the same truth:
+//   • scripts/gradle.js           → apps/web/out/blasti-edition.json
+//   • the mobile app at runtime   → GET /blasti-edition.json (own origin)
+//   • humans                      → open the file
+// The app-edition.ts module itself carries the compile-time constant —
+// this marker only exists so BUILD tooling can verify the export without
+// scanning minified JS. Gitignored; regenerated on every build.
+try {
+  mkdirSync(resolve(__dirname, "public"), { recursive: true });
+  writeFileSync(
+    resolve(__dirname, "public", "blasti-edition.json"),
+    JSON.stringify(
+      {
+        edition: BLASTI_EDITION,
+        inAppPaymentsEnabled: BLASTI_EDITION === "direct",
+        // 0.6.141 — ANDROID STUDIO RELEASE GUARD inputs. The Android
+        // release build refuses a bundle that was NOT produced with the
+        // mobile production env (apps/mobile/.env.production): such a
+        // bundle ships the emulator defaults + LAN discovery with a
+        // manual server-address prompt — the "development version"
+        // reported from Android Studio release builds. mobileRelease=true
+        // + serverDiscoveryLocked=true is what build.gradle requires.
+        mobileRelease: Object.keys(mobileReleaseEnv).length > 0,
+        serverDiscoveryLocked:
+          String(mobileReleaseEnv.NEXT_PUBLIC_SERVER_DISCOVERY ?? "").trim() === "0",
+        apiUrl: String(
+          mobileReleaseEnv.NEXT_PUBLIC_API_URL ??
+            process.env.NEXT_PUBLIC_API_URL ??
+            "",
+        ).trim().replace(/\/+$/, ""),
+        version: JSON.parse(readFileSync(resolve(__dirname, "package.json"), "utf8")).version,
+        generatedAt: new Date().toISOString(),
+      },
+      null,
+      2,
+    ) + "\n",
+  );
+} catch { /* read-only FS — build tooling falls back to a warning */ }
+
 // Task 41-b — phones/tablets on the same Wi-Fi open the dev server via this
 // machine's LAN IP (http://<pc-ip>:3000). Next.js 16 blocks cross-origin
 // requests to dev assets (/_next/*) for any origin not listed in
@@ -89,6 +152,19 @@ const nextConfig: NextConfig = {
   // Static export for Capacitor mobile builds (NEXT_BUILD_MODE=export).
   ...(isExportMode ? { output: "export" as const } : {}),
 
+  // 0.6.144 — OUT-OF-PLACE PRODUCTION BUILDS (deploy-oracle-vps.sh sets
+  // NEXT_DIST_DIR=.next-next): the VPS deploy used to run `next build` IN
+  // PLACE while the old `blasti-web` process kept serving from the same
+  // `.next` directory. A build that died partway (OOM on the small box,
+  // interrupted watcher…) left the live server referencing chunk files the
+  // crashed build had already replaced/deleted → those chunk requests 500'd
+  // and the browser hung on the SSR "loading" spinner FOREVER (React never
+  // hydrated, so the client-side chunk recovery could not run either — this
+  // was the "web stuck at loading, desktop/mobile fine" report). Building
+  // into a SEPARATE distDir keeps the live `.next` bit-for-bit untouched
+  // until the deploy script atomically swaps it in right before the restart.
+  ...(process.env.NEXT_DIST_DIR ? { distDir: process.env.NEXT_DIST_DIR } : {}),
+
   // Mobile release overrides from apps/mobile/.env.production (see above).
   ...(Object.keys(mobileReleaseEnv).length > 0 ? { env: mobileReleaseEnv } : {}),
 
@@ -101,6 +177,10 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_BLASTI_VERSION: JSON.parse(
       readFileSync(resolve(__dirname, "package.json"), "utf8"),
     ).version as string,
+    // 0.6.135 — inlined into the client bundle (see the resolution block
+    // above): app-edition.ts compiles to a constant, so the Play bundle
+    // tree-shakes the payment code paths.
+    NEXT_PUBLIC_BLASTI_EDITION: BLASTI_EDITION,
   },
 
   reactStrictMode: true,
@@ -122,6 +202,28 @@ const nextConfig: NextConfig = {
 
   images: {
     unoptimized: true,
+  },
+
+  // SECURITY (0.6.126 audit T1-4): baseline hardening headers. The web app
+  // shipped NO security headers at all before this — clickjackable (no
+  // frame-ancestors), MIME-sniffable, no referrer discipline. CSP is
+  // deliberately NOT set here: the app's runtime (Google Maps loader, Radix
+  // inline styles, Next dev runtime) breaks under a naive policy and a broken
+  // CSP bricks the UI; introducing CSP needs its own measured rollout
+  // (nonce-based script-src + style-src audit).
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=(self)" },
+          { key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" },
+        ],
+      },
+    ];
   },
 
   // Allow cross-origin dev resources from the preview panel, local loopback,

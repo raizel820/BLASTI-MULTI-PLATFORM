@@ -148,9 +148,12 @@ export const registerSchema = z.object({
   // 05 55 12 34 56 and stores 0555123456.
   email: z.string().email('A valid email address is required'),
   phoneNumber: dzPhoneNumberSchema,
-  // Task 31: SUPER_ADMIN accepted so programmatic/admin-console registrations can
-  // create platform admins; they skip email/phone verification entirely (auth.ts).
-  role: z.enum(['CUSTOMER', 'AGENCY_OWNER', 'SUPER_ADMIN']).optional().default('CUSTOMER'),
+  // SECURITY (0.6.126 audit T1-1): SUPER_ADMIN was REMOVED from the public
+  // register enum — it let any unauthenticated caller mint a platform admin
+  // (immediate creation + full session). SUPER_ADMINs are created ONLY via
+  // the DB seed (packages/db/prisma/seed.ts). The register route rejects the
+  // role again server-side (defense in depth — see routes/auth.ts).
+  role: z.enum(['CUSTOMER', 'AGENCY_OWNER']).optional().default('CUSTOMER'),
   agencyCode: z.string().optional(),
   // 0.6.54 — staged-registration continuation token: when the user goes BACK
   // from the OTP step to fix a typo (e.g. the email) and re-submits, the form
@@ -159,6 +162,13 @@ export const registerSchema = z.object({
   // the abandoned contact, re-issues OTPs for changed targets only).
   pendingToken: z.string().max(4096).optional(),
   avatarUrl: uploadFileUrlSchema.optional(),
+  // Task 5-a (0.6.120) — MANDATORY legal consent (Law 18-07): the register
+  // body must carry agreeTerms=true. The UI renders the two-checkbox
+  // LegalConsentBlock (role agreement + privacy policy, each viewable before
+  // consent); the server refuses any submission without it.
+  agreeTerms: z.boolean().refine((v) => v === true, {
+    message: 'You must agree to the User Agreement and the Privacy Policy',
+  }),
   // Task 5 — optional Algeria address (register form location selectors).
   // wilaya = two-digit official code, commune = baladiya Latin name.
   // Task 2-c — tolerant pipeline (string|number → canonical two-digit code).
@@ -371,6 +381,12 @@ export const createStaffSchema = z.object({
   role: z.enum(['STAFF', 'MANAGER']).optional().default('STAFF'),
   // Task 31 (bug 8): staff must be associated with a branch of the same agency.
   branchId: z.string().min(1).optional(),
+  // Task 5-a (0.6.120) — mandatory staff legal consent (Law 18-07), captured
+  // by the LegalConsentBlock in the staff-create dialog (STAFF agreement +
+  // privacy policy) and recorded in the consent ledger by the route.
+  agreeTerms: z.boolean().refine((v) => v === true, {
+    message: 'The staff member must agree to the Staff User Agreement and the Privacy Policy',
+  }),
 })
 
 export const updateStaffSchema = z.object({
@@ -630,11 +646,11 @@ export const subscriptionPaySchema = z.object({
   }),
   receiptUrl: z.string().max(500).optional(),
   // Billing period (in months). 1 = monthly (default), 3 = quarterly,
-  // 6 = semi-annual, 12 = annual, 24 = biennial. The plan's discount fields
-  // are looked up by period to compute the discounted total.
+  // 6 = semi-annual, 12 = annual, 24 = biennial, 36 = triennial. The plan's
+  // discount fields are looked up by period to compute the discounted total.
   period: z.number().int().refine(
-    (v) => [1, 3, 6, 12, 24].includes(v),
-    { message: 'period must be one of 1, 3, 6, 12, 24' },
+    (v) => [1, 3, 6, 12, 24, 36].includes(v),
+    { message: 'period must be one of 1, 3, 6, 12, 24, 36' },
   ).optional(),
 })
 
@@ -666,6 +682,23 @@ export const deviceRegistrationSchema = z.object({
   deviceFingerprint: z.string().max(200).optional(),
 })
 
+// ─── New-user onboarding (0.6.129) ──────────────────────────────────────────
+// First-session / new-device gate for the welcome dialog. The client sends
+// its persisted deviceId (localStorage UUID) plus the lightweight browser
+// fingerprint, so a wiped localStorage on the SAME physical device can be
+// recognized through an already-completed row instead of re-triggering the
+// dialog.
+export const onboardingStatusSchema = z.object({
+  deviceId: z.string().min(1, 'Device ID is required').max(200),
+  deviceFingerprint: z.string().max(200).optional(),
+})
+
+export const onboardingCompleteSchema = z.object({
+  deviceId: z.string().min(1, 'Device ID is required').max(200),
+  deviceFingerprint: z.string().max(200).optional(),
+  platform: z.enum(['web', 'electron', 'android', 'ios']).optional(),
+})
+
 // ─── Subscription Plan (Admin) ──────────────────────────────────────────────
 
 export const createSubscriptionPlanSchema = z.object({
@@ -695,6 +728,21 @@ export const createSubscriptionPlanSchema = z.object({
   semiAnnualDiscount: z.number().int().min(0).max(100).optional(),
   annualDiscount: z.number().int().min(0).max(100).optional(),
   biennialDiscount: z.number().int().min(0).max(100).optional(),
+  // ─── 0.6.142 benefits engine — every dial the admin can set per plan ────
+  // Numeric limits: -1 = unlimited, 0 = blocked (mirrors maxBranches etc.).
+  maxCountersPerBranch: z.number().int().min(-1).optional(),
+  maxActiveQueuesPerBranch: z.number().int().min(-1).optional(),
+  monthlyTicketsCap: z.number().int().min(-1).optional(),
+  analyticsLevel: z.enum(['NONE', 'BASIC', 'ADVANCED', 'FULL']).optional(),
+  onlineReservation: z.boolean().optional(),
+  walkInReservation: z.boolean().optional(),
+  maxKiosks: z.number().int().min(-1).optional(),
+  maxPrinters: z.number().int().min(-1).optional(),
+  // Discount % for 36 months paid upfront.
+  triennialDiscount: z.number().int().min(0).max(100).optional(),
+  // Dormant posture: a non-operational subscription still allows login +
+  // settings/profile updates (operational endpoints answer 402).
+  dormantLoginAllowed: z.boolean().optional(),
 })
 
 export const updateSubscriptionPlanSchema = z.object({
@@ -724,6 +772,17 @@ export const updateSubscriptionPlanSchema = z.object({
   semiAnnualDiscount: z.number().int().min(0).max(100).optional(),
   annualDiscount: z.number().int().min(0).max(100).optional(),
   biennialDiscount: z.number().int().min(0).max(100).optional(),
+  // ─── 0.6.142 benefits engine (same fields as the create schema) ─────────
+  maxCountersPerBranch: z.number().int().min(-1).optional(),
+  maxActiveQueuesPerBranch: z.number().int().min(-1).optional(),
+  monthlyTicketsCap: z.number().int().min(-1).optional(),
+  analyticsLevel: z.enum(['NONE', 'BASIC', 'ADVANCED', 'FULL']).optional(),
+  onlineReservation: z.boolean().optional(),
+  walkInReservation: z.boolean().optional(),
+  maxKiosks: z.number().int().min(-1).optional(),
+  maxPrinters: z.number().int().min(-1).optional(),
+  triennialDiscount: z.number().int().min(0).max(100).optional(),
+  dormantLoginAllowed: z.boolean().optional(),
 })
 
 // ─── Hardware Ordering (Agency) ─────────────────────────────────────────────
@@ -814,11 +873,14 @@ export const updateEnterpriseRequestStatusSchema = z.object({
 export const createEnterprisePlanFromRequestSchema = z.object({
   name: z.string().min(1, 'Plan name is required').max(50),
   displayName: z.string().min(1, 'Display name is required').max(100),
-  displayNameAr: z.string().max(100).optional(),
-  displayNameFr: z.string().max(100).optional(),
-  description: z.string().max(500).optional(),
-  descriptionAr: z.string().max(500).optional(),
-  descriptionFr: z.string().max(500).optional(),
+  // 0.6.143 FIX: the UI sends null for the empty optional i18n fields —
+  // plain .optional() rejects null with "expected string, received null",
+  // so every plan creation with an empty Arabic/French name failed with 400.
+  displayNameAr: z.string().max(100).nullable().optional(),
+  displayNameFr: z.string().max(100).nullable().optional(),
+  description: z.string().max(500).nullable().optional(),
+  descriptionAr: z.string().max(500).nullable().optional(),
+  descriptionFr: z.string().max(500).nullable().optional(),
   price: z.number().int().min(0).default(0),
   currency: z.string().max(10).optional().default('DZD'),
   billingCycle: z.enum(['MONTHLY', 'YEARLY', 'ONE_TIME']).optional().default('MONTHLY'),
@@ -834,6 +896,25 @@ export const createEnterprisePlanFromRequestSchema = z.object({
   apiAccess: z.boolean().optional().default(false),
   isActive: z.boolean().optional().default(true),
   sortOrder: z.number().int().min(0).optional().default(0),
+  // ─── 0.6.143 — NEW SUBSCRIPTION STANDARDS on enterprise custom plans ─────
+  // Every custom plan now carries the SAME benefits the 0.6.142 engine
+  // enforces (plan-benefits.ts), so an enterprise contract gets exactly the
+  // guarantees the admin sold. Numeric limits: -1 = UNLIMITED, 0 = BLOCKED.
+  maxCountersPerBranch: z.number().int().min(-1).optional().default(-1),
+  maxActiveQueuesPerBranch: z.number().int().min(-1).optional().default(-1),
+  monthlyTicketsCap: z.number().int().min(-1).optional().default(-1),
+  analyticsLevel: z.enum(['NONE', 'BASIC', 'ADVANCED', 'FULL']).optional().default('FULL'),
+  onlineReservation: z.boolean().optional().default(true),
+  walkInReservation: z.boolean().optional().default(true),
+  maxKiosks: z.number().int().min(-1).optional().default(-1),
+  maxPrinters: z.number().int().min(-1).optional().default(-1),
+  dormantLoginAllowed: z.boolean().optional().default(true),
+  // Upfront-payment discounts (% off), 0–90.
+  quarterlyDiscount: z.number().int().min(0).max(90).optional().default(0),
+  semiAnnualDiscount: z.number().int().min(0).max(90).optional().default(0),
+  annualDiscount: z.number().int().min(0).max(90).optional().default(0),
+  biennialDiscount: z.number().int().min(0).max(90).optional().default(0),
+  triennialDiscount: z.number().int().min(0).max(90).optional().default(0),
 })
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────

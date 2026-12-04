@@ -1,5 +1,5 @@
 {
-	"appId": "com.blasti.mobile",
+	"appId": "com.blasti.dz",
 	"appName": "BLASTI",
 	"webDir": "../../apps/web/out",
 	"server": {
@@ -8,8 +8,9 @@
 	},
 	"plugins": {
 		"SplashScreen": {
-			"launchShowDuration": 400,
+			"launchShowDuration": 2500,
 			"launchAutoHide": true,
+			"launchFadeOutDuration": 300,
 			"backgroundColor": "#10b981",
 			"showSpinner": true,
 			"spinnerColor": "#ffffff",
@@ -41,7 +42,7 @@
 	},
 	"android": {
 		"allowMixedContent": true,
-		"backgroundColor": "#FFFFFF"
+		"backgroundColor": "#10b981"
 	},
 	"ios": {
 		"contentInset": "automatic",

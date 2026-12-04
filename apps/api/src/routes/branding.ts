@@ -13,7 +13,8 @@
  */
 
 import { Hono } from 'hono'
-import { existsSync, readFileSync } from 'fs'
+import { readFileSync } from 'fs'
+import { resolveAppLogoPath } from '../lib/messaging/email-layout'
 
 const app = new Hono()
 
@@ -24,8 +25,10 @@ const FALLBACK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="240" height
 
 app.get('/logo', (c) => {
   try {
-    const logoPath = new URL('../../assets/branding/logo.png', import.meta.url).pathname
-    if (existsSync(logoPath)) {
+    // 0.6.131 — shared multi-candidate resolver (source / dist / cwd layouts)
+    // so the served asset and the inline email attachment NEVER diverge.
+    const logoPath = resolveAppLogoPath()
+    if (logoPath) {
       const data = readFileSync(logoPath)
       return new Response(new Uint8Array(data), {
         headers: {

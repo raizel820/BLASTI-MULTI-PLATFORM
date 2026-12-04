@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import { db, dbRaw } from '@blasti/db'
 import { requireAuth, authErrorResponse } from '../lib/auth'
-import { validateBody, updateProfileSchema, updatePreferencesSchema, changePasswordSchema } from '../lib/validations'
+import { validateBody, updateProfileSchema, updatePreferencesSchema, changePasswordSchema, onboardingStatusSchema, onboardingCompleteSchema } from '../lib/validations'
 import { hashPassword, verifyPassword } from '../lib/password'
 import { checkRateLimit, RateLimitError, PASSWORD_RESET_RATE_LIMIT } from '../lib/rate-limit'
 import { normalizeRecordFileUrls } from '../lib/file-url'
@@ -200,6 +200,119 @@ app.patch('/preferences', async (c) => {
   }
 })
 
+// ─── New-user onboarding (0.6.129) ──────────────────────────────────────
+// Server-side gate for the first-session welcome dialog. State lives on
+// DeviceRegistration.onboardingCompletedAt (per user+device), so the dialog:
+//   - FIRES for a brand-new account (no device rows exist anywhere yet),
+//   - FIRES on the first sign-in from a NEW device (unknown deviceId),
+//   - STAYS SILENT on known devices — reloads, re-logins, later sessions.
+// A lightweight browser fingerprint covers the "localStorage wiped on the
+// SAME physical device" edge: a completed row with the same fingerprint
+// re-binds the current deviceId instead of nagging the user again.
+
+// POST /user/onboarding/status — should THIS device show the welcome dialog?
+app.post('/onboarding/status', async (c) => {
+  try {
+    const user = await requireAuth(c)
+    const body = await c.req.json()
+    const validation = validateBody(onboardingStatusSchema, body)
+    if (validation.error) {
+      return c.json({ success: false, error: validation.error.error, details: validation.error.details }, 400)
+    }
+    const { deviceId, deviceFingerprint } = validation.data
+
+    let row = await db.deviceRegistration.findUnique({
+      where: { userId_deviceId: { userId: user.id, deviceId } },
+    })
+
+    if (!row?.onboardingCompletedAt && deviceFingerprint) {
+      // Unknown deviceId — is this the same PHYSICAL device as an
+      // already-onboarded one (its localStorage was cleared)? Re-bind the
+      // completed state to the current deviceId so the next check is a
+      // direct hit instead of re-running the fingerprint lookup.
+      const fpRow = await db.deviceRegistration.findFirst({
+        where: { userId: user.id, deviceFingerprint, onboardingCompletedAt: { not: null } },
+        orderBy: { lastActiveAt: 'desc' },
+      })
+      if (fpRow) {
+        row = await db.deviceRegistration.upsert({
+          where: { userId_deviceId: { userId: user.id, deviceId } },
+          create: {
+            userId: user.id,
+            deviceId,
+            platform: fpRow.platform,
+            deviceFingerprint,
+            onboardingCompletedAt: fpRow.onboardingCompletedAt,
+          },
+          update: {
+            deviceFingerprint,
+            onboardingCompletedAt: fpRow.onboardingCompletedAt,
+            lastActiveAt: new Date(),
+          },
+        })
+      }
+    }
+
+    return c.json({
+      success: true,
+      showOnboarding: !row?.onboardingCompletedAt,
+      deviceOnboarded: Boolean(row?.onboardingCompletedAt),
+    })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
+  }
+})
+
+// POST /user/onboarding/complete — mark THIS device onboarded. Called after
+// the welcome dialog finishes (it either applied its settings or was
+// skipped — skipping keeps the account defaults, which stay editable in the
+// settings pages).
+app.post('/onboarding/complete', async (c) => {
+  try {
+    const user = await requireAuth(c)
+    const body = await c.req.json()
+    const validation = validateBody(onboardingCompleteSchema, body)
+    if (validation.error) {
+      return c.json({ success: false, error: validation.error.error, details: validation.error.details }, 400)
+    }
+    const { deviceId, deviceFingerprint, platform } = validation.data
+    const now = new Date()
+
+    await db.deviceRegistration.upsert({
+      where: { userId_deviceId: { userId: user.id, deviceId } },
+      create: {
+        userId: user.id,
+        deviceId,
+        platform: platform ?? 'web',
+        deviceFingerprint: deviceFingerprint ?? null,
+        onboardingCompletedAt: now,
+        lastActiveAt: now,
+      },
+      update: {
+        onboardingCompletedAt: now,
+        lastActiveAt: now,
+        ...(deviceFingerprint ? { deviceFingerprint } : {}),
+        ...(platform ? { platform } : {}),
+      },
+    })
+
+    // Cover sibling rows sharing this physical device's fingerprint (the
+    // localStorage-wipe edge) so they never re-trigger the dialog either.
+    if (deviceFingerprint) {
+      await db.deviceRegistration.updateMany({
+        where: { userId: user.id, deviceFingerprint, onboardingCompletedAt: null },
+        data: { onboardingCompletedAt: now },
+      })
+    }
+
+    return c.json({ success: true })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
+  }
+})
+
 // PATCH /user/change-password — Change password
 app.patch('/change-password', async (c) => {
   try {
@@ -220,10 +333,10 @@ app.patch('/change-password', async (c) => {
 
     // passwordHash is nullable (Task 14): a NULL hash means no password is
     // set cloud-side — the current-password check can never succeed.
-    const isCorrect = !!dbUser.passwordHash && verifyPassword(currentPassword, dbUser.passwordHash)
+    const isCorrect = !!dbUser.passwordHash && (await verifyPassword(currentPassword, dbUser.passwordHash))
     if (!isCorrect) return c.json({ error: 'Current password is incorrect' }, 401)
 
-    const newHash = hashPassword(newPassword)
+    const newHash = await hashPassword(newPassword)
     await db.user.update({ where: { id: user.id }, data: { passwordHash: newHash } })
 
     // 0.6.51 — audit trail on every self-service password rotation (the

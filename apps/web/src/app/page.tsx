@@ -22,9 +22,22 @@ import { isCheckoutLocallySettled } from '@/lib/payment-settle-watcher';
 // and the register view is HARD-GATED on real server reachability.
 import { startCloudKeepalive } from '@/lib/cloud-keepalive';
 import { ConnectivityGate } from '@/components/auth/connectivity-gate';
+// 0.6.129 — server-gated first-session welcome dialog: per-device state lives
+// on the API (DeviceRegistration.onboardingCompletedAt), the dialog content
+// diverges per account type, and its settings are enforced on completion.
+import { completeDeviceOnboarding, fetchOnboardingStatus } from '@/lib/onboarding-device';
+import { applyAccountLanguage } from '@/lib/account-language';
+// 0.6.148 — stuck-loading forensics (armed once at module evaluation below):
+// if the app has not raised __BLASTI_BOOTED__ within ~12s, a bounded diagnostic
+// bundle is POSTed to the PUBLIC /api/diagnostics/boot-stall endpoint — the
+// missing server-side trail for the recurring "stuck on the loading screen"
+// incident.
+import { startBootStallReporter } from '@/lib/boot-stall-reporter';
 
 // Auth Views — lazy loaded to reduce initial compilation footprint
 const LandingPage = lazyNamed(() => import('@/components/auth/landing-page'), 'LandingPage');
+// 0.6.148 — public per-category marketing landing pages (#/category/<slug>)
+const CategoryLanding = lazyNamed(() => import('@/components/landing/category-landing'), 'CategoryLanding');
 // 0.6.48 — ONE unified login for every platform and account type (no role
 // tabs; the server auto-detects the account). The component adapts its layout
 // to the REAL app shell (Electron split-screen / Capacitor touch / web card).
@@ -43,6 +56,9 @@ const CustomerNotifications = lazyNamed(() => import('@/components/customer/cust
 const CustomerFavorites = lazyNamed(() => import('@/components/customer/customer-favorites'), 'CustomerFavorites');
 // Task 86: dedicated full-screen customer search (agencies + branches).
 const CustomerSearch = lazyNamed(() => import('@/components/customer/customer-search'), 'CustomerSearch');
+// 0.6.128: dedicated reservation page — service list → reservation-now /
+// more-settings (pinned date+time). Target rides the store.
+const CustomerReservation = lazyNamed(() => import('@/components/customer/customer-reservation'), 'CustomerReservation');
 const CustomerSettings = lazyNamed(() => import('@/components/customer/customer-settings'), 'CustomerSettings');
 // Task 54-d: personal "My Analytics" module (doc-2 §38-44) over the frozen
 // 54-a customer endpoints (GET /api/customer/analytics/*).
@@ -63,6 +79,9 @@ const AgencySubscription = lazyNamed(() => import('@/components/agency/agency-su
 const AgencyReviews = lazyNamed(() => import('@/components/agency/agency-reviews'), 'AgencyReviews');
 const AgencyEmployees = lazyNamed(() => import('@/components/agency/agency-employees'), 'AgencyEmployees');
 const AgencyBranches = lazyNamed(() => import('@/components/agency/agency-branches'), 'AgencyBranches');
+// 0.6.142 — dedicated Branches Profile page (rebuilt from scratch): per-branch
+// profile cards with their own agency code + QR + print/share workflow.
+const AgencyBranchesProfile = lazyNamed(() => import('@/components/agency/agency-branches-profile'), 'AgencyBranchesProfile');
 const AgencyDevices = lazyNamed(() => import('@/components/agency/agency-devices'), 'AgencyDevices');
 // Task 42-e: dedicated Analytics & Statistics section (self-handles authority
 // empty/error states — no AuthorityGate wrapper, like admin-analytics).
@@ -94,6 +113,8 @@ const AdminCategoryLanguage = lazyNamed(() => import('@/components/admin/admin-c
 // 0.6.61 — AI Translation Agent console (agent settings + local dictionary + API keys)
 const AdminTranslationAgent = lazyNamed(() => import('@/components/admin/admin-translation-agent'), 'AdminTranslationAgent');
 const AdminAuditLogs = lazyNamed(() => import('@/components/admin/admin-audit-logs'), 'AdminAuditLogs');
+// Legal & Agreements — SUPER_ADMIN trilingual document console + consent ledger.
+const AdminLegalManager = lazyNamed(() => import('@/components/admin/admin-legal-manager'), 'AdminLegalManager');
 const AdminUsers = lazyNamed(() => import('@/components/admin/admin-users'), 'AdminUsers');
 const AdminAnalytics = lazyNamed(() => import('@/components/admin/admin-analytics'), 'AdminAnalytics');
 const AdminSettings = lazyNamed(() => import('@/components/admin/admin-settings'), 'AdminSettings');
@@ -138,13 +159,9 @@ const AdminBackupManager = lazyNamed(() => import('@/components/admin/admin-back
 // Shared (eagerly imported — lightweight)
 import { AgencyAuthorityGate } from '@/components/agency/agency-authority-gate';
 import { ErrorBoundary } from '@/components/shared/error-boundary';
-import { LanguageSwitcher } from '@/components/shared/language-switcher';
-import { ThemeToggle } from '@/components/shared/theme-toggle';
-import { PlatformSwitcher } from '@/components/shared/platform-switcher';
-import { PlatformBadge } from '@/components/shared/platform-badge';
-import { ConnectionStatus, ConnectionDot, onCloudStatusChange } from '@/components/shared/connection-status';
+import { ConnectionStatus, onCloudStatusChange } from '@/components/shared/connection-status';
 import { OfflineDiagnosisPanel } from '@/components/shared/offline-diagnosis-panel';
-import { BlastiSkeleton, BlastiSkeletonCompact } from '@/components/shared/blasti-skeleton';
+import { BlastiSkeleton } from '@/components/shared/blasti-skeleton';
 import { BootGate } from '@/components/shared/boot-gate';
 import { PostLoginSyncGate } from '@/components/shared/post-login-sync-gate';
 // Task 81 — biometric app-open lock + remember-me session keeper.
@@ -152,11 +169,12 @@ import { BiometricAppLock } from '@/components/shared/biometric-app-lock';
 import { startSessionKeeper, SESSION_EXPIRED_EVENT } from '@/lib/session-keeper';
 import { initPaymentDeepLinkRouting } from '@/lib/payment-deep-link';
 import { usePlatform } from '@/hooks/use-platform';
-import { Button } from '@/components/ui/button';
+import { AppHeader } from '@/components/platform/app-header';
 
 // Shared (lazy loaded — heavy components that are conditionally rendered)
 const OnboardingWizard = lazyNamed(() => import('@/components/shared/onboarding-wizard'), 'OnboardingWizard');
-const NotificationCenter = lazyNamed(() => import('@/components/shared/NotificationCenter'), 'NotificationCenter');
+// NotificationCenter is lazy-loaded INSIDE AppHeader (0.6.131 redesign) —
+// the warmViews preloader below still pulls the same chunk.
 // Chargily (EDAHABIA / CIB) payment result — full-screen, role-agnostic,
 // self-handles the logged-out case (no role gate below).
 const PaymentResult = lazyNamed(() => import('@/components/shared/payment-result'), 'PaymentResult');
@@ -190,6 +208,7 @@ function warmRoleViews(role: string): void {
       () => import('@/components/customer/customer-history'),
       () => import('@/components/customer/customer-favorites'),
       () => import('@/components/customer/customer-search'),
+      () => import('@/components/customer/customer-reservation'),
       () => import('@/components/customer/customer-notifications'),
       () => import('@/components/customer/customer-agency-profile'),
       () => import('@/components/customer/customer-branch-profile'),
@@ -253,7 +272,6 @@ import { CustomerNavigation, useCustomerNavPosition } from '@/components/platfor
 import { AdaptiveAgencySidebar, AdaptiveAdminSidebar } from '@/components/platform/adaptive-sidebar';
 
 import {
-  Menu,
   X,
   AlertTriangle,
 } from 'lucide-react';
@@ -279,6 +297,11 @@ if (typeof window !== 'undefined' && (window.location.hash || '').startsWith('#/
     /* private mode — PaymentResult falls back to its other id sources */
   }
 }
+
+// 0.6.148 — arm the client boot-stall reporter at module evaluation (the
+// earliest reliable client moment). Healthy boots disarm it via the
+// __BLASTI_BOOTED__ check inside the reporter itself.
+startBootStallReporter();
 
 // Suspense fallback for lazy-loaded views — branded BLASTI skeleton
 function ViewSpinner() {
@@ -336,6 +359,10 @@ const ViewRouter = memo(function ViewRouter() {
             // pendingAgencyCode; profiles open via the store profile ids.
             case 'customer-search':
               return <CustomerSearch />;
+            // 0.6.128: dedicated reservation page — reads reservationAgencyId
+            // (+ optional branch context) from the store; self-handles null.
+            case 'customer-reservation':
+              return <CustomerReservation />;
             case 'customer-settings':
               return <CustomerSettings />;
             case 'customer-analytics':
@@ -370,6 +397,9 @@ const ViewRouter = memo(function ViewRouter() {
               return <AgencyAuthorityGate view="agency-employees"><AgencyEmployees /></AgencyAuthorityGate>;
             case 'agency-branches':
               return <AgencyAuthorityGate view="agency-branches"><AgencyBranches /></AgencyAuthorityGate>;
+            // 0.6.142 — Branches Profile (per-branch code + QR workflow page).
+            case 'agency-branches-profile':
+              return <AgencyAuthorityGate view="agency-branches-profile"><AgencyBranchesProfile /></AgencyAuthorityGate>;
             case 'agency-devices':
               return <AgencyAuthorityGate view="agency-devices"><AgencyDevices /></AgencyAuthorityGate>;
             case 'agency-analytics':
@@ -412,6 +442,9 @@ const ViewRouter = memo(function ViewRouter() {
               return <AdminTranslationAgent />;
             case 'admin-audit':
               return <AdminAuditLogs />;
+            // Legal & Agreements — documents (edit-publish/rollback) + ledger.
+            case 'admin-legal':
+              return <AdminLegalManager />;
             case 'admin-users':
               return <AdminUsers />;
             case 'admin-analytics':
@@ -484,6 +517,10 @@ const ViewRouter = memo(function ViewRouter() {
             // anonymous camera scans of the invoice QR land here).
             case 'invoice-verify':
               return <InvoiceVerifyView />;
+            // 0.6.148 — public category landing page (NO role gate: reached
+            // from the homepage header dropdown + shared SEO links).
+            case 'category-landing':
+              return <CategoryLanding />;
             default:
               return <LandingPage />;
           }
@@ -655,34 +692,30 @@ export default function Home() {
     warmRoleViews(user.role);
   }, [bootReady, user?.role]);
 
-  // Listen for onboarding trigger from register form
-  useEffect(() => {
-    const handleShowOnboarding = () => setShowOnboarding(true);
-    window.addEventListener('blasti:show-onboarding', handleShowOnboarding);
-    return () => window.removeEventListener('blasti:show-onboarding', handleShowOnboarding);
-  }, []);
-
-  // Show onboarding when the user enters the dashboard for the FIRST time.
-  //  - Agency users: right after the agency-creation wizard completes (or on a
-  //    later visit while the flag is still unset). It must NOT appear over the
-  //    create-agency form itself, so the trigger is gated on user.agencyId
-  //    being set.
-  //  - Customers (Task 31-A): the wizard supports them (per-role welcome +
-  //    customer tips) and they have no agency-creation step, so it fires on
-  //    first entry as soon as they are logged in (no agencyId gate).
-  // Both paths share the same `blasti-show-onboarding` localStorage flag and
-  // the store's `onboarded` marker.
+  // 0.6.129 — Show the welcome dialog ONLY for the first session after the
+  // account is created, or when the account is opened on a NEW device. The
+  // gate is SERVER-SIDE per device (DeviceRegistration.onboardingCompletedAt
+  // via /api/user/onboarding/status): a brand-new account has no device rows
+  // so the dialog fires; a known device stays silent across reloads and
+  // re-logins; an unknown deviceId fires once and completing (or skipping)
+  // the dialog marks that device seen. The old localStorage flag + register
+  // form event could never distinguish devices or accounts on one browser.
+  const onboardingCheckedForRef = useRef<string | null>(null);
   useEffect(() => {
     if (!user?.id || onboarded) return;
+    // Agency users: wait until the agency-creation wizard is done so the
+    // dialog never pops over the create-agency form (existing behavior —
+    // gated on user.agencyId being set).
     const isCustomer = user?.role === 'CUSTOMER';
     if (!isCustomer && !user?.agencyId) return;
-    try {
-      const dismissed = localStorage.getItem('blasti-show-onboarding');
-      if (dismissed !== 'true') {
+    if (onboardingCheckedForRef.current === user.id) return;
+    onboardingCheckedForRef.current = user.id;
+    fetchOnboardingStatus().then(({ showOnboarding }) => {
+      if (showOnboarding) {
         // Use setTimeout to avoid synchronous state update during render
         setTimeout(() => setShowOnboarding(true), 800);
       }
-    } catch { /* silent */ }
+    });
   }, [user?.id, user?.agencyId, user?.role, onboarded]);
 
   // Handle ?claim=TOKEN — auto-import walk-in reservation when QR is scanned externally
@@ -876,11 +909,13 @@ export default function Home() {
       'customer-notifications': t('notifications') + ' - BLASTI',
       'customer-favorites': t('favorites') + ' - BLASTI',
       'customer-search': t('search') + ' - BLASTI',
+      'customer-reservation': t('reservationTitle') + ' - BLASTI',
       'customer-analytics': t('myAnalytics.nav.title') + ' - BLASTI',
       'customer-support': t('supportDesk') + ' - BLASTI',
       'agency-dashboard': t('dashboard') + ' - BLASTI',
       'agency-settings': t('settings') + ' - BLASTI',
       'agency-profile': t('profile') + ' - BLASTI',
+      'agency-branches-profile': t('branchProfiles') + ' - BLASTI',
       'agency-subscription': t('subscription') + ' - BLASTI',
       'agency-devices': t('devicesConnection') + ' - BLASTI',
       'agency-analytics': t('analytics') + ' - BLASTI',
@@ -891,6 +926,7 @@ export default function Home() {
       'invoice-verify': t('billingScannerTitle') + ' - BLASTI',
       'admin-agencies': t('agencies') + ' - BLASTI',
       'admin-audit': t('auditLogs') + ' - BLASTI',
+      'admin-legal': t('adminLegalTitle') + ' - BLASTI',
       'admin-users': t('userManagement') + ' - BLASTI',
       'admin-analytics': t('analytics') + ' - BLASTI',
       'admin-tickets': t('supportTickets') + ' - BLASTI',
@@ -1060,7 +1096,10 @@ export default function Home() {
   // anonymous camera scans land here with no session, full-screen, no chrome.
   const isAuthPage = currentView === 'landing' || currentView === 'login' || currentView === 'register'
     || currentView === 'payment-result'
-    || currentView === 'invoice-verify';
+    || currentView === 'invoice-verify'
+    // 0.6.148 — public category landing pages render full-screen without the
+    // authed shell, for anonymous visitors AND logged-in users alike.
+    || currentView === 'category-landing';
 
   // Agency fullscreen mode bypasses sidebar + header
   if (currentView === 'agency-fullscreen' || currentView === 'agency-fullscreen-history') {
@@ -1167,44 +1206,11 @@ export default function Home() {
         {/* Connection status banner — shows when offline */}
         <ConnectionStatus />
 
-        {/* Top bar for agency/admin */}
-        {/* 0.6.51 — sticky offset respects the notch safe area (viewport-fit=cover) */}
+        {/* Top bar for agency/admin — 0.6.131 modern redesign (app-header.tsx).
+            0.6.51 sticky offset respects the notch safe area (viewport-fit=cover);
+            the design tokens are shared with the customer navigation + bell. */}
         {(isAgency || isAdmin) && (
-          <header className="sticky top-[env(safe-area-inset-top,0px)] z-30 h-16 bg-white/80 dark:bg-gray-950/80 backdrop-blur-xl border-b border-border flex items-center justify-between px-4 overflow-x-clip">
-            <Button variant="ghost" size="icon" className="lg:hidden h-10 w-10 flex-shrink-0" onClick={toggleSidebar}>
-              <Menu className="h-5 w-5" />
-            </Button>
-            {/* max-w + overflow-x: on narrow phones the icon controls used to
-                exceed the viewport and force page-wide horizontal overflow
-                (Task 54-b mobile audit) — the strip scrolls instead.
-                0.6.47: the header ALSO carries overflow-x-clip because the
-                RTL overflow of this strip leaked ~27px into the document
-                scroll area, and phone browsers "zoomed out to fit" — the
-                whole dashboard rendered tiny (field report: agency account
-                corrupted / components too small on mobile).
-                0.6.47: the connection dot now sits in its own bordered chip
-                with a divider — a bare green dot right next to the bell read
-                as a detached notification dot ("the bell dot is far from the
-                bell" field report). */}
-            <div className="flex items-center gap-2 ms-auto min-w-0 max-w-[calc(100vw-5.5rem)] overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              <span
-                className="flex-shrink-0 flex items-center justify-center h-7 w-7 rounded-full border border-border/70 bg-background/60"
-              >
-                <ConnectionDot />
-              </span>
-              <span className="flex-shrink-0 h-5 w-px bg-border/70" aria-hidden="true" />
-              {/* One-bell rule (field report): agency/admin get exactly ONE bell —
-                  the rich NotificationCenter panel. The small NotificationBadge
-                  popover was a duplicate bell next to it. */}
-              <Suspense fallback={<BlastiSkeletonCompact />}>
-                <NotificationCenter />
-              </Suspense>
-              <PlatformSwitcher />
-              <PlatformBadge />
-              <LanguageSwitcher />
-              <ThemeToggle />
-            </div>
-          </header>
+          <AppHeader onMenu={toggleSidebar} userId={user?.id} />
         )}
 
         {/* Customer navigation — platform-adaptive: Electron gets top tab bar, others get slim top strip + bottom nav.
@@ -1323,6 +1329,10 @@ export default function Home() {
           open={showOnboarding}
           user={user}
           onComplete={async (prefs) => {
+            // 0.6.129 — the dialog's choices are ENFORCED: they persist to
+            // the account and drive the notification router / reminder jobs
+            // until changed from the settings pages (customer settings + the
+            // agency account-preferences card).
             try {
               const res = await apiFetch('/api/user/profile', {
                 method: 'PATCH',
@@ -1331,6 +1341,8 @@ export default function Home() {
                   ...(prefs.language ? { language: prefs.language } : {}),
                   ...(prefs.reminderMinutes != null ? { reminderMinutes: prefs.reminderMinutes } : {}),
                   ...(prefs.smsNotificationsEnabled != null ? { smsNotificationsEnabled: prefs.smsNotificationsEnabled } : {}),
+                  ...(prefs.notificationPref ? { notificationPref: prefs.notificationPref } : {}),
+                  ...(prefs.notificationPreferences ? { notificationPreferences: prefs.notificationPreferences } : {}),
                 }),
               });
               if (res.ok) {
@@ -1339,14 +1351,25 @@ export default function Home() {
             } catch {
               // silent
             }
+            // Apply the language choice instantly (pre-login store + authed
+            // store + server row — applyAccountLanguage is idempotent with
+            // the PATCH above).
+            if (prefs.language) {
+              void applyAccountLanguage(prefs.language);
+            }
+            // Mark THIS device onboarded — the server-side per-device gate
+            // keeps the dialog silent on this device from now on.
+            await completeDeviceOnboarding();
             setOnboarded(true);
-            try { localStorage.setItem('blasti-show-onboarding', 'true'); } catch { /* silent */ }
             setShowOnboarding(false);
           }}
           onSkip={() => {
-            setShowOnboarding(false);
+            // Skipping still marks the device seen — the dialog is a
+            // first-session experience; the account keeps its defaults and
+            // every setting remains editable from the settings pages.
+            void completeDeviceOnboarding();
             setOnboarded(true);
-            try { localStorage.setItem('blasti-show-onboarding', 'true'); } catch { /* silent */ }
+            setShowOnboarding(false);
             toast.info(t('onboardingSkipped'));
           }}
         />

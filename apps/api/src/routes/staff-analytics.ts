@@ -38,8 +38,33 @@ import {
   resolvedWindowPayload,
 } from '../lib/analytics-engine'
 import { round1, utcHourKey } from '../lib/analytics-dashboard'
+// 0.6.142 — subscription BENEFITS ENGINE: staff analytics ride the agency's
+// plan tier (BASIC overview/live queue, ADVANCED personal reports) + the
+// dormant gate (analytics are operational endpoints).
+import { assertOperational, checkPlanBenefit, planLimitResponse } from '../lib/plan-benefits'
 
 const app = new Hono()
+
+/**
+ * 0.6.142 — analytics tier gate for staff surfaces. Returns a ready 402
+ * Response when the agency is dormant or the plan tier is too low; null =
+ * allowed (fails OPEN when the plan row is missing, like every other
+ * benefits-engine check).
+ */
+async function staffAnalyticsGate(
+  agencyId: string,
+  required: 'BASIC' | 'ADVANCED' | 'FULL',
+): Promise<Response | null> {
+  const agencyRow = await db.agency.findUnique({
+    where: { id: agencyId },
+    select: { subscriptionStatus: true, subscriptionExpiresAt: true },
+  })
+  if (!agencyRow) return null // fail-open: agency vanished mid-request
+  const op = assertOperational(agencyRow)
+  if (!op.ok) return planLimitResponse(op)
+  const gate = await checkPlanBenefit(agencyId, 'analytics', { required })
+  return gate.ok ? null : planLimitResponse(gate)
+}
 
 interface StaffScope {
   staffId: string
@@ -140,6 +165,10 @@ app.get('/my-overview', async (c) => {
     if (!resolved.ok) return c.json({ success: false, error: resolved.message }, resolved.status as any)
     const scope = resolved.scope
 
+    // 0.6.142 benefits engine — TODAY overview is BASIC-tier.
+    const overviewGate = await staffAnalyticsGate(scope.agencyId, 'BASIC')
+    if (overviewGate) return overviewGate
+
     const now = new Date()
     const todayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0, 0))
     const todayEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 23, 59, 59, 999))
@@ -218,6 +247,11 @@ app.get('/today-queue', async (c) => {
     if (!resolved.ok) return c.json({ success: false, error: resolved.message }, resolved.status as any)
     const scope = resolved.scope
 
+    // 0.6.142 benefits engine — the live queue view is BASIC-tier (staff
+    // need it to operate; blocking it would break an operational dashboard).
+    const todayQueueGate = await staffAnalyticsGate(scope.agencyId, 'BASIC')
+    if (todayQueueGate) return todayQueueGate
+
     const now = new Date()
     const todayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0, 0))
     const todayEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 23, 59, 59, 999))
@@ -289,6 +323,10 @@ app.get('/my-performance', async (c) => {
     if (!resolved.ok) return c.json({ success: false, error: resolved.message }, resolved.status as any)
     const scope = resolved.scope
 
+    // 0.6.142 benefits engine — employee performance analytics are ADVANCED.
+    const performanceGate = await staffAnalyticsGate(scope.agencyId, 'ADVANCED')
+    if (performanceGate) return performanceGate
+
     const pq = resolvePeriodFromQuery(c, '30d')
     if (!pq.ok) return staffPeriodError(c, pq.message)
 
@@ -350,6 +388,10 @@ app.get('/my-services', async (c) => {
     const resolved = await resolveStaffScope(c)
     if (!resolved.ok) return c.json({ success: false, error: resolved.message }, resolved.status as any)
     const scope = resolved.scope
+
+    // 0.6.142 benefits engine — per-service staff analytics are ADVANCED.
+    const myServicesGate = await staffAnalyticsGate(scope.agencyId, 'ADVANCED')
+    if (myServicesGate) return myServicesGate
 
     const pq = resolvePeriodFromQuery(c, '30d')
     if (!pq.ok) return staffPeriodError(c, pq.message)

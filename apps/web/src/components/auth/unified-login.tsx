@@ -81,79 +81,13 @@ import {
 import { toast } from 'sonner'
 import { motion, AnimatePresence } from 'framer-motion'
 
-// ─── Local bilingual copy (fr falls back to EN — global dicts untouched) ────
-
-const DESKTOP_COPY = {
-  ar: {
-    consoleTitle: 'بوابة الوكالات',
-    consoleSubtitle: 'لوحة تحكم وكالتك في بلاصتي',
-    headline: 'أدر طوابير وكالتك باحترافية',
-    bullets: [
-      { icon: Users, text: 'إدارة الطوابير والخدمات والموظفين' },
-      { icon: CloudOff, text: 'يعمل بدون إنترنت — مزامنة تلقائية عند العودة' },
-      { icon: MonitorPlay, text: 'شاشات عرض مباشرة وتذاكر فورية' },
-    ],
-    signInTitle: 'تسجيل الدخول',
-    signInSubtitle: 'يتعرف السيرفر تلقائيًا على نوع حسابك من بياناتك',
-    signInButton: 'دخول',
-    signingIn: 'جارٍ تسجيل الدخول...',
-    noAccount: 'ليس لديك حساب؟',
-    createAccount: 'إنشاء حساب',
-    desktopBadge: 'تطبيق سطح المكتب',
-  },
-  en: {
-    consoleTitle: 'Agency Console',
-    consoleSubtitle: 'Your BLASTI agency control panel',
-    headline: 'Run your agency queues like a pro',
-    bullets: [
-      { icon: Users, text: 'Queues, services & staff management' },
-      { icon: CloudOff, text: 'Works offline — automatic sync on reconnect' },
-      { icon: MonitorPlay, text: 'Live display screens & instant tickets' },
-    ],
-    signInTitle: 'Sign in',
-    signInSubtitle: 'The server detects your account type automatically',
-    signInButton: 'Sign in',
-    signingIn: 'Signing in...',
-    noAccount: "Don't have an account?",
-    createAccount: 'Create account',
-    desktopBadge: 'Desktop app',
-  },
-} as const
-
-const MOBILE_COPY = {
-  ar: {
-    welcomeSub: 'سجّل دخولك للمتابعة إلى حسابك',
-    forgotQuestion: 'نسيت كلمة المرور؟',
-    sendResetCode: 'إرسال رمز الاستعادة',
-    backToLogin: 'العودة لتسجيل الدخول',
-    resetCodeLabel: 'رمز الاستعادة',
-    resetTokenPlaceholder: 'الصق الرمز الذي استلمته',
-    newPasswordLabel: 'كلمة المرور الجديدة',
-    resetConfirm: 'تغيير كلمة المرور',
-    newHere: 'جديد على بلاستي؟',
-    createAccount: 'إنشاء حساب',
-    signingIn: 'جارٍ تسجيل الدخول…',
-    showPassword: 'إظهار كلمة المرور',
-    hidePassword: 'إخفاء كلمة المرور',
-    kioskMode: 'وضع الكشك',
-  },
-  en: {
-    welcomeSub: 'Sign in to continue to your account',
-    forgotQuestion: 'Forgot password?',
-    sendResetCode: 'Send reset code',
-    backToLogin: 'Back to sign in',
-    resetCodeLabel: 'Reset code',
-    resetTokenPlaceholder: 'Paste the code you received',
-    newPasswordLabel: 'New password',
-    resetConfirm: 'Change password',
-    newHere: 'New to BLASTI?',
-    createAccount: 'Create an account',
-    signingIn: 'Signing in…',
-    showPassword: 'Show password',
-    hidePassword: 'Hide password',
-    kioskMode: 'Kiosk mode',
-  },
-} as const
+// ─── i18n copy (0.6.144) ─────────────────────────────────────────────────────
+// The desktop and mobile login layouts previously carried private bilingual
+// copy objects whose language map was `lang === 'en' ? 'en' : 'ar'` — a
+// French user silently got ARABIC (and none of it was in the dictionaries,
+// so translation-agent could not see it either). Everything now lives in the
+// trilingual dictionaries (existing forgot/reset keys + the 06144 additions)
+// and resolves through the hook-bound t().
 
 // ─── Component ───────────────────────────────────────────────────────────────
 
@@ -169,8 +103,6 @@ export function UnifiedLoginForm() {
   // Layout mode — the REAL app shell only (never the screen size). A phone
   // browser stays 'web'; only window.electronAPI / window.Capacitor flip it.
   const mode: LoginMode = platform.isElectron ? 'desktop' : platform.isCapacitor ? 'native' : 'web'
-  const c = DESKTOP_COPY[lang === 'en' ? 'en' : 'ar']
-  const m = MOBILE_COPY[lang === 'en' ? 'en' : 'ar']
 
   // Task 24 (desktop) — when mounted on the STANDALONE /agency/login route
   // (the Electron boot path), the Home ViewRouter is not mounted: after a
@@ -536,7 +468,7 @@ export function UnifiedLoginForm() {
         <button
           type="button"
           onClick={() => setShowPassword((v) => !v)}
-          aria-label={showPassword ? m.hidePassword : m.showPassword}
+          aria-label={showPassword ? t('hidePassword') : t('showPassword')}
           className={`absolute end-2 top-1/2 -translate-y-1/2 ${size === 'touch' ? 'min-h-[44px] min-w-[44px]' : 'h-8 w-8'} grid place-items-center rounded-lg text-muted-foreground hover:text-foreground transition-colors`}
         >
           {showPassword ? <EyeOff className={size === 'touch' ? 'h-5 w-5' : 'h-4 w-4'} /> : <Eye className={size === 'touch' ? 'h-5 w-5' : 'h-4 w-4'} />}
@@ -593,7 +525,7 @@ export function UnifiedLoginForm() {
       onClick={() => void handleBiometricLogin()}
       disabled={loading}
       className={size === 'touch'
-        ? 'w-full min-h-[52px] rounded-2xl border-emerald-200 dark:border-emerald-800/60'
+        ? 'w-full min-h-[48px] rounded-2xl border-emerald-200 dark:border-emerald-800/60'
         : 'w-full h-11 rounded-xl border-emerald-200 dark:border-emerald-800/60'}
     >
       <Fingerprint className="h-5 w-5 text-emerald-600" />
@@ -607,14 +539,14 @@ export function UnifiedLoginForm() {
       disabled={loading || loginSuccess}
       className={
         variant === 'touch'
-          ? 'w-full min-h-[52px] rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white text-base font-semibold shadow-lg shadow-emerald-500/25 hover:from-emerald-600 hover:to-teal-600'
+          ? 'w-full min-h-[48px] rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white text-base font-semibold shadow-lg shadow-emerald-500/25 hover:from-emerald-600 hover:to-teal-600'
           : 'w-full h-11 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white font-semibold shadow-md shadow-emerald-600/20 hover:from-emerald-700 hover:to-teal-700'
       }
     >
       {loading ? (
         <>
           <Loader2 className="h-4 w-4 animate-spin" />
-          {mode === 'native' ? m.signingIn : c.signingIn}
+          {t('loginSigningIn')}
         </>
       ) : loginSuccess ? (
         <>
@@ -623,7 +555,7 @@ export function UnifiedLoginForm() {
         </>
       ) : (
         <>
-          {mode === 'native' ? t('login') : c.signInButton}
+          {t('login')}
           {mode === 'native' ? <ArrowRight className="h-5 w-5 rtl:rotate-180" /> : null}
         </>
       )}
@@ -636,7 +568,7 @@ export function UnifiedLoginForm() {
       onClick={() => { setFormError(null); setAuthView('forgot-password') }}
       className={`text-sm text-emerald-700 dark:text-emerald-400 hover:underline font-medium ${touch ? 'min-h-[44px] px-1' : ''}`}
     >
-      {mode === 'native' ? m.forgotQuestion : t('forgotPassword')}
+      {t('forgotPassword')}
     </button>
   )
 
@@ -646,9 +578,9 @@ export function UnifiedLoginForm() {
       onClick={openRegisterView}
       className={`text-sm text-muted-foreground ${touch ? 'min-h-[44px]' : ''}`}
     >
-      {mode === 'native' ? m.newHere : c.noAccount}{' '}
+      {mode === 'native' ? t('loginNewHere') : t('noAccount')}{' '}
       <span className="text-emerald-700 dark:text-emerald-400 font-semibold hover:underline">
-        {mode === 'native' ? m.createAccount : c.createAccount}
+        {t('createAccount')}
       </span>
     </button>
   )
@@ -684,7 +616,7 @@ export function UnifiedLoginForm() {
           }`}
         >
           <Monitor className="h-4 w-4" />
-          {m.kioskMode || 'Kiosk mode'}
+          {t('kioskMode')}
         </button>
       )}
     </form>
@@ -697,7 +629,7 @@ export function UnifiedLoginForm() {
     >
       <button type="button" onClick={backToLogin} className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground min-h-[44px]">
         <ArrowLeft className="h-4 w-4 rtl:rotate-180" />
-        {mode === 'native' ? m.backToLogin : t('backToLogin')}
+        {t('backToLogin')}
       </button>
       <p className="text-sm text-muted-foreground">{t('forgotPasswordDesc')}</p>
       <div className="rounded-xl border border-amber-200/70 bg-amber-50/70 dark:border-amber-900/50 dark:bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-700 dark:text-amber-300">
@@ -719,11 +651,11 @@ export function UnifiedLoginForm() {
         type="submit"
         disabled={forgotLoading}
         className={size === 'touch'
-          ? 'w-full min-h-[52px] rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white font-semibold'
+          ? 'w-full min-h-[48px] rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white font-semibold'
           : 'w-full h-11 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white font-semibold'}
       >
         {forgotLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <KeyRound className="h-4 w-4" />}
-        {mode === 'native' ? m.sendResetCode : t('forgotPasswordRequest')}
+        {t('loginSendResetCode')}
       </Button>
       {forgotSent && (
         <div className="rounded-xl border border-emerald-200/70 bg-emerald-50/80 dark:border-emerald-900/50 dark:bg-emerald-950/40 px-3.5 py-2.5 text-sm text-emerald-700 dark:text-emerald-300">
@@ -740,26 +672,26 @@ export function UnifiedLoginForm() {
     >
       <button type="button" onClick={backToLogin} className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground min-h-[44px]">
         <ArrowLeft className="h-4 w-4 rtl:rotate-180" />
-        {mode === 'native' ? m.backToLogin : t('backToLogin')}
+        {t('backToLogin')}
       </button>
       <p className="text-sm text-muted-foreground">{t('resetPasswordDesc')}</p>
       <div className="space-y-2">
         <Label htmlFor="unified-reset-token" className="text-sm font-medium">
-          {mode === 'native' ? m.resetCodeLabel : t('resetTokenLabel')}
+          {t('resetTokenLabel')}
         </Label>
         <Input
           id="unified-reset-token"
           type="text"
           value={resetToken}
           onChange={(e) => setResetToken(e.target.value)}
-          placeholder={mode === 'native' ? m.resetTokenPlaceholder : t('resetTokenPlaceholder')}
+          placeholder={t('resetTokenPlaceholder')}
           autoCapitalize="none"
           className={size === 'touch' ? 'h-12 rounded-xl bg-background/80' : 'h-11 rounded-xl bg-background/80'}
         />
       </div>
       <div className="space-y-2">
         <Label htmlFor="unified-reset-password" className="text-sm font-medium">
-          {mode === 'native' ? m.newPasswordLabel : t('newPassword')}
+          {t('newPassword')}
         </Label>
         <Input
           id="unified-reset-password"
@@ -774,11 +706,11 @@ export function UnifiedLoginForm() {
         type="submit"
         disabled={resetLoading}
         className={size === 'touch'
-          ? 'w-full min-h-[52px] rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white font-semibold'
+          ? 'w-full min-h-[48px] rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white font-semibold'
           : 'w-full h-11 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white font-semibold'}
       >
         {resetLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <KeyRound className="h-4 w-4" />}
-        {mode === 'native' ? m.resetConfirm : t('resetPasswordSubmit')}
+        {t('resetPasswordSubmit')}
       </Button>
       {resetDone && (
         <div className="rounded-xl border border-emerald-200/70 bg-emerald-50/80 dark:border-emerald-900/50 dark:bg-emerald-950/40 px-3.5 py-2.5 text-sm text-emerald-700 dark:text-emerald-300">
@@ -803,8 +735,10 @@ export function UnifiedLoginForm() {
 
   // ─── Layout: DESKTOP (Electron exe) — agency console split-screen ──────────
   if (mode === 'desktop') {
+    // 0.6.143 RTL audit: direction follows the LANGUAGE (ar=rtl), not
+    // "not-English" — French desktop login used to render RTL.
     return (
-      <div dir={lang === 'en' ? 'ltr' : 'rtl'} className="min-h-screen flex bg-background" data-login-mode="desktop">
+      <div dir={lang === 'ar' ? 'rtl' : 'ltr'} className="min-h-screen flex bg-background" data-login-mode="desktop">
         {/* Brand aside */}
         <aside className="hidden lg:flex w-[44%] xl:w-[46%] flex-col justify-between p-10 xl:p-14 bg-gradient-to-br from-emerald-950 via-teal-950 to-emerald-900 text-white relative overflow-hidden">
           <div className="absolute -top-24 -end-24 h-72 w-72 rounded-full bg-emerald-500/10 blur-3xl" />
@@ -815,26 +749,30 @@ export function UnifiedLoginForm() {
             </div>
             <div>
               <span className="font-bold text-lg tracking-wide">BLASTI</span>
-              <span className="ms-2 text-[11px] px-2 py-0.5 rounded-full bg-white/10 border border-white/15">{c.desktopBadge}</span>
+              <span className="ms-2 text-[11px] px-2 py-0.5 rounded-full bg-white/10 border border-white/15">{t('desktopAppBadge')}</span>
             </div>
           </div>
           <div className="relative">
-            <h1 className="text-3xl xl:text-4xl font-bold leading-tight">{c.headline}</h1>
-            <p className="mt-3 text-emerald-200/80">{c.consoleSubtitle}</p>
+            <h1 className="text-3xl xl:text-4xl font-bold leading-tight">{t('desktopHeadline')}</h1>
+            <p className="mt-3 text-emerald-200/80">{t('desktopConsoleSubtitle')}</p>
             <ul className="mt-8 space-y-4">
-              {c.bullets.map((b, i) => (
-                <li key={i} className="flex items-center gap-3 text-emerald-100/90">
+              {([
+                { icon: Users, key: 'desktopBullet1' },
+                { icon: CloudOff, key: 'desktopBullet2' },
+                { icon: MonitorPlay, key: 'desktopBullet3' },
+              ] as const).map((b) => (
+                <li key={b.key} className="flex items-center gap-3 text-emerald-100/90">
                   <span className="h-10 w-10 rounded-xl bg-white/10 grid place-items-center shrink-0">
                     <b.icon className="h-5 w-5 text-emerald-300" />
                   </span>
-                  <span className="text-sm">{b.text}</span>
+                  <span className="text-sm">{t(b.key)}</span>
                 </li>
               ))}
             </ul>
           </div>
           <div className="flex items-center gap-2 text-xs text-emerald-200/60">
             <ShieldCheck className="h-4 w-4" />
-            BLASTI · {c.consoleTitle} · {new Date().getFullYear()}
+            BLASTI · {t('desktopConsoleTitle')} · {new Date().getFullYear()}
           </div>
         </aside>
 
@@ -862,7 +800,7 @@ export function UnifiedLoginForm() {
                 <div className="lg:hidden flex items-center gap-2.5 mb-6">
                   <img src="/logo.png" alt="BLASTI" width={40} height={40} className="h-10 w-10 object-contain rounded-lg" />
                   <span className="font-bold bg-gradient-to-r from-emerald-700 to-teal-600 bg-clip-text text-transparent">BLASTI</span>
-                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300">{c.desktopBadge}</span>
+                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300">{t('desktopAppBadge')}</span>
                 </div>
                 <AnimatePresence mode="wait">
                   {authView === 'login' && (
@@ -872,8 +810,8 @@ export function UnifiedLoginForm() {
                           <Building2 className="h-5 w-5" />
                         </span>
                         <div>
-                          <h2 className="text-xl font-bold text-foreground">{c.signInTitle}</h2>
-                          <p className="text-xs text-muted-foreground">{c.signInSubtitle}</p>
+                          <h2 className="text-xl font-bold text-foreground">{t('login')}</h2>
+                          <p className="text-xs text-muted-foreground">{t('loginAutoDetectHint')}</p>
                         </div>
                       </div>
                       <p className="text-[11px] text-muted-foreground mb-5 flex items-center gap-1.5">
@@ -955,7 +893,7 @@ export function UnifiedLoginForm() {
         }}
         data-login-mode="native"
       >
-        <header className="flex items-center justify-between px-4 pt-3 pb-1">
+        <header className="flex items-center justify-between px-4 pt-2 pb-1">
           <div className="flex items-center gap-2">
             <img src="/logo.png" alt="BLASTI" width={36} height={36} className="h-9 w-9 object-contain rounded-lg" />
             <span className="font-bold bg-gradient-to-r from-emerald-700 to-teal-600 dark:from-emerald-400 dark:to-teal-300 bg-clip-text text-transparent">BLASTI</span>
@@ -983,7 +921,7 @@ export function UnifiedLoginForm() {
           </div>
         </header>
 
-        <main className="flex-1 flex items-center justify-center px-5 py-6">
+        <main className="flex-1 flex items-center justify-center px-4 py-3">
           <motion.div
             initial={{ opacity: 0, y: 24 }}
             animate={{ opacity: 1, y: 0 }}
@@ -998,17 +936,21 @@ export function UnifiedLoginForm() {
                   30%, 70% { transform: translateX(6px); }
                 }
               `}</style>
-              <div className="rounded-3xl border border-emerald-100/70 dark:border-emerald-900/40 bg-white/85 dark:bg-gray-900/85 backdrop-blur-xl shadow-xl shadow-emerald-900/5 p-6">
+              {/* 0.6.142 — compact metrics: the old p-6/py-6/80px-logo card
+                  plus the system font scale no longer fit 360×640 phones and
+                  the login scrolled. Tighter paddings + smaller logo/headline
+                  (~80px shorter) fit again; controls stay ≥44px touch. */}
+              <div className="rounded-3xl border border-emerald-100/70 dark:border-emerald-900/40 bg-white/85 dark:bg-gray-900/85 backdrop-blur-xl shadow-xl shadow-emerald-900/5 p-5">
                 <AnimatePresence mode="wait">
                   {authView === 'login' && (
                     <motion.div key="login" initial={{ opacity: 0, x: -16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -16 }} transition={{ duration: 0.22 }}>
-                      <div className="flex flex-col items-center text-center mb-6">
-                        <div className="h-20 w-20 rounded-2xl overflow-hidden shadow-lg shadow-emerald-500/25 mb-3">
-                          <img src="/logo.png" alt="BLASTI" width={80} height={80} className="h-full w-full object-contain" />
+                      <div className="flex flex-col items-center text-center mb-4">
+                        <div className="h-16 w-16 rounded-2xl overflow-hidden shadow-lg shadow-emerald-500/25 mb-2">
+                          <img src="/logo.png" alt="BLASTI" width={64} height={64} className="h-full w-full object-contain" />
                         </div>
-                        <h1 className="text-2xl font-bold text-foreground">{t('welcomeBack')}</h1>
-                        <p className="text-sm text-muted-foreground mt-1">{m.welcomeSub}</p>
-                        <p className="text-[11px] text-muted-foreground mt-2 flex items-center gap-1.5">
+                        <h1 className="text-xl font-bold text-foreground">{t('welcomeBack')}</h1>
+                        <p className="text-sm text-muted-foreground mt-1">{t('loginWelcomeSub')}</p>
+                        <p className="text-[11px] text-muted-foreground mt-1.5 flex items-center gap-1.5">
                           <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
                           {t('loginAutoDetectHint')}
                         </p>
@@ -1039,7 +981,7 @@ export function UnifiedLoginForm() {
           </motion.div>
         </main>
 
-        <footer className="px-5 pb-4 text-center text-[11px] text-muted-foreground flex items-center justify-center gap-3">
+        <footer className="px-5 pb-3 pt-1 text-center text-[11px] text-muted-foreground flex items-center justify-center gap-3">
           <span>{t('rightsReserved')} · {t('version').replace('{v}', APP_VERSION)}</span>
           <button
             type="button"
@@ -1125,7 +1067,7 @@ export function UnifiedLoginForm() {
       </header>
 
       {/* Card */}
-      <div className="flex-1 flex items-center justify-center px-4 py-8 relative z-10">
+      <div className="flex-1 flex items-center justify-center px-4 py-6 relative z-10">
         <motion.div
           initial={{ opacity: 0, y: 30 }}
           animate={{ opacity: 1, y: 0 }}
@@ -1146,20 +1088,23 @@ export function UnifiedLoginForm() {
             <div
               className={`absolute -inset-1 rounded-3xl bg-gradient-to-br from-red-400/25 to-rose-400/15 blur-xl transition-opacity duration-500 ${shakeError ? 'opacity-100' : 'opacity-0'}`}
             />
-            <div className="relative rounded-3xl border border-emerald-100/70 dark:border-emerald-900/40 bg-white/90 dark:bg-gray-900/90 backdrop-blur-xl shadow-xl shadow-emerald-900/5 p-7 sm:p-9 z-10">
+            <div className="relative rounded-3xl border border-emerald-100/70 dark:border-emerald-900/40 bg-white/90 dark:bg-gray-900/90 backdrop-blur-xl shadow-xl shadow-emerald-900/5 p-6 sm:p-9 z-10">
               <AnimatePresence mode="wait">
                 {authView === 'login' && (
                   <motion.div key="login" initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} transition={{ duration: 0.25 }}>
-                    <div className="flex flex-col items-center text-center mb-6">
+                    {/* 0.6.142 — compact on phones: p-6/64px logo/text-xl keeps
+                        the card within one viewport at 360×640 (was p-7 + 80px
+                        logo + text-2xl, which scrolled on phone browsers). */}
+                    <div className="flex flex-col items-center text-center mb-4">
                       <motion.div
                         initial={{ scale: 0.5, opacity: 0 }}
                         animate={{ scale: 1, opacity: 1 }}
                         transition={{ type: 'spring', stiffness: 260, damping: 20, delay: 0.1 }}
-                        className="h-20 w-20 rounded-2xl overflow-hidden shadow-lg shadow-emerald-500/25 mb-4"
+                        className="h-16 w-16 rounded-2xl overflow-hidden shadow-lg shadow-emerald-500/25 mb-3"
                       >
-                        <img src="/logo.png" alt="BLASTI" width={80} height={80} className="h-full w-full object-contain" />
+                        <img src="/logo.png" alt="BLASTI" width={64} height={64} className="h-full w-full object-contain" />
                       </motion.div>
-                      <h1 className="text-2xl font-bold text-foreground">{t('welcomeBack')}</h1>
+                      <h1 className="text-xl font-bold text-foreground">{t('welcomeBack')}</h1>
                       <p className="text-sm text-muted-foreground mt-1.5 flex items-center gap-1.5">
                         <ShieldCheck className="h-4 w-4 text-emerald-600" />
                         {t('loginAutoDetectHint')}

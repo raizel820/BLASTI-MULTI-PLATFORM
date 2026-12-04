@@ -116,7 +116,10 @@ function KpiCard({ icon: Icon, iconClass, label, valueNode, delta }: KpiCardProp
           </div>
           {delta && <DeltaChip delta={delta.value} unit={delta.unit} invert={delta.invert} />}
         </div>
-        <p className="mt-2 text-xl sm:text-2xl font-black text-foreground leading-none" dir="ltr">
+        {/* 0.6.143 RTL audit: the value node can carry a localized unit
+            suffix (e.g. «دقيقة») — direction follows the UI language; the
+            digits themselves stay LTR inside RTL. */}
+        <p className="mt-2 text-xl sm:text-2xl font-black text-foreground leading-none">
           {valueNode}
         </p>
         <p className="mt-1.5 text-[11px] font-medium text-muted-foreground truncate">{label}</p>

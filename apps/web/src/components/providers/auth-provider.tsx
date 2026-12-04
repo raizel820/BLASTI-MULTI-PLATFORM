@@ -10,12 +10,15 @@ import { enforcePersistencePolicyAtBoot, purgeAuthState, isSessionEphemeral } fr
 // Task 2-b-2 (sub-task 2) — ONE boot-time session sanity check (desktop):
 // expiry check → single-flight refresh → purge on failure. See session-boot.ts.
 import { validateSessionOnBoot } from '@/lib/session-boot';
+// 0.6.143 — i18n audit: the boot gate's "Loading..." is localized.
+import { useLanguage } from '@/hooks/use-language';
 // 0.6.77 — pagehide release-mine removed (see the unload handler below):
 // unloading must NEVER free a counter claim — release happens on explicit
 // logout or via the server's 3-min heartbeat sweeper.
 import { Loader2 } from 'lucide-react';
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const { t } = useLanguage();
   const setPendingAgencyCode = useAppStore((state) => state.setPendingAgencyCode);
   const currentView = useAppStore((state) => state.currentView);
   const isAuthenticated = useAppStore((state) => state.isAuthenticated);
@@ -487,13 +490,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('hashchange', handleHashChange);
   }, [setViewFromHash, setPendingAgencyCode]);
 
+  // 0.6.144 — arm the pre-React boot watchdog (see BOOT_WATCHDOG_SNIPPET in
+  // layout.tsx). Once sessionChecked is true the JS bundle loaded, React
+  // hydrated and the boot settle finished — the inline watchdog's 15s reload
+  // and its 25s "reload" fallback card must never fire on a healthy boot, so
+  // raise the flag and clear the per-session reload counter here.
+  // (Declared BEFORE the spinner early-return below — rules-of-hooks.)
+  useEffect(() => {
+    if (!sessionChecked) return;
+    try {
+      (window as unknown as { __BLASTI_BOOTED__?: boolean }).__BLASTI_BOOTED__ = true;
+      sessionStorage.removeItem('blasti-boot-reloads');
+    } catch { /* storage unavailable — watchdog degrades to reload-only */ }
+  }, [sessionChecked]);
+
   // Show loading spinner while waiting for persist rehydration
   if (!sessionChecked) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
         <div className="flex flex-col items-center gap-3">
           <Loader2 className="h-8 w-8 animate-spin text-emerald-600" />
-          <p className="text-sm text-muted-foreground animate-pulse">Loading...</p>
+          <p className="text-sm text-muted-foreground animate-pulse">{t('loading')}</p>
         </div>
       </div>
     );

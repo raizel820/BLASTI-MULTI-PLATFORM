@@ -3,7 +3,8 @@ import { apiFetch } from '@/lib/api-fetch';;
 import { APP_VERSION } from '@/lib/version';
 
 import { useState, useMemo, useRef, useCallback, useEffect } from 'react';
-import { adoptLocalLanguagePreference } from '@/hooks/use-language';
+import { adoptLocalLanguagePreference } from '@/hooks/use-language'
+import { type TranslationKeys } from '@/i18n';;
 import { useAppStore } from '@/store/use-app-store';
 import { useLanguage } from '@/hooks/use-language';
 import { useUpload } from '@/hooks/use-upload';
@@ -14,10 +15,12 @@ import { usePlatform } from '@/hooks/use-platform';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
-import { Checkbox } from '@/components/ui/checkbox';
 // Select removed - using custom role selector cards
 import { LanguageSwitcher } from '@/components/shared/language-switcher';
 import { ThemeToggle } from '@/components/shared/theme-toggle';
+// Task 5-a — mandatory two-checkbox legal consent (role User Agreement +
+// Privacy Policy, each with a "View document" versioned viewer).
+import { LegalConsentBlock } from '@/components/legal/legal-consent';
 import { ArrowLeft, ArrowRight, Loader2, Eye, EyeOff, UserPlus, Shield, Camera, Check, CircleDot, X, AlertCircle, Users, WifiOff, MapPin, Clock, Bell } from 'lucide-react';
 import { toast } from 'sonner';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -486,7 +489,7 @@ export function RegisterForm() {
     // Task 78 — never submit while the avatar upload is still in flight:
     // the account would be created without the photo (placeholder avatar).
     if (avatarUpload.uploading) {
-      toast.error('Photo still uploading — one moment');
+      toast.error(t('photoStillUploading' as TranslationKeys));
       return;
     }
 
@@ -531,7 +534,9 @@ export function RegisterForm() {
     }
 
     if (!agreeTerms) {
-      toast.error(t('mustAgreeTerms'));
+      // Task 5-a — LegalConsentBlock requires BOTH documents (User Agreement
+      // + Privacy Policy); the block shows the same requirement inline.
+      toast.error(t('legalConsentRequiredBoth'));
       return;
     }
 
@@ -543,13 +548,18 @@ export function RegisterForm() {
 
     setLoading(true);
     try {
-      const body: Record<string, string> = {
+      // Task 5-a — widened to string | boolean so the Law 18-07 consent
+      // flag rides along with the string fields.
+      const body: Record<string, string | boolean> = {
         username: username.trim(),
         fullName: fullName.trim(),
         password,
         role,
         // Task 22: email is now a REQUIRED register field
         email: trimmedEmail,
+        // Law 18-07 consent gate — the server rejects the request unless
+        // consent is explicit (gated above via the LegalConsentBlock).
+        agreeTerms: true,
       };
 
       // 0.6.60 — canonical form (see canonicalDZPhone above).
@@ -1067,7 +1077,7 @@ export function RegisterForm() {
                                       <button
                                         type="button"
                                         onClick={handleAvatarRemove}
-                                        aria-label="Remove photo"
+                                        aria-label={t('removePhoto' as TranslationKeys)}
                                         className="absolute -top-1 -end-1 h-6 w-6 rounded-full bg-red-500 flex items-center justify-center shadow-md hover:bg-red-600 transition-colors"
                                       >
                                         <X className="h-3 w-3 text-white" />
@@ -1572,21 +1582,19 @@ export function RegisterForm() {
                               </div>
                             </div>
 
-                            {/* Terms checkbox */}
-                            <div className="flex items-start gap-3 pt-1">
-                              <Checkbox
-                                id="reg-terms"
-                                checked={agreeTerms}
-                                onCheckedChange={(checked) => setAgreeTerms(checked === true)}
-                                className="mt-0.5"
-                              />
-                              <label htmlFor="reg-terms" className="text-xs text-muted-foreground leading-relaxed cursor-pointer">
-                                {t('agreeTerms')}{' '}
-                                <span className="text-emerald-600 dark:text-emerald-400 font-medium">{t('termsOfService')}</span>{' '}
-                                {t('andStr')}{' '}
-                                <span className="text-emerald-600 dark:text-emerald-400 font-medium">{t('privacyPolicy')}</span>
-                              </label>
-                            </div>
+                            {/* Task 5-a — MANDATORY legal consent: the
+                                role-appropriate User Agreement AND the
+                                Privacy Policy, each with a "View document"
+                                viewer. Lifts the AND of the two checkboxes
+                                into `agreeTerms` (gated in handleRegister
+                                and sent as `agreeTerms: true`). The wizard
+                                only offers CUSTOMER / AGENCY_OWNER. */}
+                            <LegalConsentBlock
+                              role={role as 'CUSTOMER' | 'AGENCY_OWNER'}
+                              checked={agreeTerms}
+                              onCheckedChange={setAgreeTerms}
+                              className="mt-2"
+                            />
                           </>
                         )}
                       </motion.div>

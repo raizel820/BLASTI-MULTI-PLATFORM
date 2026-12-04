@@ -31,6 +31,8 @@ import {
   ShieldAlert,
   CheckCircle2,
   XCircle,
+  Download,
+  Repeat,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -85,6 +87,8 @@ import {
 import { NotesInput, type NotesValue } from './notes-input';
 import { INSTALLER_PLATFORMS, isValidSemver, type InstallerPlatform } from '@/lib/admin-upload';
 import { VersionCleanerDialog } from './version-cleaner-dialog';
+import { ConvertDialog, type ConvertSource } from './convert-dialog';
+import { downloadAdminStorageFile } from '@/lib/admin-download';
 
 interface VersionForm {
   platform: InstallerPlatform;
@@ -200,6 +204,9 @@ export function VersionsTab() {
   const [activating, setActivating] = useState<AppVersion | null>(null);
   const [deleting, setDeleting] = useState<AppVersion | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  // 0.6.147 — per-row binary download + AAB → sideload APK conversion
+  const [downloadId, setDownloadId] = useState<string | null>(null);
+  const [convertSource, setConvertSource] = useState<ConvertSource | null>(null);
 
   // 0.6.58 — delta self-heal state (admin repair of the hop patches)
   const [regenBusyId, setRegenBusyId] = useState<string | null>(null);
@@ -250,6 +257,23 @@ export function VersionsTab() {
   useEffect(() => {
     fetchAll();
   }, [fetchAll]);
+
+  // 0.6.147 — per-row binary download (via the admin storage endpoint —
+  // identity by storage key, does NOT bump the public download counter).
+  const doDownloadRow = useCallback(
+    async (v: AppVersion) => {
+      if (!v.fileStorageKey) return;
+      setDownloadId(v.id);
+      const res = await downloadAdminStorageFile(`app-versions/${v.fileStorageKey}`, v.fileName || `${v.platform}-${v.version}.bin`);
+      setDownloadId(null);
+      if (res.ok) {
+        toast.success(t('publicAppDownloadDone'), { description: res.filename });
+      } else {
+        toast.error(t('publicAppDownloadFailed'), { description: res.error || `HTTP ${res.status}` });
+      }
+    },
+    [t],
+  );
 
   /** Real device count per platform+version (stats.byVersion join). */
   const devicesByVersion = useMemo(() => {
@@ -678,6 +702,38 @@ export function VersionsTab() {
                                 onClick={() => setActivating(v)}
                               >
                                 {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : t('publicAppActivate')}
+                              </Button>
+                            )}
+                            {/* 0.6.147 — per-row binary download (storage path, no counter bump) */}
+                            {v.fileStorageKey && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-8 w-8 p-0"
+                                aria-label={`${t('publicAppDownloadBtn')} ${v.fileName || v.version}`}
+                                title={t('publicAppDownloadBtn')}
+                                disabled={downloadId === v.id || busy || !!busyId}
+                                onClick={() => void doDownloadRow(v)}
+                              >
+                                {downloadId === v.id ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Download className="h-3.5 w-3.5" />
+                                )}
+                              </Button>
+                            )}
+                            {/* 0.6.147 — AAB → sideload APK conversion (Play bundles with a binary) */}
+                            {v.platform === 'android-bundle' && v.fileStorageKey && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-8 w-8 p-0"
+                                aria-label={t('publicAppConvertAction')}
+                                title={t('publicAppConvertAction')}
+                                disabled={busy || !!busyId}
+                                onClick={() => setConvertSource({ storageKey: v.fileStorageKey as string, name: v.fileName || v.version, version: v.version })}
+                              >
+                                <Repeat className="h-3.5 w-3.5" />
                               </Button>
                             )}
                             <Button
@@ -1196,6 +1252,14 @@ export function VersionsTab() {
         onRefresh={() => {
           void fetchAll(true);
         }}
+      />
+
+      {/* ─── 0.6.147 — AAB → universal sideload APK conversion ─── */}
+      <ConvertDialog
+        source={convertSource}
+        open={!!convertSource}
+        onOpenChange={(open) => { if (!open) setConvertSource(null); }}
+        onConverted={() => fetchAll(true)}
       />
     </div>
   );

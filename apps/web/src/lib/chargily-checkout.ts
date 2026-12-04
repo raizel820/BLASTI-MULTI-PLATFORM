@@ -16,6 +16,7 @@
 import { apiFetch } from '@/lib/api-fetch';
 import { getCloudApiBaseUrl } from '@/lib/api-client';
 import { logTx } from '@/lib/remote-logger';
+import { IN_APP_PAYMENTS_ENABLED, PAYMENTS_DISABLED_MESSAGE } from '@/lib/app-edition';
 
 export const PENDING_CHECKOUT_KEY = 'blasti-pending-checkout';
 
@@ -197,6 +198,13 @@ export async function startChargilyCheckout(
   payload: Record<string, unknown>,
   opts?: { returnView?: string },
 ): Promise<CreateCheckoutResponse> {
+  // 0.6.135 — SOURCE-LEVEL PLAY EDITION GATE (defense-in-depth).
+  // Even if a future UI change forgets the IN_APP_PAYMENTS_ENABLED check, no
+  // checkout session can EVER be created from the Google Play edition. Callers
+  // surface the thrown message in their toast.error handler.
+  if (!IN_APP_PAYMENTS_ENABLED) {
+    throw new Error(PAYMENTS_DISABLED_MESSAGE);
+  }
   // Return-target hints — computed here (NOT by the callers) so every
   // payment surface gets the fix; explicit payload fields still win.
   const hints = computeReturnHints();
@@ -309,6 +317,11 @@ export async function startChargilyCheckout(
  * Popup-blocked / embedded shells: full navigation fallback.
  */
 export function openCheckoutUrl(url: string): void {
+  if (!IN_APP_PAYMENTS_ENABLED) {
+    // 0.6.135 — play edition: no external payment page may be opened from
+    // the app (Google Play Payments policy: no out-of-app purchase CTAs).
+    return;
+  }
   if (!url || !/^https?:\/\//i.test(url)) return;
   try {
     const bridge = (window as unknown as {

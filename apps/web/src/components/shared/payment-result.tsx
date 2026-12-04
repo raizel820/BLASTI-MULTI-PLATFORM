@@ -29,6 +29,7 @@ import {
 } from '@/lib/chargily-checkout';
 import { viewToUrl } from '@/lib/route-map';
 import { logTx } from '@/lib/remote-logger';
+import { IN_APP_PAYMENTS_ENABLED } from '@/lib/app-edition';
 import {
   isValidPaymentReturnView,
   resolvePaymentReturnView,
@@ -805,8 +806,10 @@ export function PaymentResult() {
             {(phase === 'confirming' || phase === 'paid') && knownAmount != null && (
               <div className="w-full rounded-xl bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-100 dark:border-emerald-800/40 px-4 py-3 flex items-center justify-between">
                 <span className="text-sm text-muted-foreground">{t('amountPaidLabel')}</span>
-                <span className="text-lg font-bold text-emerald-700 dark:text-emerald-400" dir="ltr">
-                  {knownAmount.toLocaleString()} {t('currency')}
+                {/* 0.6.143 RTL audit: t('currency') is «د.ج» — inside a
+                    forced-LTR span it landed on the wrong side of the amount. */}
+                <span className="text-lg font-bold text-emerald-700 dark:text-emerald-400">
+                  <span dir="ltr">{knownAmount.toLocaleString()}</span> {t('currency')}
                 </span>
               </div>
             )}
@@ -887,7 +890,11 @@ export function PaymentResult() {
                     <Loader2 className="h-4 w-4" />
                     {t('refreshStatus')}
                   </Button>
-                  {data?.checkoutUrl && (
+                  {/* 0.6.135 — the "open the hosted checkout page" button is an
+                      out-of-app purchase CTA: hidden on the Google Play
+                      edition (the status itself stays visible — status views
+                      are read-only and policy-safe). */}
+                  {IN_APP_PAYMENTS_ENABLED && data?.checkoutUrl && (
                     <Button
                       variant="outline"
                       onClick={() => openCheckoutUrl(data.checkoutUrl as string)}

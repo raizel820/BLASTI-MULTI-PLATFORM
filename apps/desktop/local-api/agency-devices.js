@@ -47,6 +47,13 @@ const crypto = require('crypto')
 const net = require('net')
 const scanner = require('./lib/discovery-scanner')
 const castService = require('./lib/cast-service')
+// 0.6.134 — OFFLINE ETA ENGINE WIRING: the desktop's eta-core v2 adapter
+// (deterministic mode, 'local_offline') now drives the kiosk join + status
+// estimates instead of the naive people×avg math; completions feed the local
+// stats mirror (see index.js). Every call degrades internally, and the old
+// closed-form stays as the explicit fallback — offline ETAs get smarter
+// without ever becoming a new failure mode.
+const etaLocal = require('./lib/eta-local')
 // 0.6.106 — device-to-device pairing delivery: unicast the offer to the
 // discovered phone/tablet's own UDP pairing listener (:3082).
 const { sendPairingOfferUdp } = require('./lib/pairing-offer-udp')
@@ -55,7 +62,11 @@ const { sendPairingOfferUdp } = require('./lib/pairing-offer-udp')
 // ports (see lib/lan-ports.js); the HANDLER (lib/print-relay-handler.js)
 // receives and prints on the master's connected + selected printer.
 const printRelaySender = require('./lib/print-relay-sender')
-const { BLASTI_LAN_PORTS } = require('./lib/lan-ports')
+const { BLASTI_LAN_PORTS, DISCOVERY_PROBE_PORTS, BLASTI_API_PORTS } = require('./lib/lan-ports')
+// 0.6.119 — deleted-fingerprint blocklist (ghost kiosk fix): a manager-deleted
+// device must never resurrect itself through discover-register / register,
+// and the desktop↔cloud reconcile must not re-mirror it.
+const deviceTombstones = require('./lib/device-tombstones')
 // 0.6.96 — live BLASTI beacon registry (lan-authority listener): ACTIVE apps
 // between scans + the auto-connect-on-detection hook.
 const lanAuthority = require('./lib/lan-authority')
@@ -77,7 +88,41 @@ function parseJSON(str) {
 }
 
 function generatePairingCode() {
-  return crypto.randomBytes(2).toString('hex').toUpperCase()
+  // SECURITY (0.6.126 audit T1-8): was randomBytes(2) → 4 hex chars = 65,536
+  // combinations — trivially brute-forceable via /public/kiosk-auth, which
+  // RETURNS the full 256-bit deviceToken on success. 4 random bytes → 8 hex
+  // chars (4.3 billion) makes online guessing impractical; the per-code
+  // attempt lockout on kiosk-auth closes the remaining grind.
+  return crypto.randomBytes(4).toString('hex').toUpperCase()
+}
+
+// SECURITY (T1-8): per-code failed-attempt lockout for /public/kiosk-auth.
+// In-memory (resets on desktop restart — acceptable for a pairing code that
+// regenerates on each pairing session); keyed by the PRESENTED code so a
+// attacker cannot sidestep it by rotating spoofed X-Forwarded-For values.
+const KIOSK_AUTH_MAX_ATTEMPTS = 5
+const KIOSK_AUTH_LOCKOUT_MS = 10 * 60 * 1000
+const kioskAuthAttempts = new Map() // code -> { fails, lockedUntil }
+function kioskAuthAttemptFailed(code) {
+  const entry = kioskAuthAttempts.get(code) || { fails: 0, lockedUntil: 0 }
+  entry.fails += 1
+  if (entry.fails >= KIOSK_AUTH_MAX_ATTEMPTS) {
+    entry.lockedUntil = Date.now() + KIOSK_AUTH_LOCKOUT_MS
+    entry.fails = 0
+  }
+  kioskAuthAttempts.set(code, entry)
+}
+function kioskAuthAttemptSucceeded(code) {
+  kioskAuthAttempts.delete(code)
+}
+function kioskAuthIsLocked(code) {
+  const entry = kioskAuthAttempts.get(code)
+  if (!entry) return false
+  if (entry.lockedUntil && entry.lockedUntil > Date.now()) return true
+  if (entry.lockedUntil && entry.lockedUntil <= Date.now()) {
+    kioskAuthAttempts.delete(code) // lockout expired
+  }
+  return false
 }
 
 
@@ -96,6 +141,7 @@ const DEVICE_SELECT_FIELDS = {
   deviceFingerprint: true,
   appVersion: true,
   autoDiscovery: true,
+  isDefaultDisplay: true,
   displaySettings: true,
   printerConfig: true,
   screenLayout: true,
@@ -274,7 +320,8 @@ function validateSavePrinter(body) {
   const issues = []
   const name = str(body.name, 200)
   if (!name) issues.push('name: required string (max 200)')
-  const port = body.port === undefined ? 9100 : optInt(body.port, 0, 65535)
+  // 0.6.122 — default raw-print port from the preset registry (lan-ports.js).
+  const port = body.port === undefined ? BLASTI_LAN_PORTS.PRINTER_JETDIRECT : optInt(body.port, 0, 65535)
   if (port === null) issues.push('port: invalid')
   const connectionType = body.connectionType === undefined ? 'LAN' : optEnum(body.connectionType, ['LAN', 'WIFI', 'USB'])
   if (connectionType === null) issues.push('connectionType: invalid')
@@ -286,7 +333,7 @@ function validateSavePrinter(body) {
       nameAr: optStr(body.nameAr, 200),
       nameFr: optStr(body.nameFr, 200),
       ip: optStr(body.ip, 50),
-      port: port === undefined ? 9100 : port,
+      port: port === undefined ? BLASTI_LAN_PORTS.PRINTER_JETDIRECT : port,
       mac: optStr(body.mac, 50),
       manufacturer: optStr(body.manufacturer, 200),
       model: optStr(body.model, 200),
@@ -351,6 +398,17 @@ function loadDiscoveryCache() {
     if (!parsed || !Array.isArray(parsed.devices)) return []
     return parsed.devices
       .filter((d) => d && typeof d.ip === 'string' && !d.ip.startsWith('local:'))
+      // 0.6.124 — SELF-HEAL: caches written before the virtual-printer filter
+      // (0.6.123) still carry "Send To OneNote 16" / "OneNote for Windows 10"
+      // / PDF / XPS / fax queue cards and re-served them on every boot (field
+      // fault: "discovery still show OneNote…"). Drop them at load time so an
+      // old cache purges itself instead of leaking into the manager again.
+      .filter((d) => {
+        try {
+          return !(scanner.isVirtualPrinterName(d.name) || scanner.isVirtualPrinterName(d.cupsName)
+            || scanner.isVirtualPrinterName(d.model) || scanner.isVirtualPrinterName(d.httpTitle))
+        } catch { return true }
+      })
       .slice(0, 500)
   } catch { return [] }
 }
@@ -550,6 +608,16 @@ function devicesResponse(category, status, includeAll) {
       try { return scanner.isSignalBackedDevice(d) } catch { return false }
     })
   }
+  // 0.6.124 — FINAL virtual-printer gate (response level): cached cards from
+  // pre-0.6.123 scans, stale scan entries and any future leak are stripped
+  // here so host-side spooler queues (OneNote / PDF / XPS / fax writers)
+  // NEVER reach the manager's discovered list, regardless of how they got in.
+  devices = devices.filter((d) => {
+    try {
+      return !(scanner.isVirtualPrinterName(d.name) || scanner.isVirtualPrinterName(d.cupsName)
+        || scanner.isVirtualPrinterName(d.model) || scanner.isVirtualPrinterName(d.httpTitle))
+    } catch { return true }
+  })
   // 0.6.96 — merge LIVE beacon cards so ACTIVE BLASTI apps appear INSTANTLY
   // (before/without a scan). Scan cards at the same IP win (they are richer).
   // 0.6.101 — dedupe by FINGERPRINT too: a beacon card and a scan card for the
@@ -770,15 +838,18 @@ function sendRawToPrinter(ip, port, payload, timeoutMs = 6000) {
  * and returns a connection profile the UI can act on.
  */
 async function buildConnectionProfile(ip, preferredPort) {
-  const portsToTry = preferredPort ? [preferredPort] : [3080, 9100, 80, 8001, 8060, 445, 631, 3389]
+  // 0.6.122 — the sweep ladder is the PRESET probe list from the registry
+  // (lib/lan-ports.js DISCOVERY_PROBE_PORTS): BLASTI nodes first, printers,
+  // then generic infra — the sweep and the classifier agree by construction.
+  const portsToTry = preferredPort ? [preferredPort] : DISCOVERY_PROBE_PORTS
   const openPorts = []
-  for (const p of portsToTry.slice(0, 8)) {
-    // eslint-disable-next-line no-await-in-loop — bounded (≤8) sequential probes
+  for (const p of portsToTry.slice(0, 12)) {
+    // eslint-disable-next-line no-await-in-loop — bounded sequential probes
     if (await scanner.tcpProbePort(ip, p, 900)) openPorts.push(p)
   }
   // BLASTI identity (kiosk vs desktop, version, role)
   let blasti = null
-  const blastiPorts = [...new Set([preferredPort, 3080, 3003, 3000].filter(Boolean))]
+  const blastiPorts = [...new Set([preferredPort, ...BLASTI_API_PORTS].filter(Boolean))]
   for (const p of blastiPorts) {
     // eslint-disable-next-line no-await-in-loop — bounded (≤4) sequential probes
     const found = await scanner.blastiIdentifyProbe(ip, p, 1200)
@@ -815,8 +886,8 @@ async function buildConnectionProfile(ip, preferredPort) {
       ip,
       port: preferredPort || openPorts[0] || 0,
       protocols: {
-        rawPrint: openPorts.includes(9100),
-        ipp: openPorts.includes(631),
+        rawPrint: openPorts.includes(BLASTI_LAN_PORTS.PRINTER_JETDIRECT),
+        ipp: openPorts.includes(BLASTI_LAN_PORTS.CUPS_IPP),
         blastiApi: !!blasti,
         castSamsung: openPorts.includes(8001),
         castRoku: openPorts.includes(8060),
@@ -1088,7 +1159,7 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
         return c.json({ success: true, reachable: false, latencyMs: null, ip, error: (err && err.message) || 'OS printer enumeration failed' })
       }
     }
-    const port = optInt(body.port, 1, 65535) || 9100
+    const port = optInt(body.port, 1, 65535) || BLASTI_LAN_PORTS.PRINTER_JETDIRECT
     const timeoutMs = Math.min(Math.max(Number(body.timeoutMs || body.timeout || 3000), 300), 8000)
     const startedAt = Date.now()
     const reachable = await scanner.tcpProbePort(ip, port, timeoutMs)
@@ -1152,6 +1223,9 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
       if (!device && ip && fingerprint) {
         device = await withDbRetry(() => db.agencyDevice.findFirst({ where: { ipAddress: ip, status: 'PAIRING' } }))
       }
+      // 0.6.119 — the manager is explicitly pairing this fingerprint, which is
+      // consent: lift any deleted-device blocklist so the row can be created.
+      if (fingerprint) deviceTombstones.clearDeviceTombstone(fingerprint)
 
       if (device && device.agencyId && device.agencyId !== agencyId) {
         return c.json({ success: false, error: 'Device is already paired with another agency' }, 409)
@@ -1466,7 +1540,16 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
   // printer (printerConfig.defaultPrinterDeviceId — 0.6.104), else the
   // agency's saved default printer.
   const printAuth = async (c, next) => {
-    const deviceToken = c.req.header('x-device-token')
+    // 0.6.124 — accept the kiosk device token from EITHER header convention:
+    // `X-Device-Token` (the direct LAN print fetch) OR `Authorization: Bearer
+    // <deviceToken>` (the api-client failover path reuses the kiosk's bearer
+    // form — the field log showed the LAN print leg dying with bare
+    // AUTH_NO_TOKEN although the kiosk DID hold a token, because only one
+    // header shape was read). The resolved reason is stashed on the context
+    // so the 401 below can say WHY instead of a blind printer-name error.
+    const header = c.req.header('authorization') || ''
+    const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
+    const deviceToken = bearer || (c.req.header('x-device-token') || '').trim()
     if (deviceToken && typeof getDb === 'function') {
       try {
         const db = getDb()
@@ -1477,9 +1560,23 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
           await next()
           return
         }
+        c.set('printAuthReason', 'DEVICE_TOKEN_UNKNOWN')
       } catch { /* fall through to staff auth */ }
+    } else {
+      c.set('printAuthReason', 'NO_DEVICE_TOKEN')
     }
-    return authMiddleware(c, next)
+    // 0.6.124 — when staff auth ALSO rejects, answer with a print-specific,
+    // actionable 401 (the field fault: the kiosk surfaced the bare printer
+    // name / AUTH_NO_TOKEN and nobody could tell WHY the job was refused).
+    const staffRes = await authMiddleware(c, next)
+    if (staffRes && staffRes.status === 401) {
+      const reason = c.get('printAuthReason') || 'NO_DEVICE_TOKEN'
+      const hint = reason === 'DEVICE_TOKEN_UNKNOWN'
+        ? 'the device token does not match any registered device on this branch PC — re-pair the kiosk (Device Manager → Pair) and try again'
+        : 'no device token was sent — pair this kiosk with the branch desktop so print jobs can be authenticated'
+      return c.json({ success: false, error: `Print rejected — ${hint}`, code: reason }, 401)
+    }
+    return staffRes
   }
 
   // 0.6.104 — KIOSK DEFAULT PRINTER RESOLUTION. The device manager UI (Task
@@ -1521,7 +1618,7 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
     }
     const rowIp = printerRow.ipAddress || pCfg.ip || null
     const rowPort = Number(printerRow.port) > 0 ? Number(printerRow.port)
-      : (Number(pCfg.port) > 0 ? Number(pCfg.port) : 9100)
+      : (Number(pCfg.port) > 0 ? Number(pCfg.port) : BLASTI_LAN_PORTS.PRINTER_JETDIRECT)
     // 2. Locally-attached on THIS machine (USB without a host, loopback ip).
     const isLoopbackRow = rowIp === '127.0.0.1' || rowIp === 'localhost' || rowIp === '::1'
     if (isLoopbackRow || (printerRow.connectionType === 'USB' && !(pCfg && pCfg.hostIp))) {
@@ -1646,7 +1743,7 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
         ip = '127.0.0.1'
       } else if (kioskDefault && kioskDefault.mode === 'raw') {
         ip = kioskDefault.ip
-        port = port || kioskDefault.port || 9100
+        port = port || kioskDefault.port || BLASTI_LAN_PORTS.PRINTER_JETDIRECT
       }
     }
 
@@ -1658,7 +1755,7 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
         if (def && def.ip) {
           defaultPrinterRow = def
           ip = def.ip
-          port = port || (def.port || 9100)
+          port = port || (def.port || BLASTI_LAN_PORTS.PRINTER_JETDIRECT)
         }
       } catch { /* fall through */ }
     }
@@ -1744,7 +1841,7 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
       lines: isTest
         ? [
             { text: `Date: ${new Date().toISOString()}`, bold: false },
-            { text: `Target: ${ip}:${port || 9100}` },
+            { text: `Target: ${ip}:${port || BLASTI_LAN_PORTS.PRINTER_JETDIRECT}` },
             'Connection: raw TCP / ESC-POS',
             'If you can read this, the',
             'printer is connected.',
@@ -1753,11 +1850,11 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
       qrData: ticket.qrData,
       footer: ticket.footer || (isTest ? 'BLASTI' : 'Thank you'),
     })
-    const result = await sendRawToPrinter(ip, port || 9100, payload, 6000)
+    const result = await sendRawToPrinter(ip, port || BLASTI_LAN_PORTS.PRINTER_JETDIRECT, payload, 6000)
     if (!result.ok) {
-      return c.json({ success: false, error: result.error || 'Printer unreachable', target: `${ip}:${port || 9100}` }, 502)
+      return c.json({ success: false, error: result.error || 'Printer unreachable', target: `${ip}:${port || BLASTI_LAN_PORTS.PRINTER_JETDIRECT}` }, 502)
     }
-    return c.json({ success: true, bytesSent: result.bytesSent, latencyMs: result.latencyMs, target: `${ip}:${port || 9100}` })
+    return c.json({ success: true, bytesSent: result.bytesSent, latencyMs: result.latencyMs, target: `${ip}:${port || BLASTI_LAN_PORTS.PRINTER_JETDIRECT}` })
   })
 
   // ═══ Saved TVs ═══════════════════════════════════════════════════════════
@@ -1807,6 +1904,44 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
           data: { ...v.data, agencyId, lastSeenAt: new Date() },
         })
       }
+      // ── 0.6.119 — "SAVE TV" ALSO REGISTERS THE DEVICE ──
+      // The saved-tvs table is display-only metadata ("may not run the BLASTI
+      // agent"); the registered-devices list reads AgencyDevice. Without this
+      // row the TV never appeared in "registered devices" and the screen
+      // template picker was unreachable. Keyed by agency + IP, same as cast.
+      try {
+        const layoutInput = ['TV_CLASSIC', 'TV_COUNTERS', 'TV_FOCUS', 'TV_MINIMAL', 'QUEUE_BOARD'].includes(String(body.screenLayout || ''))
+          ? String(body.screenLayout)
+          : null
+        const existingDev = await db.agencyDevice.findFirst({
+          where: { agencyId, type: { in: ['TV', 'DISPLAY'] }, ipAddress: v.data.ip },
+          select: { id: true },
+        }).catch(() => null)
+        if (existingDev) {
+          await db.agencyDevice.update({
+            where: { id: existingDev.id },
+            data: {
+              name: String(v.data.name || 'BLASTI TV').slice(0, 100),
+              ...(v.data.port > 0 ? { port: v.data.port } : {}),
+              ...(layoutInput ? { screenLayout: layoutInput } : {}),
+            },
+          }).catch(() => null)
+        } else {
+          await db.agencyDevice.create({
+            data: {
+              agencyId,
+              name: String(v.data.name || 'BLASTI TV').slice(0, 100),
+              type: 'TV',
+              status: 'OFFLINE',
+              connectionType: 'LAN',
+              ipAddress: v.data.ip,
+              ...(v.data.port > 0 ? { port: v.data.port } : {}),
+              screenLayout: layoutInput || 'TV_CLASSIC',
+              autoDiscovery: true,
+            },
+          }).catch(() => null)
+        }
+      } catch { /* display-only — never fail the save */ }
       return c.json({ success: true, savedTv: tv })
     } catch (err) {
       if (diagLog) diagLog('AGENCY-DEVICE saved-tvs POST error: ' + (err && err.message))
@@ -1848,8 +1983,18 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
       const printer = body.printer && typeof body.printer === 'object' ? body.printer : {}
       const name = (typeof printer.name === 'string' && printer.name.trim() && printer.name.trim()) ||
         (typeof body.name === 'string' && body.name.trim() && body.name.trim()) || ''
-      const hostIp = (typeof body.hostIp === 'string' && body.hostIp.trim()) || (typeof printer.hostIp === 'string' && printer.hostIp.trim()) || ''
       if (!name) return c.json({ success: false, error: 'printer.name is required' }, 400)
+      // 0.6.124 — a host-side spooler queue (OneNote / PDF / XPS / fax) must
+      // never become a REGISTERED printer row: the field manager could save
+      // "Send To OneNote 16" before the 0.6.123 discovery filter existed and
+      // the ghost then haunted every printer selector. Reject at the door.
+      try {
+        const cfgName = typeof printer.cupsName === 'string' ? printer.cupsName : ''
+        if (scanner.isVirtualPrinterName(name) || (cfgName && scanner.isVirtualPrinterName(cfgName))) {
+          return c.json({ success: false, error: `"${name.slice(0, 80)}" is a virtual/software printer queue, not a physical printer — it cannot be registered` }, 422)
+        }
+      } catch { /* guard must never crash the route */ }
+      const hostIp = (typeof body.hostIp === 'string' && body.hostIp.trim()) || (typeof printer.hostIp === 'string' && printer.hostIp.trim()) || ''
       if (!hostIp) return c.json({ success: false, error: 'hostIp is required (which PC owns the USB printer?)' }, 400)
       const hostPort = optInt(body.hostPort, 1, 65535) || 3080
       // Idempotent: same host + same USB/CUPS identity updates the same row.
@@ -1987,22 +2132,171 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
     }
   })
 
+  // ═══ Default TV (per-agency / per-branch preferred casting display) ═══════
+  //
+  // 0.6.131 — mirrors the DefaultPrinter pattern: exactly ONE AgencyDevice
+  // row (type TV/DISPLAY) carries `isDefaultDisplay` per agency — or per
+  // BRANCH when the device rows are branch-scoped (each branch can pin its
+  // own waiting-room screen). The flag lives on the registered TV row itself,
+  // so:
+  //   - the manager's device list already carries it (no extra fetch),
+  //   - GET /discovery/default-tv resolves branch-preferred → agency-wide,
+  //   - POST /discovery/cast { useDefault: true } casts to it in one click.
+
+  /**
+   * Resolve the default TV row for an agency: the flagged TV of the given
+   * branch first (when branchId is provided), then any flagged TV of the
+   * agency. Returns the full row or null.
+   */
+  const resolveDefaultTv = async (db2, agencyIdForLookup, branchId) => {
+    if (branchId) {
+      const branchTv = await db2.agencyDevice.findFirst({
+        where: { agencyId: agencyIdForLookup, type: { in: ['TV', 'DISPLAY'] }, isDefaultDisplay: true, branchId },
+        orderBy: { updatedAt: 'desc' },
+      }).catch(() => null)
+      if (branchTv) return branchTv
+    }
+    return db2.agencyDevice.findFirst({
+      where: { agencyId: agencyIdForLookup, type: { in: ['TV', 'DISPLAY'] }, isDefaultDisplay: true },
+      orderBy: { updatedAt: 'desc' },
+    }).catch(() => null)
+  }
+
+  app.post('/api/agency-devices/discovery/default-tv', authMiddleware, async (c) => {
+    const db = c.get('db')
+    const agencyId = requireAgencyId(c)
+    if (!agencyId) return
+    try {
+      const body = await c.req.json().catch(() => ({}))
+      const deviceId = typeof body.deviceId === 'string' ? body.deviceId : null
+      const ip = typeof body.ip === 'string' && body.ip.trim() ? body.ip.trim() : null
+      if (!deviceId && !ip) {
+        return c.json({ success: false, error: 'deviceId or ip is required' }, 400)
+      }
+      // Resolve the target TV row (registered rows only — the flag lives there)
+      const target = deviceId
+        ? await db.agencyDevice.findFirst({
+            where: { id: deviceId, agencyId, type: { in: ['TV', 'DISPLAY'] } },
+          }).catch(() => null)
+        : await db.agencyDevice.findFirst({
+            where: { agencyId, type: { in: ['TV', 'DISPLAY'] }, ipAddress: ip },
+          }).catch(() => null)
+      if (!target) {
+        return c.json({ success: false, error: 'TV not found — save/register it first' }, 404)
+      }
+      // Scope: a branch-pinned TV unsets only its own branch's flag; a
+      // branch-less (agency-wide) TV unsets every flag of the agency.
+      const scope = target.branchId || (typeof body.branchId === 'string' && body.branchId ? body.branchId : null)
+      await db.agencyDevice.updateMany({
+        where: {
+          agencyId,
+          type: { in: ['TV', 'DISPLAY'] },
+          isDefaultDisplay: true,
+          ...(scope ? { branchId: scope } : {}),
+        },
+        data: { isDefaultDisplay: false },
+      })
+      const defaultTv = await db.agencyDevice.update({
+        where: { id: target.id },
+        data: { isDefaultDisplay: true },
+      }).catch(() => null)
+      if (!defaultTv) return c.json({ success: false, error: 'Failed to set default TV' }, 500)
+      try {
+        broadcastSafe('agency-device:updated', { agencyId, deviceId: defaultTv.id })
+      } catch { /* non-fatal */ }
+      if (diagLog) diagLog(`AGENCY-DEVICE default-tv SET: ${defaultTv.name} (${defaultTv.ipAddress || 'no-ip'}) scope=${scope || 'agency'}`)
+      return c.json({ success: true, defaultTv, scope: scope || 'agency' })
+    } catch (err) {
+      if (diagLog) diagLog('AGENCY-DEVICE default-tv POST error: ' + (err && err.message))
+      return c.json({ success: false, error: 'Failed to set default TV' }, 500)
+    }
+  })
+
+  // GET /discovery/default-tv — branch-preferred resolution (kiosk/TV lookup
+  // allowed via agencyId query, same contract as GET /discovery/default-printer)
+  app.get('/api/agency-devices/discovery/default-tv', defaultPrinterAuth, async (c) => {
+    const db = c.get('db')
+    let agencyId = c.req.query('agencyId')
+    if (!agencyId) {
+      const user = c.get('user')
+      agencyId = user && user.agencyId ? user.agencyId : null
+      if (!agencyId) {
+        return c.json({ success: false, error: 'agencyId required' }, 400)
+      }
+    }
+    try {
+      const branchId = typeof c.req.query('branchId') === 'string' && c.req.query('branchId') ? c.req.query('branchId') : null
+      const defaultTv = await resolveDefaultTv(db, agencyId, branchId)
+      return c.json({ success: true, defaultTv: defaultTv || null })
+    } catch (err) {
+      if (diagLog) diagLog('AGENCY-DEVICE default-tv GET error: ' + (err && err.message))
+      return c.json({ success: false, error: 'Failed to load default TV' }, 500)
+    }
+  })
+
+  app.delete('/api/agency-devices/discovery/default-tv', authMiddleware, async (c) => {
+    const db = c.get('db')
+    const agencyId = requireAgencyId(c)
+    if (!agencyId) return
+    try {
+      const branchId = typeof c.req.query('branchId') === 'string' && c.req.query('branchId') ? c.req.query('branchId') : null
+      const result = await db.agencyDevice.updateMany({
+        where: {
+          agencyId,
+          type: { in: ['TV', 'DISPLAY'] },
+          isDefaultDisplay: true,
+          ...(branchId ? { branchId } : {}),
+        },
+        data: { isDefaultDisplay: false },
+      })
+      try {
+        broadcastSafe('agency-device:updated', { agencyId })
+      } catch { /* non-fatal */ }
+      return c.json({ success: true, cleared: result && result.count != null ? result.count : 0 })
+    } catch (err) {
+      if (diagLog) diagLog('AGENCY-DEVICE default-tv DELETE error: ' + (err && err.message))
+      return c.json({ success: false, error: 'Failed to clear default TV' }, 500)
+    }
+  })
+
   // ═══ Cast to TV ══════════════════════════════════════════════════════════
+
+  // 0.6.119 — template support: the board URL carries &layout=<urlParam> so a
+  // cast (or CAST_URL command) opens the screen style chosen in the manager
+  // (TV 1 Classic / TV 2 Counters / TV 3 Focus / TV 4 Minimal / Detailed).
+  const TV_LAYOUT_URL_PARAM = {
+    TV_CLASSIC: 'classic',
+    TV_COUNTERS: 'counters',
+    TV_FOCUS: 'focus',
+    TV_MINIMAL: 'minimal',
+    QUEUE_BOARD: 'board',
+  }
+  const tvLayoutUrlParam = (screenLayout) => {
+    const key = typeof screenLayout === 'string' ? screenLayout.trim().toUpperCase() : ''
+    return TV_LAYOUT_URL_PARAM[key] || null
+  }
 
   // 0.6.96 — LAN-REACHABLE URL BUILDER. The historic code built the board URL
   // from the REQUEST origin — inside Electron that is http://127.0.0.1:3080,
   // a loopback address NO TV can fetch. Every cast URL is now built from the
   // host's real LAN IP (lan-origin.bestLanIp), so Samsung/LG/DLNA/Chromecast
-  // targets load the actual board.
-  const buildLanTvBoardUrl = (agencyIdForUrl) => {
+  // targets load the actual board. 0.6.119 — the configured BIND interface
+  // wins over bestLanIp (multi-NIC hosts), and the template rides along.
+  const buildLanTvBoardUrl = (agencyIdForUrl, layoutParam) => {
     let lanIp = null
     let apiPort = Number(process.env.BLASTI_LOCAL_PORT) || 3080
     try {
-      const lanOrigin = require('./lib/lan-origin')
-      lanIp = lanOrigin.bestLanIp()
-    } catch { /* fall through to loopback */ }
+      if (typeof ctx.getLanIp === 'function') lanIp = ctx.getLanIp() || null
+    } catch { /* fall through */ }
+    if (!lanIp) {
+      try {
+        const lanOrigin = require('./lib/lan-origin')
+        lanIp = lanOrigin.bestLanIp()
+      } catch { /* fall through to loopback */ }
+    }
     const base = lanIp ? `http://${lanIp}:${apiPort}` : `http://127.0.0.1:${apiPort}`
-    return `${base}/?mode=device&type=TV&agencyId=${agencyIdForUrl || ''}`
+    const layoutQ = layoutParam ? `&layout=${encodeURIComponent(layoutParam)}` : ''
+    return `${base}/?mode=device&type=TV&agencyId=${agencyIdForUrl || ''}${layoutQ}`
   }
 
   // Capture (or reuse a fresh) board snapshot and return its LAN URL — the
@@ -2031,22 +2325,42 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
         return c.json({ success: false, error: 'No agency assigned' }, 403)
       }
       const body = await c.req.json().catch(() => ({}))
-      const ip = String(body.ip || '')
+      let ip = String(body.ip || '')
       const port = Number(body.port) || 0
       const manufacturer = String(body.manufacturer || '')
       const ssdpLocation = String(body.ssdpLocation || '')
       const mdnsService = String(body.mdnsService || '')
       const protocol = body.protocol ? String(body.protocol) : null
-      const deviceId = body.deviceId ? String(body.deviceId) : null
+      let deviceId = body.deviceId ? String(body.deviceId) : null
+
+      // ── 0.6.131 — ONE-CLICK "CAST TO DEFAULT TV" ── the manager sends
+      // { useDefault: true } (no ip/deviceId): resolve the agency's (or
+      // branch's) flagged default TV row and cast to it. A registered TV
+      // resolves to the direct CAST_URL path; a vendor-protocol TV falls
+      // through to the Samsung/LG/DLNA/CASTv2/Roku chain by its IP.
+      if (body.useDefault === true && !ip && !deviceId) {
+        const defaultTv = await resolveDefaultTv(db, user.agencyId, typeof body.branchId === 'string' && body.branchId ? body.branchId : null)
+        if (!defaultTv) {
+          return c.json({ success: false, error: 'No default TV set — pick "Set as default screen" on a TV first' }, 404)
+        }
+        deviceId = defaultTv.id
+        ip = defaultTv.ipAddress || ''
+      }
 
       if (!ip && !deviceId) {
         return c.json({ success: false, error: 'IP required' }, 400)
       }
 
       const apiPort = Number(process.env.BLASTI_LOCAL_PORT) || 3080
-      const lanIp = (() => { try { return require('./lib/lan-origin').bestLanIp() } catch { return null } })()
+      const lanIp = (() => {
+        try { if (typeof ctx.getLanIp === 'function') { const ipCtx = ctx.getLanIp(); if (ipCtx) return ipCtx } } catch { /* fall through */ }
+        try { return require('./lib/lan-origin').bestLanIp() } catch { return null }
+      })()
       const lanBase = lanIp ? `http://${lanIp}:${apiPort}` : new URL(c.req.url).origin
-      const tvBoardUrl = buildLanTvBoardUrl(user.agencyId)
+      // 0.6.119 — template: the manager picks the screen style; it rides the
+      // cast so the TV opens the chosen design (not always the default board).
+      const layoutParam = tvLayoutUrlParam(body.screenLayout)
+      const tvBoardUrl = buildLanTvBoardUrl(user.agencyId, layoutParam)
 
       // ── 1. BLASTI-TV DIRECT ── a registered TV renders the board itself;
       // casting = one CAST_URL command over the existing command channel.
@@ -2064,6 +2378,9 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
       }
       const wantsDirect = !protocol || protocol === 'blasti-tv' || protocol === 'direct'
       if (registeredTv && wantsDirect) {
+        // The TV runs the BLASTI board app itself — any snapshot loop for this
+        // target is now redundant (the app polls the live queue).
+        try { if (ip) castService.stopLiveSnapshotLoop(ip) } catch { /* non-fatal */ }
         const command = await db.deviceCommand.create({
           data: {
             deviceId: registeredTv.id,
@@ -2084,8 +2401,76 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
         })
       }
 
+      // ── 0.6.119 — DISCOVERED TVs ARE REGISTERED ────────────────────────
+      // "The smart TV did not register as a saved device": casting used to be
+      // fire-and-forget. Every cast target now upserts an AgencyDevice row
+      // (type TV, keyed by agency + IP) so the TV appears in the registered
+      // list, is configurable (name, branch, screen template) and can be
+      // re-cast / deleted like any other device.
+      let savedTvDeviceId = registeredTv ? registeredTv.id : null
+      if (ip) {
+        try {
+          const layoutInput = ['TV_CLASSIC', 'TV_COUNTERS', 'TV_FOCUS', 'TV_MINIMAL', 'QUEUE_BOARD'].includes(String(body.screenLayout || ''))
+            ? String(body.screenLayout)
+            : null
+          const tvNameInput = String(body.name || '').trim()
+          const existingTv = await db.agencyDevice.findFirst({
+            where: { agencyId: user.agencyId, type: { in: ['TV', 'DISPLAY'] }, ipAddress: ip },
+            select: { id: true },
+          }).catch(() => null)
+          if (existingTv) {
+            await db.agencyDevice.update({
+              where: { id: existingTv.id },
+              data: {
+                ...(tvNameInput ? { name: tvNameInput.slice(0, 100) } : {}),
+                ...(port > 0 ? { port } : {}),
+                ...(layoutInput ? { screenLayout: layoutInput } : {}),
+              },
+            }).catch(() => null)
+            savedTvDeviceId = existingTv.id
+          } else {
+            const createdTv = await db.agencyDevice.create({
+              data: {
+                agencyId: user.agencyId,
+                name: (tvNameInput || `TV @ ${ip}`).slice(0, 100),
+                type: 'TV',
+                status: 'OFFLINE',
+                connectionType: 'LAN',
+                ipAddress: ip,
+                ...(port > 0 ? { port } : {}),
+                screenLayout: layoutInput || 'TV_CLASSIC',
+                autoDiscovery: true,
+              },
+            }).catch(() => null)
+            if (createdTv) {
+              savedTvDeviceId = createdTv.id
+              try {
+                deviceEvents.deviceEvent('tv_registered', `Discovered TV registered: ${createdTv.name} (${ip})`, { deviceId: createdTv.id, deviceName: createdTv.name, deviceType: 'TV', status: 'OFFLINE' })
+              } catch { /* log only */ }
+            }
+          }
+        } catch { /* display-only — never block the cast */ }
+      }
+
       // ── 2/3. Vendor + media protocols ──
       const target = { ip, port, manufacturer, ssdpLocation, mdnsService, name: String(body.name || 'BLASTI TV') }
+      // 0.6.119 — LIVE REFRESH for media renderers: Chromecast/DLNA/Roku show
+      // ONE static JPEG; without a loop the TV froze on the cast-time frame
+      // while the queue moved on. Media success starts the snapshot loop
+      // (fresh capture + re-push every interval); webview success (the TV's
+      // own web engine shows the LIVE board) stops any loop.
+      const liveSec = Number(body.liveRefreshSec)
+      const liveIntervalMs = Number.isFinite(liveSec) && liveSec >= 10 && liveSec <= 300 ? Math.round(liveSec * 1000) : undefined
+      const mediaCastSucceeded = (proto) => {
+        if (!ip) return
+        try {
+          if (proto === 'dlna' || proto === 'google-cast' || proto === 'roku-ecp' || proto === 'roku') {
+            if (lanBase) castService.startLiveSnapshotLoop(target, proto, tvBoardUrl, lanBase, { intervalMs: liveIntervalMs })
+          } else {
+            castService.stopLiveSnapshotLoop(ip)
+          }
+        } catch { /* non-fatal */ }
+      }
       const sendVia = async (proto) => {
         // Webview-capable protocols load the live board URL; media renderers
         // get the JPEG snapshot (captured from the real board).
@@ -2106,11 +2491,15 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
         try {
           const result = await sendVia(protocol)
           if (result && result.success !== false) {
+            const normalizedProto = protocol.startsWith('samsung') ? 'samsung-tizen' : protocol.startsWith('lg') ? 'lg-webos' : protocol.startsWith('roku') ? 'roku-ecp' : protocol
+            mediaCastSucceeded(normalizedProto)
             return c.json({
               success: true,
-              protocol: protocol.startsWith('samsung') ? 'samsung-tizen' : protocol.startsWith('lg') ? 'lg-webos' : protocol.startsWith('roku') ? 'roku-ecp' : protocol,
+              protocol: normalizedProto,
               castKind: protocol,
               tvBoardUrl,
+              ...(savedTvDeviceId ? { deviceId: savedTvDeviceId, registered: true } : {}),
+              liveLoop: ip ? castService.isLiveLoopActive(ip) : false,
               message: result.message || `Cast sent via ${protocol} to ${ip}`,
             })
           }
@@ -2143,11 +2532,15 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
         try {
           const result = await sendVia(proto)
           if (result && result.success !== false) {
+            const normalizedProto = proto.startsWith('samsung') ? 'samsung-tizen' : proto.startsWith('lg') ? 'lg-webos' : proto.startsWith('roku') ? 'roku-ecp' : proto
+            mediaCastSucceeded(normalizedProto)
             return c.json({
               success: true,
-              protocol: proto.startsWith('samsung') ? 'samsung-tizen' : proto.startsWith('lg') ? 'lg-webos' : proto.startsWith('roku') ? 'roku-ecp' : proto,
+              protocol: normalizedProto,
               castKind: proto,
               tvBoardUrl,
+              ...(savedTvDeviceId ? { deviceId: savedTvDeviceId, registered: true } : {}),
+              liveLoop: ip ? castService.isLiveLoopActive(ip) : false,
               message: result.message || `Cast sent via ${proto} to ${ip}`,
             })
           }
@@ -2264,6 +2657,8 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
         manufacturer: String(body.manufacturer || ''),
       }
       if (!target.ip) return c.json({ success: false, error: 'IP required' }, 400)
+      // 0.6.119 — stopping a cast also stops the live snapshot refresh loop.
+      try { castService.stopLiveSnapshotLoop(target.ip) } catch { /* non-fatal */ }
       const result = await castService.stopDlnaCast(target)
       return c.json({ success: true, ...(result || {}) })
     } catch (err) {
@@ -2300,7 +2695,14 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
   // local entries by deviceFingerprint.
   app.get('/api/agency-devices/unpaired', authMiddleware, async (c) => {
     const db = c.get('db')
-    if (!requireAgencyId(c)) return
+    // 0.6.124 — CAPTURE the agency id: the tombstone filter further down
+    // scopes blocked fingerprints to the caller's agency and referenced a
+    // bare `agencyId` that never existed in this scope — every /unpaired
+    // poll with at least one deleted fingerprint threw
+    // `ReferenceError: agencyId is not defined` (one of the "multiple
+    // different errors" the manager showed while pairing in LAN mode).
+    const agencyId = requireAgencyId(c)
+    if (!agencyId) return
     try {
       // 0.6.113 — LOCAL-ONLY mode: BOTH cloud backstops and the cloud merge
       // below are skipped. Pairing state is healed by the LAN probe only and
@@ -2456,6 +2858,9 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
       const merged = [...devices]
       for (const cd of cloudDevices) {
         if (cd.deviceFingerprint && localFingerprints.has(cd.deviceFingerprint)) continue
+        // 0.6.119 — a fingerprint the manager deleted here must not be
+        // re-imported from the cloud registry (ghost resurrection via merge).
+        if (cd.deviceFingerprint && deviceTombstones.isDeviceTombstoned(cd.deviceFingerprint)) continue
         if (devices.some((d) => d.id === cd.id)) continue
         merged.push({ ...cd, id: 'cloud-' + cd.id, cloudDevice: true })
       }
@@ -2472,6 +2877,28 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
         seenStripFps.add(key)
         return true
       })
+      // ── 0.6.119 — BLOCKED (deleted) fingerprints stay visible ──
+      // A deliberately deleted device no longer re-registers, but it must not
+      // become invisible either: the manager sees a "Removed — re-registration
+      // blocked" chip and can explicitly ALLOW re-discovery when the physical
+      // device should rejoin.
+      try {
+        const liveFps = new Set(collapsed.map((d) => (typeof d.deviceFingerprint === 'string' ? d.deviceFingerprint : '')).filter(Boolean))
+        for (const t of deviceTombstones.listDeviceTombstones()) {
+          if (liveFps.has(t.fingerprint)) continue
+          if (t.agencyId && agencyId && t.agencyId !== agencyId) continue
+          collapsed.push({
+            id: 'tombstone-' + t.fingerprint,
+            name: t.name || 'Removed device',
+            type: t.type || 'KIOSK',
+            status: 'REMOVED',
+            deviceFingerprint: t.fingerprint,
+            ipAddress: t.ipAddress || null,
+            tombstoned: true,
+            tombstonedAt: t.deletedAt,
+          })
+        }
+      } catch { /* display-only — never break the strip */ }
       return c.json({ success: true, devices: collapsed })
     } catch (err) {
       if (diagLog) diagLog('AGENCY-DEVICE unpaired error: ' + (err && err.message))
@@ -2517,6 +2944,9 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
             for (const cd of cloudDevices) {
               const fp = typeof cd.deviceFingerprint === 'string' && cd.deviceFingerprint ? cd.deviceFingerprint : null
               if (!fp) continue
+              // 0.6.119 — never re-mirror a fingerprint the manager deleted
+              // on this machine (the reconcile used to resurrect ghosts).
+              if (deviceTombstones.isDeviceTombstoned(fp)) continue
               const local = localByFp.get(fp)
               const nowR = new Date()
               if (!local) {
@@ -2766,6 +3196,12 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
   })
 
   // DELETE /:id — Delete a device (+ its commands)
+  // 0.6.119 — GHOST FIX: the deletion now also (a) tombstones the device
+  // fingerprint so discover-register / public-register can never mint the row
+  // again, and (b) lifts the deletion to the CLOUD store (best-effort) so a
+  // kiosk registering against the cloud hits the same wall. The tombstone is
+  // lifted automatically when the device is genuinely re-paired, or manually
+  // via POST /tombstones/clear ("allow re-discovery" in the manager UI).
   app.delete('/api/agency-devices/:id', authMiddleware, async (c) => {
     const db = c.get('db')
     const user = c.get('user')
@@ -2784,10 +3220,78 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
         deviceName: existing.name,
         deviceType: existing.type,
       })
-      return c.json({ success: true })
+      if (existing.deviceFingerprint) {
+        deviceTombstones.addDeviceTombstone(existing.deviceFingerprint, {
+          name: existing.name,
+          type: existing.type,
+          ipAddress: existing.ipAddress,
+          agencyId: existing.agencyId,
+        })
+      }
+      let cloudDeleted = false
+      if (existing.deviceFingerprint && typeof ctx.getSessionToken === 'function' && typeof ctx.cloudFetch === 'function') {
+        try {
+          const token = ctx.getSessionToken()
+          if (token) {
+            const cloudRes = await ctx.cloudFetch('/api/agency-devices/delete-by-fingerprint', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+              body: JSON.stringify({ fingerprint: existing.deviceFingerprint }),
+            }, { timeoutMs: 6000, attempts: 1 })
+            cloudDeleted = !!(cloudRes && cloudRes.ok)
+            // 0.6.124 — REVOCATION PROPAGATION: when the direct delete could
+            // not land (cloud unreachable — the exact case where the deleted
+            // kiosk kept operating against its still-valid cloud row), push
+            // the whole local blocklist to the cloud merge route instead.
+            // Idempotent server-side; the LAN status reporter also pushes it
+            // every ~90s as a self-healing backstop.
+            if (!cloudDeleted) {
+              try {
+                const syncRes = await ctx.cloudFetch('/api/agency-devices/tombstones/sync', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+                  body: JSON.stringify({ tombstones: deviceTombstones.listDeviceTombstones().slice(0, 500) }),
+                }, { timeoutMs: 6000, attempts: 1 })
+                if (diagLog) diagLog('AGENCY-DEVICE delete tombstone-sync fallback applied: ' + !!(syncRes && syncRes.ok))
+              } catch { /* offline — the periodic reporter retries later */ }
+            }
+          }
+        } catch { /* offline — the local tombstone still blocks locally */ }
+      }
+      return c.json({ success: true, tombstoned: !!existing.deviceFingerprint, cloudDeleted })
     } catch (err) {
       if (diagLog) diagLog('AGENCY-DEVICE delete error: ' + (err && err.message))
       return c.json({ success: false, error: 'Failed to delete device' }, 500)
+    }
+  })
+
+  // POST /tombstones/clear — "Allow re-discovery": lift the deleted-device
+  // blocklist for one fingerprint (manager UI action on the unpaired strip).
+  // Also cleared on the cloud store when reachable.
+  app.post('/api/agency-devices/tombstones/clear', authMiddleware, async (c) => {
+    try {
+      const body = await c.req.json().catch(() => ({}))
+      const fp = typeof body.fingerprint === 'string' ? body.fingerprint.trim().slice(0, 200) : ''
+      if (!fp) return c.json({ success: false, error: 'fingerprint required' }, 400)
+      const cleared = deviceTombstones.clearDeviceTombstone(fp)
+      let cloudCleared = false
+      if (typeof ctx.getSessionToken === 'function' && typeof ctx.cloudFetch === 'function') {
+        try {
+          const token = ctx.getSessionToken()
+          if (token) {
+            const res = await ctx.cloudFetch('/api/agency-devices/tombstones/clear', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+              body: JSON.stringify({ fingerprint: fp }),
+            }, { timeoutMs: 6000, attempts: 1 })
+            cloudCleared = !!(res && res.ok)
+          }
+        } catch { /* offline — local clear already applied */ }
+      }
+      return c.json({ success: true, cleared, cloudCleared })
+    } catch (err) {
+      if (diagLog) diagLog('AGENCY-DEVICE tombstone clear error: ' + (err && err.message))
+      return c.json({ success: false, error: 'Failed to clear tombstone' }, 500)
     }
   })
 
@@ -3018,7 +3522,10 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
         return c.json({ success: false, error: `Casting applies to TV/DISPLAY devices (this is a ${existing.type})` }, 400)
       }
       const body = await c.req.json().catch(() => ({}))
-      let url = buildLanTvBoardUrl(agencyId)
+      // 0.6.119 — the registered device's stored screen template rides the
+      // CAST_URL command, so "Cast" from a registered TV card opens the
+      // design chosen in the device form (Screen style).
+      let url = buildLanTvBoardUrl(agencyId, tvLayoutUrlParam(existing.screenLayout))
       if (typeof body.url === 'string' && /^https?:\/\//.test(body.url)) url = body.url
       const command = await db.deviceCommand.create({
         data: {
@@ -3500,9 +4007,26 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
     const db = kioskLocalDb()
     if (!db) return c.json({ success: false, error: 'Local database not ready' }, 503)
     try {
+      // 0.6.124 — REVOCATION ENFORCEMENT (field fault: "unpair/delete should
+      // revoke device access but the kiosk can connect normally after been
+      // deleted"). The old route let ANY caller join: an unauthenticated
+      // request only had to pass the IP rate limit, and an authenticated
+      // orphan (agencyId null — exactly what a kiosk becomes after the
+      // manager deletes/unpairs its row) was silently AUTO-BOUND to the
+      // requested agency. A deleted kiosk therefore kept issuing tickets
+      // forever. Now a ticket may only be issued by a device row that STILL
+      // exists in THIS store AND is paired to THIS agency — unpair/delete
+      // cuts both the row and the service in the same stroke.
       const device = await kioskDeviceAuth(db, c)
-      if (!device && !kioskRateLimitOk(c)) {
-        return c.json({ success: false, error: 'Too many requests — slow down' }, 429)
+      if (!device) {
+        if (!kioskRateLimitOk(c)) {
+          return c.json({ success: false, error: 'Too many requests — slow down' }, 429)
+        }
+        return c.json({
+          success: false,
+          error: 'Device not authenticated — this kiosk must be paired with the branch desktop before it can issue tickets',
+          code: 'DEVICE_AUTH_REQUIRED',
+        }, 401)
       }
       const body = await c.req.json().catch(() => ({}))
       const agencyId = typeof body.agencyId === 'string' ? body.agencyId : ''
@@ -3511,18 +4035,13 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
       if (!agencyId) return c.json({ success: false, error: 'Agency ID is required' }, 400)
       if (!serviceId) return c.json({ success: false, error: 'Service ID is required' }, 400)
 
-      // C1 — cross-agency guard + orphan auto-bind (cloud 0.6.95 parity): a
-      // freshly discovered kiosk has agencyId null and joins immediately; a
-      // device bound to ANOTHER agency may never join this one.
-      if (device && !device.agencyId) {
-        try {
-          await db.agencyDevice.update({ where: { id: device.id }, data: { agencyId } })
-          device.agencyId = agencyId
-        } catch (bindErr) {
-          if (diagLog) diagLog('AGENCY-DEVICE kiosk join auto-bind failed: ' + (bindErr && bindErr.message))
-        }
-      } else if (device && agencyId !== device.agencyId) {
-        return c.json({ success: false, error: 'Device not authorized for this agency' }, 403)
+      // C1 — cross-agency guard (STRICT, no auto-bind): a device bound to
+      // ANOTHER agency may never join this one, and an unpaired device
+      // (agencyId null — deleted, unpaired, or freshly registered) must be
+      // paired by the manager first. It stays discoverable in the unpaired
+      // strip so the manager can approve it.
+      if (agencyId !== device.agencyId) {
+        return c.json({ success: false, error: 'Device not authorized for this agency', code: 'DEVICE_NOT_PAIRED' }, 403)
       }
 
       // Open / paused / full gates — the SAME helper the staff walk-in route
@@ -3553,7 +4072,22 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
       }
 
       const waitingCount = await db.reservation.count({ where: { agencyId, serviceId, status: 'WAITING' } })
-      const estimatedWait = kioskSimpleEta(waitingCount, agency.averageServiceTime)
+      // 0.6.134 — offline ETA: the deterministic eta-core v2 engine (learned
+      // local stats → ladder → conditional survival) replaces the naive
+      // people×avg estimate; kioskSimpleEta stays the fallback whenever the
+      // engine is unavailable (bundle missing, cold DB, internal error).
+      let estimatedWait
+      try {
+        const localEta = await etaLocal.computeLocalEta(db, agencyId, { serviceId })
+        const svcEta = localEta && localEta.available
+          ? (localEta.services || []).find((s) => s.serviceId === serviceId)
+          : null
+        estimatedWait = (svcEta && Number.isFinite(svcEta.p90) && svcEta.p90 > 0)
+          ? Math.max(1, svcEta.p90)
+          : kioskSimpleEta(waitingCount, agency.averageServiceTime)
+      } catch {
+        estimatedWait = kioskSimpleEta(waitingCount, agency.averageServiceTime)
+      }
       const walkInName = (customerName && customerName.trim()) || 'Anonymous'
       const joinedAt = new Date()
 
@@ -3746,7 +4280,18 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
         queueStats: {
           waiting,
           currentServing: currentlyServingList.length > 0 ? currentlyServingList[0].ticketNumber : null,
-          estimatedWait: kioskSimpleEta(waiting, agency.averageServiceTime),
+          // 0.6.134 — engine-driven offline estimate (deterministic eta-core),
+          // naive closed-form fallback. Best-effort: a failure keeps the old math.
+          estimatedWait: await (async () => {
+            try {
+              const localEta = await etaLocal.computeLocalEta(db, agency.id, {})
+              if (localEta && localEta.available) {
+                const maxP90 = (localEta.services || []).reduce((acc, s) => Math.max(acc, Number.isFinite(s.p90) ? s.p90 : 0), 0)
+                if (maxP90 > 0) return Math.round(maxP90)
+              }
+            } catch { /* fall through to the closed-form */ }
+            return kioskSimpleEta(waiting, agency.averageServiceTime)
+          })(),
           currentlyServingList,
         },
         deviceId: device ? device.id : null,
@@ -3885,6 +4430,15 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
       }
 
       const deviceToken = crypto.randomBytes(32).toString('hex')
+      // ── 0.6.119 — GHOST GATE (discover-register) ──
+      // A fingerprint the manager deliberately deleted never re-registers:
+      // the kiosk's 10s waiting-mode retry would otherwise mint a fresh row
+      // seconds after every delete (the cmwu9l…/cmwubl…/cmwubmn… batch
+      // pattern). 409 + removed:true lets the kiosk clear its stored identity
+      // and stop the retry loop.
+      if (deviceFingerprint && deviceTombstones.isDeviceTombstoned(deviceFingerprint)) {
+        return c.json({ success: false, error: 'DEVICE_REMOVED_BY_MANAGER', removed: true }, 409)
+      }
       const row = await db.agencyDevice.create({
         data: {
           agencyId: null,
@@ -4026,6 +4580,31 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
         data: updateData,
         select: { id: true, status: true, lastHeartbeatAt: true },
       })
+      // 0.6.123 — PRINTER TOUCH (kiosk heartbeat path): a PRINTER row can
+      // never heartbeat for itself (passive hardware — the watchdog used to
+      // flip it "not connected" 90s after registration while the Canon kept
+      // printing). When a device AT THE HOST'S ADDRESS beats, refresh the
+      // printer rows registered at that address so the manager sees the
+      // printer connected exactly as long as its host PC is alive.
+      if (updated.ipAddress && device.agencyId) {
+        try {
+          const printers = await db.agencyDevice.findMany({
+            where: { agencyId: device.agencyId, type: 'PRINTER', ipAddress: updated.ipAddress, status: { not: 'DISABLED' } },
+            select: { id: true, status: true },
+            take: 20,
+          })
+          const touchNow = new Date()
+          for (const pr of printers) {
+            const bringOnline = pr.status !== 'ONLINE'
+            await db.agencyDevice.update({
+              where: { id: pr.id },
+              data: bringOnline
+                ? { lastHeartbeatAt: touchNow, status: 'ONLINE', statusChangedAt: touchNow }
+                : { lastHeartbeatAt: touchNow },
+            }).catch(() => null)
+          }
+        } catch { /* printer touch is best-effort */ }
+      }
       let pendingCommands = []
       try {
         const rows = await db.deviceCommand.findMany({
@@ -4117,21 +4696,51 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
     const db = kioskLocalDb()
     if (!db) return c.json({ success: false, error: 'Local database not ready' }, 503)
     try {
-      const device = await kioskDeviceAuth(db, c)
-      if (!device) return c.json({ success: false, error: 'Device not authenticated' }, 401)
+      // 0.6.126 — BOOTSTRAP-TOLERANT AUTH (field log 2026-11-25/26: 112×
+      // "[LAN 401] POST /api/agency-devices/device/accept-pairing — Device
+      // not authenticated" — the manager's pairing request reached the
+      // device, the device accepted, and the DESKTOP still answered 401).
+      // Why: a FIRST-TIME device holds no token registered in THIS store
+      // (the offer's canonical token may be minted in a different store, or
+      // the row was re-paired and re-minted). The old gate resolved the
+      // caller by token ONLY, so the accept — the one request whose entire
+      // purpose is to ESTABLISH the token — failed forever.
+      // The bootstrap rule: a caller that presents the PAIRING_REQUEST
+      // command's own minted deviceToken IS the intended device — that
+      // token is a secret delivered exclusively inside the pairing offer.
+      // Body first (the auth fallback needs commandId), then token auth,
+      // then the command-payload token match.
       const body = await c.req.json().catch(() => ({}))
       const commandId = typeof body.commandId === 'string' ? body.commandId : ''
+      let device = await kioskDeviceAuth(db, c)
       let command = null
       let commandPayload = {}
-      if (commandId) {
+      if (!device && commandId) {
         command = await db.deviceCommand.findUnique({ where: { id: commandId } }).catch(() => null)
+        commandPayload = command ? parseJSON(command.payload) : {}
+        const header = c.req.header('authorization') || ''
+        const presented = header.startsWith('Bearer ') ? header.slice(7).trim()
+          : (c.req.header('x-device-token') || '').trim()
+        const minted = commandPayload && typeof commandPayload.deviceToken === 'string'
+          ? commandPayload.deviceToken
+          : ''
+        if (command && command.type === 'PAIRING_REQUEST' && command.status === 'PENDING'
+            && minted && presented && presented === minted) {
+          device = await db.agencyDevice.findUnique({ where: { id: command.deviceId } }).catch(() => null)
+        }
+      }
+      if (!device) return c.json({ success: false, error: 'Device not authenticated' }, 401)
+      if (!command && commandId) {
+        command = await db.deviceCommand.findUnique({ where: { id: commandId } }).catch(() => null)
+        commandPayload = command ? parseJSON(command.payload) : {}
+      }
+      if (commandId) {
         if (!command || command.deviceId !== device.id || command.type !== 'PAIRING_REQUEST') {
           return c.json({ success: false, error: 'Pairing request not found' }, 404)
         }
         if (command.status !== 'PENDING') {
           return c.json({ success: false, error: 'Pairing request already processed' }, 409)
         }
-        commandPayload = parseJSON(command.payload)
       }
       const agencyId = (commandPayload && commandPayload.agencyId)
         || (typeof body.agencyId === 'string' ? body.agencyId : '')
@@ -4188,6 +4797,9 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
           data: { status: 'FAILED', error: 'Rejected — another pairing was accepted' },
         })
       } catch { /* non-fatal */ }
+      // 0.6.119 — the pair is live: lift any deleted-device blocklist so a
+      // previously ghosted fingerprint can exist again.
+      try { if (device.deviceFingerprint) deviceTombstones.clearDeviceTombstone(device.deviceFingerprint) } catch { /* non-fatal */ }
       const services = await db.service.findMany({
         where: { agencyId, isActive: true },
         select: { id: true, name: true, nameAr: true, nameFr: true, prefix: true },
@@ -4219,13 +4831,27 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
   })
 
   // ─── 0.6.104-i — POST /device/reject-pairing (kiosk declines pairing) ─────
+  // 0.6.126 — bootstrap-tolerant auth, same rule as accept-pairing: the
+  // rejecting device may hold only the offer's minted token (not yet
+  // registered in THIS store), so resolve it through the command.
   app.post('/api/agency-devices/device/reject-pairing', async (c) => {
     const db = kioskLocalDb()
     if (!db) return c.json({ success: false, error: 'Local database not ready' }, 503)
     try {
-      const device = await kioskDeviceAuth(db, c)
-      if (!device) return c.json({ success: false, error: 'Device not authenticated' }, 401)
       const body = await c.req.json().catch(() => ({}))
+      let device = await kioskDeviceAuth(db, c)
+      if (!device && body && typeof body.commandId === 'string' && body.commandId) {
+        const cmd = await db.deviceCommand.findUnique({ where: { id: body.commandId } }).catch(() => null)
+        const payload = cmd ? parseJSON(cmd.payload) : {}
+        const header = c.req.header('authorization') || ''
+        const presented = header.startsWith('Bearer ') ? header.slice(7).trim()
+          : (c.req.header('x-device-token') || '').trim()
+        const minted = payload && typeof payload.deviceToken === 'string' ? payload.deviceToken : ''
+        if (cmd && cmd.type === 'PAIRING_REQUEST' && minted && presented && presented === minted) {
+          device = await db.agencyDevice.findUnique({ where: { id: cmd.deviceId } }).catch(() => null)
+        }
+      }
+      if (!device) return c.json({ success: false, error: 'Device not authenticated' }, 401)
       if (!body.commandId) return c.json({ success: false, error: 'commandId is required' }, 400)
       const result = await db.deviceCommand.updateMany({
         where: { id: body.commandId, deviceId: device.id, type: 'PAIRING_REQUEST', status: 'PENDING' },
@@ -4261,8 +4887,15 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
       const body = await c.req.json().catch(() => ({}))
       const pairingCode = typeof body.pairingCode === 'string' ? body.pairingCode.trim().toUpperCase() : ''
       if (!pairingCode) return c.json({ success: false, error: 'Pairing code is required' }, 400)
+      // SECURITY (T1-8): per-code lockout — 5 failed attempts lock the code
+      // for 10 minutes. Keyed on the presented code itself so rotating a
+      // spoofed X-Forwarded-For cannot reset the counter.
+      if (kioskAuthIsLocked(pairingCode)) {
+        return c.json({ success: false, error: 'Too many failed attempts — this pairing code is locked, ask your agency admin to re-issue it' }, 429)
+      }
       const foundDevice = await db.agencyDevice.findUnique({ where: { pairingCode } }).catch(() => null)
       if (!foundDevice) {
+        kioskAuthAttemptFailed(pairingCode)
         return c.json({ success: false, error: 'Invalid pairing code' }, 404)
       }
       if (foundDevice.status === 'DISABLED') {
@@ -4285,6 +4918,7 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
       let deviceToken = foundDevice.deviceToken
       const presented = typeof body.deviceToken === 'string' && body.deviceToken ? body.deviceToken : ''
       if (presented && deviceToken && presented !== deviceToken) {
+        kioskAuthAttemptFailed(pairingCode)
         return c.json({ success: false, error: 'Invalid device token. Contact your agency admin.' }, 401)
       }
       const now = new Date()
@@ -4299,6 +4933,7 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
         updateData.deviceToken = deviceToken
       }
       await db.agencyDevice.update({ where: { id: foundDevice.id }, data: updateData })
+      kioskAuthAttemptSucceeded(pairingCode)
       const services = await db.service.findMany({
         where: { agencyId: foundDevice.agencyId, isActive: true },
         select: { id: true, name: true, nameAr: true, nameFr: true, prefix: true },

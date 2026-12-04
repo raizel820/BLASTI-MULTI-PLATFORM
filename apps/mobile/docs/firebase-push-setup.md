@@ -8,7 +8,7 @@ The uploaded Android logcat showed the app **crash-looping on every launch**:
 Capacitor      E  Serious error executing plugin
 AndroidRuntime E  FATAL EXCEPTION: CapacitorPlugins
 Caused by: java.lang.IllegalStateException: Default FirebaseApp is not initialized
-    in this process com.blasti.mobile. Make sure to call FirebaseApp.initializeApp(Context) first.
+    in this process com.blasti.dz. Make sure to call FirebaseApp.initializeApp(Context) first.
     at com.google.firebase.messaging.FirebaseMessaging.getInstance(...)
     at com.capacitorjs.plugins.pushnotifications.PushNotificationsPlugin.register(...)
 ```
@@ -42,7 +42,10 @@ in-app + local notifications keep working, and the app boots normally.
 
 1. Create/select a project at <https://console.firebase.google.com>.
 2. **Project settings → Your apps → Add app → Android**.
-   Package name **must** be exactly: `com.blasti.mobile`
+   Package name **must** be exactly: `com.blasti.dz`
+   (0.6.139 — the app ID migrated from `com.blasti.mobile`; the live
+   Firebase project is `blasti-1190a` and its `google-services.json` is
+   already committed at `apps/mobile/android/app/`)
 3. Download the generated `google-services.json`.
 4. Copy it here (next to this repo's `google-services.json.example`):
 

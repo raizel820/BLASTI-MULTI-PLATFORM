@@ -5,6 +5,9 @@ import { validateBody, kioskJoinSchema } from '../lib/validations'
 import { emitQueueEvent, emitKioskEvent } from '../lib/realtime-emit'
 import { enforceRateLimit, KIOSK_RATE_LIMIT, KIOSK_READ_RATE_LIMIT, isRateLimitError, rateLimitErrorResponse, recordSuccessfulRequest, recordFailedRequest } from '../lib/rate-limit'
 import { calculateETA, getEffectiveServiceTime, filterGhostTickets } from '../lib/eta-calculator'
+// 0.6.134 — kiosk walk-in joins take their initial estimate from the v2 engine
+// (same brain as the pushed 'eta:update' stream); display refreshes stay legacy.
+import { etaForJoin } from '../lib/eta-engine'
 import { recordSyncChange } from '../lib/sync-helpers'
 // Task 2-a — kiosk joins create reservations → invalidate cached public GETs
 // that expose reservation-derived numbers (/api/stats, /api/agencies).
@@ -18,6 +21,8 @@ import { appendQueueEvent } from '../lib/queue-event-log'
 // the desktop local API. The old raw randomBytes(24).hex token could NEVER
 // be verified by any import endpoint, so those ticket QRs were dead weight.
 import { generateImportToken } from '../lib/qr-token-service'
+// 0.6.142 — subscription BENEFITS ENGINE gates on the kiosk dispensing path.
+import { assertOperational, checkPlanBenefit, planLimitResponse } from '../lib/plan-benefits'
 
 const app = new Hono()
 
@@ -49,51 +54,38 @@ app.post('/join', async (c) => {
     if (!agency.isQueueOpen) return c.json({ success: false, error: 'Queue is currently closed' }, 400)
     if (agency.queueSettings.length > 0 && agency.queueSettings[0].isPaused) return c.json({ success: false, error: 'Queue is currently paused' }, 400)
 
+    // 0.6.142 benefits engine — a kiosk session is operational: dormant
+    // agencies cannot dispense. Kiosk tickets are walk-ins → the plan's
+    // walk-in switch + the whole-agency monthly ticket cap apply.
+    const kioskOp = assertOperational(agency)
+    if (!kioskOp.ok) {
+      return planLimitResponse(kioskOp)
+    }
+    const kioskWalkIn = await checkPlanBenefit(agencyId, 'walkInReservation')
+    if (!kioskWalkIn.ok) {
+      return planLimitResponse(kioskWalkIn)
+    }
+    const kioskTickets = await checkPlanBenefit(agencyId, 'monthlyTickets')
+    if (!kioskTickets.ok) {
+      return planLimitResponse(kioskTickets)
+    }
+
     const service = await db.service.findUnique({ where: { id: serviceId, agencyId } })
     if (!service || !service.isActive) return c.json({ success: false, error: 'Service not found or inactive' }, 404)
 
     const activeCount = await db.reservation.count({ where: { agencyId, status: { in: ['WAITING', 'CALLED'] } } })
     if (activeCount >= agency.maxActiveReservations) return c.json({ success: false, error: 'Queue is full' }, 400)
 
-    const waitingCount = await db.reservation.count({ where: { agencyId, serviceId, status: 'WAITING' } })
+    // 0.6.134 — the waiting count now lives inside etaForJoin (peopleAhead);
+    // the join path no longer needs its own query.
 
-    // ── Unified ETA: use the same advanced engine as the mobile app ──
-    // Fetch historical data for accurate service time estimation
-    const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
-    const recentCompleted = await db.reservation.findMany({
-      where: {
-        agencyId,
-        status: 'COMPLETED',
-        calledAt: { not: null },
-        completedAt: { gte: sevenDaysAgo },
-      },
-      select: { calledAt: true, completedAt: true, joinedAt: true },
-      take: 200,
-    })
-    const effective = getEffectiveServiceTime(recentCompleted, agency.averageServiceTime)
-
-    // Count active non-stale counters (phantom counter protection)
-    const fortyFiveMinsAgo = new Date(Date.now() - 45 * 60 * 1000)
-    const activeCounters = await db.counter.count({
-      where: {
-        isActive: true,
-        staffId: { not: null },
-        branch: { agencyId, isActive: true },
-        updatedAt: { gte: fortyFiveMinsAgo },
-      },
-    })
-
-    const isPaused = agency.queueSettings.length > 0 ? agency.queueSettings[0].isPaused : false
-    const eta = calculateETA({
-      peopleAhead: waitingCount,
-      avgServiceTimeMinutes: effective.avgMinutes,
-      activeCounters: activeCounters || 1,
-      historicalVarianceFactor: effective.varianceFactor,
-      isPaused,
-      historicalSampleSize: effective.sampleSize,
-    })
+    // ── Unified ETA (0.6.134) — the v2 engine (same brain as the mobile app
+    // AND the pushed 'eta:update' stream) drives the kiosk join estimate.
+    // etaForJoin degrades internally to the legacy closed-form and never
+    // throws, so a cold/failed engine cannot break a kiosk dispensing.
+    const joinEta = await etaForJoin(agencyId, serviceId)
     // Use the max of the range as the single persisted estimate (matches mobile display)
-    const estimatedWait = eta.estimatedMaxMinutes
+    const estimatedWait = Math.max(1, joinEta.estimatedMaxMinutes)
 
     const reservation = await db.$transaction(async (tx) => {
       const cnt = await tx.reservation.count({ where: { agencyId, status: { in: ['WAITING', 'CALLED'] } } })
@@ -236,9 +228,22 @@ app.get('/status', async (c) => {
       orderBy: { calledAt: 'desc' },
     })
 
+    // 0.6.127 perf — ONE GROUP BY instead of one COUNT per service. Kiosk
+    // status is polled regularly by wall devices; the old loop issued a
+    // separate reservation.count per active service on every poll.
+    const waitingByService = new Map<string, number>(
+      (
+        await db.reservation.groupBy({
+          by: ['serviceId'],
+          where: { agencyId, status: 'WAITING' },
+          _count: { _all: true },
+        })
+      ).map((g) => [g.serviceId, g._count._all])
+    )
+
     const serviceStats = await Promise.all(
       agency.services.map(async (service) => {
-        const waiting = await db.reservation.count({ where: { agencyId, serviceId: service.id, status: 'WAITING' } })
+        const waiting = waitingByService.get(service.id) ?? 0
         // Unified ETA per service
         const svcCompleted = recentCompletedForAgency.filter(r => r.serviceId === service.id)
         const svcEffective = getEffectiveServiceTime(svcCompleted, agency.averageServiceTime)

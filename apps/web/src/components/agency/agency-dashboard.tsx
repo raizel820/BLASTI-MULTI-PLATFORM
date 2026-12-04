@@ -16,6 +16,7 @@ import { diag, diagDump } from '@/lib/diag-log';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
 import {
   Dialog,
   DialogContent,
@@ -54,6 +55,7 @@ import {
   AlertCircle,
   Building2,
   Maximize,
+  CalendarClock,
 } from 'lucide-react';
 import { motion, useInView, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
@@ -72,6 +74,7 @@ import { CreateAgencyForm } from '@/components/agency/create-agency-form';
 import { apiFetch } from '@/lib/api-fetch';
 import { apiClient } from '@/lib/api-client';
 import { isBothUnreachable } from '@/lib/api-client';
+import { debounceTrailing } from '@/lib/debounce';
 import { isSubscriptionActive } from '@/hooks/use-subscription';
 import { logQueue } from '@/lib/remote-logger';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -268,6 +271,14 @@ export function AgencyDashboard() {
   const [walkInName, setWalkInName] = useState('');
   const [walkInServiceId, setWalkInServiceId] = useState('');
   const [walkInLoading, setWalkInLoading] = useState(false);
+  // 0.6.149 — manual walk-in CUSTOM SLOT: optional future date/time. When the
+  // switch is off (default) the ticket is issued NOW exactly as before; when
+  // on, the ticket joins the queue as a scheduled reservation (existing
+  // FUTURE_DATE / FIXED_TIME_LATER machinery keeps it non-callable until the
+  // slot arrives — no new backend scheduling state was needed).
+  const [walkInScheduleEnabled, setWalkInScheduleEnabled] = useState(false);
+  const [walkInDate, setWalkInDate] = useState('');
+  const [walkInTime, setWalkInTime] = useState('');
   const [ticketConfirmation, setTicketConfirmation] = useState<{ visible: boolean; ticketNumber: string; customerName: string; serviceName: string }>({ visible: false, ticketNumber: '', customerName: '', serviceName: '' });
   const [wasOffline, setWasOffline] = useState(false);
   const fetchInProgressRef = useRef(false);
@@ -324,7 +335,10 @@ export function AgencyDashboard() {
       .catch(() => { /* silent */ });
   }, [agencyCode]);
 
-  const fetchData = useCallback(async (allowAutoRetry = true) => {
+  // 0.6.127 — NOTE: `fetchDataNow` (the direct fetch) is declared below; the
+  // debounced `fetchData` alias is created right after it (all realtime
+  // handlers, the poll loop and the recovery paths call the debounced one).
+  const fetchDataNow = useCallback(async (allowAutoRetry = true) => {
     if (!agencyId) {
       // No agency assigned — show setup prompt instead of error
       setLoading(false);
@@ -384,9 +398,9 @@ export function AgencyDashboard() {
       // Use allSettled so a single section failure (e.g. analytics timeout)
       // never kills the entire dashboard — each section is independent.
       const results = await Promise.allSettled([
-        fetchWithRetry(`/api/agency/stats?agencyId=${encodeURIComponent(agencyId)}`, { maxRetries: 0 }),
-        fetchWithRetry(`/api/agency/queue?agencyId=${encodeURIComponent(agencyId)}&status=WAITING,CALLED`, { maxRetries: 0 }),
-        fetchWithRetry(`/api/agency/services?agencyId=${encodeURIComponent(agencyId)}`, { maxRetries: 0 }),
+        fetchWithRetry(`/api/agency/stats?agencyId=${encodeURIComponent(agencyId)}`, { maxRetries: 0, cacheTtl: 0 }),
+        fetchWithRetry(`/api/agency/queue?agencyId=${encodeURIComponent(agencyId)}&status=WAITING,CALLED`, { maxRetries: 0, cacheTtl: 0 }),
+        fetchWithRetry(`/api/agency/services?agencyId=${encodeURIComponent(agencyId)}`, { maxRetries: 0, cacheTtl: 0 }),
       ]);
 
       // Extract responses; rejected promises yield null
@@ -490,6 +504,34 @@ export function AgencyDashboard() {
       if (!willAutoRetry) setLoading(false);
     }
   }, [agencyId]);
+
+  // 0.6.127 — DEBOUNCED realtime/poll refetch. The 14 realtime event
+  // handlers used to call the fetch DIRECTLY: one staff call-next emits
+  // 2-3 queue events → 6-9 full network round-trips per action on every
+  // open surface, and a bulk operation × N screens tripped the venue-wide
+  // shared-IP rate limit exactly at peak. Trailing 300ms collapses each
+  // burst into ONE fetch while staying instantly responsive (the poll loop,
+  // payment-settled and rate-limit handlers all go through the same path).
+  // Indirection via refs (updated in effects — react-hooks/refs forbids
+  // touching refs during render) keeps `fetchData` fully stable so consumer
+  // effects don't re-arm on every fetch identity change.
+  const fetchDataNowRef = useRef(fetchDataNow);
+  useEffect(() => {
+    fetchDataNowRef.current = fetchDataNow;
+  }, [fetchDataNow]);
+  const debouncedFetchRef = useRef<((allowAutoRetry?: boolean) => void) | null>(null);
+  useEffect(() => {
+    debouncedFetchRef.current = debounceTrailing((allowAutoRetry?: boolean) => {
+      void fetchDataNowRef.current(allowAutoRetry ?? true);
+    }, 300);
+    return () => {
+      debouncedFetchRef.current?.cancel();
+      debouncedFetchRef.current = null;
+    };
+  }, []);
+  const fetchData = useCallback((allowAutoRetry = true) => {
+    debouncedFetchRef.current?.(allowAutoRetry);
+  }, []);
 
   const handleCallNext = async () => {
     if (guardSubscription()) return;
@@ -819,6 +861,26 @@ export function AgencyDashboard() {
   const handleAddWalkIn = async () => {
     if (guardSubscription()) return;
     if (!walkInName.trim() || !agencyId) return;
+    // 0.6.149 — client-side guard for the custom slot: a scheduled walk-in
+    // must carry a valid, non-past local date when the switch is on.
+    let slotDate = '';
+    let slotTime = '';
+    if (walkInScheduleEnabled) {
+      slotDate = walkInDate;
+      slotTime = walkInTime;
+      if (!slotDate) {
+        toast.error(t('walkInSlotInvalidDate'));
+        return;
+      }
+      // Local YYYY-MM-DD of "today" — the same calendar the backend pins to
+      // Africa/Algiers; comparing strings keeps the check timezone-safe.
+      const now = new Date();
+      const todayLocal = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      if (slotDate < todayLocal) {
+        toast.error(t('walkInSlotInvalidDate'));
+        return;
+      }
+    }
     setWalkInLoading(true);
     try {
       const body: Record<string, string> = {
@@ -826,6 +888,8 @@ export function AgencyDashboard() {
         customerName: walkInName.trim(),
       };
       if (walkInServiceId) body.serviceId = walkInServiceId;
+      if (walkInScheduleEnabled && slotDate) body.reservedDate = slotDate;
+      if (walkInScheduleEnabled && slotTime) body.preferredTime = slotTime;
       const res = await apiFetch('/api/agency/queue/walk-in', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -848,6 +912,9 @@ export function AgencyDashboard() {
         setWalkInOpen(false);
         setWalkInName('');
         setWalkInServiceId('');
+        setWalkInScheduleEnabled(false);
+        setWalkInDate('');
+        setWalkInTime('');
         // Show ticket confirmation animation.
         // Backend returns { success, reservation: {..., queueNumber|displayNumber}, importToken }.
         if (data.reservation) {
@@ -1766,6 +1833,59 @@ export function AgencyDashboard() {
                   </option>
                 ))}
               </select>
+            </div>
+
+            {/* 0.6.149 — custom reservation slot: schedule the walk-in for a
+                later date & time instead of an immediate ticket. */}
+            <div className="rounded-xl border border-border/70 bg-muted/30 p-3 space-y-3">
+              <label className="flex items-start gap-3 cursor-pointer select-none">
+                <Switch
+                  checked={walkInScheduleEnabled}
+                  onCheckedChange={(v) => setWalkInScheduleEnabled(v)}
+                  className="data-[state=checked]:bg-emerald-600 mt-0.5"
+                />
+                <span className="flex-1 min-w-0">
+                  <span className="flex items-center gap-1.5 text-sm font-medium">
+                    <CalendarClock className="h-4 w-4 text-emerald-600" />
+                    {t('walkInScheduleSwitch')}
+                  </span>
+                  <span className="block text-xs text-muted-foreground mt-0.5">
+                    {t('walkInScheduleSwitchHint')}
+                  </span>
+                </span>
+              </label>
+              {walkInScheduleEnabled && (
+                <motion.div
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  transition={{ duration: 0.18 }}
+                  className="grid grid-cols-2 gap-3 overflow-hidden"
+                >
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-medium text-muted-foreground">{t('walkInReservationDate')}</Label>
+                    <Input
+                      type="date"
+                      value={walkInDate}
+                      min={new Date().toISOString().slice(0, 10)}
+                      onChange={(e) => setWalkInDate(e.target.value)}
+                      className="h-10 text-sm"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-medium text-muted-foreground">{t('walkInReservationTime')}</Label>
+                    <Input
+                      type="time"
+                      value={walkInTime}
+                      onChange={(e) => setWalkInTime(e.target.value)}
+                      className="h-10 text-sm"
+                    />
+                  </div>
+                  <p className="col-span-2 text-[11px] leading-snug text-emerald-700 dark:text-emerald-400 flex items-start gap-1.5">
+                    <CalendarClock className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                    {t('walkInSlotNote')}
+                  </p>
+                </motion.div>
+              )}
             </div>
           </div>
           <DialogFooter className="gap-2 sm:gap-0">

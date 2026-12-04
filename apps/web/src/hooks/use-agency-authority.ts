@@ -232,6 +232,9 @@ export type AgencySectionView =
   | 'agency-analytics'
   | 'agency-employees'
   | 'agency-branches'
+  // 0.6.142 — Branches Profile (per-branch code + QR page); same access
+  // posture as the branches manager (read-only page, QR workflow).
+  | 'agency-branches-profile'
   | 'agency-devices'
   | 'agency-reviews'
   | 'agency-settings'
@@ -261,6 +264,10 @@ export function canAccessAgencySection(
         return has('canViewAnalytics');
       case 'agency-branches':
         return has('canCreateBranches') || has('canDeleteBranches') || has('canManageBranches');
+      case 'agency-branches-profile':
+        // Read-mostly profile page — managers with any branch authority or
+        // profile authority can present codes/QRs; staff tier stays off.
+        return has('canCreateBranches') || has('canDeleteBranches') || has('canManageBranches') || has('canManageProfile');
       case 'agency-subscription':
         return has('canPurchaseSubscription') || has('canManageSubscription');
       case 'agency-profile':

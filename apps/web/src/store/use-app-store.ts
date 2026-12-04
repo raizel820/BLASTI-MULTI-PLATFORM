@@ -35,6 +35,24 @@ function isNativeShell(): boolean {
     return false;
   }
 }
+
+/**
+ * 0.6.145 — HARD WEBAPP-HOMEPAGE BAN for native shells (user request:
+ * "make the webapp homepage forbidden for desktop app and mobile app" — the
+ * APK/desktop exe still flashed the marketing landing page occasionally).
+ *
+ * EVERY runtime path that can select the landing view in a native shell is
+ * funneled through this guard — setView(), goBack(), sanitizeViewName's
+ * invalid-view fallback, the logout reset and the persist migrate fallback —
+ * so the marketing homepage becomes UNREACHABLE inside the mobile app and
+ * the desktop app no matter which code path (hashchange to '#/', stale
+ * persisted view, invalid view name) tries to select it. 'landing' resolves
+ * to the shell's dedicated sign-in screen instead. Plain web is untouched.
+ */
+function forbidLandingInNative(view: ViewName): ViewName {
+  if (view !== 'landing' || !isNativeShell()) return view;
+  return 'login';
+}
 // Task 33-E — fresh auth must re-enable everything the revocation guards
 // locked (authz flag + sync engine). authz-state is dependency-free (no
 // cycles); sync.ts does not statically import this store (dynamic import only).
@@ -89,6 +107,10 @@ export type ViewName =
   | 'customer-agency-profile'
   | 'customer-branch-profile'
   | 'customer-search'
+  // 0.6.128 — dedicated customer reservation page (service list →
+  // reservation-now / more-settings with pinned date+time). Opened from the
+  // redesigned research-card "Reserve now" button.
+  | 'customer-reservation'
   // 'customer-sms-wallet' removed (UI audit R-6): the view existed in the union
   // and URL maps but had NO render case — a dead link. The wallet lives in the
   // profile surface; re-add as a real view when it gets a dedicated screen.
@@ -101,6 +123,11 @@ export type ViewName =
   // (the QR on every invoice encodes #/invoice/verify/<token>). Public,
   // role-agnostic: anonymous camera scans must be able to verify.
   | 'invoice-verify'
+  // 0.6.148 — public per-category marketing landing pages
+  // (#/category/<slug> → doctors / clinics / lawyers / barbers / banks).
+  // Public + role-agnostic like invoice-verify: SEO links and shared URLs
+  // must open for anonymous visitors.
+  | 'category-landing'
   | 'agency-dashboard'
   | 'agency-settings'
   | 'agency-employees'
@@ -108,6 +135,10 @@ export type ViewName =
   | 'agency-reviews'
   | 'agency-subscription'
   | 'agency-branches'
+  // 0.6.142 — dedicated BRANCHES PROFILE page (rebuilt from scratch): one
+  // profile card per branch with its own agency code (subCode) + QR code and
+  // a full print/share/copy workflow. The CRUD manager stays 'agency-branches'.
+  | 'agency-branches-profile'
   | 'agency-devices'
   | 'agency-analytics'
   | 'agency-support'
@@ -125,6 +156,10 @@ export type ViewName =
   | 'admin-category-manager'
   | 'admin-category-language'
   | 'admin-translation-agent'
+  // Legal & Agreements — SUPER_ADMIN trilingual legal-document console
+  // (read/edit-publish/download/rollback) + consent ledger. Sidebar entry
+  // next to admin-audit; deep-links from /admin/legal.
+  | 'admin-legal'
   | 'admin-audit'
   | 'admin-users'
   | 'admin-analytics'
@@ -260,6 +295,14 @@ interface AppState {
   // Task 83 — customer-facing BRANCH profile (session-scoped, NOT persisted).
   branchProfileId: string | null;
 
+  // 0.6.128 — dedicated reservation page target (session-scoped, NOT
+  // persisted): the agency whose queue the customer is joining, plus the
+  // optional branch context (services/reservations are agency-level, so a
+  // branch card books the parent agency's queue — the page shows the branch
+  // name so the customer knows where they are going).
+  reservationAgencyId: string | null;
+  reservationBranchName: string | null;
+
   // Actions
   setUser: (user: UserState | null) => void;
   /**
@@ -297,6 +340,8 @@ interface AppState {
   /** Task 81 — open the customer-facing agency profile view for this agency. */
   setAgencyProfileId: (id: string | null) => void;
   setBranchProfileId: (id: string | null) => void;
+  /** 0.6.128 — open the dedicated reservation page for this agency (+ optional branch label). */
+  setReservationTarget: (target: { agencyId: string; branchName?: string | null } | null) => void;
 }
 
 // ─── Hash-based navigation helpers ─────────────────────────────────────────
@@ -315,6 +360,7 @@ const viewHashMap: Record<ViewName, string> = {
   'customer-agency-profile': '#/customer/agency-profile',
   'customer-branch-profile': '#/customer/branch-profile',
   'customer-search': '#/customer/search',
+  'customer-reservation': '#/customer/reservation',
   'customer-favorites': '#/customer/favorites',
   'customer-settings': '#/customer/settings',
   'customer-analytics': '#/customer/analytics',
@@ -327,6 +373,11 @@ const viewHashMap: Record<ViewName, string> = {
   // Billing 0.6.53 — invoice verification QR target. Resolved via the
   // prefix match in parseHashToView (token rides the hash tail).
   'invoice-verify': '#/invoice/verify',
+  // 0.6.148 — category landing pages: the slug rides the hash tail
+  // (#/category/lawyers) exactly like the invoice token rides
+  // #/invoice/verify/<token>. parseHashToView prefix-matches; the
+  // updateHashForView guard below keeps the slug across setView calls.
+  'category-landing': '#/category',
   'agency-dashboard': '#/agency',
   'agency-settings': '#/agency/settings',
   'agency-employees': '#/agency/employees',
@@ -334,6 +385,7 @@ const viewHashMap: Record<ViewName, string> = {
   'agency-reviews': '#/agency/reviews',
   'agency-subscription': '#/agency/subscription',
   'agency-branches': '#/agency/branches',
+  'agency-branches-profile': '#/agency/branches-profile',
   'agency-devices': '#/agency/devices',
   'agency-analytics': '#/agency/analytics',
   'agency-support': '#/agency/support',
@@ -349,6 +401,7 @@ const viewHashMap: Record<ViewName, string> = {
   'admin-category-manager': '#/admin/category-manager',
   'admin-category-language': '#/admin/category-language',
   'admin-translation-agent': '#/admin/translation-agent',
+  'admin-legal': '#/admin/legal',
   'admin-audit': '#/admin/audit',
   'admin-users': '#/admin/users',
   'admin-analytics': '#/admin/analytics',
@@ -413,6 +466,13 @@ export function updateHashForView(view: ViewName): void {
     const current = window.location.hash || '';
     if (/^#\/invoice\/verify\/.+/.test(current)) hash = current;
   }
+  // 0.6.148 — category landings carry their slug in the hash tail
+  // (#/category/lawyers). setView() rewrites the hash on every navigation;
+  // without this guard the slug would be stripped back to bare #/category.
+  if (view === 'category-landing') {
+    const current = window.location.hash || '';
+    if (/^#\/category\/./.test(current)) hash = current;
+  }
   _suppressHashChange = true;
   window.location.hash = hash;
   setTimeout(() => { _suppressHashChange = false; }, 50);
@@ -427,6 +487,11 @@ export function parseHashToView(hash: string): ViewName | null {
   // must survive sanitization, so keep it in the raw hash and let the view
   // read it via parseInvoiceVerifyToken().
   if (/^#\/invoice\/verify\//.test(hash)) return 'invoice-verify';
+
+  // 0.6.148 — #/category/<slug> public category landing pages. The slug must
+  // survive sanitization: keep it in the raw hash and let the view read it
+  // via parseCategorySlugFromHash().
+  if (/^#\/category\//.test(hash)) return 'category-landing';
 
   // Handle #/kiosk/CODE deep link
   const kioskMatch = hash.match(/^#\/kiosk\/?(.*)$/);
@@ -465,6 +530,16 @@ export function parseJoinCodeFromHash(hash: string): string | null {
 export function parseInvoiceVerifyToken(hash: string): string | null {
   const match = hash.match(/^#\/invoice\/verify\/([A-Za-z0-9_.\-]+)$/);
   return match ? match[1] : null;
+}
+
+/**
+ * 0.6.148 — extract the category slug from a `#/category/<slug>` hash.
+ * Returns null when the hash carries no recognizable slug (the view falls
+ * back to the first category).
+ */
+export function parseCategorySlugFromHash(hash: string): string | null {
+  const match = hash.match(/^#\/category\/([a-z\-]+)/i);
+  return match ? match[1].toLowerCase() : null;
 }
 
 // Set view from hash
@@ -509,12 +584,16 @@ const VALID_VIEW_NAMES: Set<string> = new Set<string>([
   'customer-agency-profile',
   'customer-branch-profile',
   'customer-search',
+  'customer-reservation',
   'customer-analytics',
   // Chargily payment result — must survive persisted-state sanitization
   // (VALID_VIEW_NAMES is the runtime mirror of the ViewName union).
   'payment-result',
   // Billing 0.6.53 — public invoice verification view (same rationale).
   'invoice-verify',
+  // 0.6.148 — public category landing pages (same rationale: must survive
+  // persisted-state sanitization instead of bouncing anonymous visitors).
+  'category-landing',
   'agency-dashboard', 'agency-settings', 'agency-employees', 'agency-profile',
   'agency-reviews', 'agency-subscription', 'agency-branches', 'agency-devices',
   'agency-analytics',
@@ -527,8 +606,8 @@ const VALID_VIEW_NAMES: Set<string> = new Set<string>([
   // Task 2: Storage Manager — must survive persisted-state sanitization
   // (VALID_VIEW_NAMES mirrors the ViewName union).
   'admin-storage',
-  // Platform Settings split (Task 5) — must survive persisted-state
-  // sanitization (VALID_VIEW_NAMES mirrors the ViewName union).
+  // Platform Settings split (Task 5) — must survive persisted-state sanitization
+  // (VALID_VIEW_NAMES mirrors the ViewName union).
   'admin-settings-vps', 'admin-settings-providers', 'admin-settings-maps',
   'admin-settings-payments', 'admin-settings-security', 'admin-settings-faq',
   'admin-settings-config', 'admin-settings-financial',
@@ -540,6 +619,7 @@ const VALID_VIEW_NAMES: Set<string> = new Set<string>([
   // persisted-state sanitization too: a reload while on any of them used to
   // bounce the user back to the landing page (sanitizeViewName → 'landing').
   'admin-logs-manager', 'admin-backups',
+  'admin-legal',
   'admin-agencies-management', 'admin-category-manager', 'admin-category-language',
   'admin-translation-agent', 'admin-tickets',
   'agency-support', 'customer-support',
@@ -552,9 +632,11 @@ const VALID_VIEW_NAMES: Set<string> = new Set<string>([
  */
 function sanitizeViewName(view: unknown): ViewName {
   if (typeof view === 'string' && VALID_VIEW_NAMES.has(view)) {
-    return view as ViewName;
+    return forbidLandingInNative(view as ViewName);
   }
-  return 'landing';
+  // Invalid view name: 'landing' on web, the dedicated sign-in on native
+  // shells (the webapp homepage is forbidden there — 0.6.145).
+  return forbidLandingInNative('landing');
 }
 
 /**
@@ -711,6 +793,8 @@ export const useAppStore = create<AppState>()(
       lastSessionRefreshAt: 0,
       agencyProfileId: null,
       branchProfileId: null,
+      reservationAgencyId: null,
+      reservationBranchName: null,
 
       setSessionToken: (token, opts) => {
         // Task 33-E — fresh auth re-enables everything the revocation guards
@@ -794,7 +878,11 @@ export const useAppStore = create<AppState>()(
           .catch(() => { /* logger unavailable — boot logging continues */ });
       },
 
-      setView: (view) => {
+      setView: (rawView) => {
+        // 0.6.145 — native shells can never navigate to the marketing
+        // landing page (see forbidLandingInNative). Centralized here so no
+        // caller can bypass the ban.
+        const view = forbidLandingInNative(rawView);
         set((state) => ({
           currentView: view,
           previousView: state.currentView,
@@ -815,7 +903,9 @@ export const useAppStore = create<AppState>()(
 
       goBack: () => {
         set((state) => {
-          const newView = state.previousView || state.currentView;
+          // 0.6.145 — a stale previousView must not resurrect the banned
+          // landing page inside native shells.
+          const newView = forbidLandingInNative(state.previousView || state.currentView);
           // Sync hash
           updateHashForView(newView);
           return {
@@ -860,6 +950,12 @@ export const useAppStore = create<AppState>()(
 
       setBranchProfileId: (id) => set({ branchProfileId: id }),
 
+      // 0.6.128 — dedicated reservation page target. `null` clears.
+      setReservationTarget: (target) => set({
+        reservationAgencyId: target?.agencyId ?? null,
+        reservationBranchName: target?.branchName ?? null,
+      }),
+
       // Task 37-e: cache/refill/clear the agency authority. `null` clears.
       setAgencyAuthority: (authority) => set({ agencyAuthority: authority }),
 
@@ -882,7 +978,9 @@ export const useAppStore = create<AppState>()(
           // Task 37-e: never leak the previous account's authority cache into
           // the next session.
           agencyAuthority: null,
-          currentView: 'landing',
+          // 0.6.145 — native shells land on their sign-in after logout,
+          // never the forbidden webapp homepage.
+          currentView: forbidLandingInNative('landing'),
           previousView: null,
           sidebarOpen: false,
           pendingAgencyCode: null,
@@ -895,6 +993,8 @@ export const useAppStore = create<AppState>()(
           lastSessionRefreshAt: 0,
           agencyProfileId: null,
           branchProfileId: null,
+          reservationAgencyId: null,
+          reservationBranchName: null,
         });
         // Clear Electron cloud sync auth on logout
         const w = window as any;
@@ -986,7 +1086,8 @@ export const useAppStore = create<AppState>()(
           return {
             user: null,
             isAuthenticated: false,
-            currentView: 'landing',
+            // 0.6.145 — native shells never adopt the forbidden landing view.
+            currentView: forbidLandingInNative('landing'),
             pendingAgencyCode: null,
             onboarded: false,
             sessionToken: '',
@@ -1009,6 +1110,8 @@ if (useAppStore.persist) {
     }
   };
 }
+
+
 
 
 

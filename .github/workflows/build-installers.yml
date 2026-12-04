@@ -347,6 +347,8 @@ jobs:
               --version "$ver" \
               --api-url "$BLASTI_API_URL" \
               --token "$BLASTI_DEPLOY_TOKEN" \
+              --commit "$GITHUB_SHA" \
+              --run-number "$GITHUB_RUN_NUMBER" \
               --notes "Automated build from commit ${GITHUB_SHA::7} (run #${GITHUB_RUN_NUMBER})" \
               ${REF_ARGS}
           }
@@ -415,6 +417,12 @@ jobs:
       # refs / storage / generation errors) → the run goes RED with the exact
       # remediation; by-design refusals (electron/runtime changes) stay green.
       # limit=3 keeps the server-side diffing short on the 2-core VPS.
+      # 0.6.134 — 'android' added: the RELEASE APK channel is published from
+      # the VPS server-side build (not CI), so CI self-heal repairs failed
+      # activation-time hops for it too. When no release APK is published the
+      # script exits 0 with "nothing to repair" — the loop stays green.
+      # 'android-bundle' (AAB) is deliberately ABSENT: Google Play builds its
+      # own deltas from the bundle — no sideload delta patches ever exist.
       - name: Delta self-heal (regenerate patches for the published release)
         if: always() && steps.upload.outputs.uploaded == 'true'
         env:
@@ -422,7 +430,7 @@ jobs:
           BLASTI_DEPLOY_TOKEN: ${{ secrets.BLASTI_DEPLOY_TOKEN }}
         run: |
           fatal=0
-          for platform in windows android-debug; do
+          for platform in windows android-debug android; do
             code=0
             node scripts/regenerate-deltas.mjs \
               --api-url "$BLASTI_API_URL" \

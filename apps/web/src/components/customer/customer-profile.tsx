@@ -23,6 +23,7 @@ import { UserAvatar } from '@/components/shared/user-avatar';
 import { CalendarDays, Pencil, UserRound } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { useTheme } from 'next-themes';
+import { IN_APP_PAYMENTS_ENABLED } from '@/lib/app-edition';
 import { toast } from 'sonner';
 
 import { useProfileData } from './profile/use-profile-data';
@@ -246,22 +247,30 @@ export function CustomerProfile() {
           totalPercent={profile.totalPercent}
           smsPurchasing={profile.smsPurchasing}
           smsPurchasingPackId={profile.smsPurchasingPackId}
-          onPurchaseSms={(packId) => setSmsBuyPackId(packId)}
+          onPurchaseSms={(packId) => {
+            // 0.6.135 — play edition: the wallet hides the pack buttons; this
+            // guard keeps the payment-method dialog unreachable regardless.
+            if (!IN_APP_PAYMENTS_ENABLED) return;
+            setSmsBuyPackId(packId);
+          }}
           t={t}
         />
 
-        {/* ─── SMS purchase: payment-method chooser (Chargily / manual) ─── */}
-        <SmsPurchaseDialog
-          open={!!smsBuyPackId}
-          onOpenChange={(o) => !o && setSmsBuyPackId(null)}
-          packId={smsBuyPackId as SmsPackId | null}
-          onManualPurchase={(packId) => {
-            setSmsBuyPackId(null);
-            profile.handlePurchaseSms(packId);
-          }}
-          lang={lang}
-          t={t}
-        />
+        {/* ─── SMS purchase: payment-method chooser (Chargily / manual) ───
+            0.6.135 — never rendered on the Google Play edition. */}
+        {IN_APP_PAYMENTS_ENABLED && (
+          <SmsPurchaseDialog
+            open={!!smsBuyPackId}
+            onOpenChange={(o) => !o && setSmsBuyPackId(null)}
+            packId={smsBuyPackId as SmsPackId | null}
+            onManualPurchase={(packId) => {
+              setSmsBuyPackId(null);
+              profile.handlePurchaseSms(packId);
+            }}
+            lang={lang}
+            t={t}
+          />
+        )}
 
         {/* ─── Purchase history ─── */}
         <ProfilePurchaseHistory

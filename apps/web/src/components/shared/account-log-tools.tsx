@@ -97,7 +97,7 @@ export function AccountUidChip({
         onClick={handleCopy}
         aria-label={t('copyUid')}
         title={t('copyUid')}
-        className="ml-auto h-7 w-7 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-background transition-colors"
+        className="ms-auto h-7 w-7 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-background transition-colors"
       >
         {copied ? (
           <Check className="h-3.5 w-3.5 text-emerald-600" />

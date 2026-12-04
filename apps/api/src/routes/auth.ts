@@ -14,13 +14,17 @@
 import { Hono } from 'hono'
 import { setCookie, deleteCookie } from 'hono/cookie'
 import { db } from '@blasti/db'
-import { createSessionToken, getSessionUser, requireAuth, AuthError, REMEMBER_ME_MAX_AGE, resolveClientPlatform, assertPlatformLoginAllowed, type ClientPlatform, type SessionUser } from '../lib/auth'
+import { createSessionToken, getSessionUser, requireAuth, AuthError, REMEMBER_ME_MAX_AGE, resolveClientPlatform, assertPlatformLoginAllowed, readSessionIdFromContext, type ClientPlatform, type SessionUser } from '../lib/auth'
 import { verifyPassword, hashPassword } from '../lib/password'
 import crypto from 'crypto'
 import { getConnInfo } from '@hono/node-server/conninfo'
 import { validateBody, loginSchema, registerSchema, forgotPasswordSchema, resetPasswordSchema } from '../lib/validations'
 // UID-0.6.14 — immutable per-user identifier ({TYPE}-{WILAYA}-{SEQ}).
 import { assignUidToUser } from '../lib/uid-generator'
+// Task 5-a (0.6.120) — proof-of-consent ledger (Law 18-07): every created
+// account gets one ConsentRecord per required document version. Best-effort:
+// a ledger failure never blocks the registration.
+import { recordUserConsents } from '../lib/legal-server'
 import { normalizeRecordFileUrls } from '../lib/file-url'
 import {
   resolveVerificationStatus,
@@ -151,8 +155,12 @@ async function setSessionCookie(
   c: import('hono').Context,
   user: SessionUser,
   platform: ClientPlatform = 'web',
+  sessionId?: string,
 ): Promise<void> {
-  const token = await createSessionToken(user, SESSION_MAX_AGE, platform)
+  // 0.6.145 — when the caller minted a session id (fresh login/verify), the
+  // cookie token must carry the SAME sid as the JSON token or the single-
+  // device gate would reject whichever copy the client presents first.
+  const token = await createSessionToken(user, SESSION_MAX_AGE, platform, sessionId)
   const secure = isSecureCookie()
   const cookieName = getCookieName()
 
@@ -258,9 +266,11 @@ app.post('/login', async (c) => {
     // which usernames exist. On a miss we burn one scrypt verification
     // against a fixed dummy hash so both paths cost the same.
     let timingHash: string | null = null
-    const equalizeTiming = () => {
-      if (timingHash === null) timingHash = hashPassword('blasti-timing-equalizer-0.6.48')
-      verifyPassword('blasti-timing-probe', timingHash)
+    // 0.6.127 — async scrypt: burns the same wall-clock cost off the event
+    // loop (the sync version froze every concurrent request ~50-150ms).
+    const equalizeTiming = async () => {
+      if (timingHash === null) timingHash = await hashPassword('blasti-timing-equalizer-0.6.48')
+      await verifyPassword('blasti-timing-probe', timingHash)
     }
 
     // Find user by username
@@ -289,7 +299,7 @@ app.post('/login', async (c) => {
 
     if (!user) {
       // Same generic body/status as a wrong password — and now the same cost.
-      equalizeTiming()
+      await equalizeTiming()
       return c.json(
         { success: false, error: 'Invalid username or password' },
         401,
@@ -307,7 +317,7 @@ app.post('/login', async (c) => {
     // Verify password. passwordHash is nullable (Task 14 — synced desktop
     // profiles store NULL; cloud accounts always have one): treat a NULL
     // hash as "no password set" → cannot authenticate.
-    const isPasswordValid = !!user.passwordHash && verifyPassword(password, user.passwordHash)
+    const isPasswordValid = !!user.passwordHash && (await verifyPassword(password, user.passwordHash))
     if (!isPasswordValid) {
       return c.json(
         { success: false, error: 'Invalid username or password' },
@@ -417,7 +427,13 @@ app.post('/login', async (c) => {
     // POST /auth/refresh (which re-issues 3-day tokens), but the total
     // lifetime never exceeds 3 days from login.
     const sessionMaxAge = rememberMe ? REMEMBER_ME_MAX_AGE : SESSION_MAX_AGE
-    const token = await createSessionToken(sessionUser, sessionMaxAge, clientPlatform)
+    // 0.6.145 — SINGLE-DEVICE SESSION: this login becomes the account's ONLY
+    // valid session. The minted sid is persisted on the User row; every
+    // OTHER device's token (older sid or no sid) fails verification from now
+    // on and is returned to its login screen by the client's 401 handling.
+    const sessionId = globalThis.crypto.randomUUID()
+    await db.user.update({ where: { id: sessionUser.id }, data: { activeSessionId: sessionId } })
+    const token = await createSessionToken(sessionUser, sessionMaxAge, clientPlatform, sessionId)
     await setCookie(c, getCookieName(), token, {
       httpOnly: true,
       secure: isSecureCookie(),
@@ -485,7 +501,10 @@ app.post('/refresh', async (c) => {
     // being kept alive from an app whose platform forbids its role dies here.
     const refreshPlatform = resolveClientPlatform(c)
     assertPlatformLoginAllowed(refreshPlatform, user.role)
-    const token = await createSessionToken(user, maxAge, refreshPlatform)
+    // 0.6.145 — a refresh KEEPS the caller's session id (requireAuth just
+    // verified it): the sliding-window renewal must never trip the
+    // single-device gate on the device that legitimately owns the session.
+    const token = await createSessionToken(user, maxAge, refreshPlatform, readSessionIdFromContext(c))
 
     await setCookie(c, getCookieName(), token, {
       httpOnly: true,
@@ -550,6 +569,14 @@ app.post('/register', async (c) => {
     // Validation passed — NOW the request is a real signup attempt: charge
     // the strict auth bucket before any DB write / OTP dispatch.
     checkRateLimit(ip, AUTH_RATE_LIMIT)
+
+    // SECURITY (0.6.126 audit T1-1) — defense in depth: the schema no longer
+    // accepts SUPER_ADMIN, but refuse it HERE too in case a future schema
+    // drift ever re-adds it. The only supported way to create a platform
+    // admin is the DB seed (packages/db/prisma/seed.ts).
+    if ((validation.data as { role?: string }).role === 'SUPER_ADMIN') {
+      return c.json({ success: false, error: 'Invalid role' }, 403)
+    }
 
     const { username, fullName, password, email, phoneNumber, role, agencyCode } = validation.data
     // Task 5 — optional Algeria address (register form location selectors).
@@ -667,7 +694,7 @@ app.post('/register', async (c) => {
     }
 
     // Hash password
-    const passwordHash = hashPassword(password)
+    const passwordHash = await hashPassword(password)
 
     // Task 31-A: SUPER_ADMIN accounts are created pre-verified — they skip
     // the email/phone OTP flow entirely (see the early return below).
@@ -715,6 +742,14 @@ app.post('/register', async (c) => {
           commune: true,
           createdAt: true,
         },
+      })
+
+      // Task 5-a (0.6.120) — record the consent rows for the exact document
+      // versions that were shown and accepted at registration (best-effort).
+      recordUserConsents(user.id, role || 'CUSTOMER', {
+        context: 'registration',
+        requestIp: ip,
+        userAgent: c.req.header('user-agent'),
       })
 
       // If agency code provided and role is AGENCY_OWNER, link to agency
@@ -769,8 +804,12 @@ app.post('/register', async (c) => {
         // console; the mobile/desktop apps never receive one.
         const registerPlatform = resolveClientPlatform(c)
         assertPlatformLoginAllowed(registerPlatform, sessionUser.role)
-        const token = await createSessionToken(sessionUser, SESSION_MAX_AGE, registerPlatform)
-        await setSessionCookie(c, sessionUser, registerPlatform)
+        // 0.6.145 — SINGLE-DEVICE SESSION: registration completion is a fresh
+        // login — it becomes the account's only valid session.
+        const sessionId = globalThis.crypto.randomUUID()
+        await db.user.update({ where: { id: sessionUser.id }, data: { activeSessionId: sessionId } })
+        const token = await createSessionToken(sessionUser, SESSION_MAX_AGE, registerPlatform, sessionId)
+        await setSessionCookie(c, sessionUser, registerPlatform, sessionId)
 
         await db.auditLog.create({
           data: { userId: user.id, action: 'REGISTERED', entityType: 'USER', entityId: user.id },
@@ -1087,6 +1126,14 @@ app.post('/verify', async (c) => {
         },
       })
 
+      // Task 5-a (0.6.120) — consent was captured (and validated) at register
+      // time; record the ledger rows now that the account exists (best-effort).
+      recordUserConsents(user.id, refreshed.role, {
+        context: 'registration',
+        requestIp: ip,
+        userAgent: c.req.header('user-agent'),
+      })
+
       if (pendingAgencyId) {
         await db.agencyStaff.create({
           data: { userId: user.id, agencyId: pendingAgencyId, role: 'OWNER' },
@@ -1139,8 +1186,12 @@ app.post('/verify', async (c) => {
         agencyId: pendingAgencyId,
       }
       assertPlatformLoginAllowed(verifyPlatform, sessionUser.role)
-      const token = await createSessionToken(sessionUser, SESSION_MAX_AGE, verifyPlatform)
-      await setSessionCookie(c, sessionUser, verifyPlatform)
+      // 0.6.145 — SINGLE-DEVICE SESSION: OTP verification completing IS the
+      // login — the account's only valid session starts here.
+      const sessionId = globalThis.crypto.randomUUID()
+      await db.user.update({ where: { id: sessionUser.id }, data: { activeSessionId: sessionId } })
+      const token = await createSessionToken(sessionUser, SESSION_MAX_AGE, verifyPlatform, sessionId)
+      await setSessionCookie(c, sessionUser, verifyPlatform, sessionId)
 
       return c.json({
         success: true,
@@ -1258,8 +1309,12 @@ app.post('/verify', async (c) => {
       agencyId: agencyId ?? null,
     }
     assertPlatformLoginAllowed(verifyPlatform, sessionUser.role)
-    const token = await createSessionToken(sessionUser, SESSION_MAX_AGE, verifyPlatform)
-    await setSessionCookie(c, sessionUser, verifyPlatform)
+    // 0.6.145 — SINGLE-DEVICE SESSION: account verification IS the login —
+    // the account's only valid session starts here.
+    const sessionId = globalThis.crypto.randomUUID()
+    await db.user.update({ where: { id: sessionUser.id }, data: { activeSessionId: sessionId } })
+    const token = await createSessionToken(sessionUser, SESSION_MAX_AGE, verifyPlatform, sessionId)
+    await setSessionCookie(c, sessionUser, verifyPlatform, sessionId)
 
     await db.auditLog.create({
       data: { userId: user.id, action: 'ACCOUNT_VERIFIED', entityType: 'USER', entityId: user.id },
@@ -1698,7 +1753,10 @@ app.post('/refresh-session', async (c) => {
     // policy (a customer session healing inside the desktop app dies here).
     const healPlatform = resolveClientPlatform(c)
     assertPlatformLoginAllowed(healPlatform, freshUser.role)
-    const token = await createSessionToken(freshUser, SESSION_MAX_AGE, healPlatform)
+    // 0.6.145 — the heal re-mints the SAME session (the caller just passed
+    // the single-device gate inside getSessionUser): carry the sid so the
+    // healed token stays valid instead of kicking its own device.
+    const token = await createSessionToken(freshUser, SESSION_MAX_AGE, healPlatform, readSessionIdFromContext(c))
     // UID-0.6.14 — the immutable identifier rides every session (re)issue so
     // a healed session never drops it.
     return c.json({ success: true, token, user: { ...freshUser, uid: dbUser.uid ?? null } })
@@ -1915,7 +1973,7 @@ app.post('/reset-password', async (c) => {
     }
 
     // Hash the new password
-    const passwordHash = hashPassword(newPassword)
+    const passwordHash = await hashPassword(newPassword)
 
     // Update user's password in the database
     await db.user.update({

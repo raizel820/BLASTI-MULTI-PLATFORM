@@ -1,7 +1,10 @@
+import { z } from 'zod'
 import { Hono } from 'hono'
 import { db, Prisma } from '@blasti/db'
-import { requireRole, requireAgencyAccess, authErrorResponse, createSessionToken, resolveClientPlatform } from '../lib/auth'
+import { requireRole, requireAgencyAccess, authErrorResponse, createSessionToken, resolveClientPlatform, readSessionIdFromContext } from '../lib/auth'
 import { adminCreateAgencySchema, updateAgencyProfileSchema, validateBody, wilayaCodeRegex } from '../lib/validations'
+// Task 5-a (0.6.120) — owner consent ledger for self-service agency creation.
+import { recordUserConsents } from '../lib/legal-server'
 import { enforceRateLimit, getClientIp, AGENCY_LISTING_RATE_LIMIT, AGENCY_SEARCH_RATE_LIMIT, PUBLIC_RATE_LIMIT, isRateLimitError, rateLimitErrorResponse, recordFailedRequest, recordSuccessfulRequest } from '../lib/rate-limit'
 import { recordSyncChangeNow } from '../lib/sync-helpers'
 // Performance Round — eager invalidation of the public GET response cache.
@@ -15,6 +18,88 @@ import { attachSpecialties, categorySlugError, getActiveSpecialtyMap, serializeS
 import { createPendingCategory, enqueueAgencyContentTranslations, sanitizeLang } from '../lib/translation-agent'
 // 0.6.54 — the agency phone must be a DEDICATED number or one of the
 // owner's/staff's own numbers (the create path checks holder users inline).
+
+// ─── 0.6.128 — server-side card ETA ("approximate time to serve all current
+// reservations") ────────────────────────────────────────────────────────────
+// The discovery cards used to estimate client-side (waitingCount × avg,
+// ×0.75/×1.3) from a RAW WAITING+CALLED count — which included ghost tickets
+// (>2h old) and future-scheduled/fixed-time tickets. The listing endpoints
+// now ship a canonical, ghost-filtered, date-eligible count + an ETA range
+// computed server-side from the owner-set service durations when available
+// (same fallback chain as the ETA engine: durationMinutes → agency
+// averageServiceTime → 10).
+import { todayLocalDateString } from '../lib/queue-waiting'
+
+/** Per-agency queue load used by the customer cards. */
+interface AgencyQueueLoad {
+  waiting: number
+  /** Mean owner-set service duration (minutes) — null when none is set. */
+  avgMinutes: number | null
+}
+
+async function getReservationLoadByAgency(agencyIds: string[]): Promise<Map<string, AgencyQueueLoad>> {
+  const map = new Map<string, AgencyQueueLoad>()
+  if (agencyIds.length === 0) return map
+  const nowPlus30 = new Date(Date.now() + 30 * 60 * 1000)
+  const windowEdge = `${String(nowPlus30.getHours()).padStart(2, '0')}:${String(nowPlus30.getMinutes()).padStart(2, '0')}`
+  const [loads, services] = await Promise.all([
+    db.reservation.groupBy({
+      by: ['agencyId'],
+      where: {
+        agencyId: { in: agencyIds },
+        status: { in: ['WAITING', 'CALLED'] },
+        // Ghost filter — WAITING tickets older than 2h (same rule as the
+        // ETA engine's filterGhostTickets).
+        joinedAt: { gte: new Date(Date.now() - 2 * 60 * 60 * 1000) },
+        // Future-dated scheduled tickets do not delay today's line.
+        OR: [{ reservedDate: null }, { reservedDate: { lte: todayLocalDateString() } }],
+        // Fixed-time tickets whose slot is not imminent are not callable —
+        // excluded from the "serve now" load (same rule as
+        // filterImmediateServiceWindow).
+        NOT: {
+          AND: [
+            { fixedTimeEnabled: true },
+            { preferredTime: { gt: windowEdge } },
+          ],
+        },
+      },
+      _count: { _all: true },
+    }),
+    db.service.findMany({
+      where: { agencyId: { in: agencyIds }, isActive: true },
+      select: { agencyId: true, durationMinutes: true },
+    }),
+  ])
+  const durationsByAgency = new Map<string, number[]>()
+  for (const svc of services) {
+    if (typeof svc.durationMinutes === 'number' && svc.durationMinutes > 0) {
+      const arr = durationsByAgency.get(svc.agencyId) ?? []
+      arr.push(svc.durationMinutes)
+      durationsByAgency.set(svc.agencyId, arr)
+    }
+  }
+  const loadByAgency = new Map<string, number>(
+    (loads as Array<{ agencyId: string; _count: { _all: number } }>).map(
+      (row) => [row.agencyId, Number(row._count?._all ?? 0)]
+    )
+  )
+  for (const agencyId of agencyIds) {
+    const durations = durationsByAgency.get(agencyId)
+    const avgMinutes = durations && durations.length > 0
+      ? Math.round(durations.reduce((sum, d) => sum + d, 0) / durations.length)
+      : null
+    map.set(agencyId, { waiting: loadByAgency.get(agencyId) ?? 0, avgMinutes })
+  }
+  return map
+}
+
+function etaRangeFromLoad(load: AgencyQueueLoad, fallbackAvg?: number | null): { minMinutes: number; maxMinutes: number } {
+  const avg = load.avgMinutes ?? (fallbackAvg ?? 10)
+  return {
+    minMinutes: Math.max(1, Math.round(load.waiting * avg * 0.75)),
+    maxMinutes: Math.max(1, Math.round(load.waiting * avg * 1.3)),
+  }
+}
 
 // ─── Case-insensitive search (field-fix: agency & branch search) ───────────
 // Prisma `contains` is CASE-SENSITIVE on PostgreSQL but case-insensitive on
@@ -71,37 +156,86 @@ app.get('/', async (c) => {
       where.specialtyIds = { contains: `"${specialty}"` }
     }
 
-    const [agencies, total] = await Promise.all([
-      db.agency.findMany({
-        where,
-        include: {
-          _count: {
-            select: {
-              services: { where: { isActive: true } },
-              // Performance Round — the old shape loaded EVERY matching
-              // reservation id per agency (`reservations: { select: { id } }`)
-              // just to read `.length`. A filtered `_count` runs server-side
-              // COUNT(*) with the (agencyId, status) index instead — on a
-              // busy agency this drops thousands of rows per request to a
-              // single aggregate on the hottest public endpoint.
-              reservations: { where: { status: { in: ['WAITING', 'CALLED'] } } },
-            },
-          },
-          queueSettings: {
-            select: { isPaused: true },
-            take: 1,
-            orderBy: { updatedAt: 'desc' },
-          },
+    // ─── 0.6.142 — Search priority: priorityListing plans rank FIRST ─────────
+    // The plan's priorityListing flag must lift an agency above non-priority
+    // ones. A plain `orderBy: { subscriptionPlan: { priorityListing: 'desc' } }`
+    // cannot express this on PostgreSQL: agencies with NO plan row sort as
+    // NULL, and NULLS FIRST is the DESC default — plan-less agencies would
+    // rank ABOVE paying priority agencies. So the page is stitched from two
+    // segments sharing the same filter + ordering: priority agencies first,
+    // then the rest (sponsored desc, newest desc INSIDE each segment).
+    // `total` stays the count of the FULL filter (priority ∪ rest == where).
+    const LISTING_INCLUDE = {
+      _count: {
+        select: {
+          services: { where: { isActive: true } },
+          // Performance Round — the old shape loaded EVERY matching
+          // reservation id per agency (`reservations: { select: { id } }`)
+          // just to read `.length`. A filtered `_count` runs server-side
+          // COUNT(*) with the (agencyId, status) index instead — on a
+          // busy agency this drops thousands of rows per request to a
+          // single aggregate on the hottest public endpoint.
+          reservations: { where: { status: { in: ['WAITING', 'CALLED'] } } },
         },
-        orderBy: [
-          { isSponsored: 'desc' },
-          { createdAt: 'desc' },
-        ],
-        take: limit,
-        skip: offset,
-      }),
-      db.agency.count({ where }),
-    ])
+      },
+      queueSettings: {
+        select: { isPaused: true },
+        take: 1,
+        orderBy: { updatedAt: 'desc' },
+      },
+    } as const
+    const LISTING_ORDER_BY = [
+      { isSponsored: 'desc' },
+      { createdAt: 'desc' },
+    ] as const
+    const fetchListingPage = (segmentWhere: Record<string, unknown>, take: number, skip: number) =>
+      db.agency.findMany({
+        where: segmentWhere,
+        include: LISTING_INCLUDE,
+        orderBy: LISTING_ORDER_BY,
+        take,
+        skip,
+      })
+
+    const priorityPlanIds = (
+      await db.subscriptionPlan.findMany({
+        where: { priorityListing: true, isActive: true },
+        select: { id: true },
+      })
+    ).map((p) => p.id)
+
+    let agencies
+    let total
+    if (priorityPlanIds.length > 0) {
+      const priorityWhere = { AND: [where, { subscriptionPlanId: { in: priorityPlanIds } }] }
+      // NOT (id IN priority) also matches agencies with NO plan (NULL) — the
+      // rest segment must keep them, or plan-less agencies would vanish.
+      const restWhere = { AND: [where, { NOT: { subscriptionPlanId: { in: priorityPlanIds } } }] }
+      const [priorityRows, priorityTotal, totalCount] = await Promise.all([
+        fetchListingPage(priorityWhere, limit, offset),
+        db.agency.count({ where: priorityWhere }),
+        db.agency.count({ where }),
+      ])
+      total = totalCount
+      agencies =
+        priorityRows.length >= limit
+          ? priorityRows
+          : [
+              ...priorityRows,
+              ...(await fetchListingPage(
+                restWhere,
+                limit - priorityRows.length,
+                Math.max(0, offset - priorityTotal),
+              )),
+            ]
+    } else {
+      const [rows, totalCount] = await Promise.all([
+        fetchListingPage(where, limit, offset),
+        db.agency.count({ where }),
+      ])
+      agencies = rows
+      total = totalCount
+    }
 
     const agencyIds = agencies.map(a => a.id)
     const ratingResults = agencyIds.length > 0
@@ -117,6 +251,9 @@ app.get('/', async (c) => {
 
     const ratingMap = new Map(ratingResults.map(r => [r.agencyId, { avgRating: r.avgRating ?? 0, reviewCount: Number(r.reviewCount) }]))
 
+    // 0.6.128 — server-side card ETA (ghost-filtered load per agency).
+    const loadByAgency = await getReservationLoadByAgency(agencyIds)
+
     // Agencies Management — resolve specialty ids → localized names in one
     // shot (the specialty table is small) instead of per-agency queries.
     const specialtyMap = await getActiveSpecialtyMap()
@@ -124,6 +261,7 @@ app.get('/', async (c) => {
     const formattedAgencies = agencies.map((agency) => {
       const ratingInfo = ratingMap.get(agency.id) || { avgRating: 0, reviewCount: 0 }
       const enriched = attachSpecialties(agency, specialtyMap)
+      const load = loadByAgency.get(agency.id) ?? { waiting: 0, avgMinutes: null }
       return {
         id: agency.id,
         name: agency.name,
@@ -144,6 +282,10 @@ app.get('/', async (c) => {
         waitingCount: agency._count.reservations,
         workingHoursStart: agency.workingHoursStart,
         workingHoursEnd: agency.workingHoursEnd,
+        // 0.6.128 — working-days CSV + canonical ETA range for the card
+        // redesign (open/closed status + "time to serve all reservations").
+        workingDays: agency.workingDays,
+        estimatedWaitRange: etaRangeFromLoad(load, agency.averageServiceTime),
         // Task 51 — canonical location fields (customer map/list rendering,
         // spec §2/§36). locationVerified lets the UI badge verified agencies.
         latitude: agency.latitude,
@@ -272,6 +414,9 @@ app.get('/code/:code', async (c) => {
             nameFr: true,
             nameAr: true,
             prefix: true,
+            // 0.6.128 — home detail service rows show price + duration too.
+            price: true,
+            durationMinutes: true,
             _count: {
               select: {
                 reservations: {
@@ -420,6 +565,18 @@ app.get('/branches', async (c) => {
               workingHoursEnd: true,
               workingDays: true,
               subscriptionStatus: true,
+              // 0.6.128 — queue-live fields for the redesigned branch card.
+              averageServiceTime: true,
+              queueSettings: {
+                select: { isPaused: true },
+                take: 1,
+                orderBy: { updatedAt: 'desc' },
+              },
+              _count: {
+                select: {
+                  reservations: { where: { status: { in: ['WAITING', 'CALLED'] } } },
+                },
+              },
             },
           },
           _count: { select: { counters: { where: { isActive: true } } } },
@@ -452,8 +609,13 @@ app.get('/branches', async (c) => {
 
     const specialtyMap = await getActiveSpecialtyMap()
 
+    // 0.6.128 — branch card queue-live fields (parent agency = the queue).
+    const branchAgencyIds = [...new Set(branches.map(b => b.agency.id))]
+    const loadByBranchAgency = await getReservationLoadByAgency(branchAgencyIds)
+
     const formattedBranches = branches.map((branch) => {
       const ratingInfo = ratingMap.get(branch.id) || { avgRating: 0, reviewCount: 0 }
+      const load = loadByBranchAgency.get(branch.agency.id) ?? { waiting: 0, avgMinutes: null }
       return {
         id: branch.id,
         name: branch.name,
@@ -473,7 +635,15 @@ app.get('/branches', async (c) => {
         counterCount: branch._count.counters,
         branchAverageRating: ratingInfo.avgRating,
         branchReviewCount: ratingInfo.reviewCount,
-        agency: attachSpecialties(branch.agency, specialtyMap),
+        agency: {
+          ...attachSpecialties(branch.agency, specialtyMap),
+          // 0.6.128 — queue-live fields for the branch card (status dot,
+          // waiting chip, ETA chip). Ghost-filtered count → honest numbers.
+          isPaused: branch.agency.queueSettings.length > 0 ? branch.agency.queueSettings[0].isPaused : false,
+          waitingCount: load.waiting,
+          averageServiceTime: branch.agency.averageServiceTime,
+          estimatedWaitRange: etaRangeFromLoad(load, branch.agency.averageServiceTime),
+        },
       }
     })
 
@@ -690,6 +860,17 @@ app.get('/:id', async (c) => {
             nameFr: true,
             nameAr: true,
             prefix: true,
+            // 0.6.128 — the reservation page's service list shows the owner-set
+            // price + duration alongside the live waiting count.
+            price: true,
+            durationMinutes: true,
+            _count: {
+              select: {
+                reservations: {
+                  where: { status: { in: ['WAITING', 'CALLED'] } },
+                },
+              },
+            },
           },
         },
         queueSettings: {
@@ -742,6 +923,18 @@ app.get('/:id', async (c) => {
       agency: {
         ...publicAgency,
         activeQueueCount: agency._count.reservations,
+        // 0.6.128 — services flattened for the reservation dialog: waitingCount
+        // hoisted out of _count, price/durationMinutes passed through.
+        services: agency.services.map((svc) => ({
+          id: svc.id,
+          name: svc.name,
+          nameFr: svc.nameFr,
+          nameAr: svc.nameAr,
+          prefix: svc.prefix,
+          price: svc.price,
+          durationMinutes: svc.durationMinutes,
+          waitingCount: svc._count.reservations,
+        })),
       },
     })
   } catch (_error: unknown) {
@@ -755,7 +948,18 @@ app.post('/', async (c) => {
     const user = await requireRole(c, 'SUPER_ADMIN', 'AGENCY_OWNER')
 
     const body = await c.req.json()
-    const validation = validateBody(adminCreateAgencySchema, body)
+    // Task 5-a (0.6.120) — self-service agency creation requires the owner's
+    // legal consent (Law 18-07): the create-agency wizard shows the
+    // two-checkbox LegalConsentBlock (owner agreement + privacy policy) on
+    // its final preview step. The SUPER_ADMIN console route (admin.ts) keeps
+    // the base schema — no user account is created there, so no consent is
+    // captured on that path.
+    const ownerCreateAgencySchema = adminCreateAgencySchema.extend({
+      agreeTerms: z.boolean().refine((v) => v === true, {
+        message: 'You must agree to the Agency Owner Agreement and the Privacy Policy',
+      }),
+    })
+    const validation = validateBody(ownerCreateAgencySchema, body)
     if (validation.error) {
       return c.json({ success: false, error: validation.error.error, details: validation.error.details }, 400)
     }
@@ -1027,6 +1231,15 @@ app.post('/', async (c) => {
       },
     })
 
+    // Task 5-a (0.6.120) — record the agency owner's consent rows (context
+    // 'agency_create') for the exact document versions shown in the wizard
+    // (best-effort, never blocks the creation).
+    recordUserConsents(resolvedOwnerId, 'AGENCY_OWNER', {
+      context: 'agency_create',
+      requestIp: getClientIp(c),
+      userAgent: c.req.header('user-agent'),
+    })
+
     // Performance Round — the public directory cache must not advertise the
     // new agency one TTL-window late.
     invalidateResponseCacheTag('agencies', 'stats')
@@ -1042,7 +1255,10 @@ app.post('/', async (c) => {
       // Security-0.6.13 — the upgraded token keeps the minting client's
       // platform claim (an app session stays an app session: still barred
       // from the admin API; web sessions keep full admin access).
-      sessionToken = await createSessionToken({ ...user, agencyId: agency.id }, undefined, resolveClientPlatform(c))
+      // 0.6.145 — and keeps the CALLER'S session id: this is an in-place
+      // upgrade of the same session (requireRole just verified it), so the
+      // single-device gate must keep accepting it.
+      sessionToken = await createSessionToken({ ...user, agencyId: agency.id }, undefined, resolveClientPlatform(c), readSessionIdFromContext(c))
     } catch (tokErr) {
       console.warn('[agencies] session token re-issue failed (non-fatal):', (tokErr as Error)?.message)
     }

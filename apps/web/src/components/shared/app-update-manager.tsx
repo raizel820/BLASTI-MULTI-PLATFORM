@@ -21,7 +21,6 @@
 
 import { useEffect } from 'react';
 import { useLanguage } from '@/hooks/use-language';
-import { t } from '@/i18n';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { useResumeRefresh } from '@/lib/resume-refresh';
@@ -194,6 +193,16 @@ export function AppUpdateManager() {
       return info.pushMessage;
     }
     if (!info) return '';
+    // 0.6.137 — DELTA TEMPLATE: when the update arrives as a differential
+    // patch and the admin configured a DELTA update message (Public Apps
+    // Settings → Update Messages), it is shown instead of the installer's
+    // release notes. Absent template / older server → releaseNotes as before.
+    if (info.delta && info.updateMessages?.delta) {
+      const dm = info.updateMessages.delta;
+      if (lang === 'ar' && dm.ar) return dm.ar;
+      if (lang === 'fr' && dm.fr) return dm.fr;
+      if (dm.en) return dm.en;
+    }
     if (lang === 'ar' && info.releaseNotesAr) return info.releaseNotesAr;
     if (lang === 'fr' && info.releaseNotesFr) return info.releaseNotesFr;
     return info.releaseNotes || '';
@@ -223,7 +232,9 @@ export function AppUpdateManager() {
         <p className="mt-2 text-sm text-muted-foreground max-w-sm">
           {t('updateMandatoryMessage')}
         </p>
-        <p className="mt-1 text-sm font-medium text-foreground" dir="ltr">
+        {/* 0.6.143 RTL audit: the version line is a LOCALIZED sentence — the
+            old dir="ltr" inverted the Arabic word order (الإصدار →…→). */}
+        <p className="mt-1 text-sm font-medium text-foreground">
           {t('updateNoticeVersionLine')
             .replace('{from}', info.currentVersion ?? '')
             .replace('{to}', info.version ?? '')}
@@ -303,7 +314,7 @@ export function AppUpdateManager() {
         ) : (
           <p className="text-sm text-muted-foreground">{t('updateOptionalMessage')}</p>
         )}
-        {size ? <p className="text-xs text-muted-foreground" dir="ltr">{t('updateFileSize').replace('{size}', size)}</p> : null}
+        {size ? <p className="text-xs text-muted-foreground">{t('updateFileSize').replace('{size}', size)}</p> : null}
         {blockedFeatures.length > 0 && (
           <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 max-h-36 overflow-y-auto" role="note">
             <p className="text-xs font-semibold text-amber-700 dark:text-amber-300 mb-1">{t('compatBlockedTitle')}</p>

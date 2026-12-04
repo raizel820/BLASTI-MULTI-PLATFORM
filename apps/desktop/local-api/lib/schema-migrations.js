@@ -59,7 +59,8 @@ const path = require('path')
 // every statement is guarded/tolerant so re-runs are harmless.
 // v12 = payment-settings transfer details (r21-6).
 // v13 = counter control (claim/heartbeat lease + control requests — r21-8).
-const LOCAL_SCHEMA_VERSION = 13
+// v14 = per-device new-user onboarding state (0.6.129).
+const LOCAL_SCHEMA_VERSION = 14
 
 /**
  * Incremental upgrade steps BETWEEN versions. Each step:
@@ -258,6 +259,20 @@ const MIGRATION_STEPS = [
       'CREATE INDEX IF NOT EXISTS "CounterControlRequest_counterId_idx" ON "CounterControlRequest"("counterId")',
       'CREATE INDEX IF NOT EXISTS "CounterControlRequest_agencyId_idx" ON "CounterControlRequest"("agencyId")',
       'CREATE INDEX IF NOT EXISTS "CounterControlRequest_status_expiresAt_idx" ON "CounterControlRequest"("status", "expiresAt")',
+    ],
+  },
+  {
+    // 0.6.129 — per-device new-user welcome-dialog state. The CLOUD API owns
+    // the first-session/new-device gate
+    // (DeviceRegistration.onboardingCompletedAt); the local mirror MUST carry
+    // the column because the shared Prisma client (regenerated from
+    // packages/db) now includes it and any local DeviceRegistration write
+    // would fail without it. Nullable / additive — data-preserving. Mirrors
+    // the schema v14 DDL in schema-init-sql.js and the desktop prisma schema.
+    version: 14,
+    name: 'device-onboarding-state (DeviceRegistration.onboardingCompletedAt — 0.6.129)',
+    statements: [
+      'ALTER TABLE "DeviceRegistration" ADD COLUMN "onboardingCompletedAt" DATETIME',
     ],
   },
 ]

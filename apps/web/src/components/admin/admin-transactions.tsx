@@ -577,7 +577,7 @@ export function AdminTransactions() {
         <Input type="date" value={toDate} onChange={(e) => { setToDate(e.target.value); setPage(0); }} className="w-40 h-10" dir="ltr" title={t('txDateTo') || 'To'} />
         {(search || fromDate || toDate) && (
           <Button size="sm" variant="ghost" className="h-9" onClick={() => { setSearch(''); setFromDate(''); setToDate(''); setPage(0); }}>
-            <X className="h-3.5 w-3.5 me-1" />{t('clear') || '✕'}
+            <X className="h-3.5 w-3.5 me-1" />{t('clearSearch')}
           </Button>
         )}
       </div>

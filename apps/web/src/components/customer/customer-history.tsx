@@ -613,13 +613,13 @@ export function CustomerHistory() {
                     {/* Duration grid */}
                     <div className="grid grid-cols-3 gap-2">
                       <div className="rounded-xl bg-emerald-50 dark:bg-emerald-900/20 p-2.5 text-center">
-                        <p className="text-[9px] text-muted-foreground font-medium">Last 1</p>
+                        <p className="text-[9px] text-muted-foreground font-medium">{t('lastN' as TranslationKeys, { n: '1' })}</p>
                         <p className="text-sm font-bold text-emerald-700 dark:text-emerald-400" dir="ltr">
                           {serviceStats.recentDurations?.last1 ? formatDuration(serviceStats.recentDurations.last1[0]) : '—'}
                         </p>
                       </div>
                       <div className="rounded-xl bg-teal-50 dark:bg-teal-900/20 p-2.5 text-center">
-                        <p className="text-[9px] text-muted-foreground font-medium">Last 3</p>
+                        <p className="text-[9px] text-muted-foreground font-medium">{t('lastN' as TranslationKeys, { n: '3' })}</p>
                         <p className="text-sm font-bold text-teal-700 dark:text-teal-400" dir="ltr">
                           {serviceStats.recentDurations?.last3
                             ? formatDuration(serviceStats.recentDurations.last3.reduce((a: number, b: number) => a + b, 0) / serviceStats.recentDurations.last3.length)
@@ -627,7 +627,7 @@ export function CustomerHistory() {
                         </p>
                       </div>
                       <div className="rounded-xl bg-cyan-50 dark:bg-cyan-900/20 p-2.5 text-center">
-                        <p className="text-[9px] text-muted-foreground font-medium">Last 5</p>
+                        <p className="text-[9px] text-muted-foreground font-medium">{t('lastN' as TranslationKeys, { n: '5' })}</p>
                         <p className="text-sm font-bold text-cyan-700 dark:text-cyan-400" dir="ltr">
                           {serviceStats.recentDurations?.last5
                             ? formatDuration(serviceStats.recentDurations.last5.reduce((a: number, b: number) => a + b, 0) / serviceStats.recentDurations.last5.length)
@@ -635,7 +635,7 @@ export function CustomerHistory() {
                         </p>
                       </div>
                       <div className="rounded-xl bg-amber-50 dark:bg-amber-900/20 p-2.5 text-center">
-                        <p className="text-[9px] text-muted-foreground font-medium">Last 10</p>
+                        <p className="text-[9px] text-muted-foreground font-medium">{t('lastN' as TranslationKeys, { n: '10' })}</p>
                         <p className="text-sm font-bold text-amber-700 dark:text-amber-400" dir="ltr">
                           {serviceStats.recentDurations?.last10
                             ? formatDuration(serviceStats.recentDurations.last10.reduce((a: number, b: number) => a + b, 0) / serviceStats.recentDurations.last10.length)

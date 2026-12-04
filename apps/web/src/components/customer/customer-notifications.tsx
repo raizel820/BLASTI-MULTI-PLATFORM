@@ -530,10 +530,10 @@ export function CustomerNotifications() {
               <button
                 key={f.value}
                 onClick={() => setActiveFilter(f.value)}
-                className={`flex items-center gap-1.5 px-3 h-8 rounded-full text-xs font-medium whitespace-nowrap transition-colors flex-shrink-0 ${
+                className={`flex items-center gap-1.5 px-3 h-8 rounded-full text-xs font-medium whitespace-nowrap transition-all flex-shrink-0 ${
                   active
-                    ? 'bg-emerald-600 text-white shadow-sm'
-                    : 'bg-muted/70 text-muted-foreground hover:bg-muted'
+                    ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow-sm shadow-emerald-500/30'
+                    : 'bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground'
                 }`}
               >
                 {f.label}

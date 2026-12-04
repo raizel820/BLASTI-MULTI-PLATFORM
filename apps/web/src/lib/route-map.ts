@@ -16,10 +16,14 @@ export const viewToUrl: Record<ViewName, string> = {
   'customer-favorites': '/customer/favorites',
   // Task 86: dedicated full-screen customer search.
   'customer-search': '/customer/search',
+  // 0.6.128: dedicated reservation page (service list → reserve now / more settings).
+  'customer-reservation': '/customer/reservation',
   'customer-settings': '/customer/settings',
   'customer-agency-profile': '/customer/agency-profile',
   'customer-branch-profile': '/customer/branch-profile',
-  'customer-sms-wallet': '/customer/sms-wallet',
+  // 'customer-sms-wallet' removed (UI audit R-6 — dead view, no render case;
+  // the ViewName union and the store hash map dropped it, this stale URL
+  // entry failed the Record<ViewName,string> typecheck).
   // Task 54-d: personal "My Analytics" module (doc-2 §38-44).
   'customer-analytics': '/customer/analytics',
   'customer-support': '/customer/support',
@@ -51,6 +55,12 @@ export const viewToUrl: Record<ViewName, string> = {
   'admin-billing-manager': '/admin/billing',
   // Billing 0.6.53 — public verify landing (hash-only, no filesystem route).
   'invoice-verify': '/invoice/verify',
+  // 0.6.142 — branch profiles view was missing from this Record (pre-existing
+  // type hole surfaced by the category-landing addition).
+  'agency-branches-profile': '/agency/branches-profile',
+  // 0.6.148 — public category landing pages (hash-only view, no filesystem
+  // route): the slug rides the hash tail (#/category/lawyers).
+  'category-landing': '/category',
   // Task 5-a: Agencies Management group. The role guard for all three is
   // inherited from the `admin-` prefix branch in getAllowedRolesForView
   // (SUPER_ADMIN only), same as every other admin view.
@@ -59,6 +69,13 @@ export const viewToUrl: Record<ViewName, string> = {
   'admin-services-management': '/admin/services-management',
   'admin-category-manager': '/admin/category-manager',
   'admin-category-language': '/admin/category-language',
+  // 0.6.61 — AI Translation Agent console (was in ViewName but missing here —
+  // failed the exhaustive Record<ViewName,string> typecheck).
+  'admin-translation-agent': '/admin/translation-agent',
+  // Legal & Agreements — SUPER_ADMIN console (documents + consent ledger).
+  // Role guard inherited from the `admin-` prefix branch in
+  // getAllowedRolesForView (SUPER_ADMIN only).
+  'admin-legal': '/admin/legal',
   'admin-audit': '/admin/audit',
   'admin-users': '/admin/users',
   'admin-analytics': '/admin/analytics',
@@ -134,7 +151,9 @@ export function getViewForUrl(pathname: string): ViewName {
  * Used by route pages for auth/role guards.
  */
 export function getAllowedRolesForView(view: ViewName): Array<'CUSTOMER' | 'AGENCY_STAFF' | 'AGENCY_OWNER' | 'SUPER_ADMIN'> {
-  if (view === 'landing' || view === 'login' || view === 'register') {
+  if (view === 'landing' || view === 'login' || view === 'register'
+    // 0.6.148 — public category landings are anonymous-first, like invoice-verify.
+    || view === 'category-landing') {
     return []; // No auth required
   }
   if (view.startsWith('customer-')) {

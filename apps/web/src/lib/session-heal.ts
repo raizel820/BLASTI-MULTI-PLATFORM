@@ -56,10 +56,38 @@ export function isElectronSessionContext(): boolean {
 }
 
 /**
+ * 0.6.142 — BOUNDED HEAL. The heal fetch previously had NO timeout: if the
+ * cloud accepted the connection but stalled on /api/auth/refresh-session,
+ * the AuthProvider full-screen boot spinner held the home page hostage
+ * indefinitely ("webpage stuck loading, server is fine, desktop/mobile log
+ * in normally" — desktop skips this path entirely and mobile usually
+ * revalidates on leg 1, which is why only the BROWSER hung). Every boot leg
+ * is now deadline-bounded; this one gets the same 8s ceiling as the others.
+ * AbortSignal.timeout is used when available (Chromium 103+, all current
+ * targets) with an AbortController+setTimeout fallback for older WebViews.
+ */
+const HEAL_TIMEOUT_MS = 8000;
+
+function healAbortSignal(): AbortSignal | undefined {
+  try {
+    if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+      return AbortSignal.timeout(HEAL_TIMEOUT_MS);
+    }
+  } catch { /* fall through to manual controller */ }
+  try {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), HEAL_TIMEOUT_MS);
+    return controller.signal;
+  } catch {
+    return undefined; // extremely old runtime — best effort, unbounded
+  }
+}
+
+/**
  * Try to obtain a fresh session using the httpOnly cookie ONLY.
  * Returns null when healing is impossible (Electron, network error,
- * endpoint missing, or the cookie is dead as well) — callers must treat
- * null as "no heal available" and fall back to their existing behavior.
+ * timeout, endpoint missing, or the cookie is dead as well) — callers must
+ * treat null as "no heal available" and fall back to their existing behavior.
  */
 export async function healSessionFromCookie(): Promise<HealedSession | null> {
   if (isElectronLike()) return null;
@@ -72,13 +100,14 @@ export async function healSessionFromCookie(): Promise<HealedSession | null> {
       method: 'POST',
       credentials: 'include', // cookie-only on purpose — NO Authorization header
       headers: { 'Content-Type': 'application/json' },
+      signal: healAbortSignal(),
     });
     if (!res.ok) return null; // 401 (cookie dead too), 404 (old server), …
     const data = await res.json().catch(() => null);
     if (!data?.success || !data?.token || !data?.user?.id) return null;
     return { token: data.token, user: data.user };
   } catch {
-    return null; // network error — never act destructively from here
+    return null; // network error / timeout — never act destructively from here
   }
 }
 

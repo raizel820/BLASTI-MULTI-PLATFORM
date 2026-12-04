@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
@@ -35,6 +36,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import {
+  ArrowLeftRight,
   Building2,
   Plus,
   Search,
@@ -47,6 +49,7 @@ import {
   CalendarClock,
   AlertTriangle,
   Infinity as InfinityIcon,
+  Info,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { motion } from 'framer-motion';
@@ -65,9 +68,44 @@ interface Agency {
   subscriptionStatus?: string;
   subscriptionStartsAt?: string | null;
   subscriptionExpiresAt?: string | null;
+  subscriptionPlanId?: string | null;
   createdAt: string;
   workingHoursStart?: string;
   workingHoursEnd?: string;
+}
+
+/** Slim plan shape for the change-subscription-plan picker (0.6.142). */
+interface SubscriptionPlanLite {
+  id: string;
+  name: string;
+  displayName: string;
+  displayNameAr?: string | null;
+  displayNameFr?: string | null;
+  price: number;
+  currency: string;
+  billingCycle: string;
+  maxBranches: number;
+  maxStaff: number;
+  monthlyTicketsCap: number;
+  maxCountersPerBranch?: number;
+  isActive: boolean;
+  isEnterprise: boolean;
+  sortOrder: number;
+}
+
+/** Quick-pick months for extend / plan-change (0.6.142 contract). */
+const MONTH_OPTIONS = [1, 3, 6, 12, 24, 36] as const;
+
+/** -1 → "Unlimited", 0 → "Blocked", else the number (0.6.142 contract). */
+function formatLimitValue(
+  value: number | null | undefined,
+  unlimitedLabel: string,
+  blockedLabel: string,
+): string {
+  if (value === null || value === undefined) return '—';
+  if (value === -1) return unlimitedLabel;
+  if (value === 0) return blockedLabel;
+  return String(value);
 }
 
 const statusOptions = [
@@ -102,10 +140,28 @@ export function AdminAgencies() {
   const [newCategory, setNewCategory] = useState('CLINIC');
   const [creating, setCreating] = useState(false);
 
-  // Extend subscription dialog state
+  // ── Extend subscription dialog state (0.6.142 rebuild: months OR days,
+  // amount in DZD billed, invoice note) ──
   const [extendTarget, setExtendTarget] = useState<Agency | null>(null);
+  const [extendOpen, setExtendOpen] = useState(false);
+  const [extendMode, setExtendMode] = useState<'months' | 'days'>('months');
+  const [extendMonths, setExtendMonths] = useState(1);
   const [extendDays, setExtendDays] = useState(30);
+  const [extendAmount, setExtendAmount] = useState(0);
+  const [extendNote, setExtendNote] = useState('');
   const [extending, setExtending] = useState(false);
+
+  // ── Change subscription plan dialog state (0.6.142) ──
+  const [changeTarget, setChangeTarget] = useState<Agency | null>(null);
+  const [changeOpen, setChangeOpen] = useState(false);
+  const [planOptions, setPlanOptions] = useState<SubscriptionPlanLite[]>([]);
+  const [plansLoading, setPlansLoading] = useState(false);
+  const [plansError, setPlansError] = useState<string | null>(null);
+  const [selectedPlanId, setSelectedPlanId] = useState('');
+  const [changeMonths, setChangeMonths] = useState(1);
+  const [changeAmount, setChangeAmount] = useState(0);
+  const [changeNote, setChangeNote] = useState('');
+  const [changing, setChanging] = useState(false);
 
   useEffect(() => {
     fetchAgencies();
@@ -186,61 +242,237 @@ export function AdminAgencies() {
     }
   };
 
-  // ─── Extend subscription ────────────────────────────────────────────────
-  // Opens the extend dialog with default 30 days. Quick presets let the admin
-  // pick 7 / 30 / 90 / 365 days without typing. The dialog posts to
-  // /api/admin/agencies/:id/extend-subscription which extends from the
-  // current expiry date (or from now if already expired).
+  // ─── Subscription helpers (0.6.142 rebuild) ─────────────────────────────
+  const unlimitedLabel = t('unlimited');
+  const blockedLabel = t('adminSubBlocked' as TranslationKeys);
+
+  const tierLabel = (agency: Agency) => {
+    const tier = (agency.subscriptionTier || agency.plan || 'BASIC').toUpperCase();
+    if (tier === 'PREMIUM') return t('premiumPlan');
+    if (tier === 'BASIC') return t('basicPlan');
+    return tier;
+  };
+
+  const statusBadge = (agency: Agency) => {
+    const s = agency.subscriptionStatus || agency.status;
+    const cls =
+      s === 'ACTIVE'
+        ? 'text-[10px] bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400 border-emerald-200'
+        : s === 'EXPIRED'
+          ? 'text-[10px] bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-400 border-red-200'
+          : s === 'PENDING'
+            ? 'text-[10px] bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400 border-amber-200'
+            : 'text-[10px] bg-gray-50 text-gray-700 dark:bg-gray-900/30 dark:text-gray-400 border-gray-200';
+    const label =
+      s === 'ACTIVE' ? t('active') : s === 'EXPIRED' ? t('expired') : s === 'PENDING' ? t('pending') : t('inactive');
+    return (
+      <Badge variant="outline" className={cls}>
+        {label}
+      </Badge>
+    );
+  };
+
+  const cycleLabel = (cycle: string) => {
+    switch (cycle) {
+      case 'MONTHLY': return t('monthly');
+      case 'YEARLY': return t('yearly');
+      case 'ONE_TIME': return t('oneTime');
+      default: return cycle;
+    }
+  };
+
+  const cycleDefaultMonths = (cycle: string) => (cycle === 'YEARLY' ? 12 : 1);
+
+  const localizedPlanName = (p: SubscriptionPlanLite) => {
+    if (lang === 'ar' && p.displayNameAr) return p.displayNameAr;
+    if (lang === 'fr' && p.displayNameFr) return p.displayNameFr;
+    return p.displayName || p.name;
+  };
+
+  const currentPlanOf = (agency: Agency | null): SubscriptionPlanLite | null =>
+    agency?.subscriptionPlanId
+      ? planOptions.find((p) => p.id === agency.subscriptionPlanId) ?? null
+      : null;
+
+  /** UPGRADE / DOWNGRADE / SAME vs the agency's current plan (sortOrder, then price). */
+  const directionFor = (candidate: SubscriptionPlanLite): 'UPGRADE' | 'DOWNGRADE' | 'SAME' | null => {
+    const current = currentPlanOf(changeTarget);
+    if (!current || !changeTarget) return null;
+    if (candidate.id === current.id) return 'SAME';
+    const so = (a: SubscriptionPlanLite) => a.sortOrder ?? 0;
+    const pr = (a: SubscriptionPlanLite) => a.price ?? 0;
+    if (so(candidate) !== so(current)) return so(candidate) > so(current) ? 'UPGRADE' : 'DOWNGRADE';
+    if (pr(candidate) !== pr(current)) return pr(candidate) > pr(current) ? 'UPGRADE' : 'DOWNGRADE';
+    return 'SAME';
+  };
+
+  const benefitLine = (p: SubscriptionPlanLite) => {
+    const fmt = (n: number | null | undefined) => formatLimitValue(n, unlimitedLabel, blockedLabel);
+    return [
+      `${fmt(p.maxBranches)} ${t('maxBranchesShort')}`,
+      `${fmt(p.maxCountersPerBranch)} ${t('adminSubCountersShort' as TranslationKeys)}`,
+      `${fmt(p.maxStaff)} ${t('maxStaffShort')}`,
+      `${fmt(p.monthlyTicketsCap)} ${t('adminSubTicketsShort' as TranslationKeys)}`,
+    ].join(' · ');
+  };
+
+  // ─── Extend subscription (0.6.142) ──────────────────────────────────────
+  // Posts /api/admin/agencies/:id/extend-subscription with { months | days,
+  // amount, note } — months extend from the current expiry date (or now if
+  // already expired). amount = DZD billed (0 = complimentary), note is free
+  // text shown on the generated invoice.
   const openExtendDialog = (agency: Agency) => {
     setExtendTarget(agency);
+    setExtendMode('months');
+    setExtendMonths(1);
     setExtendDays(30);
+    setExtendAmount(0);
+    setExtendNote('');
     setExtendOpen(true);
   };
 
-  const [extendOpen, setExtendOpen] = useState(false);
-
   const handleExtend = async () => {
     if (!extendTarget) return;
-    if (isNaN(extendDays) || extendDays <= 0) {
+    const durationOk = extendMode === 'months' ? extendMonths > 0 : extendDays > 0;
+    if (!durationOk) {
       toast.error(t('requiredField'));
       return;
     }
     setExtending(true);
     try {
-      const res = await apiFetch(
-        `/api/admin/agencies/${extendTarget.id}/extend-subscription`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ days: extendDays }),
-        },
-      );
+      const body: Record<string, unknown> = { amount: Number(extendAmount) || 0 };
+      if (extendNote.trim()) body.note = extendNote.trim();
+      if (extendMode === 'months') body.months = extendMonths;
+      else body.days = extendDays;
+
+      const res = await apiFetch(`/api/admin/agencies/${extendTarget.id}/extend-subscription`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
       if (res.ok) {
         const data = await res.json();
         toast.success(t('subscriptionExtended'));
-        setExtendOpen(false);
-        setExtendTarget(null);
-        fetchAgencies();
-        // Surface the new expiry date for confirmation
+        if (data?.invoice?.displayNumber) {
+          toast.success(t('adminSubInvoiceCreated' as TranslationKeys, { number: String(data.invoice.displayNumber) }));
+        }
+        // Surface the new expiry date (and remaining days) for confirmation
         if (data?.subscriptionExpiresAt) {
           try {
             const d = new Date(data.subscriptionExpiresAt).toLocaleDateString(
               lang === 'ar' ? 'ar-DZ' : lang === 'fr' ? 'fr-DZ' : 'en-US',
               { year: 'numeric', month: 'short', day: 'numeric' },
             );
-            toast.info(`${t('currentExpiry')}: ${d}`);
+            const days =
+              typeof data.daysRemaining === 'number'
+                ? ` · ${data.daysRemaining} ${t('daysRemaining')}`
+                : '';
+            toast.info(`${t('currentExpiry')}: ${d}${days}`);
           } catch {
             /* ignore */
           }
         }
+        setExtendOpen(false);
+        setExtendTarget(null);
+        fetchAgencies();
       } else {
-        const data = await res.json();
-        toast.error(data.error || t('error'));
+        let msg = t('error');
+        try {
+          const errData = await res.json();
+          if (errData?.error) msg = String(errData.error);
+        } catch { /* no body */ }
+        toast.error(msg);
       }
     } catch {
       toast.error(t('error'));
     } finally {
       setExtending(false);
+    }
+  };
+
+  // ─── Change subscription plan (0.6.142) ─────────────────────────────────
+  // POST /api/admin/agencies/:id/change-subscription-plan { planId, months?,
+  // amount?, note? } → { success, direction, invoice }.
+  const fetchPlanOptions = async () => {
+    setPlansLoading(true);
+    setPlansError(null);
+    try {
+      const res = await apiFetch('/api/admin/subscription-plans');
+      if (res.ok) {
+        const data = await res.json();
+        const rows: SubscriptionPlanLite[] = Array.isArray(data?.plans) ? data.plans : [];
+        // Active + non-enterprise plans first, then by sort order.
+        rows.sort((a, b) => {
+          const aOk = a.isActive && !a.isEnterprise ? 0 : 1;
+          const bOk = b.isActive && !b.isEnterprise ? 0 : 1;
+          return aOk - bOk || (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || (a.price ?? 0) - (b.price ?? 0);
+        });
+        setPlanOptions(rows);
+      } else {
+        let msg = t('error');
+        try {
+          const errData = await res.json();
+          if (errData?.error) msg = String(errData.error);
+        } catch { /* no body */ }
+        setPlansError(msg);
+      }
+    } catch {
+      setPlansError(t('error'));
+    } finally {
+      setPlansLoading(false);
+    }
+  };
+
+  const openChangeDialog = (agency: Agency) => {
+    setChangeTarget(agency);
+    setSelectedPlanId(agency.subscriptionPlanId || '');
+    setChangeMonths(1);
+    setChangeAmount(0);
+    setChangeNote('');
+    setChangeOpen(true);
+    void fetchPlanOptions();
+  };
+
+  const handleChangePlan = async () => {
+    if (!changeTarget || !selectedPlanId) return;
+    const selected = planOptions.find((p) => p.id === selectedPlanId) ?? null;
+    setChanging(true);
+    try {
+      const body: Record<string, unknown> = {
+        planId: selectedPlanId,
+        amount: Number(changeAmount) || 0,
+      };
+      if (changeNote.trim()) body.note = changeNote.trim();
+      if (selected && selected.billingCycle !== 'ONE_TIME') body.months = changeMonths;
+
+      const res = await apiFetch(`/api/admin/agencies/${changeTarget.id}/change-subscription-plan`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        toast.success(t('adminSubPlanChanged' as TranslationKeys));
+        if (data?.direction === 'UPGRADE') toast.info(t('upgrade'));
+        else if (data?.direction === 'DOWNGRADE') toast.info(t('downgrade'));
+        if (data?.invoice?.displayNumber) {
+          toast.success(t('adminSubInvoiceCreated' as TranslationKeys, { number: String(data.invoice.displayNumber) }));
+        }
+        setChangeOpen(false);
+        setChangeTarget(null);
+        fetchAgencies();
+      } else {
+        let msg = t('error');
+        try {
+          const errData = await res.json();
+          if (errData?.error) msg = String(errData.error);
+        } catch { /* no body */ }
+        toast.error(msg);
+      }
+    } catch {
+      toast.error(t('error'));
+    } finally {
+      setChanging(false);
     }
   };
 
@@ -500,6 +732,17 @@ export function AdminAgencies() {
                         <CalendarClock className="h-3.5 w-3.5 me-1" />
                         <span className="hidden sm:inline">{t('extendSubscription')}</span>
                       </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-8 px-3 border-teal-200 text-teal-700 hover:bg-teal-50 dark:border-teal-800 dark:text-teal-400 dark:hover:bg-teal-900/20"
+                        onClick={() => openChangeDialog(agency)}
+                        disabled={!!actionLoading || changing}
+                        title={t('adminSubChangePlan' as TranslationKeys)}
+                      >
+                        <ArrowLeftRight className="h-3.5 w-3.5 me-1" />
+                        <span className="hidden sm:inline">{t('adminSubChangePlan' as TranslationKeys)}</span>
+                      </Button>
                       {(agency.subscriptionStatus || agency.status) === 'ACTIVE' ? (
                         <Button
                           size="sm"
@@ -616,7 +859,7 @@ export function AdminAgencies() {
         </DialogContent>
       </Dialog>
 
-      {/* Extend Subscription Dialog */}
+      {/* ── Extend Subscription Dialog (0.6.142 rebuild) ── */}
       <Dialog
         open={extendOpen}
         onOpenChange={(open) => {
@@ -624,103 +867,151 @@ export function AdminAgencies() {
           if (!open) setExtendTarget(null);
         }}
       >
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-lg max-h-[92vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <CalendarClock className="h-5 w-5 text-emerald-600" />
               {t('extendSubscription')}
             </DialogTitle>
-            <DialogDescription>{t('extendSubscriptionDesc')}</DialogDescription>
+            <DialogDescription>{t('adminSubExtendDesc' as TranslationKeys)}</DialogDescription>
           </DialogHeader>
 
           {extendTarget && (
             <div className="space-y-4 py-2">
-              {/* Agency summary */}
-              <div className="rounded-xl border border-border/50 bg-muted/30 p-3 space-y-1.5">
+              {/* ── Subscription summary (tier / status / dates / days) ── */}
+              <div className="rounded-xl border border-border/50 bg-muted/30 p-3 space-y-2">
                 <div className="flex items-center gap-2">
-                  <Building2 className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+                  <Building2 className="h-4 w-4 text-muted-foreground shrink-0" />
                   <p className="text-sm font-semibold text-foreground truncate">{extendTarget.name}</p>
                 </div>
-                <div className="flex items-center gap-2 flex-wrap text-xs">
+                <div className="flex items-center gap-2 flex-wrap">
                   <Badge variant="outline" className="text-[10px]">
-                    {(extendTarget.subscriptionTier || extendTarget.plan || 'BASIC') === 'PREMIUM'
-                      ? t('premiumPlan')
-                      : t('basicPlan')}
+                    {tierLabel(extendTarget)}
                   </Badge>
-                  <Badge
-                    variant="outline"
-                    className={
-                      (extendTarget.subscriptionStatus || extendTarget.status) === 'ACTIVE'
-                        ? 'text-[10px] bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400 border-emerald-200'
-                        : (extendTarget.subscriptionStatus || extendTarget.status) === 'EXPIRED'
-                          ? 'text-[10px] bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-400 border-red-200'
-                          : 'text-[10px] bg-gray-50 text-gray-700 dark:bg-gray-900/30 dark:text-gray-400 border-gray-200'
-                    }
-                  >
-                    {(extendTarget.subscriptionStatus || extendTarget.status) === 'ACTIVE'
-                      ? t('active')
-                      : (extendTarget.subscriptionStatus || extendTarget.status) === 'EXPIRED'
-                        ? t('expired')
-                        : t('inactive')}
-                  </Badge>
+                  {statusBadge(extendTarget)}
                 </div>
-                <div className="flex items-center justify-between pt-1.5 border-t border-border/30">
-                  <span className="text-xs text-muted-foreground">{t('currentExpiry')}</span>
-                  <span className="text-xs font-medium text-foreground" dir="ltr">
-                    {extendTarget.subscriptionExpiresAt
-                      ? formatExpiryDate(extendTarget.subscriptionExpiresAt)
-                      : t('noExpirySet')}
-                  </span>
+                <div className="grid grid-cols-3 gap-2 pt-1.5 border-t border-border/30">
+                  <div>
+                    <p className="text-[10px] text-muted-foreground">{t('adminSubStartDate' as TranslationKeys)}</p>
+                    <p className="text-xs font-medium text-foreground" dir="ltr">
+                      {extendTarget.subscriptionStartsAt ? formatExpiryDate(extendTarget.subscriptionStartsAt) : '—'}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] text-muted-foreground">{t('currentExpiry')}</p>
+                    <p className="text-xs font-medium text-foreground" dir="ltr">
+                      {extendTarget.subscriptionExpiresAt
+                        ? formatExpiryDate(extendTarget.subscriptionExpiresAt)
+                        : t('noExpirySet')}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] text-muted-foreground">{t('daysRemaining')}</p>
+                    <p className="text-xs font-medium text-foreground" dir="ltr">
+                      {getDaysRemaining(extendTarget) ?? '—'}
+                    </p>
+                  </div>
                 </div>
+                {/* Dormant notice — non-ACTIVE subscriptions can log in but only settings work */}
+                {(extendTarget.subscriptionStatus || extendTarget.status) !== 'ACTIVE' && (
+                  <div className="flex items-start gap-1.5 text-[11px] text-amber-700 dark:text-amber-400">
+                    <Info className="h-3 w-3 mt-0.5 shrink-0" />
+                    <span>{t('adminSubDormantNotice' as TranslationKeys)}</span>
+                  </div>
+                )}
               </div>
 
-              {/* Days input */}
-              <div className="space-y-2">
-                <Label>{t('daysToExtend')}</Label>
+              {/* ── Duration mode: months OR custom days ── */}
+              <div className="grid grid-cols-2 gap-2">
+                <Button
+                  type="button"
+                  variant={extendMode === 'months' ? 'default' : 'outline'}
+                  className={`min-h-[44px] rounded-xl ${extendMode === 'months' ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'border-emerald-200 text-emerald-600 dark:border-emerald-800'}`}
+                  onClick={() => setExtendMode('months')}
+                >
+                  {t('months')}
+                </Button>
+                <Button
+                  type="button"
+                  variant={extendMode === 'days' ? 'default' : 'outline'}
+                  className={`min-h-[44px] rounded-xl ${extendMode === 'days' ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'border-emerald-200 text-emerald-600 dark:border-emerald-800'}`}
+                  onClick={() => setExtendMode('days')}
+                >
+                  {t('daysToExtend')}
+                </Button>
+              </div>
+
+              {extendMode === 'months' ? (
+                <div className="space-y-2">
+                  <Label>{t('months')}</Label>
+                  <div className="grid grid-cols-6 gap-2">
+                    {MONTH_OPTIONS.map((m) => (
+                      <Button
+                        key={m}
+                        type="button"
+                        variant={extendMonths === m ? 'default' : 'outline'}
+                        className={`min-h-[44px] rounded-xl px-1 text-xs font-semibold ${
+                          extendMonths === m
+                            ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                            : 'border-emerald-200 text-emerald-600 hover:bg-emerald-50 dark:border-emerald-800 dark:hover:bg-emerald-900/20'
+                        }`}
+                        onClick={() => setExtendMonths(m)}
+                      >
+                        {m}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <Label>{t('daysToExtend')}</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    value={extendDays}
+                    onChange={(e) => setExtendDays(Math.max(1, Math.trunc(Number(e.target.value)) || 0))}
+                    className="h-11 min-h-[44px]"
+                    inputMode="numeric"
+                  />
+                </div>
+              )}
+
+              {/* ── Amount billed ── */}
+              <div className="space-y-1.5">
+                <Label>{t('adminSubAmount' as TranslationKeys)}</Label>
                 <Input
                   type="number"
-                  min={1}
-                  value={extendDays}
-                  onChange={(e) => setExtendDays(parseInt(e.target.value, 10) || 0)}
-                  className="h-11"
+                  min={0}
+                  value={extendAmount}
+                  onChange={(e) => setExtendAmount(Math.max(0, Number(e.target.value) || 0))}
+                  className="h-11 min-h-[44px]"
+                  inputMode="numeric"
                 />
+                <p className="text-[10px] text-muted-foreground">{t('adminSubAmountHint' as TranslationKeys)}</p>
               </div>
 
-              {/* Quick preset buttons */}
-              <div className="grid grid-cols-4 gap-2">
-                {[7, 30, 90, 365].map((d) => (
-                  <Button
-                    key={d}
-                    type="button"
-                    variant={extendDays === d ? 'default' : 'outline'}
-                    size="sm"
-                    className={`h-9 ${
-                      extendDays === d
-                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                        : 'border-emerald-200 text-emerald-600 hover:bg-emerald-50 dark:border-emerald-800 dark:hover:bg-emerald-900/20'
-                    }`}
-                    onClick={() => setExtendDays(d)}
-                  >
-                    {d}
-                    <span className="text-[10px] ms-0.5 opacity-70">
-                      {d === 365
-                        ? lang === 'ar'
-                          ? 'سنة'
-                          : lang === 'fr'
-                            ? 'an'
-                            : 'y'
-                        : lang === 'ar'
-                          ? 'ي'
-                          : lang === 'fr'
-                            ? 'j'
-                            : 'd'}
-                    </span>
-                  </Button>
-                ))}
+              {/* ── Invoice note ── */}
+              <div className="space-y-1.5">
+                <Label>{t('adminSubNote' as TranslationKeys)}</Label>
+                <Textarea
+                  value={extendNote}
+                  onChange={(e) => setExtendNote(e.target.value)}
+                  rows={2}
+                  className="rounded-xl min-h-[44px]"
+                />
+                <p className="text-[10px] text-muted-foreground">{t('adminSubNoteHint' as TranslationKeys)}</p>
               </div>
+
+              {/* ── No-bill warning (amount 0 + empty note) ── */}
+              {Number(extendAmount) === 0 && !extendNote.trim() && (
+                <div className="flex items-start gap-2 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 p-3 text-xs text-amber-700 dark:text-amber-400">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                  <span>{t('adminSubNoBillWarning' as TranslationKeys)}</span>
+                </div>
+              )}
 
               {/* New expiry preview */}
-              {extendDays > 0 && (
+              {(extendMode === 'months' ? extendMonths > 0 : extendDays > 0) && (
                 <div className="flex items-center justify-between text-xs p-2.5 rounded-lg bg-emerald-50/50 dark:bg-emerald-900/10">
                   <span className="text-muted-foreground">
                     {lang === 'ar' ? 'تاريخ الانتهاء الجديد' : lang === 'fr' ? 'Nouvelle expiration' : 'New expiry'}
@@ -732,7 +1023,8 @@ export function AdminAgencies() {
                         new Date(extendTarget.subscriptionExpiresAt) > new Date()
                           ? new Date(extendTarget.subscriptionExpiresAt)
                           : new Date();
-                      base.setDate(base.getDate() + extendDays);
+                      if (extendMode === 'months') base.setMonth(base.getMonth() + extendMonths);
+                      else base.setDate(base.getDate() + extendDays);
                       return formatExpiryDate(base.toISOString());
                     })()}
                   </span>
@@ -742,13 +1034,13 @@ export function AdminAgencies() {
           )}
 
           <DialogFooter>
-            <Button variant="outline" onClick={() => setExtendOpen(false)} disabled={extending}>
+            <Button variant="outline" onClick={() => setExtendOpen(false)} disabled={extending} className="min-h-[44px]">
               {t('cancel')}
             </Button>
             <Button
-              className="bg-emerald-600 hover:bg-emerald-700 text-white"
-              onClick={handleExtend}
-              disabled={extending || extendDays <= 0}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white min-h-[44px]"
+              onClick={() => void handleExtend()}
+              disabled={extending || (extendMode === 'months' ? extendMonths <= 0 : extendDays <= 0)}
             >
               {extending ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -756,6 +1048,210 @@ export function AdminAgencies() {
                 <CalendarClock className="h-4 w-4 me-1.5" />
               )}
               {t('extendSubscription')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Change Subscription Plan Dialog (0.6.142) ── */}
+      <Dialog
+        open={changeOpen}
+        onOpenChange={(open) => {
+          setChangeOpen(open);
+          if (!open) setChangeTarget(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-lg max-h-[92vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <ArrowLeftRight className="h-5 w-5 text-teal-600" />
+              {t('adminSubChangePlan' as TranslationKeys)}
+            </DialogTitle>
+            <DialogDescription>{t('adminSubChangePlanDesc' as TranslationKeys)}</DialogDescription>
+          </DialogHeader>
+
+          {changeTarget && (
+            <div className="space-y-4 py-2">
+              {/* Current subscription summary */}
+              <div className="rounded-xl border border-border/50 bg-muted/30 p-3 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Building2 className="h-4 w-4 text-muted-foreground shrink-0" />
+                  <p className="text-sm font-semibold text-foreground truncate">{changeTarget.name}</p>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <Badge variant="outline" className="text-[10px]">
+                    {tierLabel(changeTarget)}
+                  </Badge>
+                  {statusBadge(changeTarget)}
+                </div>
+              </div>
+
+              {/* Plan radio list — active + non-enterprise first */}
+              <div className="space-y-2">
+                <Label>{t('adminSubSelectPlan' as TranslationKeys)}</Label>
+                {plansLoading ? (
+                  <div className="space-y-2">
+                    <Skeleton className="h-16 rounded-xl" />
+                    <Skeleton className="h-16 rounded-xl" />
+                    <Skeleton className="h-16 rounded-xl" />
+                  </div>
+                ) : plansError ? (
+                  <div className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-900/20 p-3 space-y-2">
+                    <p className="text-xs text-rose-700 dark:text-rose-400 flex items-start gap-1.5">
+                      <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                      {plansError}
+                    </p>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-9 min-h-[36px] rounded-lg"
+                      onClick={() => void fetchPlanOptions()}
+                    >
+                      {t('refresh')}
+                    </Button>
+                  </div>
+                ) : planOptions.length === 0 ? (
+                  <p className="text-xs text-muted-foreground py-3 text-center">{t('noSubscriptionPlans')}</p>
+                ) : (
+                  <div className="space-y-2" role="radiogroup" aria-label={t('adminSubSelectPlan' as TranslationKeys)}>
+                    {planOptions.map((p) => {
+                      const dir = directionFor(p);
+                      const selected = selectedPlanId === p.id;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          onClick={() => {
+                            setSelectedPlanId(p.id);
+                            setChangeMonths(cycleDefaultMonths(p.billingCycle));
+                          }}
+                          className={`w-full min-h-[64px] text-start rounded-xl border p-3 transition-colors ${
+                            selected
+                              ? 'border-teal-500 dark:border-teal-600 bg-teal-50/60 dark:bg-teal-900/20 ring-1 ring-teal-500/40'
+                              : 'border-border bg-background hover:bg-muted/40'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold text-foreground truncate">{localizedPlanName(p)}</p>
+                              <p className="text-[11px] text-muted-foreground truncate mt-0.5">{benefitLine(p)}</p>
+                            </div>
+                            <div className="text-end shrink-0 space-y-1">
+                              <p className="text-xs font-bold text-foreground" dir="ltr">
+                                {Number(p.price) === 0
+                                  ? t('free')
+                                  : `${Number(p.price).toLocaleString()} ${p.currency || 'DZD'}`}
+                              </p>
+                              <div className="flex items-center gap-1 justify-end flex-wrap">
+                                <Badge variant="outline" className="text-[9px]">
+                                  {cycleLabel(p.billingCycle)}
+                                </Badge>
+                                {dir === 'UPGRADE' && (
+                                  <Badge className="text-[9px] bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">
+                                    {t('upgrade')}
+                                  </Badge>
+                                )}
+                                {dir === 'DOWNGRADE' && (
+                                  <Badge className="text-[9px] bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                                    {t('downgrade')}
+                                  </Badge>
+                                )}
+                                {dir === 'SAME' && (
+                                  <Badge variant="outline" className="text-[9px]">
+                                    {t('adminSubSamePlan' as TranslationKeys)}
+                                  </Badge>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Duration (hidden for ONE_TIME plans) */}
+              {(() => {
+                const selected = planOptions.find((p) => p.id === selectedPlanId) ?? null;
+                if (!selected || selected.billingCycle === 'ONE_TIME') return null;
+                return (
+                  <div className="space-y-2">
+                    <Label>{t('adminSubDuration' as TranslationKeys)}</Label>
+                    <div className="flex flex-wrap gap-2">
+                      {MONTH_OPTIONS.map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setChangeMonths(m)}
+                          aria-pressed={changeMonths === m}
+                          className={`min-h-[44px] px-3 rounded-xl text-xs font-medium border transition-colors ${
+                            changeMonths === m
+                              ? 'bg-teal-600 border-teal-600 text-white'
+                              : 'border-border text-muted-foreground hover:bg-muted/50'
+                          }`}
+                        >
+                          {m} {t('months')}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Amount billed */}
+              <div className="space-y-1.5">
+                <Label>{t('adminSubAmount' as TranslationKeys)}</Label>
+                <Input
+                  type="number"
+                  min={0}
+                  value={changeAmount}
+                  onChange={(e) => setChangeAmount(Math.max(0, Number(e.target.value) || 0))}
+                  className="h-11 min-h-[44px]"
+                  inputMode="numeric"
+                />
+                <p className="text-[10px] text-muted-foreground">{t('adminSubAmountHint' as TranslationKeys)}</p>
+              </div>
+
+              {/* Invoice note */}
+              <div className="space-y-1.5">
+                <Label>{t('adminSubNote' as TranslationKeys)}</Label>
+                <Textarea
+                  value={changeNote}
+                  onChange={(e) => setChangeNote(e.target.value)}
+                  rows={2}
+                  className="rounded-xl min-h-[44px]"
+                />
+                <p className="text-[10px] text-muted-foreground">{t('adminSubNoteHint' as TranslationKeys)}</p>
+              </div>
+
+              {/* No-bill warning (amount 0 + empty note) */}
+              {Number(changeAmount) === 0 && !changeNote.trim() && (
+                <div className="flex items-start gap-2 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 p-3 text-xs text-amber-700 dark:text-amber-400">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                  <span>{t('adminSubNoBillWarning' as TranslationKeys)}</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setChangeOpen(false)} disabled={changing} className="min-h-[44px]">
+              {t('cancel')}
+            </Button>
+            <Button
+              className="bg-teal-600 hover:bg-teal-700 text-white min-h-[44px]"
+              onClick={() => void handleChangePlan()}
+              disabled={changing || !selectedPlanId}
+            >
+              {changing ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <ArrowLeftRight className="h-4 w-4 me-1.5" />
+              )}
+              {t('adminSubChangePlan' as TranslationKeys)}
             </Button>
           </DialogFooter>
         </DialogContent>

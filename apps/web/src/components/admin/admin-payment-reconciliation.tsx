@@ -18,6 +18,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { apiFetch } from '@/lib/api-fetch';
 import { useLanguage } from '@/hooks/use-language';
+import { type TranslationKeys } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -140,7 +141,7 @@ export function AdminPaymentReconciliation() {
         setReconReport(data.data);
       }
     } catch {
-      toast.error('Failed to load reconciliation report');
+      toast.error(t('reconReportLoadFailed' as TranslationKeys));
     } finally {
       setLoadingReport(false);
     }
@@ -162,14 +163,14 @@ export function AdminPaymentReconciliation() {
       if (res.ok) {
         const data = await res.json();
         setReconResult(data.data);
-        toast.success(`Reconciliation complete for ${reconDate}`);
+        toast.success(t('reconciliationCompleteFor' as TranslationKeys, { d: reconDate }));
         await fetchReport(reconDate);
       } else {
         const data = await res.json();
         toast.error(data.error || 'Reconciliation failed');
       }
     } catch {
-      toast.error('Reconciliation failed');
+      toast.error(t('reconciliationFailed' as TranslationKeys));
     } finally {
       setRunningRecon(false);
     }
@@ -185,7 +186,7 @@ export function AdminPaymentReconciliation() {
         setUnreconciled(data.data);
       }
     } catch {
-      toast.error('Failed to load unreconciled transactions');
+      toast.error(t('reconUnreconciledLoadFailed' as TranslationKeys));
     } finally {
       setLoadingUnreconciled(false);
     }

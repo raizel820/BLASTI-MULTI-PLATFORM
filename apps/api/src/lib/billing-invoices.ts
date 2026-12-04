@@ -295,6 +295,127 @@ export async function ensureInvoiceForTransaction(
   return created
 }
 
+// ─── Admin subscription adjustment invoices (0.6.142) ──────────────────────
+
+/**
+ * Create the "former bill" the ADMIN attaches to a manual subscription
+ * action (extend / upgrade / downgrade). Unlike the ensure* creators above,
+ * this is NOT tied to a settled Transaction — the admin action IS the
+ * source — so it uses a dedicated `ADMIN_ADJUSTMENT` sourceType with a
+ * synthetic unique sourceId (Invoice.sourceId is @unique) and carries the
+ * admin's NOTE inside detailsSnapshot (rendered in the invoice preview and
+ * visible to the agency in its invoice section).
+ *
+ * amount: 0 = courtesy/complimentary action (still documented); > 0 = the
+ * billed amount the agency owes / was charged for the change.
+ */
+export async function createAdminSubscriptionInvoice(
+  agency: {
+    id: string
+    name: string
+    customCode: string
+    address: string | null
+    city: string
+    wilaya: string
+    phone: string | null
+    email: string | null
+    ownerId: string
+    legalNif: string | null
+    legalNis: string | null
+    legalRib: string | null
+    legalRc: string | null
+    legalServicePhone: string | null
+    legalName: string | null
+    legalAddress: string | null
+  },
+  payload: {
+    action: 'EXTEND' | 'PLAN_CHANGE'
+    amount?: number
+    note?: string
+    adminId: string
+    adminName?: string
+    details?: Record<string, unknown>
+  },
+): Promise<{ id: string; year: number; number: number } | null> {
+  const amount = Math.max(0, Math.round(Number(payload.amount ?? 0)))
+  const note = (payload.note || '').trim()
+  if (amount === 0 && !note) return null // nothing to document — no bill
+
+  const issuer = await getBlastiLegalInfo()
+  const token = generateVerificationToken()
+  const year = new Date().getFullYear()
+  const sourceId = `admin-adj-${randomBytes(12).toString('hex')}` // unique, no payment row
+
+  const details = {
+    kind: 'ADMIN_ADJUSTMENT',
+    action: payload.action,
+    note,
+    adminId: payload.adminId,
+    adminName: payload.adminName || '',
+    issuedAt: new Date().toISOString(),
+    ...(payload.details || {}),
+  }
+
+  const created = await db.$transaction(async (tx) => {
+    let next: number
+    const counter = await tx.invoiceCounter.findUnique({ where: { year } })
+    if (!counter) {
+      await tx.invoiceCounter.create({ data: { year, lastNumber: 1 } })
+      next = 1
+    } else {
+      const updated = await tx.invoiceCounter.update({
+        where: { year },
+        data: { lastNumber: { increment: 1 } },
+      })
+      next = updated.lastNumber
+    }
+
+    return tx.invoice.create({
+      data: {
+        number: next,
+        year,
+        sourceType: 'ADMIN_ADJUSTMENT',
+        sourceId,
+        agencyId: agency.id,
+        userId: agency.ownerId,
+        recipientType: 'AGENCY',
+        recipientName: agency.name,
+        issuerSnapshot: JSON.stringify(issuer),
+        recipientSnapshot: JSON.stringify(buildAgencySnapshot(agency)),
+        detailsSnapshot: JSON.stringify(details),
+        amount,
+        currency: 'DZD',
+        status: 'ISSUED',
+        verificationToken: token,
+        issuedBy: `ADMIN:${payload.adminId}`,
+      },
+      select: { id: true, year: true, number: true },
+    })
+  })
+
+  try {
+    await db.auditLog.create({
+      data: {
+        action: 'INVOICE_ISSUED',
+        entityType: 'INVOICE',
+        entityId: created.id,
+        details: JSON.stringify({
+          displayNumber: formatInvoiceNumber(created.year, created.number),
+          sourceType: 'ADMIN_ADJUSTMENT',
+          sourceId,
+          agencyId: agency.id,
+          amount,
+          action: payload.action,
+        }),
+      },
+    })
+  } catch (err) {
+    console.warn('[billing] Failed to write INVOICE_ISSUED audit log:', err)
+  }
+
+  return created
+}
+
 /**
  * Ensure an invoice exists for an approved `SmsPurchase` (customer or user
  * SMS credit pack). Idempotent.

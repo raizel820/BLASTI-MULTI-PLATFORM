@@ -55,8 +55,12 @@ export interface AdminDownloadResult {
  * outside this task's writable scope — the contract was read, not modified).
  * Returns the Authorization header for native shells and the web Bearer
  * primary; SSR returns {} (no download UI runs server-side).
+ *
+ * 0.6.147 — EXPORTED: the upload helper (admin-upload.ts) used to carry a
+ * VERBATIM copy of this function; both binary-fetch helpers now share ONE
+ * implementation (single source of truth for the per-shell auth contract).
  */
-function directAuthHeaders(): Record<string, string> {
+export function directAuthHeaders(): Record<string, string> {
   if (typeof window === 'undefined') return {};
 
   const readLocal = (key: string): string | null => {
@@ -156,6 +160,67 @@ export async function downloadAdminStorageFile(
       a.remove();
     } finally {
       // Revoke on the next tick — Safari cancels in-flight writes otherwise.
+      setTimeout(() => URL.revokeObjectURL(objUrl), 10_000);
+    }
+    return { ok: true, status: res.status, filename };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+/**
+ * 0.6.147 — MULTI-SELECT batch download: streams ONE zip archive of the
+ * selected storage paths (POST /api/admin/storage/download-batch — stored
+ * level 0 server-side, artifacts are already-compressed binaries). Resolves
+ * with an honest result; callers decide the toast. Never throws for HTTP
+ * failures.
+ */
+export async function downloadAdminStorageBatch(
+  paths: string[],
+  fallbackName = 'blasti-artifacts.zip',
+): Promise<AdminDownloadResult> {
+  if (typeof window === 'undefined') {
+    return { ok: false, status: 0, error: 'Client-only' };
+  }
+  if (!paths.length) {
+    return { ok: false, status: 400, error: 'No files selected' };
+  }
+  try {
+    const url = buildCloudUrl('/api/admin/storage/download-batch');
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { ...directAuthHeaders(), 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ paths }),
+    });
+
+    if (!res.ok) {
+      let error = `HTTP ${res.status}`;
+      try {
+        const body = (await res.json()) as { error?: unknown };
+        if (body && typeof body.error === 'string' && body.error) error = body.error;
+      } catch { /* non-JSON error body — keep the HTTP status text */ }
+      return { ok: false, status: res.status, error };
+    }
+
+    const blob = await res.blob();
+    const filename = filenameFromDisposition(res.headers.get('content-disposition')) || fallbackName;
+    const objUrl = URL.createObjectURL(blob);
+    try {
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = filename;
+      a.rel = 'noopener';
+      a.style.position = 'fixed';
+      a.style.opacity = '0';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } finally {
       setTimeout(() => URL.revokeObjectURL(objUrl), 10_000);
     }
     return { ok: true, status: res.status, filename };

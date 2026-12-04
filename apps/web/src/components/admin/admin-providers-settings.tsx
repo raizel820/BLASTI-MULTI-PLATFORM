@@ -607,11 +607,23 @@ const extractVars = (text: string): string[] => {
  * preview iframe shows the real logos even when the API has no
  * PUBLIC_BASE_URL set (dev/sandbox). Behind the gateway the base is '' and
  * the relative URL routes correctly; in local dev it becomes :3003.
+ *
+ * 0.6.131 — ALSO rewrites the MIME cid: reference (blasti-app-logo) to the
+ * served /api/branding/logo URL. A browser cannot resolve `cid:` — the
+ * preview iframe used to show an EMPTY placeholder where the app logo
+ * belongs (the server-side preview already swaps cid → data-URI; this is
+ * the client safety net for any HTML that still carries the cid form).
  */
+const APP_LOGO_CID = 'blasti-app-logo';
 const withAbsoluteAssetUrls = (html: string): string => {
+  let out = html;
+  // Safety net: cid: → served logo URL (only when the page origin can reach /api)
+  if (out.includes(`cid:${APP_LOGO_CID}`)) {
+    out = out.split(`cid:${APP_LOGO_CID}`).join('/api/branding/logo');
+  }
   const base = getApiBaseUrl().replace(/\/+$/, '');
-  if (!base) return html;
-  return html.replace(/(src|href)="\/(api\/[^"]*)"/g, `$1="${base}/$2"`);
+  if (!base) return out;
+  return out.replace(/(src|href)="\/(api\/[^"]*)"/g, `$1="${base}/$2"`);
 };
 
 /** Build the editable form state for a channel from its masked config */

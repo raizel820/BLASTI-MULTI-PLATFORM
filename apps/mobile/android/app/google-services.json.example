@@ -10,7 +10,7 @@
       "client_info": {
         "mobilesdk_app_id": "1:000000000000:android:REPLACE_WITH_REAL_APP_ID",
         "android_client_info": {
-          "package_name": "com.blasti.mobile"
+          "package_name": "com.blasti.dz"
         }
       },
       "oauth_client": [],

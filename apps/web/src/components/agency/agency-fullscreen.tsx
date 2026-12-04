@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useAppStore } from '@/store/use-app-store';
 import { useLanguage } from '@/hooks/use-language';
 import { useRealtime } from '@/hooks/use-realtime';
-import { isRTL } from '@/i18n';
+import { isRTL, type TranslationKeys } from '@/i18n';
 import { getProxiedUrl } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -36,6 +36,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
 import {
   PhoneCall,
   UserPlus,
@@ -65,6 +66,7 @@ import {
   LogIn,
   Plus,
   AlertTriangle,
+  CalendarClock,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
@@ -428,7 +430,8 @@ export function AgencyFullscreen() {
   const fetchCounters = useCallback(async () => {
     if (!agencyId) return;
     try {
-      const res = await apiFetch(`/api/agency/branches?agencyId=${encodeURIComponent(agencyId)}`);
+      // 0.6.126 — cacheTtl 0: the counter picker must reflect claims/leases instantly.
+      const res = await apiFetch(`/api/agency/branches?agencyId=${encodeURIComponent(agencyId)}`, { cacheTtl: 0 });
       if (!res.ok) return;
       const data = await res.json();
       // Task 45 root cause: apiClient's parseResponse auto-unwrap collapses
@@ -438,7 +441,7 @@ export function AgencyFullscreen() {
       const branchRows = unwrapListPayload<{ id: string; name: string }>(data, ['branches']);
       const allCounters: CounterOption[] = [];
       for (const branch of branchRows) {
-        const cRes = await apiFetch(`/api/agency/branches/${branch.id}/counters`);
+        const cRes = await apiFetch(`/api/agency/branches/${branch.id}/counters`, { cacheTtl: 0 });
         if (!cRes.ok) continue;
         const cData = await cRes.json();
         const list: Array<Record<string, unknown>> = unwrapListPayload(cData, ['counters', 'data']);
@@ -654,6 +657,13 @@ export function AgencyFullscreen() {
   const [walkInServiceId, setWalkInServiceId] = useState('');
   const [walkInLoading, setWalkInLoading] = useState(false);
   const [walkInResult, setWalkInResult] = useState<WalkInResult | null>(null);
+  // 0.6.149 — custom reservation slot (optional future date & time): off =
+  // immediate ticket (historic behavior); on = scheduled walk-in that the
+  // existing FUTURE_DATE / FIXED_TIME_LATER callable machinery holds back
+  // until the slot arrives.
+  const [walkInScheduleEnabled, setWalkInScheduleEnabled] = useState(false);
+  const [walkInDate, setWalkInDate] = useState('');
+  const [walkInTime, setWalkInTime] = useState('');
 
   // QR dialog (agency code)
   const [qrOpen, setQrOpen] = useState(false);
@@ -691,7 +701,11 @@ export function AgencyFullscreen() {
   const fetchQueue = useCallback(async () => {
     if (!agencyId) return;
     try {
-      const res = await apiFetch(`/api/agency/queue?agencyId=${encodeURIComponent(agencyId)}&status=WAITING,CALLED`);
+      // 0.6.126 — cacheTtl 0: the queue display must NEVER read the 30s GET
+      // cache. Realtime handlers + the 5s poll both land here; a cached hit
+      // meant the fullscreen only moved on the ~30s TTL cadence (field fault:
+      // "queue list in full screen mode not updating in Realtime").
+      const res = await apiFetch(`/api/agency/queue?agencyId=${encodeURIComponent(agencyId)}&status=WAITING,CALLED`, { cacheTtl: 0 });
       if (res.ok) {
         const data = await res.json();
         const rawEntries: QueueEntry[] = data.entries ?? data.reservations ?? [];
@@ -716,7 +730,8 @@ export function AgencyFullscreen() {
   const fetchStats = useCallback(async () => {
     if (!agencyId) return;
     try {
-      const res = await apiFetch(`/api/agency/stats?agencyId=${encodeURIComponent(agencyId)}`);
+      // 0.6.126 — cacheTtl 0 (see fetchQueue): live serving stats bypass the cache.
+      const res = await apiFetch(`/api/agency/stats?agencyId=${encodeURIComponent(agencyId)}`, { cacheTtl: 0 });
       if (res.ok) {
         const data = await res.json();
         setStats(data);
@@ -730,7 +745,7 @@ export function AgencyFullscreen() {
   const fetchServices = useCallback(async () => {
     if (!agencyId) return;
     try {
-      const res = await apiFetch(`/api/agency/services?agencyId=${encodeURIComponent(agencyId)}`);
+      const res = await apiFetch(`/api/agency/services?agencyId=${encodeURIComponent(agencyId)}`, { cacheTtl: 0 });
       if (res.ok) {
         const data = await res.json();
         setServices(data.services ?? []);
@@ -769,7 +784,7 @@ export function AgencyFullscreen() {
   // (same ladder: /api/discover LAN IP → non-loopback origin → cloud URL).
   const openWalkInQrDialog = async (entry: QueueEntry | WalkInResult) => {
     if (!entry.importToken) {
-      toast.error('No QR token available for this walk-in customer');
+      toast.error(t('walkInNoQrToken' as TranslationKeys));
       return;
     }
     setWalkInQrEntry(entry);
@@ -1331,11 +1346,34 @@ export function AgencyFullscreen() {
   const handleWalkInSubmit = async () => {
     if (!agencyId || !walkInName.trim() || !walkInServiceId) return;
     if (guardSubscription()) return;
+    // 0.6.149 — custom slot guard: scheduled walk-ins need a non-past date.
+    let slotDate = '';
+    let slotTime = '';
+    if (walkInScheduleEnabled) {
+      slotDate = walkInDate;
+      slotTime = walkInTime;
+      if (!slotDate) {
+        toast.error(t('walkInSlotInvalidDate') as string || 'A reservation date is required');
+        return;
+      }
+      const now = new Date();
+      const todayLocal = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      if (slotDate < todayLocal) {
+        toast.error(t('walkInSlotInvalidDate') as string || 'A past date cannot be selected');
+        return;
+      }
+    }
     setWalkInLoading(true);
     try {
       const res = await apiFetch('/api/agency/queue/walk-in', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ agencyId, customerName: walkInName.trim(), serviceId: walkInServiceId }),
+        body: JSON.stringify({
+          agencyId,
+          customerName: walkInName.trim(),
+          serviceId: walkInServiceId,
+          ...(slotDate ? { reservedDate: slotDate } : {}),
+          ...(slotTime ? { preferredTime: slotTime } : {}),
+        }),
       });
       if (res.ok) {
         const data = await res.json();
@@ -1397,9 +1435,38 @@ export function AgencyFullscreen() {
     setTicketOpen(true);
   };
 
+  /**
+   * SECURITY (0.6.126 audit T1-10): the live ticket DOM is serialized via
+   * innerHTML and re-parsed by document.write into a same-origin popup that
+   * ALSO carries an inline <script> — any future attribute-context
+   * interpolation of user data (walk-in name/phone are staff-typed) in that
+   * DOM becomes a same-origin XSS. The serialized markup is now sanitized
+   * through a DOMParser pass BEFORE it is written: script/style/link/meta/
+   * iframe/object/embed nodes and every on* attribute are stripped, so the
+   * print output keeps its layout but cannot carry executable content. The
+   * auto-print hook stays a separate, attacker-un writable literal.
+   */
   const executePrint = () => {
     if (ticketPrintRef.current) {
       const printContent = ticketPrintRef.current.innerHTML;
+      // Sanitize the serialized ticket markup (DOMParser round-trip).
+      let sanitized = printContent;
+      try {
+        const parsed = new DOMParser().parseFromString(`<div id="__t">${printContent}</div>`, 'text/html');
+        const root = parsed.getElementById('__t');
+        if (root) {
+          root.querySelectorAll('script, style, link, meta, iframe, object, embed, svg, base, form').forEach((el) => el.remove());
+          root.querySelectorAll('*').forEach((el) => {
+            for (const attr of Array.from(el.attributes)) {
+              const name = attr.name.toLowerCase();
+              if (name.startsWith('on') || (name === 'href' || name === 'src' || name === 'xlink:href' || name === 'srcset') && /^\s*javascript:/i.test(attr.value)) {
+                el.removeAttribute(attr.name);
+              }
+            }
+          });
+          sanitized = root.innerHTML;
+        }
+      } catch { /* sanitizer unavailable — keep raw (current content is React-escaped) */ }
       const win = window.open('', '_blank', 'width=400,height=600');
       if (win) {
         win.document.write(`
@@ -1416,7 +1483,7 @@ export function AgencyFullscreen() {
             .qr { text-align: center; margin: 8px 0; }
             .qr img { width: 180px; height: 180px; }
           </style></head><body>
-          ${printContent}
+          ${sanitized}
           <script>window.onload=function(){window.print();window.close();}</script>
           </body></html>
         `);
@@ -1439,6 +1506,9 @@ export function AgencyFullscreen() {
     setWalkInPhone('');
     setWalkInServiceId('');
     setWalkInResult(null);
+    setWalkInScheduleEnabled(false);
+    setWalkInDate('');
+    setWalkInTime('');
   };
 
   // Waiting list (excluding the called entry)
@@ -1988,7 +2058,7 @@ export function AgencyFullscreen() {
                               </Button>
                               {entry.isWalkIn && entry.importToken && (
                                 <Button onClick={() => openWalkInQrDialog(entry)} variant="ghost" size="icon"
-                                  className="h-6 w-6 text-amber-300 hover:text-amber-200 hover:bg-amber-500/10" title="Show QR">
+                                  className="h-6 w-6 text-amber-300 hover:text-amber-200 hover:bg-amber-500/10" title={t('showQR')}>
                                   <Eye className="h-3 w-3" />
                                 </Button>
                               )}
@@ -2059,6 +2129,58 @@ export function AgencyFullscreen() {
                       </option>
                     ))}
                   </select>
+                </div>
+
+                {/* 0.6.149 — custom reservation slot (dark console theme) */}
+                <div className="rounded-xl border border-gray-700 bg-gray-800/60 p-3 space-y-3">
+                  <label className="flex items-start gap-3 cursor-pointer select-none">
+                    <Switch
+                      checked={walkInScheduleEnabled}
+                      onCheckedChange={(v) => setWalkInScheduleEnabled(v)}
+                      className="data-[state=checked]:bg-emerald-500 mt-0.5"
+                    />
+                    <span className="flex-1 min-w-0">
+                      <span className="flex items-center gap-1.5 text-sm font-medium text-gray-200">
+                        <CalendarClock className="h-4 w-4 text-emerald-400" />
+                        {t('walkInScheduleSwitch') || 'Schedule for a later date & time'}
+                      </span>
+                      <span className="block text-xs text-gray-400 mt-0.5">
+                        {t('walkInScheduleSwitchHint') || 'Leave off to issue an immediate ticket now'}
+                      </span>
+                    </span>
+                  </label>
+                  {walkInScheduleEnabled && (
+                    <motion.div
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      transition={{ duration: 0.18 }}
+                      className="grid grid-cols-2 gap-3 overflow-hidden"
+                    >
+                      <div className="space-y-1.5">
+                        <Label className="text-xs font-medium text-gray-400">{t('walkInReservationDate') || 'Reservation date'}</Label>
+                        <Input
+                          type="date"
+                          value={walkInDate}
+                          min={new Date().toISOString().slice(0, 10)}
+                          onChange={(e) => setWalkInDate(e.target.value)}
+                          className="bg-gray-800 border-gray-700 text-white"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-xs font-medium text-gray-400">{t('walkInReservationTime') || 'Reservation time'}</Label>
+                        <Input
+                          type="time"
+                          value={walkInTime}
+                          onChange={(e) => setWalkInTime(e.target.value)}
+                          className="bg-gray-800 border-gray-700 text-white"
+                        />
+                      </div>
+                      <p className="col-span-2 text-[11px] leading-snug text-emerald-400 flex items-start gap-1.5">
+                        <CalendarClock className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                        {t('walkInSlotNote') || 'Scheduled ticket — the customer will be called at their slot'}
+                      </p>
+                    </motion.div>
+                  )}
                 </div>
               </div>
               <DialogFooter>

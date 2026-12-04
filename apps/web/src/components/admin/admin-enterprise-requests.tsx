@@ -54,10 +54,15 @@ import {
   Palette,
   Code,
   BarChart3,
+  Globe,
+  Footprints,
+  ShieldCheck,
+  Percent,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { motion, AnimatePresence } from 'framer-motion';
 import { translateStatus } from '@/lib/enum-i18n';
+import type { TranslationKeys } from '@/i18n';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -99,6 +104,10 @@ interface EnterpriseRequest {
 
 type StatusFilter = 'ALL' | 'PENDING' | 'REVIEWING' | 'APPROVED' | 'REJECTED';
 
+// 0.6.143 — analytics tiers of the new subscription standards (same enum the
+// benefits engine enforces: NONE | BASIC | ADVANCED | FULL).
+type AnalyticsLevel = 'NONE' | 'BASIC' | 'ADVANCED' | 'FULL';
+
 interface PlanForm {
   name: string;
   displayName: string;
@@ -118,6 +127,22 @@ interface PlanForm {
   priorityListing: boolean;
   customBranding: boolean;
   apiAccess: boolean;
+  // ─── 0.6.143 — NEW SUBSCRIPTION STANDARDS (benefits engine) ───
+  // Numeric limits: -1 = UNLIMITED, 0 = BLOCKED (mirrors plan-benefits.ts).
+  maxCountersPerBranch: number;
+  maxActiveQueuesPerBranch: number;
+  monthlyTicketsCap: number;
+  analyticsLevel: AnalyticsLevel;
+  onlineReservation: boolean;
+  walkInReservation: boolean;
+  maxKiosks: number;
+  maxPrinters: number;
+  dormantLoginAllowed: boolean;
+  quarterlyDiscount: number;
+  semiAnnualDiscount: number;
+  annualDiscount: number;
+  biennialDiscount: number;
+  triennialDiscount: number;
 }
 
 const defaultPlanForm: PlanForm = {
@@ -139,6 +164,22 @@ const defaultPlanForm: PlanForm = {
   priorityListing: true,
   customBranding: true,
   apiAccess: true,
+  // Enterprise contracts default to UNLIMITED on the benefits engine —
+  // the admin dials real numbers before creating the plan.
+  maxCountersPerBranch: -1,
+  maxActiveQueuesPerBranch: -1,
+  monthlyTicketsCap: -1,
+  analyticsLevel: 'FULL',
+  onlineReservation: true,
+  walkInReservation: true,
+  maxKiosks: -1,
+  maxPrinters: -1,
+  dormantLoginAllowed: true,
+  quarterlyDiscount: 0,
+  semiAnnualDiscount: 0,
+  annualDiscount: 0,
+  biennialDiscount: 0,
+  triennialDiscount: 0,
 };
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -323,18 +364,28 @@ export function AdminEnterpriseRequests() {
       .toUpperCase()
       .replace(/[^A-Z0-9_]/g, '_')
       .slice(0, 24);
-    const features = parseFeatures(req.requestedFeatures);
+    // 0.6.143 — case-insensitive matching: the request form saves lowercase
+    // tokens ('kiosk', 'analytics'…), the old prefill compared UPPERCASE and
+    // never matched.
+    const features = parseFeatures(req.requestedFeatures).map((f) => f.trim().toLowerCase());
+    const has = (token: string) => features.includes(token);
     setPlanForm({
       ...defaultPlanForm,
       name: `ENTERPRISE_${sanitizedName}`.slice(0, 40),
       displayName: `${req.agencyName} — Enterprise`,
       maxBranches: Math.max(req.branchesNeeded || 1, defaultPlanForm.maxBranches),
       maxStaff: Math.max((req.countersNeeded || 1) * 4, defaultPlanForm.maxStaff),
-      kioskModeEnabled: features.includes('KIOSK') || defaultPlanForm.kioskModeEnabled,
-      analyticsEnabled: features.includes('ANALYTICS') || defaultPlanForm.analyticsEnabled,
-      priorityListing: features.includes('PRIORITY') || defaultPlanForm.priorityListing,
-      customBranding: features.includes('BRANDING') || defaultPlanForm.customBranding,
-      apiAccess: features.includes('API') || defaultPlanForm.apiAccess,
+      // Counters: the request states how many counters the agency needs —
+      // default the per-branch benefit to that number (unlimited is kept
+      // when the admin prefers the raw default).
+      maxCountersPerBranch: -1,
+      maxKiosks: has('kiosk') ? -1 : defaultPlanForm.maxKiosks,
+      kioskModeEnabled: has('kiosk') || defaultPlanForm.kioskModeEnabled,
+      analyticsEnabled: has('analytics') || defaultPlanForm.analyticsEnabled,
+      analyticsLevel: has('analytics') ? 'FULL' : defaultPlanForm.analyticsLevel,
+      priorityListing: has('priority') || defaultPlanForm.priorityListing,
+      customBranding: has('branding') || defaultPlanForm.customBranding,
+      apiAccess: has('api') || defaultPlanForm.apiAccess,
     });
   };
 
@@ -365,6 +416,23 @@ export function AdminEnterpriseRequests() {
         priorityListing: !!planForm.priorityListing,
         customBranding: !!planForm.customBranding,
         apiAccess: !!planForm.apiAccess,
+        // 0.6.143 — NEW SUBSCRIPTION STANDARDS: the custom plan carries the
+        // SAME benefits the engine enforces (plan-benefits.ts), plus the
+        // upfront-duration discounts.
+        maxCountersPerBranch: Number(planForm.maxCountersPerBranch),
+        maxActiveQueuesPerBranch: Number(planForm.maxActiveQueuesPerBranch),
+        monthlyTicketsCap: Number(planForm.monthlyTicketsCap),
+        analyticsLevel: planForm.analyticsLevel,
+        onlineReservation: !!planForm.onlineReservation,
+        walkInReservation: !!planForm.walkInReservation,
+        maxKiosks: Number(planForm.maxKiosks),
+        maxPrinters: Number(planForm.maxPrinters),
+        dormantLoginAllowed: !!planForm.dormantLoginAllowed,
+        quarterlyDiscount: Number(planForm.quarterlyDiscount) || 0,
+        semiAnnualDiscount: Number(planForm.semiAnnualDiscount) || 0,
+        annualDiscount: Number(planForm.annualDiscount) || 0,
+        biennialDiscount: Number(planForm.biennialDiscount) || 0,
+        triennialDiscount: Number(planForm.triennialDiscount) || 0,
       };
 
       const res = await apiFetch(`/api/admin/enterprise-requests/${planTarget.id}/create-plan`, {
@@ -865,7 +933,7 @@ export function AdminEnterpriseRequests() {
                   <Input
                     value={planForm.displayNameFr}
                     onChange={(e) => setPlanForm({ ...planForm, displayNameFr: e.target.value })}
-                    placeholder="Nom en français"
+                    placeholder={t('dmFrenchNamePlaceholder' as TranslationKeys)}
                     className="h-9 text-sm"
                   />
                 </div>
@@ -980,6 +1048,180 @@ export function AdminEnterpriseRequests() {
                     min={0}
                     value={planForm.maxSmsPerMonth}
                     onChange={(e) => setPlanForm({ ...planForm, maxSmsPerMonth: parseInt(e.target.value) || 0 })}
+                    className="h-9 text-sm"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* 0.6.143 — BENEFITS ENGINE (new subscription standards). The
+                custom plan now carries the SAME benefits the runtime engine
+                (plan-benefits.ts) enforces for catalog tiers: per-branch
+                counters/queues, the monthly ticket cap, tiered analytics,
+                both reservation paths, device slots and the dormant posture.
+                Numeric limits: -1 = unlimited, 0 = blocked. */}
+            <div className="space-y-3">
+              <h3 className="text-sm font-semibold text-foreground flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 text-muted-foreground" />
+                {t('adminSubBenefits' as TranslationKeys)}
+              </h3>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-medium">{t('adminSubMaxCountersPerBranch' as TranslationKeys)}</Label>
+                  <Input
+                    type="number"
+                    min={-1}
+                    value={planForm.maxCountersPerBranch}
+                    onChange={(e) => setPlanForm({ ...planForm, maxCountersPerBranch: parseInt(e.target.value) || 0 })}
+                    className="h-9 text-sm"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-medium">{t('adminSubMaxQueuesPerBranch' as TranslationKeys)}</Label>
+                  <Input
+                    type="number"
+                    min={-1}
+                    value={planForm.maxActiveQueuesPerBranch}
+                    onChange={(e) => setPlanForm({ ...planForm, maxActiveQueuesPerBranch: parseInt(e.target.value) || 0 })}
+                    className="h-9 text-sm"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-medium">{t('adminSubMonthlyTicketsCap' as TranslationKeys)}</Label>
+                  <Input
+                    type="number"
+                    min={-1}
+                    value={planForm.monthlyTicketsCap}
+                    onChange={(e) => setPlanForm({ ...planForm, monthlyTicketsCap: parseInt(e.target.value) || 0 })}
+                    className="h-9 text-sm"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-medium">{t('adminSubMaxKiosks' as TranslationKeys)}</Label>
+                  <Input
+                    type="number"
+                    min={-1}
+                    value={planForm.maxKiosks}
+                    onChange={(e) => setPlanForm({ ...planForm, maxKiosks: parseInt(e.target.value) || 0 })}
+                    className="h-9 text-sm"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-medium">{t('adminSubMaxPrinters' as TranslationKeys)}</Label>
+                  <Input
+                    type="number"
+                    min={-1}
+                    value={planForm.maxPrinters}
+                    onChange={(e) => setPlanForm({ ...planForm, maxPrinters: parseInt(e.target.value) || 0 })}
+                    className="h-9 text-sm"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-medium">{t('adminSubAnalyticsLevel' as TranslationKeys)}</Label>
+                  <Select
+                    value={planForm.analyticsLevel}
+                    onValueChange={(v) => setPlanForm({ ...planForm, analyticsLevel: v as AnalyticsLevel })}
+                  >
+                    <SelectTrigger className="h-9 text-sm">
+                      <SelectValue placeholder={t('adminSubAnalyticsLevel' as TranslationKeys)} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="NONE">{t('adminSubAnalyticsNone' as TranslationKeys)}</SelectItem>
+                      <SelectItem value="BASIC">{t('adminSubAnalyticsBasic' as TranslationKeys)}</SelectItem>
+                      <SelectItem value="ADVANCED">{t('adminSubAnalyticsAdvanced' as TranslationKeys)}</SelectItem>
+                      <SelectItem value="FULL">{t('adminSubAnalyticsFull' as TranslationKeys)}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              <div className="space-y-2">
+                <FeatureToggle
+                  icon={Globe}
+                  label={t('adminSubOnlineReservation' as TranslationKeys)}
+                  description={t('requestedFeaturesHint')}
+                  checked={planForm.onlineReservation}
+                  onChange={(v) => setPlanForm({ ...planForm, onlineReservation: v })}
+                />
+                <FeatureToggle
+                  icon={Footprints}
+                  label={t('adminSubWalkInReservation' as TranslationKeys)}
+                  description={t('requestedFeaturesHint')}
+                  checked={planForm.walkInReservation}
+                  onChange={(v) => setPlanForm({ ...planForm, walkInReservation: v })}
+                />
+                <FeatureToggle
+                  icon={ShieldCheck}
+                  label={t('adminSubDormantLoginAllowed' as TranslationKeys)}
+                  description={t('adminSubDormantNotice' as TranslationKeys)}
+                  checked={planForm.dormantLoginAllowed}
+                  onChange={(v) => setPlanForm({ ...planForm, dormantLoginAllowed: v })}
+                />
+              </div>
+              <p className="text-[10px] text-muted-foreground">
+                -1 = unlimited · 0 = blocked ({t('adminSubMaxCountersPerBranch' as TranslationKeys)}, {t('adminSubMaxQueuesPerBranch' as TranslationKeys)}, {t('adminSubMonthlyTicketsCap' as TranslationKeys)}, {t('adminSubKiosksShort' as TranslationKeys)}, {t('adminSubPrintersShort' as TranslationKeys)})
+              </p>
+            </div>
+
+            {/* 0.6.143 — UPFRONT DURATION DISCOUNTS (6/12/24/36 months + the
+                3-month quarter), same columns the catalog editor dials. */}
+            <div className="space-y-3">
+              <h3 className="text-sm font-semibold text-foreground flex items-center gap-2">
+                <Percent className="h-4 w-4 text-muted-foreground" />
+                {t('adminSubDiscounts' as TranslationKeys)}
+              </h3>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-medium">{t('adminSubDiscount3Months' as TranslationKeys)}</Label>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={90}
+                    value={planForm.quarterlyDiscount}
+                    onChange={(e) => setPlanForm({ ...planForm, quarterlyDiscount: parseInt(e.target.value) || 0 })}
+                    className="h-9 text-sm"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-medium">{t('adminSubDiscount6Months' as TranslationKeys)}</Label>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={90}
+                    value={planForm.semiAnnualDiscount}
+                    onChange={(e) => setPlanForm({ ...planForm, semiAnnualDiscount: parseInt(e.target.value) || 0 })}
+                    className="h-9 text-sm"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-medium">{t('adminSubDiscount12Months' as TranslationKeys)}</Label>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={90}
+                    value={planForm.annualDiscount}
+                    onChange={(e) => setPlanForm({ ...planForm, annualDiscount: parseInt(e.target.value) || 0 })}
+                    className="h-9 text-sm"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-medium">{t('adminSubDiscount24Months' as TranslationKeys)}</Label>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={90}
+                    value={planForm.biennialDiscount}
+                    onChange={(e) => setPlanForm({ ...planForm, biennialDiscount: parseInt(e.target.value) || 0 })}
+                    className="h-9 text-sm"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-medium">{t('adminSubDiscount36Months' as TranslationKeys)}</Label>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={90}
+                    value={planForm.triennialDiscount}
+                    onChange={(e) => setPlanForm({ ...planForm, triennialDiscount: parseInt(e.target.value) || 0 })}
                     className="h-9 text-sm"
                   />
                 </div>

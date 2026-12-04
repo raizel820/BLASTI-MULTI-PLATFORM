@@ -33,12 +33,13 @@ import { usePlatform } from '@/hooks/use-platform';
 import { nativeBridge } from '@/lib/native-bridge';
 import { useAppUpdateStore } from '@/store/use-app-update-store';
 import { runManualUpdateCheck } from '@/components/shared/app-update-manager';
-import { ConnectionDot } from '@/components/shared/connection-status';
 import { LanguageSwitcher } from '@/components/shared/language-switcher';
 import { ThemeToggle } from '@/components/shared/theme-toggle';
 import { PlatformSwitcher } from '@/components/shared/platform-switcher';
+// 0.6.131 — the shared modern bell trigger (one design language for every
+// account type + platform).
+import { NotificationBell } from '@/components/shared/notification-bell';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import {
   Sheet,
   SheetContent,
@@ -69,7 +70,7 @@ import {
   Search,
   RefreshCw,
 } from 'lucide-react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { motion } from 'framer-motion';
 
 // ─── Shared Types ─────────────────────────────────────────────────────────────
 
@@ -103,15 +104,24 @@ function triggerHaptic() {
 
 // ─── Brand mark ───────────────────────────────────────────────────────────────
 
-function BrandMark() {
+function BrandMark({ compact = false }: { compact?: boolean }) {
+  // 0.6.131 — same brand treatment as the agency/admin AppHeader: real logo
+  // in a gradient ring + gradient wordmark (one brand language everywhere).
   return (
-    <div className="flex items-center gap-2 flex-shrink-0">
-      <span className="h-7 w-7 rounded-xl bg-gradient-to-br from-emerald-600 to-teal-600 flex items-center justify-center shadow-sm">
-        <TicketCheck className="h-4 w-4 text-white" />
+    <div className="flex items-center gap-2 flex-shrink-0 select-none">
+      <span className="relative h-7 w-7 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 p-[3px] shadow-md shadow-emerald-500/20">
+        <img
+          src="/logo.png"
+          alt="BLASTI"
+          className="h-full w-full rounded-[9px] bg-background object-cover"
+          draggable={false}
+        />
       </span>
-      <span className="hidden sm:block text-sm font-extrabold tracking-tight text-foreground">
-        BLASTI
-      </span>
+      {!compact && (
+        <span className="hidden sm:block text-sm font-extrabold tracking-tight bg-gradient-to-r from-emerald-600 to-teal-600 dark:from-emerald-400 dark:to-teal-400 bg-clip-text text-transparent">
+          BLASTI
+        </span>
+      )}
     </div>
   );
 }
@@ -123,29 +133,15 @@ function CustomerBell({ unreadCount, onClick, label }: {
   onClick: () => void;
   label: string;
 }) {
+  // 0.6.131 — the shared modern trigger (identical design language to the
+  // agency/admin header: glass tile, gradient spring badge, hover ring).
   return (
-    <motion.button
-      whileTap={{ scale: 0.94 }}
+    <NotificationBell
+      unreadCount={unreadCount}
       onClick={onClick}
-      className="relative h-9 w-9 rounded-xl flex items-center justify-center text-muted-foreground hover:bg-emerald-50 hover:text-emerald-700 dark:hover:bg-emerald-900/30 dark:hover:text-emerald-400 transition-colors"
-      aria-label={label}
-    >
-      <Bell className="h-[18px] w-[18px]" />
-      <AnimatePresence>
-        {unreadCount > 0 && (
-          <motion.span
-            initial={{ scale: 0 }}
-            animate={{ scale: 1 }}
-            exit={{ scale: 0 }}
-            className="absolute -top-0.5 -end-0.5"
-          >
-            <Badge className="h-4 min-w-4 px-1 flex items-center justify-center rounded-full bg-red-500 hover:bg-red-500 text-white text-[9px] font-bold border-0">
-              {unreadCount > 99 ? '99+' : unreadCount}
-            </Badge>
-          </motion.span>
-        )}
-      </AnimatePresence>
-    </motion.button>
+      label={label}
+      size="sm"
+    />
   );
 }
 
@@ -186,9 +182,12 @@ function CustomerTopTabBar({ currentView, setView, unreadCount, user, logout, t 
   const { mainItems, searchItem, moreItems } = useNavItems(t);
 
   return (
-    <nav
-      className="sticky top-0 z-30 h-12 bg-white/90 dark:bg-gray-950/90 backdrop-blur-xl border-b border-border flex items-center gap-1 px-3 lg:px-4"
-      aria-label="Customer navigation"
+    <motion.nav
+      initial={{ y: -10, opacity: 0 }}
+      animate={{ y: 0, opacity: 1 }}
+      transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+      className="sticky top-0 z-30 h-12 bg-background/85 dark:bg-background/80 backdrop-blur-xl supports-[backdrop-filter]:bg-background/70 border-b border-border/60 shadow-[0_1px_0_0_rgba(16,185,129,0.06)] flex items-center gap-1 px-3 lg:px-4"
+      aria-label={t('customerNavigation' as TranslationKeys)}
     >
       <BrandMark />
 
@@ -218,15 +217,11 @@ function CustomerTopTabBar({ currentView, setView, unreadCount, user, logout, t 
         })}
       </div>
 
-      {/* Right cluster: ONE bell + connection + language + theme + more.
-          0.6.47: the connection dot sits in its own bordered chip with a
-          divider — a bare dot next to the bell read as a detached
-          notification badge ("bell dot far from the bell" field report). */}
+      {/* Right cluster: ONE bell + language + theme + more.
+          0.6.143: the connection dot chip was removed — users read the bare
+          dot as a detached notification badge next to the bell (field
+          report); the connection state still has the banner when it matters. */}
       <div className="ms-auto flex items-center gap-1 flex-shrink-0">
-        <span className="hidden sm:flex flex-shrink-0 items-center justify-center h-7 w-7 rounded-full border border-border/70 bg-background/60">
-          <ConnectionDot />
-        </span>
-        <span className="hidden sm:block flex-shrink-0 h-5 w-px bg-border/70" aria-hidden="true" />
         <CustomerBell
           unreadCount={unreadCount}
           label={t('notifications')}
@@ -292,7 +287,7 @@ function CustomerTopTabBar({ currentView, setView, unreadCount, user, logout, t 
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-    </nav>
+    </motion.nav>
   );
 }
 
@@ -306,7 +301,7 @@ function CustomerMobileTopStrip({ unreadCount, setView, t }: {
   const user = useAppStore((s) => s.user);
 
   return (
-    <header className="sticky top-0 z-30 h-11 bg-white/90 dark:bg-gray-950/90 backdrop-blur-xl border-b border-border flex items-center gap-2 px-3">
+    <header className="sticky top-0 z-30 h-11 bg-background/85 dark:bg-background/80 backdrop-blur-xl border-b border-border/60 flex items-center gap-2 px-3">
       {/* Brand wordmark — the personal greeting lives in the page content
           (customer-home header), not duplicated here (Task 79-a polish). */}
       <button
@@ -314,10 +309,8 @@ function CustomerMobileTopStrip({ unreadCount, setView, t }: {
         className="flex items-center gap-2 min-w-0 flex-1"
         aria-label={t('home')}
       >
-        <span className="h-7 w-7 rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center flex-shrink-0 shadow-sm">
-          <TicketCheck className="h-4 w-4 text-white" />
-        </span>
-        <span className="text-[13px] font-bold tracking-tight text-foreground">BLASTI</span>
+        <BrandMark compact />
+        <span className="text-[13px] font-bold tracking-tight bg-gradient-to-r from-emerald-600 to-teal-600 dark:from-emerald-400 dark:to-teal-400 bg-clip-text text-transparent">BLASTI</span>
       </button>
       {/* Compact controls: bell + theme (language lives in the More sheet) */}
       <CustomerBell
@@ -395,7 +388,7 @@ function CustomerMobileBottomNav({ currentView, setView, unreadCount, user, logo
     <>
       <CustomerMobileTopStrip unreadCount={unreadCount} setView={setView} t={t} />
 
-      <nav className="fixed bottom-0 inset-x-0 z-50 bg-white/95 dark:bg-gray-950/95 backdrop-blur-xl safe-area-bottom border-t border-border">
+      <nav className="fixed bottom-0 inset-x-0 z-50 bg-background/92 dark:bg-background/92 backdrop-blur-xl safe-area-bottom border-t border-border/70 shadow-[0_-1px_0_0_rgba(16,185,129,0.05)]">
         <div className="flex items-stretch h-16 max-w-lg mx-auto px-2">
           {/* Left cluster: home · queue · history */}
           <div className="flex-1 flex items-stretch">
@@ -452,7 +445,7 @@ function CustomerMobileBottomNav({ currentView, setView, unreadCount, user, logo
 
               {/* Account header */}
               <div className="flex items-center gap-3 px-5 pb-3">
-                <div className="h-11 w-11 rounded-full bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center shadow-sm flex-shrink-0 overflow-hidden">
+                <div className="h-11 w-11 rounded-full bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center shadow-sm ring-2 ring-emerald-200/60 dark:ring-emerald-800/40 flex-shrink-0 overflow-hidden relative">
                   {bottomAvatarSrc ? (
                     <img key={bottomAvatarSrc} src={bottomAvatarSrc} alt={user?.fullName ?? ''} width={44} height={44} className="h-full w-full object-cover" onError={onBottomAvatarError} />
                   ) : (
@@ -463,6 +456,7 @@ function CustomerMobileBottomNav({ currentView, setView, unreadCount, user, logo
                   <p className="font-semibold text-foreground truncate">{user?.fullName}</p>
                   <p className="text-xs text-muted-foreground truncate">@{user?.username}</p>
                 </div>
+                <span className="h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-background shrink-0" aria-hidden="true" />
               </div>
 
               <div className="h-px bg-border mx-5" />

@@ -228,7 +228,7 @@ export function MobileDiagnosticsSheet({ open, onOpenChange, errorLine }: Props)
                 <Smartphone className="h-4 w-4 text-emerald-600" aria-hidden />
                 {t('diagShellSection')}
               </h3>
-              <dl className="text-xs space-y-1.5 text-muted-foreground" dir="rtl">
+              <dl className="text-xs space-y-1.5 text-muted-foreground">
                 <div className="flex justify-between gap-3">
                   <dt>{t('diagAppVersion')}</dt>
                   <dd className="font-mono text-foreground" dir="ltr">{version}</dd>
@@ -276,7 +276,7 @@ export function MobileDiagnosticsSheet({ open, onOpenChange, errorLine }: Props)
                 <Server className="h-4 w-4 text-emerald-600" aria-hidden />
                 {t('diagServerSection')}
               </h3>
-              <dl className="text-xs space-y-1.5 text-muted-foreground" dir="rtl">
+              <dl className="text-xs space-y-1.5 text-muted-foreground">
                 <div className="flex justify-between gap-3">
                   <dt>{t('diagServerUrl')}</dt>
                   <dd className="font-mono text-foreground break-all text-end" dir="ltr">
@@ -294,7 +294,9 @@ export function MobileDiagnosticsSheet({ open, onOpenChange, errorLine }: Props)
                   <dd className="flex items-center gap-1.5">
                     {health.state === 'ok' && <Wifi className="h-3.5 w-3.5 text-emerald-600" aria-hidden />}
                     {health.state === 'fail' && <WifiOff className="h-3.5 w-3.5 text-rose-500" aria-hidden />}
-                    <span className={health.state === 'ok' ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : health.state === 'fail' ? 'text-rose-600 dark:text-rose-400 font-semibold' : ''} dir="ltr">
+                    {/* 0.6.143 RTL audit: probing/health text is a localized
+                        sentence — direction follows the UI language. */}
+                    <span className={health.state === 'ok' ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : health.state === 'fail' ? 'text-rose-600 dark:text-rose-400 font-semibold' : ''}>
                       {serverFound && health.state === 'probing' ? t('diagProbing') : health.detail || t('diagProbing')}
                     </span>
                   </dd>

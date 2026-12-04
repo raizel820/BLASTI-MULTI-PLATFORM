@@ -52,6 +52,10 @@ export interface AgencyLocationMapProps {
   /** Task 82 — show directions even when config.directionsEnabled is false
    *  (customer-facing agency profile). URL building stays centralized. */
   alwaysAllowDirections?: boolean;
+  /** 0.6.128 — customer request: TAPPING THE MAP ITSELF opens the Google
+   *  Maps directions (app deep-link via the universal URL). The explicit
+   *  button stays; the tap makes the whole surface act as the shortcut. */
+  directionsOnTap?: boolean;
   /** Map height in px (default 280 — r26: taller display box). */
   height?: number;
 }
@@ -60,6 +64,7 @@ export function AgencyLocationMap({
   agency,
   showDirections = false,
   alwaysAllowDirections = false,
+  directionsOnTap = false,
   height = 280,
 }: AgencyLocationMapProps) {
   const { t } = useLanguage();
@@ -163,6 +168,10 @@ export function AgencyLocationMap({
     showDirections && hasCoords &&
     (alwaysAllowDirections || (config != null && config.directionsEnabled));
   const directionsLabel = config?.directions?.buttonLabel || t('maps.getDirections');
+  // 0.6.128 — tap-to-navigate: the customer asked for "when I click the map,
+  // it redirects me to Google Maps with directions". Active on the embedded
+  // (non-fullscreen) surface only; the fullscreen button stops propagation.
+  const tapDirectionsActive = directionsOnTap && directionsVisible && !fullscreen;
 
   const handleDirections = () => {
     // The URL builder needs the configured destination mode; when the config
@@ -225,6 +234,20 @@ export function AgencyLocationMap({
             : 'relative w-full rounded-xl overflow-hidden border border-gray-200 dark:border-gray-700 bg-gray-100 dark:bg-gray-800'
         }
         style={{ height: fullscreen ? '100dvh' : height }}
+        {...(tapDirectionsActive
+          ? {
+            role: 'button' as const,
+            tabIndex: 0,
+            'aria-label': t('maps.getDirections'),
+            onClick: () => handleDirections(),
+            onKeyDown: (e: React.KeyboardEvent) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                handleDirections();
+              }
+            },
+          }
+          : {})}
       >
         {/* NOTE: h-full w-full instead of `absolute inset-0` — maplibre-gl.css
             sets `.maplibregl-map { position: relative }` UNLAYERED, which beats
@@ -233,10 +256,17 @@ export function AgencyLocationMap({
             explicit height; maplibre's own relative positioning provides the
             anchor for its absolutely-positioned children. */}
         <div ref={containerRef} className="h-full w-full" dir="ltr" />
+        {/* 0.6.128 — tap-for-directions hint (customer-facing surfaces) */}
+        {tapDirectionsActive && (
+          <span className="absolute bottom-2 start-2 z-20 inline-flex items-center gap-1 rounded-full bg-white/90 dark:bg-gray-900/90 border border-gray-200 dark:border-gray-700 shadow-sm px-2.5 py-1 text-[10px] font-semibold text-gray-700 dark:text-gray-200 pointer-events-none">
+            <Navigation className="h-3 w-3 text-emerald-600" aria-hidden="true" />
+            {t('maps.tapForDirections')}
+          </span>
+        )}
         {/* r27 — fullscreen toggle (top-end corner, RTL-safe) */}
         <button
           type="button"
-          onClick={() => toggleFullscreen(surfaceRef.current)}
+          onClick={(e) => { e.stopPropagation(); toggleFullscreen(surfaceRef.current); }}
           aria-label={fullscreen ? t('exitFullscreen') : t('fullscreen')}
           title={fullscreen ? t('exitFullscreen') : t('fullscreen')}
           className="absolute top-2 end-2 z-20 inline-flex h-9 w-9 items-center justify-center rounded-lg bg-white/90 dark:bg-gray-900/90 border border-gray-200 dark:border-gray-700 shadow-sm text-gray-700 dark:text-gray-200 hover:bg-white dark:hover:bg-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"

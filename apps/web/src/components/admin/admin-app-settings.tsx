@@ -1,16 +1,25 @@
 'use client';
 
 /**
- * AdminAppSettings — rebuilt from scratch (Task 4-a).
+ * AdminAppSettings — rebuilt from scratch (Task 4-a), reorganized 0.6.147.
  *
- * The old 2400-line monolith is gone. This file is now a thin shell: header
- * banner + AdminDeployStatus + a 4-tab body, one file per tab under
- * components/admin/public-app/:
+ * The old 2400-line monolith is gone. This file is a thin shell: header
+ * banner + AdminDeployStatus + a tab body, one file per tab under
+ * components/admin/public-app/.
  *
- *   1. Installers  — live disk tracker (storage-files, activate-file, upload)
- *   2. Versions    — AppVersion records CRUD (create/edit/activate/delete)
- *   3. Update Pusher — version pushes with real delivery stats
- *   4. Devices     — install telemetry (stats, by-version, timeline, devices)
+ * 0.6.147 REORGANIZATION — the screen accreted 7 tabs over many upgrade
+ * rounds; related functions now live TOGETHER in 5 workflow-ordered tabs:
+ *
+ *   1. Installers      — live disk tracker (storage-files, activate-file,
+ *                        upload, per-file + batch download, AAB→APK convert)
+ *   2. App Signing     — release keystore upload + server-side build
+ *                        ("Build on server" lives here since 0.6.134)
+ *   3. Versions        — AppVersion records CRUD + delta health + cleaner
+ *   4. Release & Push  — update pusher + admin-edited update messages
+ *                        (the two halves of publishing a release — used to
+ *                        be two separate tabs)
+ *   5. Insights        — install telemetry (devices) + API compatibility
+ *                        gates (read-only diagnostics — used to be two tabs)
  *
  * CONTRACT: lazily imported by app/page.tsx as
  *   import('@/components/admin/admin-app-settings'), 'AdminAppSettings'
@@ -23,10 +32,13 @@ import { motion } from 'framer-motion';
 import { Package, Shield } from 'lucide-react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { InstallersTab } from './public-app/installers-tab';
+import { SigningTab } from './public-app/signing-tab';
 import { VersionsTab } from './public-app/versions-tab';
 import { PusherTab } from './public-app/pusher-tab';
 import { DevicesTab } from './public-app/devices-tab';
 import { CompatTab } from './public-app/compat-tab';
+import { UpdateMessagesTab } from './public-app/update-messages-tab';
+import { SectionHeading } from './public-app/section-heading';
 
 export function AdminAppSettings() {
   const { t } = useLanguage();
@@ -77,39 +89,46 @@ export function AdminAppSettings() {
       {/* ─── Auto-deploy & watcher status ─── */}
       <AdminDeployStatus />
 
-      {/* ─── Tabs ─── */}
+      {/* ─── Tabs (0.6.147: 7 accreted tabs → 5 workflow-ordered tabs) ─── */}
       <Tabs defaultValue="installers" className="w-full">
         <TabsList className="w-full sm:w-auto sm:flex-wrap h-auto flex-wrap p-1">
           <TabsTrigger value="installers" className="text-xs sm:text-sm min-h-[36px] px-3">
             {t('publicAppTabInstallers')}
           </TabsTrigger>
+          <TabsTrigger value="signing" className="text-xs sm:text-sm min-h-[36px] px-3">
+            {t('publicAppTabSigningBuild')}
+          </TabsTrigger>
           <TabsTrigger value="versions" className="text-xs sm:text-sm min-h-[36px] px-3">
             {t('publicAppTabVersions')}
           </TabsTrigger>
-          <TabsTrigger value="pusher" className="text-xs sm:text-sm min-h-[36px] px-3">
-            {t('publicAppTabPusher')}
+          <TabsTrigger value="release" className="text-xs sm:text-sm min-h-[36px] px-3">
+            {t('publicAppTabRelease')}
           </TabsTrigger>
-          <TabsTrigger value="devices" className="text-xs sm:text-sm min-h-[36px] px-3">
-            {t('publicAppTabDevices')}
-          </TabsTrigger>
-          <TabsTrigger value="compat" className="text-xs sm:text-sm min-h-[36px] px-3">
-            {t('publicAppTabCompat')}
+          <TabsTrigger value="insights" className="text-xs sm:text-sm min-h-[36px] px-3">
+            {t('publicAppTabInsights')}
           </TabsTrigger>
         </TabsList>
 
         <TabsContent value="installers" className="mt-3">
           <InstallersTab />
         </TabsContent>
+        <TabsContent value="signing" className="mt-3">
+          <SigningTab />
+        </TabsContent>
         <TabsContent value="versions" className="mt-3">
           <VersionsTab />
         </TabsContent>
-        <TabsContent value="pusher" className="mt-3">
+        {/* 0.6.147 — the two publishing halves merged into ONE workflow tab:
+            push a release first, then edit what the update dialogs say. */}
+        <TabsContent value="release" className="mt-3 space-y-5">
           <PusherTab />
+          <SectionHeading title={t('publicAppTabUpdateMessages')} />
+          <UpdateMessagesTab />
         </TabsContent>
-        <TabsContent value="devices" className="mt-3">
+        {/* 0.6.147 — read-only diagnostics merged: who runs what + API gates. */}
+        <TabsContent value="insights" className="mt-3 space-y-5">
           <DevicesTab />
-        </TabsContent>
-        <TabsContent value="compat" className="mt-3">
+          <SectionHeading title={t('publicAppTabCompat')} />
           <CompatTab />
         </TabsContent>
       </Tabs>

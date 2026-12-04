@@ -37,9 +37,13 @@
 
 import { buildCloudUrl } from './api-client';
 import { apiFetch } from './api-fetch';
+// 0.6.147 — the per-shell auth mirror moved to admin-download.ts (ONE shared
+// implementation; the upload helper used to carry a verbatim copy).
+import { directAuthHeaders } from './admin-download';
 
 export type InstallerPlatform =
   | 'android'
+  | 'android-bundle'
   | 'android-debug'
   | 'ios'
   | 'electron'
@@ -49,6 +53,7 @@ export type InstallerPlatform =
 
 export const INSTALLER_PLATFORMS: InstallerPlatform[] = [
   'android',
+  'android-bundle',
   'android-debug',
   'ios',
   'electron',
@@ -60,6 +65,10 @@ export const INSTALLER_PLATFORMS: InstallerPlatform[] = [
 /** Valid installer extensions per platform (used by the picker hint + detection). */
 const EXT_PLATFORM_MAP: Record<string, InstallerPlatform> = {
   apk: 'android',
+  // 0.6.134 — the Android App Bundle (Play upload format) is its OWN
+  // platform channel: Play-upload only, no sideload downloads, no delta
+  // patches (Play builds its own device-targeted deltas from the bundle).
+  aab: 'android-bundle',
   ipa: 'ios',
   exe: 'windows',
   msi: 'windows',
@@ -111,6 +120,9 @@ export function detectInstallerMeta(fileName: string): DetectedInstallerMeta {
   }
 
   if (!platform && ext === 'apk' && lower.includes('debug')) platform = 'android-debug';
+  // 0.6.134 — "android-bundle" in the name (or .aab extension below) wins over
+  // the plain-android prefix so the Play bundle never lands on the APK channel.
+  if (!platform && lower.includes('android-bundle')) platform = 'android-bundle';
   if (!platform && lower.includes('electron')) platform = 'electron';
   if (!platform && ext && EXT_PLATFORM_MAP[ext]) platform = EXT_PLATFORM_MAP[ext];
 
@@ -126,52 +138,7 @@ export function isValidSemver(value: string): boolean {
   return /^\d+\.\d+\.\d+/.test(value.trim());
 }
 
-// ─── Per-shell auth mirror (same contract as admin-download.ts) ────────────
-
-function directAuthHeaders(): Record<string, string> {
-  if (typeof window === 'undefined') return {};
-
-  const readLocal = (key: string): string | null => {
-    try {
-      return window.localStorage?.getItem(key);
-    } catch {
-      return null;
-    }
-  };
-  const tokenFromStore = (): string | null => {
-    try {
-      const raw = window.localStorage?.getItem('blasti-app');
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as { state?: { sessionToken?: unknown }; sessionToken?: unknown };
-      const t = parsed?.state?.sessionToken ?? parsed?.sessionToken;
-      return typeof t === 'string' && t ? t : null;
-    } catch {
-      return null;
-    }
-  };
-
-  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
-  const isElectron =
-    !!(window as unknown as { electronAPI?: unknown }).electronAPI || ua.includes('Electron');
-  const isCapacitor =
-    !!(window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor
-      ?.isNativePlatform?.() || ua.includes('Capacitor');
-
-  if (isElectron) {
-    const localToken = readLocal('blasti-local-api-token');
-    if (localToken) return { Authorization: `Bearer ${localToken}` };
-    const cloudToken = tokenFromStore();
-    return cloudToken ? { Authorization: `Bearer ${cloudToken}` } : {};
-  }
-
-  if (isCapacitor) {
-    const token = readLocal('blasti-session-token');
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  }
-
-  const cloudToken = tokenFromStore();
-  return cloudToken ? { Authorization: `Bearer ${cloudToken}` } : {};
-}
+// ─── Per-shell auth: shared with admin-download.ts (0.6.147 dedup) ─────────
 
 // ─── Step 1: ensure the AppVersion record exists ───────────────────────────
 

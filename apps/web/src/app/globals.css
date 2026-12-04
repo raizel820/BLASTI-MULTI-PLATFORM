@@ -198,6 +198,17 @@
 /* ─── Smooth Scroll ────────────────────────── */
 html {
   scroll-behavior: smooth;
+  /* 0.6.142 — MOBILE TEXT-SCALE GUARD ("the mobile app UI size become too big
+     and the font too"). Chrome for Android can inflate text independently of
+     the viewport meta via its text autosizing / accessibility text factor;
+     the explicit 100% (standard + -webkit + -moz) tells every engine this
+     layout is already mobile-fit and must not be re-scaled. Tailwind's
+     preflight only ships the -webkit variant; the standard property also
+     covers Chromium font-boosting paths. The Android APK pins textZoom=100
+     natively in MainActivity (this file covers phone browsers). */
+  text-size-adjust: 100%;
+  -webkit-text-size-adjust: 100%;
+  -moz-text-size-adjust: 100%;
 }
 
 /* ─── Custom Scrollbar Styles ──────────────── */

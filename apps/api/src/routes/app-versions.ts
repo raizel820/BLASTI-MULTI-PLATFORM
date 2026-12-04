@@ -4,13 +4,13 @@ import type { Context } from 'hono'
 import { db } from '@blasti/db'
 import { requireAdmin, authErrorResponse } from '../lib/auth'
 import { auditLog } from '../lib/audit'
-import { STORAGE_ROOT } from '../lib/storage'
 import { z } from 'zod'
 import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
 import { Readable } from 'stream'
+import { fileURLToPath } from 'url'
 // Performance Round — public-download cache invalidation + streaming response.
 import { invalidateResponseCacheTag } from '../lib/response-cache'
 // r20-3(a): CI-published rows carry versionCode 0 — rank "latest" by semantic
@@ -19,12 +19,50 @@ import { invalidateResponseCacheTag } from '../lib/response-cache'
 import { pickLatestAppVersion } from '../lib/app-version-rank'
 // Delta Updates (0.6.30) — differential patch graph + generation
 import { computeDeltaChain, generateDeltasForVersion, compareVersionStrings, diagnoseDeltaHop, fingerprintSpecOf } from '../lib/app-version-deltas'
+// 0.6.143 — signature gate for every uploaded release APK / AAB (same two
+// gates scripts/gradle.js applies after server-side builds).
+import { verifyAndroidArtifactSignature, type SignatureCheckResult } from '../lib/apk-signature'
+// 0.6.147 — canonical bucket layout (type-aware folder hierarchy) + the ONE
+// artifact classifier + the recursive bucket walk; the boot migration moves
+// pre-0.6.147 files into the new layout and repoints the DB rows.
+import {
+  APP_BUCKET_DIR,
+  PLATFORMS_DESC,
+  artifactStorageKey,
+  classifyBucketFile,
+  resolveArtifactPath,
+  walkArtifactBucket,
+  type BucketFile,
+} from '../lib/app-version-layout'
+import { migrateAppVersionsLayout } from '../lib/app-version-storage-migrate'
+// 0.6.147 — AAB → universal sideload APK conversion (bundletool jobs)
+import {
+  activeConvertJob,
+  cancelBundleConversion,
+  convertJobPayload,
+  getConvertJob,
+  startBundleConversion,
+} from '../lib/aab-convert'
 // 0.6.59 — the running API's version for the delta-health report
 const API_VERSION = (
   JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf-8')) as { version?: string }
 ).version ?? 'unknown'
 // API Compatibility Map (0.6.31) — app↔server capability matrix
 import { evaluateCompatibility, seedDefaultGates, CURRENT_SERVER_API_LEVEL, MIN_SUPPORTED_API_LEVEL } from '../lib/api-compat'
+// 0.6.137 — admin-edited update messages (Public Apps Settings → Update
+// Messages): replaces the CI's hardcoded "Automated build from commit …".
+import {
+  loadUpdateMessageTemplates,
+  saveUpdateMessageTemplates,
+  sanitizeTemplates,
+  applyUpdateMessageNotes,
+  pickLocalized,
+  interpolateTemplate,
+  UPDATE_MESSAGE_KINDS,
+  UPDATE_MESSAGE_PLACEHOLDERS,
+  type UpdateMessageKind,
+  type UpdateMessageVars,
+} from '../lib/update-messages'
 
 // Speed round (0.6.65) — disk-read chunk size for every binary download
 // (full installers + delta patches). 512KB chunks: fewer read syscalls per
@@ -95,7 +133,12 @@ function safeEqual(a: string, b: string): boolean {
 const createAppVersionSchema = z.object({
   // 'android-debug' = debug-keystore APK channel (installable on any device
   // without signing secrets) — admin-internal, never served to update checks.
-  platform: z.enum(['android', 'android-debug', 'ios', 'electron', 'windows', 'mac', 'linux']),
+  // 0.6.134 — 'android-bundle' = the Play-Store AAB upload artifact. It is
+  // NOT an installable channel: no update check ever serves it (the mobile
+  // app queries only android / android-debug) and it is deliberately NOT in
+  // APK_PLATFORMS → activating an AAB never generates delta patches (Google
+  // Play builds its own deltas from the bundle).
+  platform: z.enum(['android', 'android-bundle', 'android-debug', 'ios', 'electron', 'windows', 'mac', 'linux']),
   version: z.string().min(1).max(50).regex(/^\d+\.\d+\.\d+/, 'Version must be semver (e.g. 1.2.3)'),
   versionCode: z.number().int().min(0).default(0),
   releaseNotes: z.string().default(''),
@@ -136,21 +179,22 @@ const updateAppVersionSchema = z.object({
 // Reads fall back to the legacy tmpdir location so binaries uploaded before
 // this change keep downloading until re-uploaded.
 
-const UPLOAD_DIR = path.join(STORAGE_ROOT, 'app-versions')
-const LEGACY_UPLOAD_DIR = path.join(os.tmpdir(), 'blasti-app-uploads')
-
-// Group folders inside the app-versions bucket — mirrors the repo's
-// installer/<desktop|mobile> layout, so the admin Storage Manager shows the
-// same desktop/ + mobile/ split under the app-versions category.
-const PLATFORM_GROUP: Record<string, 'desktop' | 'mobile'> = {
-  windows: 'desktop',
-  electron: 'desktop',
-  mac: 'desktop',
-  linux: 'desktop',
-  android: 'mobile',
-  'android-debug': 'mobile',
-  ios: 'mobile',
+/** <repo> root — locates .android-env.json and the mobile android project. */
+function repoRoot(): string {
+  const fromEnv = (process.env.BLASTI_REPO_ROOT || '').trim()
+  if (fromEnv) return path.resolve(fromEnv)
+  // here = <repo>/apps/api/src/routes → four levels up = <repo> root
+  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..')
 }
+
+// ─── Upload directory (0.6.147 — moved to lib/app-version-layout.ts) ───────
+//
+// The bucket root, the legacy tmpdir fallback, the storage-key builder, the
+// artifact classifier and the recursive bucket walk all live in
+// lib/app-version-layout.ts now (ONE source of truth shared with the delta
+// generator, the server-side build register, the CLI copy and the layout
+// migration). Thin aliases keep the route bodies below unchanged.
+const UPLOAD_DIR = APP_BUCKET_DIR
 
 function ensureUploadDir() {
   if (!fs.existsSync(UPLOAD_DIR)) {
@@ -159,179 +203,21 @@ function ensureUploadDir() {
 }
 
 /**
- * Resolve a stored binary. `storageKey` may be grouped ("desktop/<name>",
- * current layout) or flat ("<name>", binaries uploaded before grouping).
- * Legacy tmpdir is checked last so pre-Round-15 binaries keep downloading.
+ * Resolve a stored binary. `storageKey` may be type-nested
+ * ("mobile/release/apk/<name>", 0.6.147 layout), group-flat
+ * ("desktop/<name>", pre-0.6.147) or flat ("<name>", binaries uploaded
+ * before grouping). Legacy tmpdir is checked last so pre-Round-15 binaries
+ * keep downloading.
  */
 function resolveBinaryPath(storageKey: string): string | null {
-  const root = path.resolve(UPLOAD_DIR)
-  const organized = path.resolve(root, storageKey)
-  if (organized.startsWith(root + path.sep) && fs.existsSync(organized)) return organized
-  const legacyRoot = path.resolve(LEGACY_UPLOAD_DIR)
-  const legacy = path.resolve(legacyRoot, storageKey)
-  if (legacy.startsWith(legacyRoot + path.sep) && fs.existsSync(legacy)) return legacy
-  return null
+  return resolveArtifactPath(storageKey)
 }
 
-// ─── Bucket file classification (shared) ───────────────────────────────────
-//
-// ONE parser for every artifact naming convention this server writes:
-//   installer  <platform>-<semver>-<ts>-<original>            (POST /upload)
-//   ref        (asar|outref)-<platform>-<semver>-<ts>-<orig>  (release-refs)
-//   delta      delta-<platform>-<from>-to-<to>-<ts>.patch     (delta generator)
-//
-// 'android-debug' is tested before 'android' (longer prefix wins) so a debug
-// name can never be swallowed by the plain-android pattern. Files matching NO
-// convention fall through to the TOLERANT parser below — the bucket also
-// holds RAW artifacts pushed before the naming convention existed (CI copies
-// like "BLASTI-Setup-0.6.30.exe", "BLASTI-v0.6.30-debug.apk", "*.blockmap")
-// and those MUST stay version-cleanable: the 0.6.40-and-older range delete
-// used to skip every one of them (they were invisible to the scope planner)
-// while the registry-based UI only offered the newest rows.
-// Without the strict parser half, every delta patch and release reference
-// landed in the admin storage views as "unknown platform" (120 of 163 files
-// once); without the tolerant half, every pre-convention installer did.
-
-const PLATFORMS_DESC = ['android-debug', 'android', 'ios', 'electron', 'windows', 'mac', 'linux']
-
-export interface BucketFileClass {
-  kind: 'installer' | 'ref' | 'delta'
-  platform: string
-  /** installer/ref: the artifact's own version. delta: the version patched FROM. */
-  version: string
-  /** delta only: the version the patch updates TO. */
-  versionTo?: string
-}
-
-function classifyBucketFile(baseName: string): BucketFileClass | null {
-  for (const platform of PLATFORMS_DESC) {
-    const md = new RegExp(`^delta-${platform}-(\\d+\\.\\d+\\.\\d+)-to-(\\d+\\.\\d+\\.\\d+)-\\d+\\.patch$`).exec(baseName)
-    if (md) return { kind: 'delta', platform, version: md[1], versionTo: md[2] }
-    const mr = new RegExp(`^(?:asar|outref)-${platform}-(\\d+\\.\\d+\\.\\d+)-\\d+-.+`).exec(baseName)
-    if (mr) return { kind: 'ref', platform, version: mr[1] }
-    const mi = new RegExp(`^${platform}-(\\d+\\.\\d+\\.\\d+)-\\d+-.+$`).exec(baseName)
-    if (mi) return { kind: 'installer', platform, version: mi[1] }
-  }
-  return classifyLooseBucketFile(baseName)
-}
-
-// ─── Tolerant fallback (raw / pre-convention artifacts) ─────────────────────
-
-/** First "X.Y.Z" token (1–2 digits per part) NOT embedded in a longer number
- *  — "BLASTI-Setup-0.6.30.exe" → 0.6.30, "BLASTI-v0.6.30-debug.apk" → 0.6.30.
- *  Date-like tokens (2026.01.15) never match (4-digit year is too long). */
-const SEMVER_TOKEN_RE = /(?<!\d)(\d{1,2}\.\d{1,2}\.\d{1,2})(?!\d|\.\d)/
-
-/** Legacy delta naming variants (no push timestamp): delta-<p>-<a>-to-<b>(-ts)?.patch */
-const LOOSE_DELTA_RE = /^delta-([a-z-]+?)-(\d{1,2}\.\d{1,2}\.\d{1,2})-to-(\d{1,2}\.\d{1,2}\.\d{1,2})(?:-\d+)?\.patch$/i
-
-/** Platform from a name TOKEN (checked before extensions; most specific first). */
-const PLATFORM_TOKENS: Array<[RegExp, string]> = [
-  [/android-debug/, 'android-debug'],
-  [/android|[^a-z]apk|[^a-z]apk$/, 'android'],
-  [/(^|[^a-z])ios($|[^a-z])|[^a-z]ipa/, 'ios'],
-  [/(^|[^a-z])(win32|win64|win|windows|nsis)($|[^a-z])/, 'windows'],
-  [/(^|[^a-z])(mac|macos|osx|darwin)($|[^a-z])/, 'mac'],
-  [/(^|[^a-z])(linux|appimage|debian)($|[^a-z])/, 'linux'],
-  [/electron/, 'electron'],
-]
-
-/** Platform from the file EXTENSION (raw installer artifacts). */
-const PLATFORM_EXTS: Array<[RegExp, string]> = [
-  [/\.apk$/, 'android'],
-  [/\.ipa$/, 'ios'],
-  [/\.exe$|\.msi$/, 'windows'],
-  [/\.dmg$|\.pkg$|\.app\.zip$|\.mac\.zip$/, 'mac'],
-  [/\.appimage$|\.deb$|\.rpm$|\.snap$/, 'linux'],
-]
-
-function platformFromName(lower: string): string | null {
-  for (const [re, platform] of PLATFORM_TOKENS) if (re.test(lower)) return platform
-  return null
-}
-
-function platformFromExtension(lower: string): string | null {
-  for (const [re, platform] of PLATFORM_EXTS) if (re.test(lower)) return platform
-  return null
-}
-
-/**
- * Best-effort classification of files the strict conventions above reject:
- *   BLASTI-Setup-0.6.30.exe            → windows installer 0.6.30 (.exe)
- *   BLASTI-v0.6.30-debug.apk           → android-debug installer (.apk+debug)
- *   Blasti-0.6.30-arm64-mac.zip        → mac (token) installer
- *   BLASTI-Setup-0.6.30.exe.blockmap   → windows ref (blockmap artifact)
- *   delta-android-0.6.40-to-0.6.41.patch → legacy delta (no ts suffix)
- * Files with NO version token classify null on purpose — channel metadata
- * (latest.yml and friends) advertises the CURRENT release and must survive
- * every "old versions" sweep.
- */
-function classifyLooseBucketFile(baseName: string): BucketFileClass | null {
-  const lower = baseName.toLowerCase()
-
-  const legacyDelta = LOOSE_DELTA_RE.exec(lower)
-  if (legacyDelta && PLATFORMS_DESC.includes(legacyDelta[1])) {
-    return { kind: 'delta', platform: legacyDelta[1], version: legacyDelta[2], versionTo: legacyDelta[3] }
-  }
-
-  const vm = SEMVER_TOKEN_RE.exec(lower)
-  if (!vm) return null
-  const version = vm[1]
-
-  // .blockmap is a differential-download companion of a specific build — a
-  // release REFERENCE, not an installer; resolve the platform from the inner
-  // extension ("BLASTI-Setup-0.6.30.exe.blockmap" → .exe → windows).
-  const isBlockmap = lower.endsWith('.blockmap')
-  const probe = isBlockmap ? lower.slice(0, -'.blockmap'.length) : lower
-  let platform = platformFromName(probe) ?? platformFromExtension(probe)
-  // Debug APK convention ("BLASTI-v0.6.30-debug.apk") — same rule as the
-  // storage-files extension fallback, so both views always agree.
-  if (platform === 'android' && lower.includes('debug')) platform = 'android-debug'
-  if (!platform) return null
-  return { kind: isBlockmap ? 'ref' : 'installer', platform, version }
-}
-
-interface BucketFile {
-  storageKey: string
-  name: string
-  /** 'desktop' | 'mobile' | '' (legacy flat root). */
-  group: string
-  size: number
-  mtimeMs: number
-}
-
-/** LIVE walk of the app-versions bucket (group folders + legacy flat root). */
-async function walkBucket(): Promise<BucketFile[]> {
-  const root = path.resolve(UPLOAD_DIR)
-  const out: BucketFile[] = []
-  let entries: fs.Dirent[] = []
-  try {
-    entries = await fs.promises.readdir(root, { withFileTypes: true })
-  } catch {
-    return out // bucket missing — empty list
-  }
-  const stat = async (abs: string, group: string, name: string) => {
-    try {
-      const st = await fs.promises.stat(abs)
-      if (!st.isFile()) return
-      out.push({ storageKey: group ? `${group}/${name}` : name, name, group, size: st.size, mtimeMs: st.mtimeMs })
-    } catch { /* raced delete — skip */ }
-  }
-  for (const e of entries) {
-    if (e.isFile()) {
-      await stat(path.join(root, e.name), '', e.name) // legacy flat binaries
-    } else if (e.isDirectory()) {
-      let inner: fs.Dirent[] = []
-      try {
-        inner = await fs.promises.readdir(path.join(root, e.name), { withFileTypes: true })
-      } catch { continue }
-      for (const f of inner) {
-        if (f.isFile()) await stat(path.join(root, e.name, f.name), e.name, f.name)
-      }
-    }
-  }
-  return out
-}
+// (0.6.147) The bucket file classifier, the tolerant loose parser and the
+// LIVE recursive bucket walk moved verbatim to lib/app-version-layout.ts —
+// they are shared with the delta generator, the cleanup planner and the
+// layout migration, and the drifted second copy inside activate-file
+// (missing 'android-bundle') is gone with them.
 
 // ─── GET /app-versions — List all app versions ──────────────────────────────
 
@@ -365,7 +251,10 @@ app.get('/latest', async (c) => {
   try {
     await requireAdmin(c)
 
-    const platforms = ['android', 'android-debug', 'ios', 'electron', 'windows', 'mac', 'linux'] as const
+    // 0.6.134 — android-bundle (the Play-only AAB) is included for the admin
+    // dashboard; the PUBLIC /public/active list deliberately omits it because
+    // an AAB is never a sideload download.
+    const platforms = ['android', 'android-bundle', 'android-debug', 'ios', 'electron', 'windows', 'mac', 'linux'] as const
     const latest: Record<string, any> = {}
 
     for (const platform of platforms) {
@@ -460,6 +349,32 @@ app.get('/check', async (c) => {
       fileName: updateAvailable ? (latestVersion?.fileName ?? '') : '',
       isPatch: updateAvailable ? (latestVersion?.isPatch ?? false) : false,
       minAppVersion: updateAvailable ? (latestVersion?.minAppVersion ?? '') : '',
+      // 0.6.137 — ADMIN-EDITED UPDATE MESSAGES: per-language templates from
+      // Public Apps Settings (absent on older servers → clients keep using
+      // releaseNotes). The client update dialog prefers `delta` when a
+      // differential chain is offered above.
+      updateMessages: await (async () => {
+        try {
+          const templates = await loadUpdateMessageTemplates()
+          if (!templates.app && !templates.delta && !templates.push) return undefined
+          const vars: UpdateMessageVars = {
+            version: latestVersion?.version ?? '',
+            platform,
+            date: new Date().toISOString().slice(0, 10),
+          }
+          const out: Record<string, { en: string; ar: string; fr: string }> = {}
+          for (const kind of ['app', 'delta', 'push'] as UpdateMessageKind[]) {
+            const tpl = templates[kind]
+            if (!tpl) continue
+            out[kind] = {
+              en: interpolateTemplate(pickLocalized(tpl, 'en'), vars),
+              ar: interpolateTemplate(pickLocalized(tpl, 'ar'), vars),
+              fr: interpolateTemplate(pickLocalized(tpl, 'fr'), vars),
+            }
+          }
+          return Object.keys(out).length > 0 ? out : undefined
+        } catch { return undefined }
+      })(),
       // Differential update offer (null/absent on older servers → full install)
       delta,
       // 0.6.52 — WHY the offer above is null (empty string when a chain IS
@@ -479,6 +394,68 @@ app.get('/check', async (c) => {
     })
   } catch (error: unknown) {
     return c.json({ success: false, error: 'Update check failed' }, 500)
+  }
+})
+
+// ─── GET/PUT /app-versions/update-messages — admin-edited update messages ──
+//
+// THE END OF "Automated build from commit xxx (run #N)" (0.6.137): the
+// message users see for EVERY kind of update is now written here, in the
+// admin panel, in all three languages, instead of being hardcoded in CI:
+//   app   → installer release notes (applied at publish/upload/build time,
+//            every client's update dialog renders it unchanged),
+//   delta → shown when the update arrives as a differential patch (exposed
+//            via /check → updateMessages.delta),
+//   push  → default message for a pushed-update campaign (used when the
+//            admin sends a push without typing one).
+// Placeholders: {version} {commit} {run} {platform} {date}.
+// An EMPTY kind = not configured = the previous behaviour (CI notes pass
+// through), so configuring is purely additive.
+
+app.get('/update-messages', async (c) => {
+  try {
+    await requireAdmin(c)
+    const templates = await loadUpdateMessageTemplates()
+    return c.json({
+      success: true,
+      templates,
+      kinds: UPDATE_MESSAGE_KINDS,
+      placeholders: UPDATE_MESSAGE_PLACEHOLDERS,
+      // Sample interpolation so the admin sees the final text before saving.
+      preview: {
+        app: interpolateTemplate(pickLocalized(templates.app, 'en'), {
+          version: '0.6.137', commit: 'abc1234', run: '42', platform: 'android', date: new Date().toISOString().slice(0, 10),
+        }),
+      },
+    })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
+  }
+})
+
+app.put('/update-messages', async (c) => {
+  try {
+    await requireAdmin(c)
+    const body = await c.req.json().catch(() => null)
+    const templates = sanitizeTemplates(body)
+    await saveUpdateMessageTemplates(templates)
+    try {
+      await auditLog.userAction({
+        userId: '',
+        action: 'SETTINGS_UPDATE',
+        entityType: 'QUEUE_SETTINGS',
+        entityId: 'update-messages',
+        details: {
+          action: 'update-messages-saved',
+          kinds: Object.keys(templates),
+        },
+      })
+    } catch { /* audit is best-effort */ }
+    return c.json({ success: true, templates })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
   }
 })
 
@@ -662,17 +639,24 @@ app.post('/upload', async (c) => {
       return c.json({ success: false, error: 'Platform and version are required' }, 400)
     }
 
-    if (!['android', 'android-debug', 'ios', 'electron', 'windows', 'mac', 'linux'].includes(platform)) {
+    if (!['android', 'android-bundle', 'android-debug', 'ios', 'electron', 'windows', 'mac', 'linux'].includes(platform)) {
       return c.json({ success: false, error: 'Invalid platform' }, 400)
     }
     if (!/^\d+\.\d+\.\d+/.test(version)) {
       return c.json({ success: false, error: 'Version must be semver (e.g. 1.2.3)' }, 400)
     }
 
-    // Save into the bucket's group folder (app-versions/desktop|mobile/<file>)
-    // — the Storage Manager renders these groups like the repo installer/ split.
-    const group = PLATFORM_GROUP[platform] ?? 'desktop'
-    const safeName = `${group}/${platform}-${version}-${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`
+    // 0.6.147 — CANONICAL TYPE-AWARE LAYOUT: the file name keeps the
+    // <platform>-<version>-<ts>-<original> convention the classifier parses,
+    // but the FOLDERS now carry group + channel + type:
+    //   android       → mobile/release/apk/   android-bundle → mobile/play-store/aab/
+    //   android-debug → mobile/debug/apk/     windows/mac/…  → desktop/installer/
+    // (lib/app-version-layout.ts is the single source of truth; every writer
+    // — upload, release-refs, delta generator, build register, CLI copy and
+    // the AAB→APK converter — builds keys through artifactStorageKey().)
+    const safeName =
+      artifactStorageKey(platform, 'installer', `${platform}-${version}-${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`) ??
+      `${platform}-${version}-${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`
     const filePath = path.join(UPLOAD_DIR, safeName)
 
     const buffer = Buffer.from(await file.arrayBuffer())
@@ -681,6 +665,30 @@ app.post('/upload', async (c) => {
 
     // Calculate file hash for integrity
     const hash = crypto.createHash('sha256').update(buffer).digest('hex')
+
+    // 0.6.143 — SIGNATURE GATE for release APK / AAB uploads (same two gates
+    // scripts/gradle.js applies after every server-side build): the artifact
+    // must be SIGNED and signed with the CONFIGURED key. A wrong-key binary
+    // used to register silently — devices could never install it over the
+    // previous build (signature mismatch) and the delta chain broke. A
+    // rejected upload removes the written file; a skipped check (no JDK /
+    // build-tools on the machine) only annotates the response.
+    let signatureCheck: SignatureCheckResult | null = null
+    if (platform === 'android' || platform === 'android-bundle') {
+      signatureCheck = verifyAndroidArtifactSignature(
+        platform === 'android' ? 'apk' : 'aab',
+        filePath,
+        repoRoot(),
+      )
+      if (!signatureCheck.ok) {
+        try { fs.unlinkSync(filePath) } catch { /* already gone */ }
+        return c.json({
+          success: false,
+          error: `Upload rejected — ${signatureCheck.reason}`,
+          signatureCheck,
+        }, 400)
+      }
+    }
 
     // Update the app version record with file info (create it first when
     // requested — used by CI uploads of brand-new versions)
@@ -694,12 +702,26 @@ app.post('/upload', async (c) => {
       const notes = String(formData.get('releaseNotes') ?? '')
       const apiLevelRaw = formData.get('apiLevel')
       const serverOnlyRaw = String(formData.get('serverOnly') ?? '')
+      // 0.6.137 — CI now sends --commit/--run-number (sourceCommit/sourceRun
+      // form fields). When the admin configured an APP update-message
+      // template (Public Apps Settings → Update Messages) it REPLACES the
+      // hardcoded "Automated build from commit …" notes; placeholders
+      // {version} {commit} {run} {platform} {date} are interpolated.
+      const sourceCommit = String(formData.get('sourceCommit') ?? '').trim()
+      const sourceRun = String(formData.get('sourceRun') ?? '').trim()
+      const notesResult = await applyUpdateMessageNotes({
+        kind: 'app',
+        provided: { en: notes.slice(0, 2000) },
+        vars: { version, commit: sourceCommit, run: sourceRun, platform, date: new Date().toISOString().slice(0, 10) },
+      })
       appVersion = await db.appVersion.create({
         data: {
           platform,
           version,
           versionCode,
-          releaseNotes: notes.slice(0, 2000),
+          releaseNotes: notesResult.en.slice(0, 2000),
+          ...(notesResult.ar ? { releaseNotesAr: notesResult.ar.slice(0, 2000) } : {}),
+          ...(notesResult.fr ? { releaseNotesFr: notesResult.fr.slice(0, 2000) } : {}),
           isPublished: false, // CI uploads land as drafts — an admin activates them
           // API Compatibility Map (0.6.31) — CI stamps the build's API level;
           // serverOnly=1 marks releases installed apps can skip entirely.
@@ -792,7 +814,9 @@ app.post('/:id/release-refs', async (c) => {
       const file = formData.get(field) as File | null
       if (!file) continue
       const buffer = Buffer.from(await file.arrayBuffer())
-      const safeName = `desktop/${field}-${appVersion.platform}-${appVersion.version}-${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`
+      // 0.6.147 — refs live in desktop/ref/ (mobile/<variant>/ref/) now.
+      const refBase = `${field}-${appVersion.platform}-${appVersion.version}-${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`
+      const safeName = artifactStorageKey(appVersion.platform, 'ref', refBase) ?? `desktop/ref/${refBase}`
       const filePath = path.join(UPLOAD_DIR, safeName)
       fs.mkdirSync(path.dirname(filePath), { recursive: true })
       fs.writeFileSync(filePath, buffer)
@@ -1345,7 +1369,7 @@ app.get('/storage-files', async (c) => {
     await requireAdmin(c)
     ensureUploadDir()
 
-    const diskFiles = await walkBucket()
+    const diskFiles = await walkArtifactBucket()
 
     // Enrich in ONE query: which AppVersion rows reference these exact keys?
     // fileSize is included so the UI can verify the ACTIVE identity by EXACT
@@ -1426,7 +1450,7 @@ app.get('/storage-versions', async (c) => {
     await requireAdmin(c)
     ensureUploadDir()
 
-    const bucketFiles = await walkBucket()
+    const bucketFiles = await walkArtifactBucket()
 
     interface Agg {
       platform: string
@@ -1533,7 +1557,9 @@ app.get('/storage-versions', async (c) => {
 
 // ─── POST /app-versions/activate-file — activate the EXACT file on disk ─────
 //
-// Body: { storagePath: "<group>/<file>" | "<flat file>" }
+// Body: { storagePath: "mobile/release/apk/<file>" | "desktop/installer/<file>"
+//         (0.6.147 canonical layout) | "<group>/<file>" (pre-0.6.147)
+//         | "<flat file>" (legacy root) }
 //
 // The version tracker lists every rebuild occurrence; this endpoint makes ONE
 // specific disk file (referenced by its FULL storage path — name + push
@@ -1558,7 +1584,11 @@ app.post('/activate-file', async (c) => {
       return c.json({ success: false, error: 'Invalid storage path' }, 400)
     }
     const rel = path.relative(root, resolved).split(path.sep).join('/')
-    if (rel.split('/').length > 2 || rel.split('/').some((s) => s === '.' || s === '..')) {
+    // 0.6.147 — the canonical layout is deeper (mobile/release/apk/<name>,
+    // desktop/installer/<name>) so the old 2-segment cap would reject every
+    // artifact written after the storage reorganization. 5 segments cover the
+    // deepest canonical path with headroom.
+    if (rel.split('/').length > 5 || rel.split('/').some((s) => s === '.' || s === '..')) {
       return c.json({ success: false, error: 'Invalid storage path' }, 400)
     }
 
@@ -1572,8 +1602,10 @@ app.post('/activate-file', async (c) => {
 
     // Identify platform + version: parse the upload naming convention first,
     // then fall back to whichever AppVersion row already points at this file.
-    const PLATFORMS_DESC = ['android-debug', 'android', 'ios', 'electron', 'windows', 'mac', 'linux']
-    const base = rel.includes('/') ? rel.slice(rel.indexOf('/') + 1) : rel
+    // 0.6.147 — uses the SHARED PLATFORMS_DESC (the local copy here had drifted
+    // and omitted 'android-bundle', so an AAB could never be activated by name
+    // parse) and strips ALL folder segments (mobile/release/apk/<name> → <name>).
+    const base = rel.includes('/') ? rel.slice(rel.lastIndexOf('/') + 1) : rel
     let platform: string | null = null
     let version: string | null = null
     for (const p of PLATFORMS_DESC) {
@@ -1774,7 +1806,7 @@ app.delete('/:id', async (c) => {
 // always exactly what the execute call deletes.
 
 const cleanupBodySchema = z.object({
-  platform: z.enum(['android', 'android-debug', 'ios', 'electron', 'windows', 'mac', 'linux']),
+  platform: z.enum(['android', 'android-bundle', 'android-debug', 'ios', 'electron', 'windows', 'mac', 'linux']),
   version: z.string().regex(/^\d+\.\d+\.\d+/, 'Version must be semver (e.g. 1.2.3)'),
   scope: z.enum(['this', 'with-previous']),
 })
@@ -1836,7 +1868,7 @@ async function buildCleanupPlan(
   // whose rows are long gone are still swept when cleaning up from 0.6.43.
   const known = new Set<string>([version, ...rows.map((r) => r.version)])
   if (scope === 'with-previous') {
-    const bucketFiles = await walkBucket()
+    const bucketFiles = await walkArtifactBucket()
     for (const f of bucketFiles) {
       const cls = classifyBucketFile(f.name)
       if (!cls || cls.platform !== platform) continue
@@ -1903,7 +1935,7 @@ async function buildCleanupPlan(
       ...deltas.map((d) => d.fileStorageKey),
     ])
     const scopeSet = new Set(scopeStrings)
-    const bucketFiles = await walkBucket()
+    const bucketFiles = await walkArtifactBucket()
     for (const f of bucketFiles) {
       if (referenced.has(f.storageKey)) continue
       const cls = classifyBucketFile(f.name)
@@ -2144,6 +2176,101 @@ app.post('/cleanup', async (c) => {
   }
 })
 
+// ─── POST /app-versions/migrate-layout — (re)run the 0.6.147 bucket migration ─
+//
+// The same migration that runs at API boot, on demand: returns the full
+// report (moved / repointed / conflicts / skipped). ?dryRun=1 previews the
+// moves without touching disk. Idempotent — a clean re-run reports zero moves.
+
+app.post('/migrate-layout', async (c) => {
+  try {
+    await requireAdmin(c)
+    const dryRun = c.req.query('dryRun') === '1'
+    const report = await migrateAppVersionsLayout({ dryRun })
+    return c.json({ success: true, report })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
+  }
+})
+
+// ─── AAB → universal sideload APK conversion (0.6.147) ──────────────────────
+//
+// The Play-upload bundle (.aab, platform 'android-bundle') is NOT installable
+// outside Google Play. To TEST whether a Play build still carries a feature
+// (e.g. the in-app payment module that PLAY edition strips), the admin can
+// merge the bundle into ONE signed universal APK with Google's bundletool
+// (see lib/aab-convert.ts) and sideload it:
+//
+//   POST /convert-bundle { storageKey }   → starts the job (ONE at a time)
+//   GET  /convert-status                  → active/last job + running flag
+//   GET  /convert-jobs/:id                → poll a job (status/step/log)
+//   POST /convert-jobs/:id/cancel         → kill a running conversion
+//
+// The result lands in mobile/release/apk/ as android-<version>-<ts>-universal-
+// sideload.apk — a TEST artifact deliberately NOT linked to an AppVersion row
+// (publishing it over the real release APK stays an explicit activate action).
+
+app.post('/convert-bundle', async (c) => {
+  try {
+    const caller = await requireAdmin(c)
+    const body = await c.req.json().catch(() => ({}))
+    const storageKey = typeof body?.storageKey === 'string' ? body.storageKey.trim() : ''
+    const started = startBundleConversion(storageKey, caller.id)
+    if (!started.ok) {
+      return c.json({ success: false, error: started.error }, started.status as any)
+    }
+    const job = getConvertJob(started.jobId)
+    return c.json({ success: true, jobId: started.jobId, job: job ? convertJobPayload(job) : null })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
+  }
+})
+
+app.get('/convert-status', async (c) => {
+  try {
+    await requireAdmin(c)
+    const job = activeConvertJob()
+    return c.json({
+      success: true,
+      running: !!job && job.status === 'running',
+      job: job ? convertJobPayload(job) : null,
+    })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
+  }
+})
+
+app.get('/convert-jobs/:id', async (c) => {
+  try {
+    await requireAdmin(c)
+    const job = getConvertJob(c.req.param('id'))
+    if (!job) {
+      return c.json({ success: false, error: 'Conversion job not found (jobs live only for the current server process)' }, 404)
+    }
+    return c.json({ success: true, job: convertJobPayload(job) })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
+  }
+})
+
+app.post('/convert-jobs/:id/cancel', async (c) => {
+  try {
+    await requireAdmin(c)
+    const cancelled = cancelBundleConversion(c.req.param('id'))
+    if (!cancelled) {
+      return c.json({ success: false, error: 'No running conversion with this id' }, 404)
+    }
+    return c.json({ success: true })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
+  }
+})
+
 // ─── POST /app-versions/check-update — Public endpoint for apps to check for updates
 
 app.post('/check-update', async (c) => {
@@ -2212,5 +2339,29 @@ function compareVersions(a: string, b: string): number {
 // gates from this codebase's real release history (delta-updates, strict
 // logs, master-pin, counter-control, payments). Admins manage them after.
 void seedDefaultGates().catch(() => { /* seeding must never break boot */ })
+
+// ─── 0.6.147 — ONE-SHOT bucket-layout migration at boot ──────────────────────
+//
+// Moves every pre-0.6.147 artifact (group-flat desktop/<file>, mobile/<file>
+// and the legacy flat root) into the type-aware hierarchy and repoints the DB
+// rows (lib/app-version-storage-migrate.ts). Idempotent + guarded; a failure
+// NEVER blocks boot — the admin re-runs it from the Installers tab or
+// POST /api/app-versions/migrate-layout. The short delay lets the HTTP server
+// bind first (the migration is background work, not a boot dependency).
+setTimeout(() => {
+  void migrateAppVersionsLayout()
+    .then((report) => {
+      if (report.moved.length > 0 || report.conflicts.length > 0) {
+        console.info(
+          `[app-versions] bucket layout migration: moved ${report.moved.length}, repointed ` +
+          `${report.repointedAppVersions} AppVersion + ${report.repointedDeltas} delta key(s), ` +
+          `${report.conflicts.length} conflict(s), ${report.skipped.length} skipped`,
+        )
+      }
+    })
+    .catch((err) => {
+      console.warn('[app-versions] bucket layout migration failed (admin can re-run):', (err as Error).message)
+    })
+}, 2_500).unref?.()
 
 export const appVersionRoutes = app

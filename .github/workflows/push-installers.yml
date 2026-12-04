@@ -348,6 +348,8 @@ jobs:
               --version "$ver" \
               --api-url "$BLASTI_API_URL" \
               --token "$BLASTI_DEPLOY_TOKEN" \
+              --commit "$SOURCE_HEAD_SHA" \
+              --run-number "${SOURCE_RUN_ID}" \
               --notes "Re-pushed from run ${SOURCE_RUN_ID} (no rebuild, commit ${SOURCE_HEAD_SHA:0:7})" \
               ${REF_ARGS}
             printf '| `%s` | %s | %s | %s MB | %s |\n' "$(basename "$f")" "$artifact" "$platform" "$size_mb" "$ver" >> /tmp/pushed-rows.md

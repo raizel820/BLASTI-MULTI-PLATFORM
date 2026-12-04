@@ -1,12 +1,242 @@
 import ar from './ar';
-import fr from './fr';
-import en from './en';
-import type { TranslationKeys } from './ar';
+import type { TranslationKeys as ArTranslationKeys } from './ar';
+import { splitAdditionsByLanguage } from './06128-additions';
+import { splitAdditions06129ByLanguage } from './06129-additions';
+import { splitAdditions06133ByLanguage } from './06133-additions';
+import { splitAdditions06134ByLanguage } from './06134-additions';
+import { splitAdditions06136ByLanguage } from './06136-additions';
+import { splitAdditions06137ByLanguage } from './06137-additions';
+import { splitAdditions06142ByLanguage } from './06142-additions';
+import { splitAdditions06143ByLanguage } from './06143-additions';
+import { splitAdditions06144ByLanguage } from './06144-additions';
+import { splitAdditions06147ByLanguage } from './06147-additions';
+import { splitAdditions06148ByLanguage } from './06148-additions';
+import { splitAdditions06149ByLanguage } from './06149-additions';
 
-export type { TranslationKeys };
+// 0.6.128 — the reservation-redesign/language-controls release ships its 16
+// new strings as a standalone additions module (see 06128-additions.ts —
+// merged into every dictionary below). The TranslationKeys union is extended
+// with them so every t('reserveNow')-style call type-checks while the three
+// large dictionary files stay untouched.
+// 0.6.129 — same pattern for the first-session welcome dialog strings
+// (06129-additions.ts): the release train must stay pushable through the
+// GitHub contents API, which replaces whole files only — the ~300KB
+// dictionaries cannot be round-tripped.
+// 0.6.133 — same pattern for the App Signing section strings
+// (06133-additions.ts).
+// 0.6.134 — same pattern for the server-side release-build section
+// (06134-additions.ts): AAB + release APK pair built and signed ON THE VPS.
+// 0.6.136 — same pattern for the VPS build-environment bootstrap strings
+// (06136-additions.ts): JDK/keytool/SDK precheck row, env-fix hint card and
+// the verify-stored-key button.
+// 0.6.137 — same pattern for the Update Messages tab, the signing-key
+// security audit panel and the push-default-message hint
+// (06137-additions.ts).
+const ADDITIONS_06128 = splitAdditionsByLanguage();
+const ADDITIONS_06129 = splitAdditions06129ByLanguage();
+const ADDITIONS_06133 = splitAdditions06133ByLanguage();
+const ADDITIONS_06134 = splitAdditions06134ByLanguage();
+const ADDITIONS_06136 = splitAdditions06136ByLanguage();
+const ADDITIONS_06137 = splitAdditions06137ByLanguage();
+const ADDITIONS_06142 = splitAdditions06142ByLanguage();
+const ADDITIONS_06143 = splitAdditions06143ByLanguage();
+const ADDITIONS_06144 = splitAdditions06144ByLanguage();
+const ADDITIONS_06147 = splitAdditions06147ByLanguage();
+const ADDITIONS_06148 = splitAdditions06148ByLanguage();
+const ADDITIONS_06149 = splitAdditions06149ByLanguage();
+const ADDITIONS = {
+  ar: { ...ADDITIONS_06128.ar, ...ADDITIONS_06129.ar, ...ADDITIONS_06133.ar, ...ADDITIONS_06134.ar, ...ADDITIONS_06136.ar, ...ADDITIONS_06137.ar, ...ADDITIONS_06142.ar, ...ADDITIONS_06143.ar, ...ADDITIONS_06144.ar, ...ADDITIONS_06147.ar, ...ADDITIONS_06148.ar, ...ADDITIONS_06149.ar },
+  fr: { ...ADDITIONS_06128.fr, ...ADDITIONS_06129.fr, ...ADDITIONS_06133.fr, ...ADDITIONS_06134.fr, ...ADDITIONS_06136.fr, ...ADDITIONS_06137.fr, ...ADDITIONS_06142.fr, ...ADDITIONS_06143.fr, ...ADDITIONS_06144.fr, ...ADDITIONS_06147.fr, ...ADDITIONS_06148.fr, ...ADDITIONS_06149.fr },
+  en: { ...ADDITIONS_06128.en, ...ADDITIONS_06129.en, ...ADDITIONS_06133.en, ...ADDITIONS_06134.en, ...ADDITIONS_06136.en, ...ADDITIONS_06137.en, ...ADDITIONS_06142.en, ...ADDITIONS_06143.en, ...ADDITIONS_06144.en, ...ADDITIONS_06147.en, ...ADDITIONS_06148.en, ...ADDITIONS_06149.en },
+};
+
+export type TranslationKeys = ArTranslationKeys
+  | 'reserveNow' | 'reservationTitle' | 'moreSettings' | 'reserveScheduled'
+  | 'noTimeNote' | 'reservationPinNote' | 'timeInPastNote' | 'branchQueueNote'
+  | 'closedToday' | 'loginRequired' | 'kioskPrintCustomer' | 'kioskPrintWait'
+  | 'billingDocumentLanguage' | 'maps.tapForDirections'
+  // 0.6.129 — first-session welcome dialog + account preferences
+  | 'onboardingChannelTitle' | 'onboardingChannelDesc'
+  | 'notifChannelAppOnly' | 'notifChannelAppOnlyDesc'
+  | 'notifChannelSms' | 'notifChannelSmsDesc'
+  | 'notifChannelWhatsapp' | 'notifChannelWhatsappDesc'
+  | 'notifChannelBoth' | 'notifChannelBothDesc'
+  | 'onboardingAlertsTitle' | 'onboardingAlertsDesc' | 'queueEventsTitle'
+  | 'ownerAccountPrefsTitle' | 'ownerAccountPrefsDesc'
+  // 0.6.133 — Public Apps Settings → App Signing
+  | 'publicAppTabSigning' | 'signingTitle' | 'signingDesc' | 'signingStatusTitle'
+  | 'signingNotConfigured' | 'signingNotConfiguredDesc' | 'signingConfigured'
+  | 'signingNextBuildNote' | 'signingVerified' | 'signingNotVerified'
+  | 'signingUpdated' | 'signingFingerprint' | 'signingBuildSource'
+  | 'signingBuildSourceUploaded' | 'signingBuildSourceEnv' | 'signingBuildSourceStable'
+  | 'signingFileLabel' | 'signingFileAccept' | 'signingAliasLabel' | 'signingStoreTypeLabel'
+  | 'signingStoreTypeAuto' | 'signingStorePassLabel' | 'signingKeyPassLabel' | 'signingKeyPassHint'
+  | 'signingUploadBtn' | 'signingReplaceBtn' | 'signingRemoveBtn'
+  | 'signingMissingFields' | 'signingUploadDone' | 'signingUploadFailed' | 'signingVerifying'
+  | 'signingKeytoolHint' | 'signingRemoveConfirmTitle' | 'signingRemoveConfirmDesc'
+  | 'signingRemoveConfirmAction' | 'signingRemoved' | 'signingHowToTitle'
+  | 'signingHowToCmd' | 'signingHowToDesc' | 'signingHowToPublishDesc'
+  | 'signingWarnTitle' | 'signingWarnDesc'
+  // 0.6.134 — server-side release build (App Signing → Build on server)
+  | 'buildTitle' | 'buildDesc' | 'buildPrecheckTitle' | 'buildPrecheckSigning'
+  | 'buildPrecheckJava' | 'buildPrecheckSdk' | 'buildPrecheckGradle'
+  | 'buildPrecheckOk' | 'buildPrecheckMissing' | 'buildPrecheckBuildVersion'
+  | 'buildBtn' | 'buildBtnRunning' | 'buildCancelBtn' | 'buildStarted'
+  | 'buildConflict' | 'buildFailed' | 'buildSucceeded' | 'buildCancelled'
+  | 'buildStepQueued' | 'buildStepPrecheck' | 'buildStepWebExport' | 'buildStepCapSync'
+  | 'buildStepGradle' | 'buildStepRegister' | 'buildStepDone'
+  | 'buildLogTitle' | 'buildArtifactsTitle' | 'buildDraftNote' | 'buildAabNote'
+  | 'buildApkNote' | 'buildSameKeyNote'
+  // 0.6.136 — VPS build-environment bootstrap (JDK/keytool/SDK)
+  | 'buildPrecheckKeytool' | 'buildEnvFixTitle' | 'buildEnvFixDesc'
+  | 'buildEnvFixRefresh' | 'signingVerifyNowBtn' | 'signingVerifyOk'
+  | 'signingVerifyFailed'
+  // 0.6.137 — Update Messages tab + signing security audit + push default
+  | 'publicAppTabUpdateMessages' | 'updateMsgTitle' | 'updateMsgDesc'
+  | 'updateMsgConfiguredCount' | 'updateMsgConfigured' | 'updateMsgNotConfigured'
+  | 'updateMsgPlaceholdersTitle' | 'updateMsgPlaceholdersHint'
+  | 'updateMsgKindApp' | 'updateMsgKindAppDesc'
+  | 'updateMsgKindDelta' | 'updateMsgKindDeltaDesc'
+  | 'updateMsgKindPush' | 'updateMsgKindPushDesc'
+  | 'updateMsgPlaceholderEn' | 'updateMsgPlaceholderAr' | 'updateMsgPlaceholderFr'
+  | 'updateMsgPreview' | 'updateMsgSave' | 'updateMsgSaved' | 'updateMsgSaveHint'
+  | 'updateMsgReset' | 'updateMsgResetHint'
+  | 'updateMsgLoadFailed' | 'updateMsgSaveFailed'
+  | 'publicAppPushDefaultHint' | 'publicAppPushDefaultInsert'
+  | 'signingSecTitle' | 'signingSecEncrypted' | 'signingSecNotEncrypted'
+  | 'signingSecOutsideRepo' | 'signingSecMasterKey' | 'signingSecMasterKeyFile'
+  | 'signingSecMasterKeyEnv' | 'signingSecMasterKeyMissing' | 'signingSecPermissions'
+  // 0.6.142 — subscription benefits engine + admin billing actions
+  | 'adminSubNewPlan' | 'adminSubFreePaidSummary' | 'adminSubLoadFailed'
+  | 'adminSubEditorDesc' | 'adminSubIdentity' | 'adminSubNameKeyHint'
+  | 'adminSubEnterprisePlan' | 'adminSubCurrency' | 'adminSubBlocked'
+  | 'adminSubMaxCountersPerBranch' | 'adminSubMaxQueuesPerBranch'
+  | 'adminSubMonthlyTicketsCap' | 'adminSubMaxKiosks' | 'adminSubMaxPrinters'
+  | 'adminSubOnlineReservation' | 'adminSubWalkInReservation'
+  | 'adminSubDormantLoginAllowed' | 'adminSubAnalyticsLevel'
+  | 'adminSubAnalyticsNone' | 'adminSubAnalyticsNoneDesc'
+  | 'adminSubAnalyticsBasic' | 'adminSubAnalyticsBasicDesc'
+  | 'adminSubAnalyticsAdvanced' | 'adminSubAnalyticsAdvancedDesc'
+  | 'adminSubAnalyticsFull' | 'adminSubAnalyticsFullDesc'
+  | 'adminSubDiscounts' | 'adminSubDiscount3Months' | 'adminSubDiscount6Months'
+  | 'adminSubDiscount12Months' | 'adminSubDiscount24Months' | 'adminSubDiscount36Months'
+  | 'adminSubEffectiveMonthly' | 'adminSubCountersShort' | 'adminSubQueuesShort'
+  | 'adminSubTicketsShort' | 'adminSubAnalyticsShort' | 'adminSubOnlineShort'
+  | 'adminSubWalkInShort' | 'adminSubKiosksShort' | 'adminSubPrintersShort'
+  | 'adminSubPriorityShort' | 'adminSubExtendDesc' | 'adminSubStartDate'
+  | 'adminSubDormantNotice' | 'adminSubChangePlan' | 'adminSubChangePlanDesc'
+  | 'adminSubSelectPlan' | 'adminSubDuration' | 'adminSubAmount'
+  | 'adminSubAmountHint' | 'adminSubNote' | 'adminSubNoteHint'
+  | 'adminSubNoBillWarning' | 'adminSubPlanChanged' | 'adminSubSamePlan'
+  | 'adminSubInvoiceCreated'
+  | 'invoiceAdminAdjustment' | 'invoiceAdminActionExtend' | 'invoiceAdminActionPlanChange'
+  | 'agencySubDormantTitle' | 'agencySubDormantBody' | 'agencySubDormantRenew'
+  | 'agencySubDormantDismiss'
+  | 'planBenefitCountersPerBranch' | 'planBenefitQueuesPerBranch'
+  | 'planBenefitMonthlyTickets' | 'planBenefitAnalyticsLevel'
+  | 'planBenefitAnalyticsNone' | 'planBenefitAnalyticsBasic'
+  | 'planBenefitAnalyticsAdvanced' | 'planBenefitAnalyticsFull'
+  | 'planBenefitOnlineReservation' | 'planBenefitWalkInReservation'
+  | 'planBenefitKioskDevices' | 'planBenefitPrinterDevices'
+  | 'planBenefitSearchPriority' | 'planBenefitNotIncluded'
+  // 0.6.143 — i18n audit sweep: connection banner, frame controls, log
+  // sections, backup/payment failure toasts, dialog/receipt labels
+  | 'adminSubBenefits'
+  | 'localModeBanner' | 'diagnose' | 'syncPendingItems'
+  | 'menu' | 'minimize' | 'maximize' | 'customerNavigation' | 'adminPanel'
+  | 'receiptDialogTitle' | 'receiptLoading' | 'receiptLoadFailed'
+  | 'receiptPreview' | 'receiptPdf'
+  | 'reservationDetailsTitle' | 'reservationDetailsDesc' | 'lastN'
+  | 'settingsDeleteConfirm' | 'saveFailed' | 'deleteFailed' | 'resetFailed'
+  | 'backupLoadFailed' | 'backupFailed' | 'backupRestoreFailed'
+  | 'backupDownloadFailed' | 'backupTargetAddFailed' | 'backupTestFailed'
+  | 'backupPushFailed' | 'paymentConfigSaveFailed' | 'reconciliationCompleteFor'
+  | 'reconciliationFailed' | 'reconReportLoadFailed' | 'reconUnreconciledLoadFailed'
+  | 'webhookCopied' | 'kioskNoDeviceToken' | 'pairingRejectFailed'
+  | 'photoStillUploading' | 'removePhoto' | 'backToTop' | 'walkInNoQrToken'
+  | 'deviceNameTvPlaceholder' | 'deviceNameKioskPlaceholder'
+  | 'copyCode' | 'copyToken' | 'copyUrl' | 'openUrl' | 'clearSearch'
+  | 'queueLogEvents' | 'queueLogTicketsTouched' | 'queueLogByPlatform'
+  | 'queueLogStream' | 'queueLogAllEvents' | 'queueLogSearchPlaceholder'
+  | 'deviceLogEvents' | 'deviceLogDevicesSeen' | 'deviceLogStream'
+  | 'deviceLogAllEvents' | 'deviceLogSearchPlaceholder'
+  // 0.6.144 — i18n audit round 2 (admin reset page + auth verification/reset flows)
+  | 'adminAccountCurrentPassword' | 'adminAccountNewPassword'
+  | 'adminAccountConfirmPassword'
+  | 'customerName'
+  | 'loginWelcomeSub' | 'loginSendResetCode' | 'loginNewHere'
+  | 'createAccount' | 'loginSigningIn'
+  | 'desktopConsoleTitle' | 'desktopConsoleSubtitle' | 'desktopHeadline'
+  | 'desktopBullet1' | 'desktopBullet2' | 'desktopBullet3' | 'desktopAppBadge'
+  | 'vstepTitle' | 'vstepSubtitle' | 'vstepEmailLabel' | 'vstepPhoneLabel'
+  | 'vstepSentTo' | 'vstepVerifyButton' | 'vstepVerifying' | 'vstepResend'
+  | 'vstepResending' | 'vstepResendIn' | 'vstepResent' | 'vstepResendFailed'
+  | 'vstepVerifiedChip' | 'vstepPartialDone' | 'vstepChannelEmail'
+  | 'vstepChannelPhone' | 'vstepDevChipPrefix' | 'vstepDevChipEmail'
+  | 'vstepDevChipPhone' | 'vstepBack'
+  | 'vstepErrInvalidCode' | 'vstepErrCodeExpired' | 'vstepErrTooManyAttempts'
+  | 'vstepErrNoPendingCode' | 'vstepErrResendCooldown' | 'vstepErrAlreadyVerified'
+  | 'vstepErrIncomplete' | 'vstepErrUsernameConflict' | 'vstepErrEmailConflict'
+  | 'vstepErrPhoneConflict' | 'vstepErrCloudUnreachable' | 'vstepErrGeneric'
+  | 'vstepRemainingAttempts' | 'vstepTokenInvalid'
+  // 0.6.147 — storage reorg + AAB→APK conversion + download buttons
+  | 'publicAppTabSigningBuild' | 'publicAppTabRelease' | 'publicAppTabInsights'
+  | 'publicAppSelectedCount' | 'publicAppSelectAll' | 'publicAppSelectForDownload'
+  | 'publicAppDownloadBtn' | 'publicAppDownloadDone' | 'publicAppDownloadFailed'
+  | 'publicAppDownloadSelected' | 'publicAppDownloadBatchDone'
+  | 'publicAppDownloadBatchFailed' | 'publicAppClearSelection'
+  | 'publicAppConvertAction' | 'publicAppConvertTitle' | 'publicAppConvertDesc'
+  | 'publicAppConvertNote' | 'publicAppConvertRunning'
+  | 'publicAppConvertStep_queued' | 'publicAppConvertStep_resolve'
+  | 'publicAppConvertStep_bundletool' | 'publicAppConvertStep_extract'
+  | 'publicAppConvertStep_register'
+  | 'publicAppConvertSuccess' | 'publicAppConvertFailed' | 'publicAppConvertCancel'
+  | 'publicAppConvertDownload' | 'publicAppConvertActivate' | 'publicAppConvertSignature'
+  | 'storageDownloadBatch' | 'storageDownloadBatchStarted'
+  | 'storageDownloadBatchFailed' | 'storageDownloadBatchNoFiles'
+  // 0.6.148 — category landing pages + header category dropdown
+  | 'categoriesNav' | 'categoriesNavHint' | 'exploreCategories'
+  | 'categoryBackHome' | 'categoryOtherCategories'
+  | 'categoryPainTitle' | 'categoryPainSub'
+  | 'categoryHowItHelps' | 'categoryStepsTitle' | 'categoryStepsSub'
+  | 'categoryFunFactLabel' | 'categoryQuoteLabel'
+  | 'categoryCtaTitle' | 'categoryCtaSub' | 'categoryCtaRegister' | 'categoryCtaTalk'
+  | 'categoryStatWait' | 'categoryStatCalls' | 'categoryStatShowup'
+  // 0.6.149 — manual walk-in custom reservation slot (date & time)
+  | 'walkInScheduleSwitch' | 'walkInScheduleSwitchHint' | 'walkInReservationDate'
+  | 'walkInReservationTime' | 'walkInSlotInvalidDate' | 'walkInSlotNote';
+
 export type Language = 'ar' | 'fr' | 'en';
 
-export const translations: Record<Language, Record<TranslationKeys, string>> = { ar, fr, en };
+// 0.6.127 perf — BUNDLE: all three dictionaries (~880KB of TS source) used
+// to ship statically in the ENTRY CHUNK while only one language is ever
+// active at runtime. Arabic (the app default + primary audience) stays
+// static so first paint is instant with zero key flashes; French/English
+// load as on-demand chunks (kicked at boot from use-language for the stored
+// preference) and are cached here. `translations` keeps its old shape via a
+// Proxy that falls back to Arabic until the active dictionary lands.
+const dictionaries: Partial<Record<Language, Record<TranslationKeys, string>>> = {
+  ar: { ...ADDITIONS.ar, ...ar } as Record<TranslationKeys, string>,
+};
+
+export const translations: Record<Language, Record<TranslationKeys, string>> = new Proxy(
+  dictionaries as Record<Language, Record<TranslationKeys, string>>,
+  {
+    get(target, prop: string) {
+      return target[prop as Language] ?? target.ar;
+    },
+  }
+) as Record<Language, Record<TranslationKeys, string>>;
+
+/** Register a lazily-loaded dictionary (called from use-language). */
+export function setDictionary(lang: Language, dict: Record<ArTranslationKeys, string>): void {
+  // Re-merge the 0.6.128 additions: a lazily-arriving en/fr chunk replaces
+  // the Proxy-fallback entry and must not drop the additions keys.
+  dictionaries[lang] = {
+    ...(ADDITIONS[lang] as Partial<Record<TranslationKeys, string>>),
+    ...dict,
+  } as Record<TranslationKeys, string>;
+}
 
 export const languageNames: Record<Language, string> = {
   ar: 'العربية',

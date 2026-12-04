@@ -50,7 +50,9 @@ import {
 } from '@/components/ui/alert-dialog';
 import { ChevronLeft, ChevronRight, Eye, FileText, Loader2, ShieldCheck, Search, ReceiptText, Ban, History } from 'lucide-react';
 import { toast } from 'sonner';
-import { useLanguage } from '@/hooks/use-language';
+import { useLanguage } from '@/hooks/use-language'
+import { type TranslationKeys } from '@/i18n';;
+import type { TranslationKeys } from '@/i18n';
 import {
   cancelInvoice,
   fetchInvoiceQr,
@@ -70,6 +72,36 @@ interface InvoicesPanelProps {
   adminMode?: boolean;
   /** Limit raised for admin tables. */
   pageSize?: number;
+}
+
+/**
+ * 0.6.142 — ADMIN_ADJUSTMENT invoices (subscription rebuild Task 6-b). The
+ * details snapshot carries { kind:'ADMIN_ADJUSTMENT', action:'EXTEND'|
+ * 'PLAN_CHANGE', note, adminName, issuedAt, months?, days?, direction?,
+ * planFrom?, planTo? }. The snapshot normally lives in invoice.details; some
+ * API shapes may expose it as detailsSnapshot — accept both.
+ */
+interface AdminAdjustmentSnapshot {
+  kind?: string;
+  action?: 'EXTEND' | 'PLAN_CHANGE' | string;
+  note?: string;
+  adminName?: string;
+  issuedAt?: string;
+  months?: number;
+  days?: number;
+  direction?: 'UPGRADE' | 'DOWNGRADE' | 'SAME' | string;
+  planFrom?: string;
+  planTo?: string;
+  [key: string]: unknown;
+}
+
+function getAdminAdjustment(inv: InvoiceRecord): AdminAdjustmentSnapshot | null {
+  if (inv.sourceType !== 'ADMIN_ADJUSTMENT') return null;
+  const details = (inv.details ?? {}) as Record<string, unknown>;
+  if (details.kind === 'ADMIN_ADJUSTMENT') return details as AdminAdjustmentSnapshot;
+  const snapshot = (inv as { detailsSnapshot?: Record<string, unknown> }).detailsSnapshot;
+  if (snapshot && typeof snapshot === 'object') return snapshot as AdminAdjustmentSnapshot;
+  return details as AdminAdjustmentSnapshot;
 }
 
 export function InvoicesPanel({ title = '', subtitle = '', adminMode = false, pageSize = 25 }: InvoicesPanelProps) {
@@ -232,6 +264,8 @@ export function InvoicesPanel({ title = '', subtitle = '', adminMode = false, pa
             {/* 0.6.55 — HARDWARE invoices are issued since the fulfilment
                 wiring; the filter was advertising-only before. */}
             <SelectItem value="HARDWARE">{t('txHardwarePayment')}</SelectItem>
+            {/* 0.6.142 — admin adjustments (extend / plan change) */}
+            <SelectItem value="ADMIN_ADJUSTMENT">{t('invoiceAdminAdjustment' as TranslationKeys)}</SelectItem>
           </SelectContent>
         </Select>
         <Select value={status} onValueChange={(v) => { setStatus(v); setPage(0); }}>
@@ -271,13 +305,51 @@ export function InvoicesPanel({ title = '', subtitle = '', adminMode = false, pa
               </TableRow>
             </TableHeader>
             <TableBody>
-              {invoices.map((inv) => (
+              {invoices.map((inv) => {
+                // 0.6.142 — admin-adjustment invoices render an amber badge,
+                // the free-text note as a quoted block and the admin meta line.
+                const adjustment = getAdminAdjustment(inv);
+                const adjustmentAction =
+                  adjustment?.action === 'PLAN_CHANGE'
+                    ? t('invoiceAdminActionPlanChange' as TranslationKeys)
+                    : t('invoiceAdminActionExtend' as TranslationKeys);
+                return (
                 <TableRow key={inv.id} className={inv.status === 'CANCELLED' ? 'opacity-60' : ''}>
                   <TableCell className="font-bold" dir="ltr">{inv.displayNumber}</TableCell>
                   <TableCell>
-                    <Badge variant="outline" className="text-[11px]">
-                      {typeLabel(inv.sourceType)}
-                    </Badge>
+                    {adjustment ? (
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-1">
+                          <Badge className="bg-amber-100 text-amber-800 border border-amber-300 text-[11px]">
+                            {t('invoiceAdminAdjustment' as TranslationKeys)}
+                          </Badge>
+                          <Badge
+                            variant="outline"
+                            className="text-[10px] border-amber-300 text-amber-700 dark:border-amber-700 dark:text-amber-400"
+                          >
+                            {adjustmentAction}
+                          </Badge>
+                        </div>
+                        {adjustment.note ? (
+                          <div
+                            className="max-w-[220px] border-s-2 border-amber-400 ps-2 text-xs italic text-foreground/80"
+                            title={adjustment.note}
+                          >
+                            “{adjustment.note}”
+                          </div>
+                        ) : null}
+                        {(adjustment.adminName || adjustment.issuedAt || inv.issuedAt) && (
+                          <div className="text-[10px] text-muted-foreground whitespace-nowrap">
+                            {adjustment.adminName ? `${adjustment.adminName} · ` : ''}
+                            {new Date(adjustment.issuedAt || inv.issuedAt).toLocaleString()}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <Badge variant="outline" className="text-[11px]">
+                        {typeLabel(inv.sourceType)}
+                      </Badge>
+                    )}
                   </TableCell>
                   <TableCell className="max-w-[180px] truncate" title={inv.recipientName}>{inv.recipientName}</TableCell>
                   <TableCell className="text-end font-semibold whitespace-nowrap">{money(inv.amount, inv.currency)}</TableCell>
@@ -332,7 +404,8 @@ export function InvoicesPanel({ title = '', subtitle = '', adminMode = false, pa
                     </div>
                   </TableCell>
                 </TableRow>
-              ))}
+                );
+              })}
             </TableBody>
           </Table>
           <div className="px-3 py-2 flex items-center justify-between gap-2 text-xs text-muted-foreground border-t">
@@ -348,7 +421,7 @@ export function InvoicesPanel({ title = '', subtitle = '', adminMode = false, pa
                   className="h-7 px-1.5"
                   disabled={page === 0 || loading}
                   onClick={() => setPage((p) => Math.max(0, p - 1))}
-                  aria-label="previous"
+                  aria-label={t('previous')}
                 >
                   <ChevronLeft className="h-4 w-4" aria-hidden="true" />
                 </Button>
@@ -359,7 +432,7 @@ export function InvoicesPanel({ title = '', subtitle = '', adminMode = false, pa
                   className="h-7 px-1.5"
                   disabled={(page + 1) * pageSize >= total || loading}
                   onClick={() => setPage((p) => p + 1)}
-                  aria-label="next"
+                  aria-label={t('next')}
                 >
                   <ChevronRight className="h-4 w-4" aria-hidden="true" />
                 </Button>
@@ -409,7 +482,9 @@ export function InvoicesPanel({ title = '', subtitle = '', adminMode = false, pa
                     <TableRow key={v.id}>
                       <TableCell><Badge variant="outline" className="text-[10px]" dir="ltr">{v.verifierRole}</Badge></TableCell>
                       <TableCell className="font-mono text-[11px]" dir="ltr">{v.ip || '—'}</TableCell>
-                      <TableCell className="text-[11px] whitespace-nowrap" dir="ltr">{new Date(v.verifiedAt).toLocaleString()}</TableCell>
+                      {/* 0.6.143 RTL audit: browser-locale date — no forced
+                          direction; Arabic locale renders its own order. */}
+                      <TableCell className="text-[11px] whitespace-nowrap">{new Date(v.verifiedAt).toLocaleString()}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>

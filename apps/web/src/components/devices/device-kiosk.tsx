@@ -1,7 +1,8 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { useLanguage } from '@/hooks/use-language';
+import { useLanguage } from '@/hooks/use-language'
+import { type TranslationKeys } from '@/i18n';;
 import { useRealtime, repointRealtimeToLanBase } from '@/hooks/use-realtime';
 import { useOnlineStatus } from '@/hooks/use-online-status';
 import { isRTL } from '@/i18n';
@@ -28,6 +29,7 @@ import { APP_VERSION } from '@/lib/version';
 // 0.6.106 — the same beacon lifecycle now also RECEIVES device-to-device
 // pairing offers (desktop → this device, UDP :3082, no cloud hop).
 import { startPairingBeacon, stopPairingBeacon, onLanPairingOffer, type LanPairingOffer } from '@/lib/pairing-beacon';
+import { getNativeDeviceName } from '@/lib/device-display-name';
 import { getLocalIp } from '@/lib/get-local-ip';
 import { flushLogsNow, logDevice, logQueue } from '@/lib/remote-logger';
 import type { ApiFetchResponse } from '@/lib/api-fetch';
@@ -97,6 +99,10 @@ import {
   removeDeviceToken,
   loadDeviceId,
   saveDeviceId,
+  // 0.6.128 — printed ticket follows the kiosk mode language: localized
+  // ticket-name getters (formatClockTime/Date already imported above).
+  getLocalizedTicketAgencyName,
+  getLocalizedTicketServiceName,
 } from './kiosk/kiosk-types';
 import { useCategoryTermScope } from '@/hooks/use-category-terms';
 
@@ -193,6 +199,17 @@ export function DeviceKiosk() {
   const [deviceToken, setDeviceToken] = useState(() => loadDeviceToken());
   const [deviceId, setDeviceId] = useState(() => loadDeviceId());
   const [isDeviceRegistered, setIsDeviceRegistered] = useState(false);
+  // 0.6.126 — the REAL device name (owner-renamed → brand default) announced
+  // on the beacon + discover-register so the manager's cards show which
+  // physical device is waiting.
+  const kioskDeviceNameRef = useRef<string>('');
+  const [kioskDeviceName, setKioskDeviceName] = useState<string>('');
+  useEffect(() => {
+    getNativeDeviceName('BLASTI App').then((resolved) => {
+      kioskDeviceNameRef.current = resolved;
+      setKioskDeviceName(resolved);
+    }).catch(() => { /* fallback stays */ });
+  }, []);
   const heartbeatTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const agencyCodeRef = useRef(agencyCode);
   useEffect(() => { agencyCodeRef.current = agencyCode; }, [agencyCode]);
@@ -545,9 +562,48 @@ export function DeviceKiosk() {
           body: JSON.stringify({ appVersion: APP_VERSION, ipAddress: kioskIp || lanServer?.ip || undefined }),
         });
         if (res.status === 401) {
-          console.warn('[Kiosk] Heartbeat 401 — token invalid, clearing credentials');
-          handleForgetDevice();
-          return;
+          // 0.6.124 — CROSS-STORE 401 HARDENING (the field fault: a kiosk
+          // paired on the branch desktop still beat the CLOUD while unpinned;
+          // the cloud rightly rejected the desktop-minted token, the kiosk
+          // cleared its credentials and the next print died with
+          // AUTH_NO_TOKEN). Before destroying the session, retry the beat
+          // DIRECTLY against the known LAN desktop — if it accepts the same
+          // token, the token is healthy and the pin was simply missing: pin
+          // the base and keep the session (device-to-device from now on).
+          const retryBase = getKioskLanBase();
+          let rescued = false;
+          if (!retryBase) {
+            try {
+              const { getGlobalLanServer } = await import('@/hooks/use-lan-mode');
+              const g = getGlobalLanServer();
+              if (g?.ip && g?.port) {
+                const base = `http://${g.ip}:${g.port}`;
+                const ctl = new AbortController();
+                const timer = setTimeout(() => ctl.abort(), 5000);
+                const retryRes = await fetch(`${base}/api/agency-devices/device/heartbeat`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                  body: JSON.stringify({ appVersion: APP_VERSION, ipAddress: kioskIp || g.ip }),
+                  signal: ctl.signal,
+                });
+                clearTimeout(timer);
+                if (retryRes.ok) {
+                  rescued = true;
+                  if (getKioskLanBase() !== base) {
+                    setKioskLanBase(base);
+                    repointRealtimeToLanBase(base);
+                  }
+                  console.warn('[Kiosk] Heartbeat 401 on the cloud base — the pinned LAN desktop accepts this token; session kept (device-to-device)');
+                  try { logDevice('kiosk_token_rescued', 'Heartbeat 401 on the cloud base — the branch desktop accepts this token; session kept and LAN base pinned', { deviceType: 'KIOSK', status: 'ONLINE' }); } catch { /* never block */ }
+                }
+              }
+            } catch { /* rescue is best-effort */ }
+          }
+          if (!rescued) {
+            console.warn('[Kiosk] Heartbeat 401 — token invalid, clearing credentials');
+            handleForgetDevice();
+            return;
+          }
         }
         if (res.ok) {
           const body = await res.json().catch(() => null);
@@ -727,8 +783,15 @@ export function DeviceKiosk() {
           const regRes = await apiFetch('/api/agency-devices/public/register', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ agencyCode: code.trim(), deviceName: 'BLASTI Kiosk', deviceType: 'KIOSK', connectionType: lanServer ? 'LAN' : 'WIFI', deviceFingerprint: getStableKioskFingerprint() }),
+            body: JSON.stringify({ agencyCode: code.trim(), deviceName: kioskDeviceNameRef.current || 'BLASTI Kiosk', deviceType: 'KIOSK', connectionType: lanServer ? 'LAN' : 'WIFI', deviceFingerprint: getStableKioskFingerprint() }),
           });
+          // 0.6.119 — 409 = the manager deleted this device: drop the saved
+          // branch code so the kiosk stops silently re-registering ghosts on
+          // every mount (the removed-device tombstone is manager-lifted only).
+          if (regRes.status === 409) {
+            removeAgencyCode();
+            try { logDevice('device_removed_by_manager', 'auto-register blocked by the removed-device tombstone — saved branch code cleared', { deviceType: 'KIOSK', status: 'REMOVED' }, 'warn'); } catch { /* never block */ }
+          }
           const regData = await regRes.json();
           if (regData.success && regData.deviceToken) {
             setDeviceToken(regData.deviceToken);
@@ -811,7 +874,9 @@ export function DeviceKiosk() {
       discoveryStatus !== 'verifying';
     if (!announcing) return;
     void startPairingBeacon({
-      name: 'BLASTI App',
+      // 0.6.126 — the REAL device name (owner-renamed → brand default) so
+      // the manager sees WHICH device is announcing, not 'BLASTI App'.
+      name: kioskDeviceNameRef.current || 'BLASTI App',
       uid: getStableKioskFingerprint(),
       status: 'ready-for-pairing',
       // 0.6.102 — audit fix: the kiosk beacon never carried its surface, so
@@ -821,7 +886,7 @@ export function DeviceKiosk() {
       mode: 'kiosk',
     });
     return () => { void stopPairingBeacon(); };
-  }, [step, discoveryStatus]);
+  }, [step, discoveryStatus, kioskDeviceName]);
 
 
   // Auto-fetch agency on mount if code was saved
@@ -971,52 +1036,30 @@ export function DeviceKiosk() {
   // ─── Join Queue ────────────────────────────────────────────
   const joiningRef = useRef(false);
 
-  // 0.6.95 — self-heal for the join 403 ("Device not authorized for this
-  // agency"): the persisted token can belong to an orphan registration (a
-  // different store, an old agency, or a pre-pairing discovery). Instead of
-  // surfacing a permissions error, clear the stale credentials, register a
-  // FRESH device against the CURRENT API base, and retry the join once.
-  const reregisterAndRetryJoin = async (
-    agencyId: string,
-    serviceId: string,
-    customerName: string | undefined,
-  ): Promise<{ ok: boolean; data?: any }> => {
-    try {
-      removeDeviceToken();
-      lastHeartbeatTokenRef.current = '';
-      setDeviceToken('');
-      setDeviceId('');
-      setIsDeviceRegistered(false);
-      const regRes = await apiFetch('/api/agency-devices/public/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          agencyCode: agency.customCode || agencyCodeRef.current || '',
-          deviceName: 'BLASTI Kiosk',
-          deviceType: 'KIOSK',
-          connectionType: lanServer ? 'LAN' : 'WIFI',
-          deviceFingerprint: getStableKioskFingerprint(),
-        }),
-      });
-      const regData = await regRes.json();
-      if (!regData?.success || !regData.deviceToken) return { ok: false };
-      setDeviceToken(regData.deviceToken);
-      setDeviceId(regData.device?.id || '');
-      setIsDeviceRegistered(true);
-      saveDeviceToken(regData.deviceToken);
-      if (regData.device?.id) saveDeviceId(regData.device.id);
-      startDeviceHeartbeat(regData.deviceToken);
-      const retry = await apiFetch('/api/agency-devices/public/join-queue', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${regData.deviceToken}` },
-        body: JSON.stringify({ agencyId, serviceId, customerName }),
-      });
-      const retryData = await retry.json();
-      return retryData?.success ? { ok: true, data: retryData } : { ok: false };
-    } catch {
-      return { ok: false };
+  // 0.6.124 — JOIN AUTH GATE (replaces the 0.6.95 re-register-and-retry
+  // self-heal). Servers now REQUIRE a PAIRED device row for every join —
+  // the old self-heal silently re-registered + auto-bound orphan rows,
+  // which is exactly the hole that let a DELETED kiosk keep issuing tickets
+  // ("unpair/delete should revoke device access but the kiosk can connect
+  // normally after been deleted"). Now:
+  //   401 (no/unknown token)  → credentials are stale — forget and return
+  //                             to onboarding (the manager re-pairs).
+  //   403 DEVICE_NOT_PAIRED   → this kiosk is NOT paired with the agency
+  //                             (deleted / unpaired / never approved) —
+  //                             show the pairing-required state. NO silent
+  //                             re-registration, NO retry.
+  // A network-level failure keeps the 0.6.107 offline path (cache join).
+  const handleJoinAuthFailure = useCallback((status: number, code: string, message: string) => {
+    if (status === 401) {
+      try { logDevice('kiosk_join_unauthenticated', 'Join rejected — stored device token is no longer valid on this store; credentials cleared for re-pairing', { deviceType: 'KIOSK', status: 'INVALID' }, 'warn'); } catch { /* never block */ }
+      handleForgetDevice();
+      removeAgencyCode();
+      setError(t('kioskPairingRequired') || 'This kiosk is not paired with the branch desktop — ask the administrator to pair it from the Device Manager, then reconnect.');
+      return;
     }
-  };
+    try { logDevice('kiosk_join_not_paired', `Join rejected — device not paired (code ${code || 'DEVICE_NOT_PAIRED'})`, { deviceType: 'KIOSK', status: 'PAIRING' }, 'warn'); } catch { /* never block */ }
+    setError(message || t('kioskPairingRequired') || 'This kiosk is not paired with the branch desktop — ask the administrator to pair it from the Device Manager, then reconnect.');
+  }, [t, handleForgetDevice]);
 
   const handleJoinQueue = async () => {
     if (!agency || !selectedService) return;
@@ -1036,40 +1079,11 @@ export function DeviceKiosk() {
       });
       const data = await res.json();
       if (!data.success) {
-        // 0.6.95 — self-heal: a 403 "Device not authorized for this agency"
-        // means the persisted device token is stale/orphaned/cross-agency.
-        // Re-register against the CURRENT base and retry once instead of
-        // showing the kiosk a permissions failure (the field-log CRITICAL).
-        if (res.status === 403 && /not authorized/i.test(String(data.error || ''))) {
-          const healed = await reregisterAndRetryJoin(agency.id, selectedService, undefined);
-          if (healed.ok && healed.data) {
-            const rd = healed.data;
-            try {
-              logQueue('ticket_created_kiosk', `Kiosk ticket ${rd.reservation?.ticketNumber || ''} issued (self-healed registration)`.trim(), {
-                agencyId: agency.id,
-                serviceId: selectedService,
-                deviceId: rd.deviceId || deviceId || undefined,
-                ticketId: rd.reservation?.id,
-                ticketNumber: rd.reservation?.ticketNumber,
-                source: 'kiosk',
-              });
-            } catch { /* never block */ }
-            setTicket(rd.reservation);
-            setStep('ticket');
-            setInactivitySeconds(0);
-            setShowQrDetail(false);
-            if (rd.reservation?.importToken) {
-              // 0.6.110 — resolve a phone-reachable claim base (desktop LAN IP
-              // via the /api/discover beacon, else the current origin, else
-              // the cloud URL) instead of the kiosk window's loopback origin.
-              const claimUrl = await buildClaimUrl(rd.reservation.importToken);
-              const qrUrl = await generateQRDataURL(claimUrl, { width: 200 });
-              setTicketQrUrl(qrUrl);
-            } else { setTicketQrUrl(null); }
-            setShowConfetti(true);
-            setTimeout(() => setShowConfetti(false), 3500);
-            return;
-          }
+        // 0.6.124 — strict pairing gate on the CLIENT too: no more silent
+        // re-register + retry (see handleJoinAuthFailure above).
+        if (res.status === 401 || (res.status === 403 && (/not authorized/i.test(String(data.error || '')) || data.code === 'DEVICE_NOT_PAIRED'))) {
+          handleJoinAuthFailure(res.status, String(data.code || ''), String(data.error || ''));
+          return;
         }
         // Queue event log — kiosk join failed (endpoint error included).
         try { logQueue('ticket_created_kiosk', `Kiosk join failed: ${data.error || 'rejected'}`, { agencyId: agency.id, serviceId: selectedService, deviceId: data.deviceId || deviceId || undefined, source: 'kiosk' }, 'error'); } catch { /* never block */ }
@@ -1154,33 +1168,109 @@ export function DeviceKiosk() {
     // and delivers by host-forward (USB printer on a branch PC), os-print
     // (locally attached) or raw TCP/ESC-POS (network printer).
     let serverError = '';
+    // 0.6.124 — token from STATE first, storage second: a heartbeat-401 race
+    // can clear state between the fetches; the persisted credential still
+    // authorizes the print on the paired desktop (the field fault: the LAN
+    // print leg died with AUTH_NO_TOKEN although the kiosk was paired).
+    const tokenForPrint = deviceToken || loadDeviceToken() || '';
+    const printHeaders = {
+      'Content-Type': 'application/json',
+      ...(tokenForPrint ? { 'X-Device-Token': tokenForPrint } : {}),
+      ...(tokenForPrint ? { 'Authorization': `Bearer ${tokenForPrint}` } : {}),
+    };
+    const printBody = JSON.stringify({
+      // 0.6.104 — the kiosk's device id lets the desktop print route resolve
+      // the printer ASSIGNED to this kiosk (printerConfig.defaultPrinterDeviceId)
+      // and fall back to the agency default printer when none is assigned.
+      deviceId: deviceId || undefined,
+      ticket: {
+        // 0.6.128 — LANGUAGE FOLLOWS THE KIOSK MODE: entity names use the
+        // localized variants the join API returns, and the label/date lines
+        // render in the kiosk's current UI language — the printed receipt now
+        // matches what the kiosk screen shows (Arabic/French/English).
+        agencyName: getLocalizedTicketAgencyName(ticket, lang),
+        branchName: (lang === 'ar' && ticket.branchNameAr)
+          ? ticket.branchNameAr
+          : (lang === 'fr' && ticket.branchNameFr)
+            ? ticket.branchNameFr
+            : (ticket.branchName || undefined),
+        ticketNumber: ticket.ticketNumber,
+        lines: [
+          getLocalizedTicketServiceName(ticket, lang),
+          ticket.customerName ? `${t('kioskPrintCustomer')}: ${ticket.customerName}` : '',
+          ticket.joinedAt
+            ? (() => {
+              const joined = new Date(ticket.joinedAt);
+              return `${formatClockDate(joined, lang)} ${formatClockTime(joined, lang)}`;
+            })()
+            : '',
+          t('kioskPrintWait', { min: String(ticket.estimatedWaitMinutes ?? 0) }),
+        ].filter(Boolean),
+        // 0.6.110 — phone-reachable claim base on the ESC-POS receipt QR.
+        qrData: ticket.importToken ? await buildClaimUrl(ticket.importToken) : undefined,
+        footer: 'BLASTI',
+      },
+    });
+
+    // ── 0.6.123 — LAN-FIRST PRINT (offline directive) ──────────────────────
+    // Field fault 2026-11-25 (Logs Manager, 1h window): the kiosk's print ran
+    // CLOUD-first, the cloud flapped ("Failed to fetch" ×4), the LAN failover
+    // had NO pinned desktop ("no LAN server discovered") and the receipt was
+    // LOST — while the Canon printer sat connected to the branch PC on the
+    // same WiFi. Printing is a branch-local operation, so every KNOWN LAN
+    // desktop is tried DIRECTLY first (bounded 8s each): the pinned kiosk
+    // base, then the global LAN pin. The cloud apiFetch below stays the
+    // fallback (its realtime relay + LAN failover still cover exotic
+    // topologies — a network printer reachable from the cloud only).
+    try {
+      const { getGlobalLanServer } = await import('@/hooks/use-lan-mode');
+      const globalLan = getGlobalLanServer();
+      const lanBases: string[] = [];
+      const pinnedBase = getKioskLanBase();
+      if (pinnedBase) lanBases.push(pinnedBase);
+      if (globalLan?.ip && globalLan?.port) {
+        const candidate = `http://${globalLan.ip}:${globalLan.port}`;
+        if (!lanBases.includes(candidate)) lanBases.push(candidate);
+      }
+      for (const base of lanBases) {
+        try {
+          const ctl = new AbortController();
+          const timer = setTimeout(() => ctl.abort(), 8000);
+          const lanRes = await fetch(`${base}/api/agency-devices/discovery/print`, {
+            method: 'POST',
+            headers: printHeaders,
+            body: printBody,
+            signal: ctl.signal,
+          });
+          clearTimeout(timer);
+          const lanData = await lanRes.json().catch(() => ({}));
+          if (lanRes.ok && lanData && lanData.success) {
+            toast.success(t('printTicket') || 'Ticket sent to printer');
+            schedulePostPrintReset();
+            try { logQueue('ticket_printed_lan', `Kiosk receipt printed via LAN desktop ${base}`, { agencyId: agency?.id, ticketNumber: ticket.ticketNumber, source: 'kiosk', deviceId: deviceId || undefined }); } catch { /* never block */ }
+            return;
+          }
+          // A REAL answer from the LAN desktop (route exists, print refused):
+          // remember it as the most specific error. 0.6.124 — an AUTH answer
+          // (401/403) must NOT stop the walk: this desktop may simply not
+          // hold this kiosk's row/token (store split), and the next pinned
+          // base or the cloud leg may still print the receipt.
+          if (lanRes.status === 401 || lanRes.status === 403) {
+            continue;
+          }
+          if (lanData && typeof lanData.error === 'string' && lanData.error) {
+            serverError = lanData.error;
+            break;
+          }
+        } catch { /* base unreachable → next */ }
+      }
+    } catch { /* dynamic import unavailable — the cloud path still runs */ }
+
     try {
       const printRes = await apiFetch('/api/agency-devices/discovery/print', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(deviceToken ? { 'X-Device-Token': deviceToken } : {}),
-        },
-        body: JSON.stringify({
-          // 0.6.104 — the kiosk's device id lets the desktop print route resolve
-          // the printer ASSIGNED to this kiosk (printerConfig.defaultPrinterDeviceId)
-          // and fall back to the agency default printer when none is assigned.
-          deviceId: deviceId || undefined,
-          ticket: {
-            agencyName: ticket.agencyName,
-            branchName: ticket.branchName || undefined,
-            ticketNumber: ticket.ticketNumber,
-            lines: [
-              ticket.serviceName || '',
-              ticket.customerName ? `Customer: ${ticket.customerName}` : '',
-              ticket.joinedAt ? new Date(ticket.joinedAt).toLocaleString('en-GB') : '',
-              `Wait: ~${ticket.estimatedWaitMinutes} min`,
-            ].filter(Boolean),
-            // 0.6.110 — phone-reachable claim base on the ESC-POS receipt QR.
-            qrData: ticket.importToken ? await buildClaimUrl(ticket.importToken) : undefined,
-            footer: 'BLASTI',
-          },
-        }),
+        headers: printHeaders,
+        body: printBody,
       });
       const printData = await printRes.json().catch(() => ({}));
       if (printRes.ok && printData.success) {
@@ -1190,9 +1280,10 @@ export function DeviceKiosk() {
         return;
       }
       serverError = (printData && typeof printData.error === 'string' && printData.error)
+        || serverError
         || `Print failed (server ${printRes.status})`;
     } catch {
-      serverError = t('kioskPrinterUnreachable') || 'Printer service unreachable — check that the branch PC is running BLASTI on the same network';
+      serverError = serverError || t('kioskPrinterUnreachable') || 'Printer service unreachable — check that the branch PC is running BLASTI on the same network';
     }
     // 0.6.114 — FAILURE: NO popup, NO receipt window. An explicit,
     // actionable error instead — the "No printer target" answer means the
@@ -1269,7 +1360,9 @@ export function DeviceKiosk() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal,
-      body: JSON.stringify({ deviceName: 'BLASTI Kiosk', deviceType: 'KIOSK', connectionType: lanServer ? 'LAN' : 'WIFI', deviceFingerprint: getStableKioskFingerprint() }),
+      // 0.6.126 — the REAL device name rides the register call so the
+      // manager's strip + pairing cards show which device is waiting.
+      body: JSON.stringify({ deviceName: kioskDeviceNameRef.current || 'BLASTI Kiosk', deviceType: 'KIOSK', connectionType: lanServer ? 'LAN' : 'WIFI', deviceFingerprint: getStableKioskFingerprint() }),
     });
   }, [lanServer]);
 
@@ -1351,6 +1444,28 @@ export function DeviceKiosk() {
       return true;
     };
 
+    // 0.6.119 — the manager DELETED this device: register answered 409
+    // DEVICE_REMOVED_BY_MANAGER. Stop every loop, wipe the stored identity
+    // (token + branch code) so nothing re-registers, and show the removed
+    // state (the ghost-device fix — previously the kiosk silently minted a
+    // fresh row seconds after every delete).
+    const enterRemovedState = (source: string) => {
+      if (discoveryRegisterRetryRef.current) { clearInterval(discoveryRegisterRetryRef.current); discoveryRegisterRetryRef.current = null; }
+      if (discoveryPollRef.current) { clearInterval(discoveryPollRef.current); discoveryPollRef.current = null; }
+      removeDeviceToken();
+      removeAgencyCode();
+      setDeviceToken('');
+      setDeviceId('');
+      setIsDeviceRegistered(false);
+      setDiscoveryToken('');
+      discoveryTokenRef.current = '';
+      setPairingRequests([]);
+      setDiscoveryError(null);
+      setDiscoveryStatus('removed');
+      setStep('discovery');
+      try { logDevice('device_removed_by_manager', `register blocked by the removed-device tombstone (${source}) — stored identity cleared, retry loop stopped`, { deviceType: 'KIOSK', status: 'REMOVED' }, 'warn'); } catch { /* never block */ }
+    };
+
     // Token-less degraded waiting: everything except the cloud identity.
     const enterWaitingFallback = (reason: string) => {
       setDiscoveryError(reason);
@@ -1367,8 +1482,20 @@ export function DeviceKiosk() {
           const ctl = new AbortController();
           const timer = setTimeout(() => ctl.abort(), 20_000);
           const retryRes = await discoverRegisterOnce(ctl.signal).finally(() => clearTimeout(timer));
-          if (!retryRes.ok) return;
+          if (!retryRes.ok) {
+            // 0.6.119 — the retry must NEVER fight a deleted-device tombstone:
+            // 409 means the manager removed this device — stop the loop.
+            if (retryRes.status === 409) {
+              enterRemovedState('background-retry');
+              return;
+            }
+            return;
+          }
           const retryData = await retryRes.json().catch(() => null);
+          if (retryData && retryData.removed) {
+            enterRemovedState('background-retry-body');
+            return;
+          }
           if (retryData && retryData.success && retryData.deviceToken) {
             try { logDevice('discovery_register_recovered', 'background re-register succeeded — cloud identity adopted', { deviceType: 'KIOSK', status: 'PENDING' }); } catch { /* never block */ }
             adoptDiscoveryRegistration(retryData);
@@ -1420,6 +1547,13 @@ export function DeviceKiosk() {
             detail = text.slice(0, 300) || `(empty body, status ${res.status})`;
           }
         } catch { detail = `(could not read response body, status ${res.status})`; }
+        // 0.6.119 — 409 = the manager deleted this device. No retry loop, no
+        // waiting mode: show the removed state with the identity wiped.
+        if (res.status === 409) {
+          console.warn('[Kiosk Discovery] discover-register blocked — device was removed by the manager');
+          enterRemovedState('discover-register');
+          return;
+        }
         const message = `Server returned ${res.status}${detail ? `: ${detail}` : ''}`;
         console.error('[Kiosk Discovery] discover-register failed:', res.status, detail);
         // 0.6.112 — token-less waiting mode: the device stays pairable over
@@ -1485,7 +1619,7 @@ export function DeviceKiosk() {
     const acceptTokenAvailable = request.deviceToken || token;
     if (!acceptTokenAvailable) {
       console.warn('[Kiosk] Accept pairing called but no device token available (neither local nor manager-minted)');
-      toast.error('No device token — please try discovery again');
+      toast.error(t('kioskNoDeviceToken' as TranslationKeys));
       setDiscoveryStatus('waiting');
       return;
     }
@@ -1566,7 +1700,10 @@ export function DeviceKiosk() {
           const directRes = await fetch(`${base}/api/agency-devices/device/accept-pairing`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${offerToken}` },
-            body: JSON.stringify({ commandId: request.id, agencyId: request.agencyId }),
+            // 0.6.126 — fingerprint rides the accept so the desktop can match
+            // the offer's device row even when token lookup misses (bootstrap
+            // auth path) and the log vault can correlate the pair.
+            body: JSON.stringify({ commandId: request.id, agencyId: request.agencyId, fingerprint: getStableKioskFingerprint() }),
             signal: ctl.signal,
           });
           clearTimeout(timer);
@@ -1592,7 +1729,7 @@ export function DeviceKiosk() {
         const res = await apiFetch('/api/agency-devices/device/accept-pairing', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${offerToken}` },
-          body: JSON.stringify({ commandId: request.id, agencyId: request.agencyId }),
+          body: JSON.stringify({ commandId: request.id, agencyId: request.agencyId, fingerprint: getStableKioskFingerprint() }),
           timeout: 8000,
         });
         const data = await res.json();
@@ -1692,7 +1829,7 @@ export function DeviceKiosk() {
             await fetch(`${orphanBase}/api/agency-devices/device/accept-pairing`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-              body: JSON.stringify({ commandId: request.id, agencyId: request.agencyId }),
+              body: JSON.stringify({ commandId: request.id, agencyId: request.agencyId, fingerprint: getStableKioskFingerprint() }),
               signal: bindCtl.signal,
             });
             try { logDevice('kiosk_orphan_bound', 'Kiosk-side orphan row bound after verified pairing — the pair now exists on BOTH stores', { deviceType: 'KIOSK', status: 'ONLINE' }); } catch { /* never block */ }
@@ -1738,7 +1875,7 @@ export function DeviceKiosk() {
       setPairingRequests(prev => prev.filter(r => r.id !== request.id));
       toast.success(t('kioskPairingRejected') || 'Pairing request rejected');
     } catch {
-      toast.error('Failed to reject pairing');
+      toast.error(t('pairingRejectFailed' as TranslationKeys));
     } finally {
       pairingActionRef.current = false;
       setPairingActionId(null);

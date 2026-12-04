@@ -9,6 +9,8 @@ import { pickLatestAppVersion } from '../lib/app-version-rank'
 // binary-delta hops for it right there (best-effort) so pushed devices get a
 // small delta instead of the full installer when one is available.
 import { generateDeltasForVersion } from '../lib/app-version-deltas'
+// 0.6.137 — default push message from Public Apps Settings → Update Messages
+import { applyUpdateMessageNotes } from '../lib/update-messages'
 import { z } from 'zod'
 
 // ─── App Install Tracking & Update Pusher (Public App Settings rebuild) ─────
@@ -554,18 +556,29 @@ app.post('/pushes', async (c) => {
       }
     }
 
-    const push = await db.updatePush.create({
-      data: {
-        platform: data.platform,
-        appVersionId: data.appVersionId,
-        isMandatory: data.isMandatory,
-        message: data.message,
-        messageAr: data.messageAr ?? null,
-        messageFr: data.messageFr ?? null,
-        createdBy: typeof session === 'object' && session && 'id' in session ? String((session as any).id) : null,
-      },
-      include: { appVersion: true },
-    })
+    const push = await (async () => {
+      // 0.6.137 — when the admin leaves the message empty, the DEFAULT PUSH
+      // MESSAGE configured in Public Apps Settings → Update Messages is used
+      // ({version} {platform} {date} interpolated against the TARGET version).
+      const providedMessage = data.message || ''
+      const notesResult = await applyUpdateMessageNotes({
+        kind: 'push',
+        provided: { en: providedMessage, ar: data.messageAr ?? '', fr: data.messageFr ?? '' },
+        vars: { version: appVersion.version, platform: data.platform, date: new Date().toISOString().slice(0, 10) },
+      })
+      return db.updatePush.create({
+        data: {
+          platform: data.platform,
+          appVersionId: data.appVersionId,
+          isMandatory: data.isMandatory,
+          message: notesResult.en,
+          messageAr: notesResult.ar || null,
+          messageFr: notesResult.fr || null,
+          createdBy: typeof session === 'object' && session && 'id' in session ? String((session as any).id) : null,
+        },
+        include: { appVersion: true },
+      })
+    })()
 
     return c.json({ success: true, push, deltaGeneration }, 201)
   } catch (error: unknown) {

@@ -4,7 +4,8 @@ import { APP_VERSION } from '@/lib/version';
 
 import { useRef, useState, useEffect, useCallback } from 'react';
 import { useAppStore } from '@/store/use-app-store';
-import { useLanguage } from '@/hooks/use-language';
+import { useLanguage } from '@/hooks/use-language'
+import { type TranslationKeys } from '@/i18n';;
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { LanguageSwitcher } from '@/components/shared/language-switcher';
@@ -13,6 +14,15 @@ import { DownloadSection } from '@/components/platform/download-section';
 // Download CTA with the REAL published installers (OS picker dropdown)
 import { DownloadAppButton } from '@/components/platform/download-app-button';
 import { motion, useInView, AnimatePresence, MotionConfig } from 'framer-motion';
+// 0.6.148 — header "Categories" dropdown → per-category landing pages
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { CATEGORY_LANDINGS, pick, type LandingLanguage } from '@/components/landing/category-content';
 import {
   Clock,
   Wifi,
@@ -33,6 +43,7 @@ import {
   Quote,
   ArrowUp,
   ChevronUp,
+  ChevronDown,
   Heart,
   Share2,
   Shield,
@@ -352,7 +363,8 @@ function HeroParticles({ compact = false }: { compact?: boolean }) {
 
 export function LandingPage() {
   const { setView } = useAppStore();
-  const { t } = useLanguage();
+  const { t, lang: uiLang } = useLanguage();
+  const lang: LandingLanguage = (uiLang === 'en' || uiLang === 'fr') ? uiLang : 'ar';
   const statsRef = useRef<HTMLDivElement>(null);
   const testimonialsRef = useRef<HTMLDivElement>(null);
   const trustedRef = useRef<HTMLDivElement>(null);
@@ -368,6 +380,15 @@ export function LandingPage() {
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
     setMobileMenuOpen(false);
   }, []);
+
+  // 0.6.148 — open a per-category landing page (#/category/<slug>). Hash
+  // FIRST so the slug survives setView's updateHashForView guard, then the
+  // view switch renders CategoryLanding, which reads the slug from the hash.
+  const openCategoryLanding = useCallback((slug: string) => {
+    setMobileMenuOpen(false);
+    window.location.hash = `#/category/${slug}`;
+    setView('category-landing');
+  }, [setView]);
 
   const features = [
     { icon: Clock, titleKey: 'feature1Title' as const, descKey: 'feature1Desc' as const },
@@ -598,6 +619,38 @@ export function LandingPage() {
           >
             {t('learnMore')}
           </button>
+          {/* 0.6.148 — Categories dropdown → dedicated per-category landing pages */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-emerald-600 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded-md px-1 py-1"
+                aria-label={t('categoriesNav')}
+              >
+                {t('categoriesNav')}
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="center" className="w-72">
+              <DropdownMenuLabel className="text-xs text-muted-foreground">
+                {t('exploreCategories')}
+              </DropdownMenuLabel>
+              {CATEGORY_LANDINGS.map((cat) => (
+                <DropdownMenuItem
+                  key={cat.slug}
+                  onClick={() => openCategoryLanding(cat.slug)}
+                  className="gap-3 cursor-pointer"
+                >
+                  <span className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${cat.accent.chipBg} text-base`} aria-hidden>
+                    {cat.emoji}
+                  </span>
+                  <span className="flex flex-col min-w-0">
+                    <span className="text-sm font-semibold leading-tight">{pick(cat.name, lang)}</span>
+                    <span className="text-[11px] text-muted-foreground leading-tight truncate">{pick(cat.menuHint, lang)}</span>
+                  </span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
           <button
             onClick={() => scrollToSection('how-it-works')}
             className="text-sm text-muted-foreground hover:text-emerald-600 transition-colors"
@@ -661,6 +714,24 @@ export function LandingPage() {
               >
                 {t('learnMore')}
               </button>
+              {/* 0.6.148 — Categories group in the mobile menu */}
+              <div className="py-1">
+                <p className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground/70 mb-2">
+                  {t('exploreCategories')}
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {CATEGORY_LANDINGS.map((cat) => (
+                    <button
+                      key={cat.slug}
+                      onClick={() => openCategoryLanding(cat.slug)}
+                      className={`inline-flex min-h-11 items-center gap-2 rounded-xl border border-border/60 px-3 text-start text-sm font-semibold transition-colors hover:bg-muted`}
+                    >
+                      <span aria-hidden className="text-base">{cat.emoji}</span>
+                      <span className="truncate">{pick(cat.name, lang)}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
               <button
                 onClick={() => scrollToSection('how-it-works')}
                 className="text-sm text-muted-foreground hover:text-emerald-600 transition-colors text-start py-2"
@@ -1700,7 +1771,7 @@ export function LandingPage() {
             transition={{ duration: 0.25 }}
             onClick={scrollToTop}
             className="fixed bottom-6 end-6 z-50 h-11 w-11 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-lg shadow-emerald-500/30 flex items-center justify-center hover:shadow-xl hover:shadow-emerald-500/40 hover:scale-110 active:scale-95 transition-all duration-200"
-            aria-label="Back to top"
+            aria-label={t('backToTop' as TranslationKeys)}
           >
             <ChevronUp className="h-5 w-5" />
           </motion.button>

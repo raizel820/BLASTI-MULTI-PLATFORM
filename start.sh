@@ -6,7 +6,10 @@
 # (never `bun --bun` — see WEB_DEV_CRASH_AUDIT.md).
 
 export DATABASE_URL="${DATABASE_URL:-postgresql://blasti:blasti@127.0.0.1:5432/blasti?schema=public}"
-export NEXTAUTH_SECRET="${NEXTAUTH_SECRET:-blast1-dev-s3cr3t-k3y-f0r-d3v3l0pm3nt-0nly}"
+# SECURITY (0.6.126 audit): no dev-secret default here anymore — dev uses the
+# in-code dev fallback; production MUST set a real generated secret
+# (fail-closed boot check in apps/api/src/index.ts).
+export NEXTAUTH_SECRET="${NEXTAUTH_SECRET:-}"
 export CORS_ORIGIN="${CORS_ORIGIN:-*}"
 export INTERNAL_SECRET="${INTERNAL_SECRET:-blast1-internal-secret-dev}"
 export NEXTAUTH_URL="${NEXTAUTH_URL:-http://localhost:3000/}"
@@ -18,11 +21,13 @@ else
   bun src/index.ts > /tmp/api.log 2>&1 &
 fi
 
-if curl -sf -m 3 -o /dev/null http://127.0.0.1:3000/; then
-  echo "[start.sh] Web already serving on :3000 — skipping (no duplicate)"
+if (exec 3<>/dev/tcp/127.0.0.1/3000) 2>/dev/null; then
+  exec 3>&- 3<&- 2>/dev/null || true
+  echo "[start.sh] Web already has a listener on :3000 — skipping (no duplicate)"
 else
-  cd /home/z/my-project/apps/web
-  PORT=3000 HOST=127.0.0.1 NODE_OPTIONS="--max-old-space-size=2048" node ../../scripts/dev-web.mjs > /tmp/web.log 2>&1 &
+  # 0.6.149 — single web authority (flock + TCP probe + stale cleanup); a bare
+  # HTTP GET here raced the first compile and killed healthy servers mid-compile.
+  bash /home/z/my-project/scripts/dev-web-spawn.sh
 fi
 
 # wait forever to keep the script alive

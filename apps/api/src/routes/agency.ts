@@ -1,9 +1,15 @@
 import { Hono, type Context } from 'hono'
 import { db } from '@blasti/db'
 import { requireAuth, requireAgencyAccess, requireResourceOwnership, resolveUserAgencyId, authErrorResponse, verifyAgencyOwnership, requireAgencyAuthority, getAgencyAuthority, STAFF_PERMISSION_KEYS, AuthError, type StaffPermission, type SessionUser } from '../lib/auth'
+// Task 5-a (0.6.120) — staff consent ledger (Law 18-07) + client IP capture.
+import { recordUserConsents } from '../lib/legal-server'
+import { getClientIp } from '../lib/rate-limit'
 import { validateBody, createAnnouncementSchema, createBranchSchema, updateBranchSchema, createCounterSchema, updateCounterSchema, updateAgencyProfileSchema, updateAgencySettingsSchema, createServiceSchema, updateServiceSchema, updateStaffSchema, createStaffSchema, createReviewSchema, subscriptionPaySchema, subscriptionUnsubscribeSchema, updateWorkingHoursSchema, createHardwareOrderSchema, createEnterpriseRequestSchema } from '../lib/validations'
 import { servicePolicyPriceViolation, getServicePolicyForCategory } from './admin-service-policies'
 import { emitQueueEvent, emitNotificationEvent, emitKioskEvent, emitReservationEvent, emitAgencyEvent, emitStaffEvent, emitCounterEvent } from '../lib/realtime-emit'
+// 0.6.126 — data-only FCM turn-call push (call-style lock-screen alert
+// rendered by BlastiFirebaseMessagingService when the app is closed/locked).
+import { sendTurnCallPush } from '../lib/notification-router'
 // Task 2-a — shared waiting/callable criteria: the queue list, the stats count
 // and call-next MUST evaluate the SAME predicate or the staff UI reports
 // "customer waiting" while call-next reports "No customers waiting". These
@@ -52,6 +58,9 @@ import { assignUidToUser } from '../lib/uid-generator'
 // Agencies Management — category/specialty validation + payload enrichment.
 import { attachSpecialties, categorySlugError, getActiveSpecialtyMap, parseSpecialtyIds, serializeSpecialtyIds, specialtyIdsError } from '../lib/categories'
 import { computeAnalyticsDashboard, DASHBOARD_PERIODS, round1, type DashboardPeriod } from '../lib/analytics-dashboard'
+// 0.6.142 — subscription BENEFITS ENGINE: plan-limit + dormant gates (lib
+// encodes the limits; these routes are its HTTP enforcement surface).
+import { assertOperational, checkPlanBenefit, planLimitResponse, type AnalyticsLevel } from '../lib/plan-benefits'
 import {
   aggregateReservations,
   aggregateRatings,
@@ -132,6 +141,26 @@ async function checkSubscriptionExpiry(agencyId: string) {
 // UNGATED so in-flight customers can finish during expiry grace.
 export function hasActiveSubscription(status: string | null | undefined): boolean {
   return status === 'ACTIVE' || status === 'TRIAL'
+}
+
+// ─── 0.6.142 — analytics tier gate (benefits engine) ─────────────────────────
+// Maps the plan's analyticsLevel onto the endpoint tier (BASIC < ADVANCED <
+// FULL; plan missing = fail-open, per the checkPlanLimit convention). Also
+// runs the dormant gate — analytics are operational endpoints. Returns a
+// ready-to-return 402 Response when denied, null when allowed.
+async function analyticsGate(
+  agencyId: string,
+  required: AnalyticsLevel,
+): Promise<Response | null> {
+  const agencyRow = await db.agency.findUnique({
+    where: { id: agencyId },
+    select: { subscriptionStatus: true, subscriptionExpiresAt: true },
+  })
+  if (!agencyRow) return null // fail-open: agency vanished mid-request
+  const op = assertOperational(agencyRow)
+  if (!op.ok) return planLimitResponse(op)
+  const gate = await checkPlanBenefit(agencyId, 'analytics', { required })
+  return gate.ok ? null : planLimitResponse(gate)
 }
 
 // ─── Subscription plan limit helper (Task 35, extended in Task 37) ────────
@@ -498,6 +527,10 @@ app.get('/analytics', async (c) => {
     }
 
     await requireAgencyAccess(c, agencyId)
+
+    // 0.6.142 benefits engine — per-service wait/rating stats are BASIC.
+    const analyticsTierGate = await analyticsGate(agencyId, 'BASIC')
+    if (analyticsTierGate) return analyticsTierGate
 
     const agency = await db.agency.findUnique({ where: { id: agencyId } })
     if (!agency) {
@@ -1105,10 +1138,28 @@ app.post('/branches/:id/counters', async (c) => {
     // canManageBranches (owner/SUPER_ADMIN pass).
     await requireAgencyAuthority(c, branch.agencyId, 'canManageBranches')
 
+    // 0.6.142 benefits engine — plan cap on ACTIVE counters per branch.
+    const counterBenefit = await checkPlanBenefit(branch.agencyId, 'countersPerBranch', { branchId })
+    if (!counterBenefit.ok) {
+      return planLimitResponse(counterBenefit)
+    }
+
     const body = await c.req.json()
     const { data, error } = validateBody(createCounterSchema, body)
     if (error) {
       return c.json({ success: false, error: error.error, details: error.details }, 400)
+    }
+
+    // 0.6.142 benefits engine — binding services at counter-create time also
+    // consumes active-queue slots on this branch (same cap as PATCH binding).
+    if (data.serviceIds && data.serviceIds.length > 0) {
+      const queueBenefit = await checkPlanBenefit(branch.agencyId, 'activeQueuesPerBranch', {
+        branchId,
+        proposedServiceIds: data.serviceIds,
+      })
+      if (!queueBenefit.ok) {
+        return planLimitResponse(queueBenefit)
+      }
     }
 
     // Check if counter number already exists in this branch
@@ -1228,6 +1279,19 @@ app.patch('/branches/:id/counters/:counterId', async (c) => {
     const { data, error } = validateBody(updateCounterSchema, body)
     if (error) {
       return c.json({ success: false, error: error.error, details: error.details }, 400)
+    }
+
+    // 0.6.142 benefits engine — a binding rewrite consumes active-queue slots
+    // on the counter's branch; check BEFORE the tx rewrites CounterService.
+    if (data.serviceIds !== undefined && data.serviceIds !== null && data.serviceIds.length > 0) {
+      const queueBenefit = await checkPlanBenefit(counter.branch.agencyId, 'activeQueuesPerBranch', {
+        branchId: counter.branchId,
+        proposedServiceIds: data.serviceIds,
+        replaceCounterId: counterId,
+      })
+      if (!queueBenefit.ok) {
+        return planLimitResponse(queueBenefit)
+      }
     }
 
     // If staffId is provided, verify the staff belongs to the same agency
@@ -1494,6 +1558,18 @@ async function handleCounterClaim(c: Context) {
     const member = await requireCounterControlMember(user, agencyId)
     if (!member.ok) {
       return c.json(member.body, 403)
+    }
+
+    // 0.6.142 benefits engine — counter CONTROL is operational: a dormant
+    // agency cannot acquire a desk. (Release/heartbeat stay ungated so
+    // in-flight work can wind down during the expiry grace.)
+    const claimAgencyRow = await db.agency.findUnique({
+      where: { id: agencyId },
+      select: { subscriptionStatus: true, subscriptionExpiresAt: true },
+    })
+    const claimOp = assertOperational(claimAgencyRow)
+    if (!claimOp.ok) {
+      return planLimitResponse(claimOp)
     }
 
     const result = await claimCounterControl({
@@ -1829,6 +1905,17 @@ app.post('/counters/:counterId/request-control', async (c) => {
     const member = await requireCounterControlMember(user, agencyId)
     if (!member.ok) {
       return c.json(member.body, 403)
+    }
+
+    // 0.6.142 benefits engine — this route DIRECT-claims free counters, so it
+    // needs the same dormant gate as /counters/:counterId/claim.
+    const requestControlAgencyRow = await db.agency.findUnique({
+      where: { id: agencyId },
+      select: { subscriptionStatus: true, subscriptionExpiresAt: true },
+    })
+    const requestControlOp = assertOperational(requestControlAgencyRow)
+    if (!requestControlOp.ok) {
+      return planLimitResponse(requestControlOp)
     }
 
     let message: string | null = null
@@ -2198,6 +2285,10 @@ app.get('/daily-chart', async (c) => {
       return c.json({ success: true, data: [] })
     }
 
+    // 0.6.142 benefits engine — today's hourly chart is BASIC.
+    const dailyChartGate = await analyticsGate(agencyId, 'BASIC')
+    if (dailyChartGate) return dailyChartGate
+
     // Get today's start
     const today = new Date()
     today.setHours(0, 0, 0, 0)
@@ -2253,6 +2344,10 @@ app.get('/export-csv', async (c) => {
     // Phase 2c: Explicit ownership check
     await ensureAgencyIdOwnership(c, agencyId)
     await requireAgencyAccess(c, agencyId)
+
+    // 0.6.142 benefits engine — data export is an ADVANCED report.
+    const exportGate = await analyticsGate(agencyId, 'ADVANCED')
+    if (exportGate) return exportGate
 
     const reservations = await db.reservation.findMany({
       where: { agencyId },
@@ -2328,6 +2423,10 @@ app.get('/no-show-analytics', async (c) => {
     // Phase 2c: Explicit ownership check
     await ensureAgencyIdOwnership(c, agencyId)
     await requireAgencyAccess(c, agencyId)
+
+    // 0.6.142 benefits engine — no-show reports are a FULL-tier report.
+    const noShowGate = await analyticsGate(agencyId, 'FULL')
+    if (noShowGate) return noShowGate
 
     const periodDays = parseInt(c.req.query('period') || '30', 10)
     const periodAgo = new Date()
@@ -2454,6 +2553,10 @@ app.get('/peak-hours', async (c) => {
     // Phase 2c: Explicit ownership check
     await ensureAgencyIdOwnership(c, agencyId)
     await requireAgencyAccess(c, agencyId)
+
+    // 0.6.142 benefits engine — demand-pattern trends are BASIC.
+    const peakHoursGate = await analyticsGate(agencyId, 'BASIC')
+    if (peakHoursGate) return peakHoursGate
 
     const thirtyDaysAgo = new Date()
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30)
@@ -2612,6 +2715,10 @@ app.get('/analytics/dashboard', async (c) => {
       ? (rawPeriod as DashboardPeriod)
       : '30d'
 
+    // 0.6.142 benefits engine — the KPI dashboard is BASIC-tier analytics.
+    const dashboardGate = await analyticsGate(agencyId, 'BASIC')
+    if (dashboardGate) return dashboardGate
+
     // Task 3: computation (range math, aggregation, payload assembly) moved to
     // lib/analytics-dashboard.ts so the SUPER ADMIN analytics endpoints run the
     // EXACT same engine (GLOBAL mode = agencyId null). The returned payload is
@@ -2724,6 +2831,9 @@ app.get('/analytics/overview', async (c) => {
     const scope = await resolveOwnerAnalyticsScope(c)
     if (!scope.ok) return c.json({ success: false, error: scope.message }, scope.status as any)
     const agencyId = scope.agencyId
+    // 0.6.142 benefits engine — §16 overview is BASIC-tier analytics.
+    const overviewGate = await analyticsGate(agencyId, 'BASIC')
+    if (overviewGate) return overviewGate
     const pq = resolvePeriodFromQuery(c, '30d')
     if (!pq.ok) return c.json({ success: false, error: pq.message }, 400)
 
@@ -2774,6 +2884,9 @@ app.get('/analytics/reservations', async (c) => {
     const scope = await resolveOwnerAnalyticsScope(c)
     if (!scope.ok) return c.json({ success: false, error: scope.message }, scope.status as any)
     const agencyId = scope.agencyId
+    // 0.6.142 benefits engine — §17 reservation trends are BASIC-tier.
+    const reservationsGate = await analyticsGate(agencyId, 'BASIC')
+    if (reservationsGate) return reservationsGate
     const pq = resolvePeriodFromQuery(c, '30d')
     if (!pq.ok) return c.json({ success: false, error: pq.message }, 400)
 
@@ -2838,6 +2951,9 @@ app.get('/analytics/queue', async (c) => {
     const scope = await resolveOwnerAnalyticsScope(c)
     if (!scope.ok) return c.json({ success: false, error: scope.message }, scope.status as any)
     const agencyId = scope.agencyId
+    // 0.6.142 benefits engine — §18 queue-flow trends are BASIC-tier.
+    const queueGate = await analyticsGate(agencyId, 'BASIC')
+    if (queueGate) return queueGate
     const pq = resolvePeriodFromQuery(c, '30d')
     if (!pq.ok) return c.json({ success: false, error: pq.message }, 400)
 
@@ -2918,6 +3034,9 @@ app.get('/analytics/branches', async (c) => {
     const scope = await resolveOwnerAnalyticsScope(c)
     if (!scope.ok) return c.json({ success: false, error: scope.message }, scope.status as any)
     const agencyId = scope.agencyId
+    // 0.6.142 benefits engine — per-branch breakdown is ADVANCED analytics.
+    const branchesGate = await analyticsGate(agencyId, 'ADVANCED')
+    if (branchesGate) return branchesGate
     const pq = resolvePeriodFromQuery(c, '30d')
     if (!pq.ok) return c.json({ success: false, error: pq.message }, 400)
 
@@ -2984,6 +3103,9 @@ app.get('/analytics/staff', async (c) => {
     const scope = await resolveOwnerAnalyticsScope(c)
     if (!scope.ok) return c.json({ success: false, error: scope.message }, scope.status as any)
     const agencyId = scope.agencyId
+    // 0.6.142 benefits engine — employee analytics are ADVANCED-tier.
+    const staffGate = await analyticsGate(agencyId, 'ADVANCED')
+    if (staffGate) return staffGate
     const pq = resolvePeriodFromQuery(c, '30d')
     if (!pq.ok) return c.json({ success: false, error: pq.message }, 400)
 
@@ -3043,6 +3165,9 @@ app.get('/analytics/customers', async (c) => {
     const scope = await resolveOwnerAnalyticsScope(c)
     if (!scope.ok) return c.json({ success: false, error: scope.message }, scope.status as any)
     const agencyId = scope.agencyId
+    // 0.6.142 benefits engine — customer analytics are ADVANCED-tier.
+    const customersGate = await analyticsGate(agencyId, 'ADVANCED')
+    if (customersGate) return customersGate
     const pq = resolvePeriodFromQuery(c, '30d')
     if (!pq.ok) return c.json({ success: false, error: pq.message }, 400)
     const { start, end } = pq.range
@@ -3117,6 +3242,9 @@ app.get('/analytics/satisfaction', async (c) => {
     const scope = await resolveOwnerAnalyticsScope(c)
     if (!scope.ok) return c.json({ success: false, error: scope.message }, scope.status as any)
     const agencyId = scope.agencyId
+    // 0.6.142 benefits engine — satisfaction analytics are ADVANCED-tier.
+    const satisfactionGate = await analyticsGate(agencyId, 'ADVANCED')
+    if (satisfactionGate) return satisfactionGate
     const pq = resolvePeriodFromQuery(c, '30d')
     if (!pq.ok) return c.json({ success: false, error: pq.message }, 400)
     const { start, end } = pq.range
@@ -3198,6 +3326,9 @@ app.get('/analytics/working-hours', async (c) => {
     const scope = await resolveOwnerOnlyScope(c)
     if (!scope.ok) return c.json({ success: false, error: scope.message }, scope.status as any)
     const agencyId = scope.agencyId
+    // 0.6.142 benefits engine — §20 working-hours is a FULL-tier report.
+    const workingHoursGate = await analyticsGate(agencyId, 'FULL')
+    if (workingHoursGate) return workingHoursGate
     const pq = resolvePeriodFromQuery(c, '30d')
     if (!pq.ok) return c.json({ success: false, error: pq.message }, 400)
 
@@ -3247,6 +3378,9 @@ app.get('/analytics/payments', async (c) => {
     const scope = await resolveOwnerOnlyScope(c)
     if (!scope.ok) return c.json({ success: false, error: scope.message }, scope.status as any)
     const agencyId = scope.agencyId
+    // 0.6.142 benefits engine — §21 financial reports are FULL-tier.
+    const paymentsGate = await analyticsGate(agencyId, 'FULL')
+    if (paymentsGate) return paymentsGate
     const pq = resolvePeriodFromQuery(c, '30d')
     if (!pq.ok) return c.json({ success: false, error: pq.message }, 400)
     const { start, end } = pq.range
@@ -3350,6 +3484,9 @@ app.get('/analytics/devices', async (c) => {
     const scope = await resolveOwnerAnalyticsScope(c)
     if (!scope.ok) return c.json({ success: false, error: scope.message }, scope.status as any)
     const agencyId = scope.agencyId
+    // 0.6.142 benefits engine — device/fleet analytics are ADVANCED-tier.
+    const devicesGate = await analyticsGate(agencyId, 'ADVANCED')
+    if (devicesGate) return devicesGate
     const pq = resolvePeriodFromQuery(c, '30d')
     if (!pq.ok) return c.json({ success: false, error: pq.message }, 400)
     const { start, end } = pq.range
@@ -3757,7 +3894,15 @@ app.get('/queue', async (c) => {
   try {
     const agencyId = c.req.query('agencyId')
     const statusParam = c.req.query('status') || 'WAITING,CALLED'
-    const statuses = statusParam.split(',').filter(Boolean)
+    // 0.6.127 perf/hardening — the client-supplied status list used to go
+    // straight into the WHERE clause: `status=COMPLETED` would load the
+    // agency's ENTIRE ticket history over and over (this endpoint is polled
+    // every 10s AND on every realtime event). Whitelist the live statuses;
+    // history surfaces use the dedicated completed/history endpoints.
+    const ALLOWED_QUEUE_STATUSES = ['WAITING', 'CALLED', 'SERVING'] as const
+    const requested = statusParam.split(',').map(s => s.trim().toUpperCase()).filter(Boolean)
+    const statuses = requested.filter(s => (ALLOWED_QUEUE_STATUSES as readonly string[]).includes(s))
+    const effectiveStatuses = statuses.length > 0 ? statuses : ['WAITING', 'CALLED']
 
     if (!agencyId) {
       return c.json({ error: 'agencyId required' }, 400)
@@ -3770,8 +3915,12 @@ app.get('/queue', async (c) => {
     const reservations = await db.reservation.findMany({
       where: {
         agencyId,
-        status: { in: statuses },
+        status: { in: effectiveStatuses },
       },
+      // 0.6.127 — hard cap: the live board never legitimately shows 500
+      // concurrent tickets; unbounded findMany let a pathological queue
+      // (or a status=COMPLETED probe) drag the whole table every poll.
+      take: 500,
       include: {
         user: { select: { id: true, fullName: true, username: true, phoneNumber: true, avatarUrl: true } },
         service: { select: { id: true, name: true, nameAr: true, nameFr: true, prefix: true, priority: true } },
@@ -3791,6 +3940,9 @@ app.get('/queue', async (c) => {
     // callableNow so staff surfaces can stop counting scheduled tickets as
     // "waiting now" — the exact divergence that produced the VPS phantom.
     const waitingReservations = reservations.filter(r => r.status === 'WAITING')
+    // 0.6.127 perf — position lookup via Map (the old waitingReservations.
+    // indexOf(res) was O(n²) on every poll of the busiest endpoint).
+    const waitingPositionById = new Map(waitingReservations.map((r, i) => [r.id, i + 1]))
     const { callable: callableWaiting, scheduled: scheduledWaiting } = partitionWaiting(waitingReservations)
     const callableById = new Set(callableWaiting.map(r => r.id))
     const entries = reservations.map((res) => ({
@@ -3804,7 +3956,7 @@ app.get('/queue', async (c) => {
       serviceNameFr: res.service.nameFr,
       joinedAt: res.joinedAt.toISOString(),
       status: res.status,
-      position: res.status === 'WAITING' ? waitingReservations.indexOf(res) + 1 : 0,
+      position: res.status === 'WAITING' ? (waitingPositionById.get(res.id) ?? 0) : 0,
       isWalkIn: res.isWalkIn,
       walkInCustomerName: res.walkInCustomerName,
       importToken: res.isWalkIn ? (res.importToken || null) : null,
@@ -3884,6 +4036,12 @@ app.post('/queue/call-next', async (c) => {
         { error: 'An active subscription is required to use queue features' },
         403
       )
+    }
+    // 0.6.142 benefits engine — dormant gate (also catches a status still
+    // reading ACTIVE after its expiry date passed).
+    const callNextOp = assertOperational(agencyCheck)
+    if (!callNextOp.ok) {
+      return planLimitResponse(callNextOp)
     }
 
     // Check if queue is paused
@@ -4009,16 +4167,48 @@ app.post('/queue/call-next', async (c) => {
       counter: counterPayload,
     })
     if (nextReservation.userId) {
+      // 0.6.126 — payload parity with the legacy route: agencyName rides on
+      // the event so the in-app call layout always shows WHERE the customer
+      // is called (previously only ticket + counter made it through here).
       emitNotificationEvent('notification:your-turn', nextReservation.userId, {
         ticketNumber: nextReservation.displayNumber,
         agencyId,
         userId: nextReservation.userId,
         reservationId: nextReservation.id,
+        agencyName: agencyCheck.name,
         serviceName: (nextReservation as any).service?.name || null,
         counterId: claimCounter?.id ?? null,
         counterName: claimCounter?.name ?? null,
         counter: counterPayload,
       })
+
+      // ── Lock-screen call delivery when the app is CLOSED/backgrounded ──
+      // 0.6.126 audit fix: the CANONICAL calling route (every web dashboard
+      // uses it) previously emitted socket events only — with the app dead
+      // the customer got NO notification at all. Data-only FCM →
+      // BlastiFirebaseMessagingService renders the call-style alert
+      // (full-screen intent over the keyguard + repeating alarm + Stop).
+      try {
+        const callRecipient = await db.user.findUnique({
+          where: { id: nextReservation.userId },
+          select: { fcmToken: true, language: true },
+        })
+        if (callRecipient?.fcmToken) {
+          void sendTurnCallPush(callRecipient.fcmToken, {
+            userId: nextReservation.userId,
+            reservationId: nextReservation.id,
+            agencyId,
+            ticketNumber: nextReservation.displayNumber,
+            agencyName: agencyCheck.name,
+            agencyNameAr: (agencyCheck as any).nameAr ?? null,
+            agencyNameFr: (agencyCheck as any).nameFr ?? null,
+            counterName: claimCounter?.name ?? null,
+            language: callRecipient.language,
+          }).catch(() => { /* push is best-effort — the in-app alert already fired */ })
+        }
+      } catch (pushErr) {
+        console.warn('[agency/queue/call-next] turn-call push failed:', pushErr instanceof Error ? pushErr.message : pushErr)
+      }
     }
     emitKioskEvent(agencyId, {
       nowServing: nextReservation.displayNumber,
@@ -4183,13 +4373,37 @@ app.post('/queue/walk-in', async (c) => {
       agencyId: z.string().min(1, 'Agency ID is required'),
       serviceId: z.string().optional(),
       customerName: z.string().min(1, 'Customer name is required').max(100),
+      // 0.6.149 — manual walk-ins may book a CUSTOM reservation slot instead of
+      // joining the live queue: reservedDate (YYYY-MM-DD, agency-local Algiers
+      // calendar) + preferredTime (HH:MM 24h). Both optional — absent means the
+      // historic "ticket now" behavior. The ticket is created WAITING either
+      // way; the existing callable machinery (queue-waiting.scheduledReason →
+      // FUTURE_DATE / FIXED_TIME_LATER) keeps it non-callable until the slot
+      // arrives, so call-next never picks it early. Self-healing: no sweeper.
+      reservedDate: z.string()
+        .regex(/^\d{4}-\d{2}-\d{2}$/, 'reservedDate must be YYYY-MM-DD')
+        .optional(),
+      preferredTime: z.string()
+        .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'preferredTime must be HH:MM (24h)')
+        .optional(),
     })
     const validation = validateBody(walkInSchema, body)
     if (validation.error) {
       return c.json({ success: false, error: validation.error.error, details: validation.error.details }, 400)
     }
 
-    const { agencyId, serviceId, customerName } = validation.data
+    const { agencyId, serviceId, customerName, reservedDate, preferredTime } = validation.data
+
+    // 0.6.149 — custom slot sanity: the date must not be in the past (today is
+    // fine — it becomes a fixed-time ticket when a time is given). Time alone
+    // on today's queue is also fine; a past time today is simply callable
+    // immediately (shouldSkipForPreferredTime returns false after the slot).
+    if (reservedDate) {
+      const today = todayLocalDateString()
+      if (reservedDate < today) {
+        return c.json({ success: false, error: 'Walk-in reservation date cannot be in the past' }, 400)
+      }
+    }
 
     // Phase 2c: Explicit ownership check
     await ensureAgencyIdOwnership(c, agencyId)
@@ -4218,6 +4432,21 @@ app.post('/queue/walk-in', async (c) => {
         { success: false, error: 'An active subscription is required to use queue features' },
         403
       )
+    }
+
+    // 0.6.142 benefits engine — dormant gate (402) + walk-in ticket benefits.
+    const walkInOp = assertOperational(agency)
+    if (!walkInOp.ok) {
+      return planLimitResponse(walkInOp)
+    }
+    const walkInAllowed = await checkPlanBenefit(agencyId, 'walkInReservation')
+    if (!walkInAllowed.ok) {
+      return planLimitResponse(walkInAllowed)
+    }
+    // Whole-agency monthly ticket cap (TTL-cached in the engine lib).
+    const ticketsAllowed = await checkPlanBenefit(agencyId, 'monthlyTickets')
+    if (!ticketsAllowed.ok) {
+      return planLimitResponse(ticketsAllowed)
     }
 
     if (!agency.isQueueOpen) {
@@ -4325,7 +4554,14 @@ app.post('/queue/walk-in', async (c) => {
           isWalkIn: true,
           walkInCustomerName: customerName.trim(),
           userId: null,
-          reservedDate: todayLocalDateString(),
+          // 0.6.149 — custom slot support: reservedDate defaults to today (the
+          // historic behavior); a preferredTime rides the existing
+          // fixed-time machinery (fixedTimeEnabled=true so the callable
+          // criteria honor it; FUTURE_DATE/FIXED_TIME_LATER keep it
+          // non-callable until the slot arrives).
+          reservedDate: reservedDate || todayLocalDateString(),
+          preferredTime: preferredTime || null,
+          fixedTimeEnabled: !!preferredTime,
         },
         include: {
           agency: { select: { id: true, name: true, nameFr: true, nameAr: true } },
@@ -4356,6 +4592,9 @@ app.post('/queue/walk-in', async (c) => {
             displayNumber,
             customerName: customerName.trim(),
             estimatedWait,
+            // 0.6.149 — audit the custom slot when one was set.
+            ...(reservedDate ? { reservedDate } : {}),
+            ...(preferredTime ? { preferredTime } : {}),
           }),
         },
       })
@@ -5148,6 +5387,26 @@ app.patch('/services/:id', async (c) => {
       return c.json({ success: false, error: validation.error.error, details: validation.error.details }, 400)
     }
 
+    // 0.6.142 benefits engine — service ACTIVATION (inactive → active)
+    // consumes an active-queue slot on every branch where the service is
+    // bound to ACTIVE counters (same per-branch cap as the binding rewrite).
+    if (validation.data.isActive === true && !existingService.isActive) {
+      const boundRows = await db.counterService.findMany({
+        where: { serviceId: id, counter: { isActive: true } },
+        select: { counter: { select: { branchId: true } } },
+      })
+      const activationBranchIds = [...new Set(boundRows.map((row) => row.counter.branchId))]
+      for (const branchId of activationBranchIds) {
+        const queueBenefit = await checkPlanBenefit(agencyId, 'activeQueuesPerBranch', {
+          branchId,
+          proposedServiceIds: [id],
+        })
+        if (!queueBenefit.ok) {
+          return planLimitResponse(queueBenefit)
+        }
+      }
+    }
+
     const { name, nameAr, nameFr, description, isActive, price, durationMinutes, priority } = validation.data
     const { prefix } = body
 
@@ -5724,7 +5983,7 @@ app.post('/staff/create', async (c) => {
     }
 
     // Hash the password
-    const passwordHash = hashPassword(password)
+    const passwordHash = await hashPassword(password)
 
     // Create User with appropriate role
     const newUser = await db.user.create({
@@ -5737,6 +5996,15 @@ app.post('/staff/create', async (c) => {
         language: 'ar',
         isActive: true,
       },
+    })
+
+    // Task 5-a (0.6.120) — record the staff member's consent rows for the
+    // exact document versions shown in the create dialog (best-effort,
+    // never blocks the creation).
+    recordUserConsents(newUser.id, userRole, {
+      context: 'staff_create',
+      requestIp: getClientIp(c),
+      userAgent: c.req.header('user-agent'),
     })
 
     // 0.6.98 — translation agent: transliterate the staff member's display
@@ -6221,14 +6489,18 @@ app.get('/stats', async (c) => {
     const avgHourlyWait = hourlyWaitTime.map((total, i) => hourlyCount[i] > 0 ? Math.round(total / hourlyCount[i]) : 0)
 
     // Rating distribution
-    const ratingDist = [0, 0, 0, 0, 0] // 1-5 stars
-    const allRated = await db.reservation.findMany({
+    // 0.6.127 perf — one indexed GROUP BY instead of loading EVERY rated
+    // reservation ever (the old findMany grew with the agency's full history
+    // and ran on every stats poll; stats is polled ~10s by every dashboard).
+    const ratingGroups = await db.reservation.groupBy({
+      by: ['rating'],
       where: { agencyId, rating: { not: null } },
-      select: { rating: true },
+      _count: { _all: true },
     })
-    allRated.forEach((r) => {
-      if (r.rating && r.rating >= 1 && r.rating <= 5) ratingDist[r.rating - 1]++
-    })
+    const ratingDist = [0, 0, 0, 0, 0] // 1-5 stars
+    for (const g of ratingGroups) {
+      if (g.rating && g.rating >= 1 && g.rating <= 5) ratingDist[g.rating - 1] += g._count._all
+    }
 
     // Calculate ETA range for overall queue
     const isPaused = queueSettings?.isPaused || false

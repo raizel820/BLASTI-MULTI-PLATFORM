@@ -3,7 +3,8 @@ import { apiFetch } from '@/lib/api-fetch';;
 
 import { useState, useEffect, useCallback } from 'react';
 import { useAppStore } from '@/store/use-app-store';
-import { useLanguage } from '@/hooks/use-language';
+import { useLanguage } from '@/hooks/use-language'
+import { type TranslationKeys } from '@/i18n';;
 import { translateCategory } from '@/lib/enum-i18n';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -943,7 +944,7 @@ export function AdminHardware() {
                 <Input
                   value={formData.nameFr}
                   onChange={(e) => setFormData({ ...formData, nameFr: e.target.value })}
-                  placeholder="Nom en français"
+                  placeholder={t('dmFrenchNamePlaceholder' as TranslationKeys)}
                   className="h-9 text-sm"
                 />
               </div>
