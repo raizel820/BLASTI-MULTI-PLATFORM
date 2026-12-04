@@ -38,6 +38,10 @@ import { getAppVersion } from '@/lib/app-version';
 import { diagDump } from '@/lib/diag-log';
 import { getNativeDiagnostics, clearNativeWebviewData } from '@/lib/native-diagnostics';
 import { buildCloudUrl } from '@/lib/api-client';
+// 0.6.151 — root crashes from deploy-invalidated chunk URLs (ChunkLoadError
+// at the layout level lands HERE, outside every provider) self-heal with the
+// same bounded reload: reset() alone just remounts into the same dead chunk.
+import { isChunkLoadErrorMessage, recoverFromChunkFailure } from '@/lib/chunk-recovery';
 
 interface GlobalErrorProps {
   error: Error & { digest?: string };
@@ -139,6 +143,12 @@ export default function GlobalError({ error, reset }: GlobalErrorProps) {
       // 0.6.55 — upload as soon as we know the version (one shot per mount).
       uploadCrashReport(error, v);
     }).catch(() => { /* keep null */ });
+    // 0.6.151 — dead-chunk self-heal: one cooldown-guarded reload fetches
+    // fresh HTML that references the NEW build's chunks; reset() cannot.
+    try {
+      const message = error?.message || '';
+      if (isChunkLoadErrorMessage(message)) recoverFromChunkFailure(message, { loud: true });
+    } catch { /* recovery must never throw here */ }
     return () => { alive = false; };
   }, []);
 

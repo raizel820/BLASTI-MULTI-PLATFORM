@@ -4352,6 +4352,8 @@ const ar = {
   logsExportTypeTransactions: "أحداث المعاملات",
   logsExportScopeQueue: "تصدير أحداث الطابور",
   logsExportTypeQueue: "أحداث الطابور",
+  logsExportScopeBootStalls: "تصدير تقارير تعثر التحميل",
+  logsExportTypeBootStalls: "تعثر التحميل",
   logsManagerAutoRefresh: "تحديث تلقائي",
   logsManagerKpiBugs: "أخطاء متتبَّعة",
   logsManagerKpiLast24h: "نشطة آخر 24 ساعة",

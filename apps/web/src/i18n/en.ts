@@ -4353,6 +4353,8 @@ const en: Record<TranslationKeys, string> = {
   logsExportTypeTransactions: "Transaction events",
   logsExportScopeQueue: "Export queue events",
   logsExportTypeQueue: "Queue events",
+  logsExportScopeBootStalls: "Export stuck-loading reports",
+  logsExportTypeBootStalls: "Boot stalls",
   logsManagerAutoRefresh: "Auto-refresh",
   logsManagerKpiBugs: "Tracked bugs",
   logsManagerKpiLast24h: "Active last 24h",

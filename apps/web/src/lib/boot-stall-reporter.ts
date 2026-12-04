@@ -55,6 +55,14 @@ export interface BootStallReport {
     error?: string;
     verdict?: string;
   };
+  /** 0.6.151 — the deploy-correlation signature: WHICH chunk died and its
+   *  HTTP status (404 = the build that owned it was swapped out mid-session). */
+  chunkFail?: {
+    url: string;
+    message: string;
+    status: number | null;
+    at: string;
+  } | null;
   events: Array<{ t: string; ms: number; ev: string; d?: unknown }>;
 }
 
@@ -135,6 +143,21 @@ export async function reportBootStall(reason: string): Promise<void> {
     const { APP_VERSION } = await import('@/lib/version');
     const state = readAppState();
     const apiHealth = await probeApiHealth();
+    // 0.6.151 — attach the captured chunk failure (set by lib/chunk-recovery
+    // when a dead chunk URL triggered the recovery reload). A 404 status here
+    // IS the deploy-swap fingerprint; null = network-level failure.
+    const chunkFail = ((): BootStallReport['chunkFail'] => {
+      try {
+        const raw = (window as Window & { __BLASTI_LAST_CHUNK_FAIL__?: BootStallReport['chunkFail'] }).__BLASTI_LAST_CHUNK_FAIL__;
+        if (!raw || typeof raw !== 'object') return null;
+        return {
+          url: String(raw.url || '').slice(0, 300),
+          message: String(raw.message || '').slice(0, 300),
+          status: typeof raw.status === 'number' ? raw.status : null,
+          at: String(raw.at || ''),
+        };
+      } catch { return null; }
+    })();
 
     const report: BootStallReport = {
       reason,
@@ -148,6 +171,7 @@ export async function reportBootStall(reason: string): Promise<void> {
       viewState: state.viewState,
       sessionState: state.sessionState,
       apiHealth,
+      chunkFail,
       events: diagEvents().slice(-30),
     };
 
@@ -175,6 +199,10 @@ export async function reportBootStall(reason: string): Promise<void> {
         healthVerdict: apiHealth.verdict ?? null,
         reloads: report.bootReloads,
         viewState: report.viewState,
+        // 0.6.151 — deploy-correlation fields (chunkFail.status===404 means
+        // the deploy swap invalidated the chunk this session booted from).
+        chunkUrl: chunkFail?.url ?? null,
+        chunkStatus: chunkFail?.status ?? null,
       });
     } catch { /* remote-logger unavailable */ }
   } catch {

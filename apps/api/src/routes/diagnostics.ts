@@ -139,6 +139,21 @@ app.post('/boot-stall', async (c) => {
         verdict: capStr(hh.verdict, 40),
       }
     })(),
+    // 0.6.151 — deploy-correlation capture from lib/chunk-recovery: the dead
+    // chunk URL + its HTTP status (404 = the owning build was swapped out).
+    chunkFail: ((): Record<string, unknown> | null => {
+      const cf = raw.chunkFail
+      if (!cf || typeof cf !== 'object') return null
+      const c = cf as Record<string, unknown>
+      const url = capStr(c.url, 300)
+      if (!url) return null
+      return {
+        url,
+        message: capStr(c.message, 300),
+        status: numOrNull(c.status),
+        at: capStr(c.at, 40),
+      }
+    })(),
     events: sanitizeEvents(raw.events),
   }
 
@@ -165,9 +180,12 @@ app.post('/boot-stall', async (c) => {
 
   // A loud server-side line too — the stuck-boot count per restart is the
   // fastest severity signal in `journalctl`/docker logs.
+  const chunkLine = report.chunkFail
+    ? ` chunk=${(report.chunkFail as Record<string, unknown>).url} status=${(report.chunkFail as Record<string, unknown>).status ?? 'net'}`
+    : ''
   console.warn(
     `[BOOT-STALL] client report: reason=${report.reason} healthOk=${(report.apiHealth as Record<string, unknown>).ok === true} ` +
-      `reloads=${report.bootReloads ?? 0} view=${report.viewState ?? '?'} pageMs=${report.pageMs ?? '?'}`,
+      `reloads=${report.bootReloads ?? 0} view=${report.viewState ?? '?'} pageMs=${report.pageMs ?? '?'}${chunkLine}`,
   )
 
   return c.json({ success: true, accepted: true })

@@ -4355,6 +4355,8 @@ const fr: Record<TranslationKeys, string> = {
   logsExportTypeTransactions: "Événements de transactions",
   logsExportScopeQueue: "Exporter les événements de file d'attente",
   logsExportTypeQueue: "Événements de file d'attente",
+  logsExportScopeBootStalls: "Exporter les rapports de blocage au démarrage",
+  logsExportTypeBootStalls: "Blocs au démarrage",
   logsManagerAutoRefresh: "Actualisation auto",
   logsManagerKpiBugs: "Bugs suivis",
   logsManagerKpiLast24h: "Actifs 24 dernières h",

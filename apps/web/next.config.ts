@@ -193,16 +193,42 @@ const nextConfig: NextConfig = {
   // Cap Turbopack's NATIVE heap (bytes) — the V8 --max-old-space-size cap in
   // scripts/dev-web.cjs does not cover Turbopack's Rust-side memory, which is
   // what actually ballooned next-server RSS past 2GB and got it OOM-killed on
-  // 4GB dev machines the moment a browser opened alongside it. 700MB keeps
-  // compilation snappy while forcing aggressive GC instead of unbounded
-  // growth. Dev-only key (builds are unaffected).
+  // 4GB dev machines the moment a browser opened alongside it.
+  //
+  // 0.6.150 — MEASURED ON THE 4GB SANDBOX: the real root cause of the
+  // recurring "preview refused to connect / stuck at loading / works a few
+  // minutes then stuck" loop is that the '/' dev compile builds the ENTIRE
+  // SPA (all 55 hash-routed views, SSR + client passes ≈ 230MB of emitted
+  // JS) and peaks at ~2.2GB RSS with an idle floor right there. dmesg shows
+  // the host OOM reaper killing next-server at 1.86GB and 2.1GB. The limit
+  // below is an aggressive-GC trigger (NOT a hard cap — RssAnon hit 1.99GB
+  // with it at 450MB), so the durable guards live in dev-web-spawn.sh
+  // (memory gate before spawning) and sandbox-keeper.sh (idle RSS guard +
+  // cooldown). Dev-only key (builds are unaffected). The persistent FS cache
+  // stays ON: with it, a server restart recompiles '/' in ~7s instead of
+  // ~35s and pays a smaller memory peak.
   ...(process.env.NODE_ENV !== "production" && !isExportMode
-    ? { experimental: { turbopackMemoryLimit: 700 * 1024 * 1024 } }
+    ? {
+        experimental: {
+          turbopackMemoryLimit: 450 * 1024 * 1024,
+          ...(process.env.BLASTI_TURBOPACK_FS_CACHE === "0"
+            ? { turbopackFileSystemCacheForDev: false }
+            : {}),
+        },
+      }
     : {}),
 
   images: {
     unoptimized: true,
   },
+
+  // 0.6.150 NOTE — serverExternalPackages (maplibre-gl, @nozbe/watermelondb)
+  // was TRIED to shrink the SSR compile and REVERTED: measured memory gain was
+  // ~0 (2.26GB → 2.19GB peak, inside noise) while externalization breaks
+  // non-JS assets (maplibre's CSS import can never be external) and an
+  // externalized framer-motion resolves its own React copy → SSR
+  // "Cannot read properties of null (reading 'useState')". The durable
+  // mitigation for the compile peak is the spawn memory gate + keeper guard.
 
   // SECURITY (0.6.126 audit T1-4): baseline hardening headers. The web app
   // shipped NO security headers at all before this — clickjackable (no
@@ -211,12 +237,23 @@ const nextConfig: NextConfig = {
   // inline styles, Next dev runtime) breaks under a naive policy and a broken
   // CSP bricks the UI; introducing CSP needs its own measured rollout
   // (nonce-based script-src + style-src audit).
+  //
+  // 0.6.151 — PREVIEW FIX ("refused to connect"): X-Frame-Options: DENY here
+  // made the platform preview panel (an <iframe> on *.space-z.ai) refuse to
+  // render the app — the browser rejects the frame BEFORE any JS runs, which
+  // is exactly the dead preview symptom. frame-ancestors replaces it: modern
+  // browsers honor CSP and IGNORE X-Frame-Options entirely when
+  // frame-ancestors is present, so 'self' still blocks all third-party
+  // framing while the platform preview origins are explicitly allowed.
+  // X-Frame-Options: SAMEORIGIN stays as the legacy-browser fallback (those
+  // browsers cannot run the preview panel anyway).
   async headers() {
     return [
       {
         source: "/:path*",
         headers: [
-          { key: "X-Frame-Options", value: "DENY" },
+          { key: "Content-Security-Policy", value: "frame-ancestors 'self' https://*.space-z.ai" },
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=(self)" },

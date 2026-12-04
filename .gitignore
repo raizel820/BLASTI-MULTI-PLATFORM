@@ -154,3 +154,12 @@ delivery/
 
 # 0.6.149 — dev-web-spawn.sh flock artifact (runtime-only)
 .web-spawn.lock
+# 0.6.150 — sandbox keeper flock artifact (runtime-only)
+.sandbox-keeper.lock
+
+# 0.6.150 — repo payload diet: the 31MB bundletool jar was ~60% of the tracked
+# tree and pushed the project download past 120MB. It is now a runtime asset:
+# stays on machines that already have it (BLASTI_BUNDLETOOL_JAR), fresh
+# clones auto-download it from Maven Central on first AAB→APK conversion
+# (apps/api/src/lib/aab-convert.ts).
+apps/api/tools/

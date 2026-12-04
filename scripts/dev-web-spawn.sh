@@ -51,6 +51,32 @@ if tcp_alive; then
 fi
 
 log ":$PORT is down — (re)starting the web dev server"
+
+# ── 0.6.150 — MEMORY GATE before spawning ──────────────────────────────
+# Measured on the 4GB sandbox: the dev server's cold '/' compile peaks at
+# ~2.2GB RSS (the SPA entry graph compiles ALL 55 views in SSR + client
+# passes) and its idle floor stays there. Spawning that compile while the box
+# is already under pressure is exactly how the host OOM reaper got triggered
+# in a loop ("preview refused to connect" incidents). Wait — bounded — for
+# the box to calm down before paying the compile. Override/disable via
+# BLASTI_SPAWN_MIN_AVAIL_MB (0 = no gate).
+MIN_AVAIL_MB="${BLASTI_SPAWN_MIN_AVAIL_MB:-2200}"
+if [ "$MIN_AVAIL_MB" -gt 0 ] 2>/dev/null; then
+  waited=0
+  while [ $waited -lt 240 ]; do
+    avail_kb=$(awk '/MemAvailable/{print int($2)}' /proc/meminfo 2>/dev/null || echo 999999999)
+    if [ $(( avail_kb / 1024 )) -ge "$MIN_AVAIL_MB" ]; then break; fi
+    if [ $waited -eq 0 ]; then
+      log "memory gate: MemAvailable $(( avail_kb / 1024 ))MB < ${MIN_AVAIL_MB}MB — waiting before the ~2.2GB compile (max 4 min)"
+    fi
+    sleep 10
+    waited=$(( waited + 10 ))
+  done
+  if [ $waited -ge 240 ]; then
+    log "memory gate: still under pressure after 4 min — spawning anyway (preview needs the server up)"
+  fi
+fi
+
 # Stale holders (crashed wrapper, zombie next-server) must go BEFORE the spawn.
 pkill -f 'dev-web.cjs' 2>/dev/null
 pkill -f 'dev-web.mjs' 2>/dev/null
@@ -64,7 +90,8 @@ if tcp_alive; then
 fi
 
 ( cd /home/z/my-project/apps/web \
-  && BLASTI_WEB_MAX_HEAP_MB="${WEB_SPAWN_HEAP_MB:-1300}" \
+  && BLASTI_WEB_MAX_HEAP_MB="${WEB_SPAWN_HEAP_MB:-900}" \
+     BLASTI_WEB_DEV_ENGINE="${WEB_SPAWN_DEV_ENGINE:-turbopack}" \
      nohup node ../../scripts/dev-web.cjs -p "$PORT" >> "$LOG" 2>&1 & )
 log "spawn issued (dev-web.cjs on :$PORT)"
 exit 0

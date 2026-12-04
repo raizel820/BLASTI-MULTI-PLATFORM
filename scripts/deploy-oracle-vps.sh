@@ -602,6 +602,14 @@ Type=simple
 EnvironmentFile=$ENV_FILE
 Environment=NODE_ENV=production
 Environment=NEXT_TELEMETRY_DISABLED=1
+# 0.6.150 — bounded V8 heap for `next start`. The recurring "works for a few
+# minutes, then stuck on the loading screen" incident on small VPS boxes is a
+# memory-growth death: with no ceiling the server GCs lazily, RSS climbs, the
+# host OOM reaper (or swap thrash) freezes the box. The cap forces aggressive
+# GC inside the process; if a true leak exceeds 1024MB the unit dies with a
+# clear "heap out of memory" in the journal and systemd's Restart=always
+# brings it back in 3s — a 3-second blip beats a frozen box.
+Environment=NODE_OPTIONS=--max-old-space-size=1024
 WorkingDirectory=$root/apps/web
 ExecStart=$WEB_START
 Restart=always
@@ -613,6 +621,88 @@ ProtectSystem=full
 
 [Install]
 WantedBy=multi-user.target
+EOF
+}
+
+# 0.6.150 — MEMORY GUARD (blasti-memguard.timer, every 10 min).
+# The "works for a few minutes, then stuck at the loading screen" VPS
+# incident is memory growth in the long-running Node/Bun processes. The API
+# runtime-watchdog only LOGS its own trend; nothing acted on it. This guard
+# reads each unit's cgroup memory.current and GRACEFULLY restarts a service
+# whose RSS crossed its threshold on two consecutive sweeps (20 minutes of
+# sustained bloat — never a transient spike). Restarting a busy-but-alive
+# server (3s RestartSec blip) beats the host OOM reaper freezing the whole
+# box, which is what actually traps browsers on the loading splash.
+#   BLASTI_MEMGUARD_WEB_MB (default 1400) / BLASTI_MEMGUARD_API_MB (1200)
+#   override the thresholds from the env file. 0 disables a guard.
+write_memguard_units() {
+  local envf="$1"
+  cat > /usr/local/bin/blasti-memguard <<'MGEOF'
+#!/bin/bash
+# blasti-memguard — RSS-guard restarts for blasti-web / blasti-api.
+# State dir holds one file per unit; two consecutive over-threshold readings
+# (files created 10 min apart by the timer) trigger ONE try-restart.
+STATE=/var/lib/blasti-memguard
+mkdir -p "$STATE" 2>/dev/null || exit 0
+
+threshold() {  # unit → MB (0 = disabled); env file value wins when valid
+  local unit="$1" envkey="$2" default="$3" val=""
+  if [ -r /etc/blasti/blasti.env ]; then
+    val="$(grep -E "^${envkey}=" /etc/blasti/blasti.env | tail -1 | cut -d= -f2- | tr -d '[:space:]')"
+  fi
+  case "$val" in ''|*[!0-9]*) echo "$default" ;; *) echo "$val" ;; esac
+}
+
+guard() {  # unit envkey default
+  local unit="$1" envkey="$2" default="$3"
+  local limit mark
+  limit="$(threshold "$unit" "$envkey" "$default")"
+  [ "$limit" -gt 0 ] 2>/dev/null || { rm -f "$STATE/$unit"; return 0; }
+  systemctl is-active --quiet "$unit" || { rm -f "$STATE/$unit"; return 0; }
+  local cur
+  cur="$(cat "/sys/fs/cgroup/system.slice/$unit/memory.current" 2>/dev/null)" || { rm -f "$STATE/$unit"; return 0; }
+  cur=$(( cur / 1024 / 1024 ))
+  if [ "$cur" -lt "$limit" ]; then
+    rm -f "$STATE/$unit"
+    return 0
+  fi
+  mark="$STATE/$unit"
+  if [ -f "$mark" ]; then
+    logger -t blasti-memguard "$unit RSS ${cur}MB ≥ ${limit}MB on two consecutive sweeps — graceful try-restart"
+    rm -f "$mark"
+    systemctl try-restart "$unit" || true
+  else
+    logger -t blasti-memguard "$unit RSS ${cur}MB ≥ ${limit}MB — first strike (restart on the next sweep if it persists)"
+    touch "$mark"
+  fi
+}
+
+guard blasti-web BLASTI_MEMGUARD_WEB_MB 1400
+guard blasti-api BLASTI_MEMGUARD_API_MB 1200
+exit 0
+MGEOF
+  chmod +x /usr/local/bin/blasti-memguard
+
+  cat > /etc/systemd/system/blasti-memguard.service <<EOF
+[Unit]
+Description=BLASTI memory guard (one RSS sweep)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/blasti-memguard
+EOF
+
+  cat > /etc/systemd/system/blasti-memguard.timer <<EOF
+[Unit]
+Description=Run blasti-memguard every 10 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
 EOF
 }
 
@@ -983,9 +1073,11 @@ EOF
   # -- 14. systemd services (auto-start + auto-restart on boot/crash) ------------
   log "Installing systemd services (blasti-api, blasti-web)..."
   write_systemd_units "$DIR"
+  write_memguard_units "$ENV_FILE"
   systemctl daemon-reload
   systemctl enable --now blasti-api.service blasti-web.service >/dev/null 2>&1 || true
   systemctl restart blasti-api.service blasti-web.service
+  systemctl enable --now blasti-memguard.timer >/dev/null 2>&1 || true
   ok "services enabled (start automatically on boot)"
 
   # -- 15. Caddy gateway ------------------------------------------------------------
@@ -1093,7 +1185,10 @@ cmd_update() {
 
   # -- 4. refresh systemd units (ships unit changes to existing installs) -------
   write_systemd_units "$DIR"
+  # 0.6.150 — ships the memory guard to existing installs too (idempotent)
+  write_memguard_units "$ENV_FILE"
   systemctl daemon-reload
+  systemctl enable --now blasti-memguard.timer >/dev/null 2>&1 || true
 
   # -- 4b. keep the GitHub auto-updater armed + its unit fresh (idempotent) ------
   install_auto_update_watcher "$DIR"
@@ -1154,11 +1249,33 @@ cmd_update() {
   # 0.6.144 — atomic web build swap (out-of-place build landed in .next-next).
   # The old server is stopped AFTER the staged build is fully in place, so the
   # "which chunks exist on disk" window that used to 500 mid-deploy is gone.
+  #
+  # 0.6.151 — STUCK-LOADING ROOT CAUSE (log evidence 2026-12-01/02): every
+  # deploy invalidates the OLD build's content-hashed chunk URLs while tabs
+  # and native shells still reference them → ChunkLoadError → the boot gate
+  # never releases → "تعذّر تحميل التطبيق" retry screens. Fix: before the
+  # restart, COPY the previous build's hashed static assets (chunks/css/media)
+  # into the new .next WITHOUT overwriting — old URLs keep resolving (they are
+  # content-hashed, so a same-name file IS the same content), and the new HTML
+  # references only the new hashes. Disk cost is a few MB per deploy.
   local web_dir="$DIR/apps/web"
   if [ -d "$web_dir/.next-next" ]; then
     rm -rf "$web_dir/.next.prev"
     [ -d "$web_dir/.next" ] && mv "$web_dir/.next" "$web_dir/.next.prev"
     mv "$web_dir/.next-next" "$web_dir/.next"
+    if [ -d "$web_dir/.next.prev/static" ]; then
+      # cp -n never overwrites a new-build file (same-name = same content for
+      # hashed assets). Count how many old paths now exist in the new build —
+      # those are exactly the URLs open tabs will keep requesting.
+      for asset_dir in chunks css media; do
+        [ -d "$web_dir/.next.prev/static/$asset_dir" ] || continue
+        mkdir -p "$web_dir/.next/static/$asset_dir"
+        cp -rn "$web_dir/.next.prev/static/$asset_dir/." "$web_dir/.next/static/$asset_dir/" 2>/dev/null || true
+      done
+      local rescued
+      rescued="$(comm -12 <(cd "$web_dir/.next.prev/static" 2>/dev/null && find . -type f | sort) <(cd "$web_dir/.next/static" 2>/dev/null && find . -type f | sort) 2>/dev/null | wc -l || true)"
+      ok "old chunk assets preserved into the new build (rescued ~${rescued:-0} hashed file paths for open tabs)"
+    fi
     ok "staged web build swapped in (previous build kept at .next.prev)"
   elif [ ! -d "$web_dir/.next" ]; then
     die "no staged web build (.next-next) and no existing build (.next) — run the build first"

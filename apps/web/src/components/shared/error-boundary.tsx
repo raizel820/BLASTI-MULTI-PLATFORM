@@ -10,6 +10,12 @@ import { toast } from 'sonner'
 import { reportCaughtError } from '@/lib/error-reporter'
 import { diagDump } from '@/lib/diag-log'
 import { getAppVersion } from '@/lib/app-version'
+// 0.6.151 — the OTHER half of the stuck-loading fix: a ChunkLoadError caught
+// here used to show "Try Again" forever, but the retry re-imports a chunk URL
+// that is 404 until a FULL reload brings fresh HTML. recoverFromChunkFailure
+// shares the same cooldown-guarded reload the window-event path uses, so both
+// failure surfaces self-heal identically after a deploy.
+import { isChunkLoadErrorMessage, recoverFromChunkFailure } from '@/lib/chunk-recovery'
 
 interface ErrorBoundaryProps {
   children: React.ReactNode
@@ -125,6 +131,14 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     try {
       reportCaughtError(error, 'ErrorBoundary: ' + (errorInfo.componentStack || '').trim().split('\n')[0])
     } catch { /* reporter must never throw */ }
+    // 0.6.151 — dead-chunk self-heal: a deploy-invalidated chunk URL can
+    // NEVER succeed on a "Try Again" press; one bounded reload fetches fresh
+    // no-cache HTML that references the new build. Shares the cooldown with
+    // the window-event path so a persistently broken deploy cannot loop.
+    const message = error instanceof Error ? error.message : String(error ?? '')
+    if (isChunkLoadErrorMessage(message)) {
+      try { recoverFromChunkFailure(message, { loud: true }) } catch { /* recovery must never throw */ }
+    }
   }
 
   handleReset = () => {

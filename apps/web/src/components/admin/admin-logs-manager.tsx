@@ -34,6 +34,7 @@ import {
   Download,
   FileJson,
   FlaskConical,
+  Hourglass,
   ListOrdered,
   Loader2,
   RefreshCw,
@@ -69,6 +70,8 @@ import { AdminTxLogsSection } from '@/components/admin/admin-tx-logs-section';
 import { AdminDeviceLogsSection } from '@/components/admin/admin-device-logs-section';
 // 0.6.94 — QUEUE EVENT STREAM (engine / tickets / counters / LAN sync / full-screen).
 import { AdminQueueLogsSection } from '@/components/admin/admin-queue-logs-section';
+// 0.6.151 — BOOT-STALL STREAM (the stuck-loading ingest, finally readable).
+import { AdminBootStallsSection } from '@/components/admin/admin-boot-stalls-section';
 import { AdminLogsExportDialog, type LogsExportScope } from '@/components/admin/admin-logs-export-dialog';
 import { LOG_TRIGGERS } from '@/lib/remote-logger';
 
@@ -512,7 +515,7 @@ export function AdminLogsManager() {
       </Card>
 
       <Tabs value={tab} onValueChange={setTab} className="space-y-4">
-        <TabsList className="grid grid-cols-4 sm:grid-cols-8 w-full max-w-4xl">
+        <TabsList className="grid grid-cols-4 sm:grid-cols-10 w-full max-w-5xl">
           <TabsTrigger value="overview" className="gap-1"><Siren className="h-3.5 w-3.5" /><span className="hidden sm:inline">{t('logsManagerTabOverview')}</span></TabsTrigger>
           <TabsTrigger value="errors" className="gap-1"><Bug className="h-3.5 w-3.5" /><span className="hidden sm:inline">{t('logsManagerTabErrors')}</span></TabsTrigger>
           <TabsTrigger value="daily" className="gap-1"><CalendarDays className="h-3.5 w-3.5" /><span className="hidden sm:inline">{t('logsManagerTabDaily')}</span></TabsTrigger>
@@ -525,6 +528,8 @@ export function AdminLogsManager() {
           {/* 0.6.91 — DEVICE EVENT STREAM (scanning / pairing / connections / kiosk mode) */}
           <TabsTrigger value="devices" className="gap-1"><MonitorSmartphone className="h-3.5 w-3.5" /><span className="hidden sm:inline">Devices</span></TabsTrigger>
           <TabsTrigger value="queue" className="gap-1"><ListOrdered className="h-3.5 w-3.5" /><span className="hidden sm:inline">Queue</span></TabsTrigger>
+          {/* 0.6.151 — BOOT-STALL STREAM (stuck-loading reports + verdict split) */}
+          <TabsTrigger value="boot-stalls" className="gap-1"><Hourglass className="h-3.5 w-3.5" /><span className="hidden sm:inline">Boot Stalls</span></TabsTrigger>
           <TabsTrigger value="raw" className="gap-1"><ScrollText className="h-3.5 w-3.5" /><span className="hidden sm:inline">{t('logsManagerTabRaw')}</span></TabsTrigger>
         </TabsList>
 
@@ -883,6 +888,11 @@ export function AdminLogsManager() {
         </TabsContent>
         <TabsContent value="queue" className="space-y-4">
           <AdminQueueLogsSection />
+        </TabsContent>
+
+        {/* ── Boot-stall stream (0.6.151) — stuck-loading reports ───── */}
+        <TabsContent value="boot-stalls" className="space-y-4">
+          <AdminBootStallsSection />
         </TabsContent>
 
         {/* ── Raw logs (the moved vault) ──────────────────────────── */}

@@ -11,6 +11,9 @@
   export NEXTAUTH_SECRET="${NEXTAUTH_SECRET:-blast1-dev-s3cr3t-k3y-f0r-d3v3l0pm3nt-0nly}"
   export CORS_ORIGIN="${CORS_ORIGIN:-*}"
   export INTERNAL_SECRET="${INTERNAL_SECRET:-blast1-internal-secret-dev}"
+# 0.6.150 — bundletool jar moved out of the repo (31MB payload diet); point
+# the API at the machine-local copy (aab-convert.ts auto-downloads if absent)
+export BLASTI_BUNDLETOOL_JAR="${BLASTI_BUNDLETOOL_JAR:-/home/z/blasti-tools/bundletool-all-1.17.0.jar}"
   export NEXTAUTH_URL="${NEXTAUTH_URL:-http://localhost:3000/}"
 
   # ── PostgreSQL on 5432 (embedded binaries, no root/docker in sandbox) ──────

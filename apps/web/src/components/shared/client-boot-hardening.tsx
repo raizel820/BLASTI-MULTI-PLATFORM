@@ -56,13 +56,10 @@ import { startDeviceReporting } from '@/lib/device-report';
 import { startUserStoreRefresh } from '@/lib/user-store-refresh';
 import { installRemoteLogger } from '@/lib/remote-logger';
 import { PaymentRealtimeToasts } from '@/lib/payment-realtime';
-
-const CHUNK_RELOAD_KEY = 'blasti-chunk-reload-at';
-const CHUNK_RELOAD_COOLDOWN_MS = 15000;
-
-function isChunkLoadErrorMessage(message: string): boolean {
-  return /ChunkLoadError|Failed to load chunk|Loading chunk \d+ failed|Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed/i.test(message);
-}
+// 0.6.151 — the reload-once logic moved into lib/chunk-recovery so the
+// ErrorBoundary path (React-caught ChunkLoadError, no window event) heals the
+// same way. This file only feeds the window-level events into it now.
+import { isChunkLoadErrorMessage, recoverFromChunkFailure } from '@/lib/chunk-recovery';
 
 export function ClientBootHardening() {
   useEffect(() => {
@@ -144,26 +141,10 @@ export function ClientBootHardening() {
     })();
 
     // ── 2. Chunk-load-error auto-recovery (one bounded reload) ────────────
-    const maybeReload = (rawMessage: string) => {
-      if (!rawMessage || !isChunkLoadErrorMessage(rawMessage)) return;
-      try {
-        const last = parseInt(sessionStorage.getItem(CHUNK_RELOAD_KEY) || '0', 10);
-        if (Number.isFinite(last) && Date.now() - last < CHUNK_RELOAD_COOLDOWN_MS) {
-          console.warn('[BootHardening] Chunk load failed again — leaving recovery to the error UI');
-          return;
-        }
-        sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
-      } catch {
-        // Storage blocked — still allow the single recovery reload
-      }
-      console.warn('[BootHardening] Chunk failed to load — auto-reloading once:', rawMessage);
-      window.location.reload();
-    };
-
     const onUnhandledRejection = (event: PromiseRejectionEvent) => {
       const reason = event?.reason;
       const message = reason instanceof Error ? reason.message : String(reason ?? '');
-      maybeReload(message);
+      if (isChunkLoadErrorMessage(message)) recoverFromChunkFailure(message);
     };
     const onErrorEvent = (event: ErrorEvent) => {
       // Task 53 — benign browser notification from ResizeObserver feedback
@@ -178,7 +159,8 @@ export function ClientBootHardening() {
         return;
       }
       const fromErrorObj = event?.error instanceof Error ? event.error.message : '';
-      maybeReload(fromErrorObj || event?.message || '');
+      const msg = fromErrorObj || event?.message || '';
+      if (isChunkLoadErrorMessage(msg)) recoverFromChunkFailure(msg);
     };
 
     window.addEventListener('unhandledrejection', onUnhandledRejection);

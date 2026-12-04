@@ -24,6 +24,9 @@ import { getAppVersion } from '@/lib/app-version';
 import { diagDump } from '@/lib/diag-log';
 import { clearNativeWebviewData } from '@/lib/native-diagnostics';
 import { reportCaughtError } from '@/lib/error-reporter';
+// 0.6.151 — boot-provider throws from deploy-invalidated chunk URLs heal via
+// the shared bounded reload instead of waiting for a manual button press.
+import { isChunkLoadErrorMessage, recoverFromChunkFailure } from '@/lib/chunk-recovery';
 
 interface State {
   hasError: boolean;
@@ -166,6 +169,12 @@ export class RootRecoveryBoundary extends React.Component<{ children: React.Reac
     try {
       reportCaughtError(error, 'RootRecoveryBoundary: ' + (info?.componentStack || '').trim().split('\n')[0]);
     } catch { /* reporter must never break recovery */ }
+    // 0.6.151 — dead-chunk self-heal (same cooldown-guarded reload as the
+    // window-event path and global-error; never throws here).
+    try {
+      const message = error?.message || '';
+      if (isChunkLoadErrorMessage(message)) recoverFromChunkFailure(message, { loud: true });
+    } catch { /* recovery must never break recovery */ }
   }
 
   render() {

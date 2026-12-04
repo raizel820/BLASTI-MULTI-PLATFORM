@@ -34,6 +34,7 @@ import {
   Download,
   FileJson,
   FileText,
+  Hourglass,
   ListOrdered,
   Loader2,
   ScrollText,
@@ -61,7 +62,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { cn } from '@/lib/utils';
 import type { TranslationKeys } from '@/i18n';
 
-export type LogsExportScope = 'errors' | 'daily' | 'raw' | 'agent' | 'server' | 'transactions' | 'queue' | 'advanced';
+export type LogsExportScope = 'errors' | 'daily' | 'raw' | 'agent' | 'server' | 'transactions' | 'queue' | 'boot-stalls' | 'advanced';
 export type LogsExportFormat = 'json' | 'md' | 'csv' | 'ndjson';
 
 export interface LogsExportServerSource {
@@ -131,7 +132,9 @@ interface ExportState {
   deep: boolean;
 }
 
-const ALL_TYPES = ['errors', 'daily', 'raw', 'agent', 'server', 'transactions', 'queue'] as const;
+// 0.6.151 — 'boot-stalls' added: the stuck-loading ingest stream, so the
+// recurring "stuck at loading" investigation has its dedicated export tab.
+const ALL_TYPES = ['errors', 'daily', 'raw', 'agent', 'server', 'transactions', 'queue', 'boot-stalls'] as const;
 
 const PLATFORMS = ['web', 'mobile', 'desktop', 'kiosk', 'tv', 'legacy'] as const;
 /** STAFF + AGENCY_STAFF both listed — old logs carry the legacy label. */
@@ -164,6 +167,7 @@ const SCOPE_BASE: Record<LogsExportScope, Partial<ExportState>> = {
   server: { types: ['server'], analyze: 'raw', format: 'md' },
   transactions: { types: ['transactions'], analyze: 'raw', format: 'json' },
   queue: { types: ['queue'], analyze: 'raw', format: 'json' },
+  'boot-stalls': { types: ['boot-stalls'], analyze: 'raw', format: 'md' },
   advanced: { types: [...ALL_TYPES], analyze: 'raw', format: 'json' },
 };
 
@@ -202,6 +206,7 @@ const SCOPE_TITLE_KEY: Record<LogsExportScope, TranslationKeys> = {
   server: 'logsExportScopeServer',
   transactions: 'logsExportScopeTransactions',
   queue: 'logsExportScopeQueue',
+  'boot-stalls': 'logsExportScopeBootStalls',
   advanced: 'logsExportAdvancedTitle',
 };
 
@@ -213,6 +218,7 @@ const TYPE_ICON: Record<string, typeof Siren> = {
   server: Server,
   transactions: ArrowLeftRight,
   queue: ListOrdered,
+  'boot-stalls': Hourglass,
 };
 
 const TYPE_LABEL_KEY: Record<string, TranslationKeys> = {
@@ -223,6 +229,7 @@ const TYPE_LABEL_KEY: Record<string, TranslationKeys> = {
   server: 'logsExportTypeServer',
   transactions: 'logsExportTypeTransactions',
   queue: 'logsExportTypeQueue',
+  'boot-stalls': 'logsExportTypeBootStalls',
 };
 
 export function AdminLogsExportDialog({
@@ -295,6 +302,7 @@ export function AdminLogsExportDialog({
     server: serverTypeSelected,
     transactions: state.types.includes('transactions'),
     queue: state.types.includes('queue'),
+    'boot-stalls': state.types.includes('boot-stalls'),
   };
   const anyVaultType = show.errors || show.daily || show.raw;
 

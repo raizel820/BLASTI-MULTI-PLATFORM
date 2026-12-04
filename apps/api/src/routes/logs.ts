@@ -976,12 +976,12 @@ app.get('/analysis/export', async (c) => {
   }
 
   // ── Resolve types ──
-  const ALL_TYPES = ['errors', 'daily', 'raw', 'agent', 'server', 'transactions', 'queue'] as const
+  const ALL_TYPES = ['errors', 'daily', 'raw', 'agent', 'server', 'transactions', 'queue', 'boot-stalls'] as const
   const typesRaw = q('types') || ALL_TYPES.join(',')
   const types = new Set<string>(
     typesRaw.split(',').map((s) => s.trim()).filter((s) => (ALL_TYPES as readonly string[]).includes(s)),
   )
-  if (types.size === 0) return c.json({ success: false, error: 'types must include at least one of: errors, daily, raw, agent, server, transactions, queue' }, 400)
+  if (types.size === 0) return c.json({ success: false, error: 'types must include at least one of: errors, daily, raw, agent, server, transactions, queue, boot-stalls' }, 400)
 
   // ── Resolve analyze + format ──
   const analyzeRaw = q('analyze') || 'raw'
@@ -1232,6 +1232,49 @@ app.get('/analysis/export', async (c) => {
     }
   }
 
+  // ── boot-stalls (0.6.151 — the stuck-loading ingest stream) ─────────────
+  // The 0.6.148 pipeline wrote <logRoot>/boot-stalls/<day>.ndjson but the
+  // Logs Manager never surfaced it — the recurring "stuck at loading" export
+  // arrived WITHOUT the one stream that diagnoses it. Read the day-files
+  // directly (ndjson, one report per line) with the same from/to/limit
+  // window as every other type.
+  if (types.has('boot-stalls')) {
+    const dir = path.join(logRoot(), 'boot-stalls')
+    const reports: Array<Record<string, unknown>> = []
+    let scanned = 0
+    try {
+      const files = fs.readdirSync(dir).filter((f) => f.endsWith('.ndjson')).sort().reverse()
+      for (const f of files) {
+        if (reports.length >= limit) break
+        // Day-file name filter (fast path) — the per-line ts filter still applies.
+        const day = f.replace(/\.ndjson$/, '')
+        if (from && day < from) continue
+        if (to && day > to) continue
+        let text = ''
+        try { text = fs.readFileSync(path.join(dir, f), 'utf8') } catch { continue }
+        for (const line of text.split('\n').reverse()) {
+          if (!line.trim()) continue
+          scanned++
+          if (reports.length >= limit) break
+          try {
+            const entry = JSON.parse(line) as Record<string, unknown>
+            const ts = typeof entry.ts === 'string' ? entry.ts : ''
+            if (from && ts && ts.slice(0, 10) < from) continue
+            if (to && ts && ts.slice(0, 10) > to) continue
+            reports.push(entry)
+          } catch { /* malformed line — skip */ }
+        }
+      }
+    } catch { /* directory missing = no reports yet */ }
+    bundle['boot-stalls'] = {
+      count: reports.length,
+      truncated: reports.length >= limit,
+      scanned,
+      note: 'One line per stuck boot. reason + apiHealth.ok discriminate client-side (chunk/hydration) vs server-side stalls; chunkFail.url + chunkFail.status=404 fingerprints a deploy that invalidated the booting build.',
+      entries: reports,
+    }
+  }
+
   // ── Render ──
   // 0.6.93 — the filename stamp used to be UTC, which made a freshly downloaded
   // file look hours older than the wall clock. Now it uses the viewer timezone.
@@ -1275,6 +1318,7 @@ app.get('/analysis/export', async (c) => {
       server: ['ts', 'tsLocal', 'source', 'level', 'message'],
       transactions: ['ts', 'tsLocal', 'stage', 'txType', 'status', 'amount', 'method', 'origin', 'ref', 'checkoutId', 'uid', 'username', 'role', 'agencyId', 'platform', 'appVersion', 'message'],
       queue: ['ts', 'tsLocal', 'event', 'message', 'ticketId', 'ticketNumber', 'source', 'status', 'counterId', 'counterName', 'serviceId', 'serviceName', 'agencyId', 'branchId', 'uid', 'username', 'role', 'platform', 'appVersion', 'origin', 'waitMs', 'serviceMs'],
+      'boot-stalls': ['ts', 'tsLocal', 'reason', 'appVersion', 'bootReloads', 'online', 'viewState', 'sessionState', 'pageMs', 'healthOk', 'healthStatus', 'healthVerdict', 'chunkUrl', 'chunkStatus', 'ua', 'href'],
     }
     const rowsOf = (b: Record<string, unknown>): Array<Record<string, unknown>> => {
       if (type === 'errors') {
@@ -1308,6 +1352,21 @@ app.get('/analysis/export', async (c) => {
       if (type === 'agent') return (((b.agent as { rows?: unknown[] })?.rows ?? []) as Array<Record<string, unknown>>).map((r) => ({ ...r, createdAtLocal: localStamp(r.createdAt as string | Date) }))
       if (type === 'transactions') return (((b.transactions as { entries?: Array<Record<string, unknown>> })?.entries ?? []) as unknown as Array<Record<string, unknown>>).map((e) => ({ ...e, tsLocal: localStamp(e.ts as string) }))
       if (type === 'queue') return (((b.queue as { entries?: Array<Record<string, unknown>> })?.entries ?? []) as unknown as Array<Record<string, unknown>>).map((e) => ({ ...e, tsLocal: localStamp(e.ts as string) }))
+      if (type === 'boot-stalls') {
+        return (((b['boot-stalls'] as { entries?: Array<Record<string, unknown>> })?.entries ?? [])).map((e) => {
+          const h = (e.apiHealth ?? {}) as Record<string, unknown>
+          const cf = (e.chunkFail ?? {}) as Record<string, unknown>
+          return {
+            ...e,
+            tsLocal: localStamp(e.ts as string),
+            healthOk: h.ok === true ? 'true' : h.ok === false ? 'false' : '',
+            healthStatus: h.status ?? '',
+            healthVerdict: h.verdict ?? '',
+            chunkUrl: cf.url ?? '',
+            chunkStatus: cf.status ?? '',
+          }
+        })
+      }
       // server — flatten the per-source entries
       const snap = b.server as { sources?: Array<{ id: string; entries: Array<Record<string, unknown>> }> } | undefined
       return (snap?.sources ?? []).flatMap((s) => (s.entries ?? []).map((e) => ({ ...e, source: e.source ?? s.id, tsLocal: localStamp(e.ts as string) })))
@@ -1427,6 +1486,32 @@ app.get('/analysis/export', async (c) => {
     }
     md.push('')
   }
+  if (types.has('boot-stalls')) {
+    // 0.6.151 — the stuck-loading ingest stream, surfaced in the report so
+    // "read the logs" answers "WHERE did the boot stall" without any user
+    // interaction: reason + health verdict + the dead chunk fingerprint.
+    const sec = bundle['boot-stalls'] as { count?: number; truncated?: boolean; scanned?: number; entries?: Array<Record<string, unknown>> }
+    const entries = (sec.entries ?? []) as Array<{
+      ts?: string; reason?: string; appVersion?: string; bootReloads?: number; viewState?: string; sessionState?: string
+      apiHealth?: { ok?: boolean; status?: number | null; error?: string; verdict?: string }
+      chunkFail?: { url?: string; status?: number | null } | null
+    }>
+    const healthOkCount = entries.filter((e) => e.apiHealth?.ok === true).length
+    const healthDownCount = entries.filter((e) => e.apiHealth && e.apiHealth.ok === false).length
+    const chunk404Count = entries.filter((e) => e.chunkFail?.status === 404).length
+    md.push(`## Boot stalls (stuck-loading reports) — ${sec.count ?? 0} report(s)${sec.truncated ? ' (TRUNCATED — raise the limit)' : ''}`, '')
+    md.push(`- Verdict split: health OK while stalled (client-side: chunk/hydration/render) = ${healthOkCount} · health DOWN while stalled (server unreachable/degraded) = ${healthDownCount} · dead-chunk 404 (deploy invalidated the booting build) = ${chunk404Count}`, '')
+    for (const e of entries.slice(0, 300)) {
+      const h = e.apiHealth ?? {}
+      const cf = e.chunkFail
+      md.push(
+        `- \`${dualTs(e.ts ?? '')}\` **${e.reason ?? '?'}** v${e.appVersion ?? '?'} — reloads=${e.bootReloads ?? 0} view=${e.viewState ?? '?'} session=${e.sessionState ?? '?'}` +
+          ` · health=${h.ok === true ? 'OK' : h.ok === false ? `DOWN(${h.status ?? (h.error ? String(h.error).slice(0, 60) : 'no-answer')})` : 'unprobed'}` +
+          (cf?.url ? ` · chunk=${cf.url}${cf.status ? ` (HTTP ${cf.status})` : ''}` : ''),
+      )
+    }
+    md.push('')
+  }
 
   return new Response(md.filter((l) => l !== undefined).join('\n'), {
     status: 200,
@@ -1478,6 +1563,99 @@ app.get('/transactions', async (c) => {
     files: read.files,
     truncated: read.truncated,
     summary,
+  })
+})
+
+// ─── Boot-stall stream (0.6.151) — the Logs Manager "Boot Stalls" tab ───────
+//
+// GET /api/logs/boot-stalls?reason=&health=&version=&q=&from=&to=&limit=
+//
+// Reads the stuck-loading ingest stream (<logRoot>/boot-stalls/<day>.ndjson)
+// written by POST /api/diagnostics/boot-stall. Returns the newest reports +
+// a small KPI summary (client-vs-server verdict split + deploy fingerprint
+// count) so "stuck at loading" investigations start with data, not guesses.
+
+app.get('/boot-stalls', async (c) => {
+  try { await requireRole(c, 'SUPER_ADMIN') } catch (error) {
+    const err = authErrorResponse(error)
+    return c.json({ success: false, error: err.error }, err.status as any)
+  }
+  const q = (name: string) => (c.req.query(name) || '').trim()
+  const limit = Math.max(1, Math.min(Number(q('limit')) || 400, 5_000))
+  const from = q('from') || undefined
+  const to = q('to') || undefined
+  const reasonFilter = q('reason') || undefined
+  const healthFilter = q('health') || undefined // 'ok' | 'down'
+  const versionFilter = q('appVersion') || undefined
+  const qText = (q('q') || '').toLowerCase()
+
+  const dir = path.join(logRoot(), 'boot-stalls')
+  const entries: Array<Record<string, unknown>> = []
+  let scanned = 0
+  let files = 0
+  try {
+    const dayFiles = fs.readdirSync(dir).filter((f) => f.endsWith('.ndjson')).sort().reverse()
+    for (const f of dayFiles) {
+      if (entries.length >= limit) break
+      const day = f.replace(/\.ndjson$/, '')
+      if (from && day < from) continue
+      if (to && day > to) continue
+      files++
+      let text = ''
+      try { text = fs.readFileSync(path.join(dir, f), 'utf8') } catch { continue }
+      for (const line of text.split('\n').reverse()) {
+        if (!line.trim()) continue
+        scanned++
+        if (entries.length >= limit) break
+        try {
+          const e = JSON.parse(line) as Record<string, unknown>
+          const ts = typeof e.ts === 'string' ? e.ts : ''
+          if (from && ts && ts.slice(0, 10) < from) continue
+          if (to && ts && ts.slice(0, 10) > to) continue
+          if (reasonFilter && e.reason !== reasonFilter) continue
+          const health = (e.apiHealth ?? {}) as Record<string, unknown>
+          if (healthFilter === 'ok' && health.ok !== true) continue
+          if (healthFilter === 'down' && health.ok !== false) continue
+          if (versionFilter && e.appVersion !== versionFilter) continue
+          if (qText) {
+            const hay = JSON.stringify(e).toLowerCase()
+            if (!hay.includes(qText)) continue
+          }
+          entries.push(e)
+        } catch { /* malformed line — skip */ }
+      }
+    }
+  } catch { /* directory missing = no reports yet */ }
+
+  // KPI summary over the RETURNED window (mirrors the queue/transactions shape).
+  const healthOk = entries.filter((e) => ((e.apiHealth ?? {}) as Record<string, unknown>).ok === true).length
+  const healthDown = entries.filter((e) => ((e.apiHealth ?? {}) as Record<string, unknown>).ok === false).length
+  const chunk404 = entries.filter((e) => ((e.chunkFail ?? {}) as Record<string, unknown>).status === 404).length
+  const byReason: Record<string, number> = {}
+  const byVersion: Record<string, number> = {}
+  for (const e of entries) {
+    const r = typeof e.reason === 'string' ? e.reason : '?'
+    byReason[r] = (byReason[r] ?? 0) + 1
+    const v = typeof e.appVersion === 'string' && e.appVersion ? e.appVersion : '?'
+    byVersion[v] = (byVersion[v] ?? 0) + 1
+  }
+  const last24h = entries.filter((e) => typeof e.ts === 'string' && Date.now() - new Date(e.ts as string).getTime() < 24 * 3_600_000).length
+
+  return c.json({
+    success: true,
+    entries,
+    scanned,
+    files,
+    truncated: entries.length >= limit,
+    summary: {
+      total: entries.length,
+      last24h,
+      healthOk,
+      healthDown,
+      chunk404,
+      byReason,
+      byVersion,
+    },
   })
 })
 

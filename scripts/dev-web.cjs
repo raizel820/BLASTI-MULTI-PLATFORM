@@ -26,9 +26,24 @@ const path = require('node:path');
 const WEB_DIR = path.resolve(__dirname, '..', 'apps', 'web');
 
 const args = process.argv.slice(2);
-const heapMb = Number(process.env.BLASTI_WEB_MAX_HEAP_MB || 3072);
+
+// ── 0.6.150 — dev engine selector ────────────────────────────────────────────
+// BLASTI_WEB_DEV_ENGINE=turbopack|webpack (default: turbopack). Measured on
+// the 4GB sandbox: EITHER engine's cold "/" compile demands 2-3GB (the SPA
+// entry graph compiles ALL 55 views in SSR + client passes ≈ 230MB of JS) —
+// webpack died with a clean V8 "heap out of memory" at a 1500MB cap, so the
+// spawn script pins turbopack + a bounded V8 heap and relies on the spawn
+// memory gate + keeper RSS guard instead of engine switching. The selector
+// stays for beefier machines / experiments.
+const engine = (process.env.BLASTI_WEB_DEV_ENGINE || 'turbopack').toLowerCase();
+const engineArgs = engine === 'webpack' ? ['--webpack'] : [];
+// 0.6.150 — dev source maps measured at 2-3× the compiled chunk size on this
+// codebase (maplibre-gl alone: 1.8MB code + 5.9MB map). Set
+// BLASTI_WEB_DEV_SOURCE_MAPS=1 to get maps back when debugging locally.
+if (process.env.BLASTI_WEB_DEV_SOURCE_MAPS !== '1') engineArgs.push('--disable-source-maps');
 
 // Build NODE_OPTIONS: strip any previous max-old-space-size, then append ours.
+const heapMb = Number(process.env.BLASTI_WEB_MAX_HEAP_MB || 3072);
 const userOpts = (process.env.NODE_OPTIONS || '')
   .split(/\s+/)
   .filter(Boolean)
