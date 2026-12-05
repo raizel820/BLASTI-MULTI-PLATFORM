@@ -36,6 +36,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
 import {
   PhoneCall,
   UserPlus,
@@ -65,6 +66,7 @@ import {
   LogIn,
   Plus,
   AlertTriangle,
+  CalendarClock,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
@@ -655,6 +657,13 @@ export function AgencyFullscreen() {
   const [walkInServiceId, setWalkInServiceId] = useState('');
   const [walkInLoading, setWalkInLoading] = useState(false);
   const [walkInResult, setWalkInResult] = useState<WalkInResult | null>(null);
+  // 0.6.149 — custom reservation slot (optional future date & time): off =
+  // immediate ticket (historic behavior); on = scheduled walk-in that the
+  // existing FUTURE_DATE / FIXED_TIME_LATER callable machinery holds back
+  // until the slot arrives.
+  const [walkInScheduleEnabled, setWalkInScheduleEnabled] = useState(false);
+  const [walkInDate, setWalkInDate] = useState('');
+  const [walkInTime, setWalkInTime] = useState('');
 
   // QR dialog (agency code)
   const [qrOpen, setQrOpen] = useState(false);
@@ -1337,11 +1346,34 @@ export function AgencyFullscreen() {
   const handleWalkInSubmit = async () => {
     if (!agencyId || !walkInName.trim() || !walkInServiceId) return;
     if (guardSubscription()) return;
+    // 0.6.149 — custom slot guard: scheduled walk-ins need a non-past date.
+    let slotDate = '';
+    let slotTime = '';
+    if (walkInScheduleEnabled) {
+      slotDate = walkInDate;
+      slotTime = walkInTime;
+      if (!slotDate) {
+        toast.error(t('walkInSlotInvalidDate') as string || 'A reservation date is required');
+        return;
+      }
+      const now = new Date();
+      const todayLocal = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      if (slotDate < todayLocal) {
+        toast.error(t('walkInSlotInvalidDate') as string || 'A past date cannot be selected');
+        return;
+      }
+    }
     setWalkInLoading(true);
     try {
       const res = await apiFetch('/api/agency/queue/walk-in', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ agencyId, customerName: walkInName.trim(), serviceId: walkInServiceId }),
+        body: JSON.stringify({
+          agencyId,
+          customerName: walkInName.trim(),
+          serviceId: walkInServiceId,
+          ...(slotDate ? { reservedDate: slotDate } : {}),
+          ...(slotTime ? { preferredTime: slotTime } : {}),
+        }),
       });
       if (res.ok) {
         const data = await res.json();
@@ -1474,6 +1506,9 @@ export function AgencyFullscreen() {
     setWalkInPhone('');
     setWalkInServiceId('');
     setWalkInResult(null);
+    setWalkInScheduleEnabled(false);
+    setWalkInDate('');
+    setWalkInTime('');
   };
 
   // Waiting list (excluding the called entry)
@@ -2094,6 +2129,58 @@ export function AgencyFullscreen() {
                       </option>
                     ))}
                   </select>
+                </div>
+
+                {/* 0.6.149 — custom reservation slot (dark console theme) */}
+                <div className="rounded-xl border border-gray-700 bg-gray-800/60 p-3 space-y-3">
+                  <label className="flex items-start gap-3 cursor-pointer select-none">
+                    <Switch
+                      checked={walkInScheduleEnabled}
+                      onCheckedChange={(v) => setWalkInScheduleEnabled(v)}
+                      className="data-[state=checked]:bg-emerald-500 mt-0.5"
+                    />
+                    <span className="flex-1 min-w-0">
+                      <span className="flex items-center gap-1.5 text-sm font-medium text-gray-200">
+                        <CalendarClock className="h-4 w-4 text-emerald-400" />
+                        {t('walkInScheduleSwitch') || 'Schedule for a later date & time'}
+                      </span>
+                      <span className="block text-xs text-gray-400 mt-0.5">
+                        {t('walkInScheduleSwitchHint') || 'Leave off to issue an immediate ticket now'}
+                      </span>
+                    </span>
+                  </label>
+                  {walkInScheduleEnabled && (
+                    <motion.div
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      transition={{ duration: 0.18 }}
+                      className="grid grid-cols-2 gap-3 overflow-hidden"
+                    >
+                      <div className="space-y-1.5">
+                        <Label className="text-xs font-medium text-gray-400">{t('walkInReservationDate') || 'Reservation date'}</Label>
+                        <Input
+                          type="date"
+                          value={walkInDate}
+                          min={new Date().toISOString().slice(0, 10)}
+                          onChange={(e) => setWalkInDate(e.target.value)}
+                          className="bg-gray-800 border-gray-700 text-white"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-xs font-medium text-gray-400">{t('walkInReservationTime') || 'Reservation time'}</Label>
+                        <Input
+                          type="time"
+                          value={walkInTime}
+                          onChange={(e) => setWalkInTime(e.target.value)}
+                          className="bg-gray-800 border-gray-700 text-white"
+                        />
+                      </div>
+                      <p className="col-span-2 text-[11px] leading-snug text-emerald-400 flex items-start gap-1.5">
+                        <CalendarClock className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                        {t('walkInSlotNote') || 'Scheduled ticket — the customer will be called at their slot'}
+                      </p>
+                    </motion.div>
+                  )}
                 </div>
               </div>
               <DialogFooter>

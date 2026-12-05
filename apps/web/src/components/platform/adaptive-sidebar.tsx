@@ -41,6 +41,7 @@ import {
   ShieldCheck,
   HelpCircle,
   SlidersHorizontal,
+  FileCog,
   CreditCard,
   Building2,
   Wallet,
@@ -79,6 +80,7 @@ import {
   RefreshCw,
   BookOpen,
   QrCode,
+  Sparkles,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { toast } from 'sonner';
@@ -677,6 +679,10 @@ export function AdaptiveAdminSidebar({ open, onClose }: { open: boolean; onClose
         { view: 'admin-settings-security', icon: ShieldCheck, label: t('settingsSecuritySub') },
         { view: 'admin-settings-faq', icon: HelpCircle, label: t('settingsFaqSub') },
         { view: 'admin-settings-config', icon: SlidersHorizontal, label: t('settingsSystemConfig') },
+        // 0.6.156 — Environment Manager: super-admin secure configuration
+        // service for the platform's .env file(s) (masked secrets, password
+        // confirmation, backups, audit trail). Platform-level only.
+        { view: 'admin-settings-env', icon: FileCog, label: t('settingsEnvSub') },
       ],
     },
     { view: 'admin-app-settings', icon: Smartphone, label: t('publicAppsSettings') },
@@ -698,6 +704,10 @@ export function AdaptiveAdminSidebar({ open, onClose }: { open: boolean; onClose
         { view: 'admin-translation-agent', icon: Bot, label: t('trAgentTitle' as TranslationKeys) },
       ],
     },
+    // 0.6.154 — AI Services Manager is a DEDICATED top-level manager (same
+    // level as Agencies Management), not a subsection of the agencies group:
+    // it governs platform-wide provider keys + AI service bindings.
+    { view: 'admin-ai-services-manager', icon: Sparkles, label: t('aiManagerTitle' as TranslationKeys) },
     { view: 'admin-audit', icon: ClipboardList, label: t('auditLogsPage') },
     // Legal & Agreements — SUPER_ADMIN trilingual legal-document console
     // (edit-publish / download / rollback) + consent ledger.

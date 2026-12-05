@@ -66,13 +66,30 @@ const versionCode = Number.parseInt(String(args['version-code'] ?? '0'), 10) || 
 const sourceCommit = String(args.commit ?? process.env.BLASTI_SOURCE_COMMIT ?? '').trim();
 const sourceRun = String(args['run-number'] ?? process.env.BLASTI_SOURCE_RUN ?? '').trim();
 
+// 0.6.154 — CI-ARTIFACT mode (GitHub Actions → VPS signing inbox):
+//   node scripts/publish-installer.mjs --file BLASTI-v0.6.154-release.aab \
+//     --version 0.6.154 --ci-artifact release-aab --api-url … --token …
+// Instead of registering a version, the UNSIGNED binary goes to
+// POST /api/app-builds/ci-artifacts where the server QUEUES a signing job
+// (apksigner/jarsigner with the configured release key, resource-limited).
+// Kinds:
+//   release-apk      — FULL-edition release APK  (signed → platform 'android')
+//   release-aab      — PLAY-edition AAB          (signed → platform 'android-bundle')
+//   google-play-apk  — universal APK built from the AAB (signed as the
+//                      "Google Play APK version" — payment TEST artifact)
+const CI_KINDS = ['release-apk', 'release-aab', 'google-play-apk'];
+const ciArtifact = String(args['ci-artifact'] ?? '').trim();
+
 const fail = (msg) => {
   console.error(`[publish] FAIL: ${msg}`);
   process.exit(1);
 };
 
 if (!file) fail('--file <path> is required');
-if (!platform) fail('--platform <android|ios|electron|windows|mac|linux> is required');
+if (ciArtifact && !CI_KINDS.includes(ciArtifact)) {
+  fail(`--ci-artifact must be one of: ${CI_KINDS.join(', ')} (got "${ciArtifact}")`);
+}
+if (!ciArtifact && !platform) fail('--platform <android|ios|electron|windows|mac|linux> is required');
 if (!version) fail('--version <semver> is required (e.g. 1.2.3)');
 if (!/^\d+\.\d+\.\d+/.test(version)) fail(`version "${version}" is not semver`);
 if (!apiUrl) fail('--api-url <https://host> or BLASTI_API_URL is required');
@@ -114,8 +131,14 @@ try {
 
 // ─── Upload ─────────────────────────────────────────────────────────────────
 
-const uploadUrl = `${apiUrl}/api/app-versions/upload?create=1`;
-console.log(`[publish] uploading ${basename(file)} (${platform} v${version}) -> ${uploadUrl}`);
+const uploadUrl = ciArtifact
+  ? `${apiUrl}/api/app-builds/ci-artifacts`
+  : `${apiUrl}/api/app-versions/upload?create=1`;
+console.log(
+  ciArtifact
+    ? `[publish] uploading UNSIGNED ${basename(file)} (ci-artifact ${ciArtifact}, v${version}) -> ${uploadUrl} (the VPS signs it)`
+    : `[publish] uploading ${basename(file)} (${platform} v${version}) -> ${uploadUrl}`
+);
 
 // NO RETRIES (deliberate): retry loops with backoff burned GitHub Actions
 // free-plan minutes on persistent failures. One attempt, fail fast — if a
@@ -127,10 +150,14 @@ try {
   const buf = readFileSync(file);
   const form = new FormData();
   form.append('file', new Blob([buf]), basename(file));
-  form.append('platform', platform);
+  if (ciArtifact) {
+    form.append('kind', ciArtifact);
+  } else {
+    form.append('platform', platform);
+    form.append('create', '1');
+  }
   form.append('version', version);
-  form.append('create', '1');
-  if (versionCode > 0) form.append('versionCode', String(versionCode));
+  if (!ciArtifact && versionCode > 0) form.append('versionCode', String(versionCode));
   if (notes) form.append('releaseNotes', notes.slice(0, 2000));
   if (sourceCommit) form.append('sourceCommit', sourceCommit);
   if (sourceRun) form.append('sourceRun', sourceRun);
@@ -154,6 +181,14 @@ try {
   }
 
   if (res.ok && body.success) {
+    if (ciArtifact) {
+      console.log(
+        `[publish] OK — queued for signing on the VPS (job ${body.jobId ?? '?'})` +
+          `, size ${((buf.length / (1024 * 1024)) | 0)} MB`
+      );
+      console.log('[publish] the server signs it with the configured release key under resource limits — track it in Admin → Public Apps Settings → Signing.');
+      process.exit(0);
+    }
     const v = body.version ?? {};
     console.log(
       `[publish] OK — version record ${v.id ?? '?'} updated (${v.platform} v${v.version})` +
@@ -170,7 +205,9 @@ try {
     // versions shipped WITHOUT delta refs for months (no-deltas-published on
     // 0.6.53→0.6.55). Refs are now MANDATORY when the artifact exists — a
     // failure fails the publish and the operator sees it same-day.
-    if (args.asar || args.outref) {
+    // (CI-artifact mode: not applicable — the VPS signs the artifact into a
+    // proper version row afterwards; unsigned uploads carry no refs.)
+    if (!ciArtifact && (args.asar || args.outref)) {
       try {
         const refForm = new FormData();
         if (args.asar) {

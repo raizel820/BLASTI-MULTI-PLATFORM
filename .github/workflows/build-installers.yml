@@ -1,7 +1,7 @@
 name: Build Installers
 
-# Builds the two user-facing installers on every push to master (and on
-# demand via the Actions tab), then uploads them STRAIGHT to the BLASTI VPS:
+# Builds the user-facing installers on every push to master (and on demand
+# via the Actions tab), then uploads them STRAIGHT to the BLASTI VPS:
 #
 #   Binaries → POST /api/app-versions/upload?create=1 (multipart, auth via the
 #     shared deploy token) → stored on the VPS under
@@ -19,6 +19,29 @@ name: Build Installers
 #     next build → service restarts). No waiting for the periodic
 #     blasti-watcher.timer — that timer stays armed as a fallback only.
 #
+# 0.6.154 — THE MOBILE RELEASE TRIO MOVED OFF THE VPS (jobs mobile-release-aab,
+#   mobile-release-apk, mobile-google-play-apk — three DEDICATED jobs, same
+#   pattern as desktop-exe / mobile-apk, so each stage is isolated and pinpointed
+#   in the Actions UI; the AAB and the APK build in PARALLEL):
+#   generating the release APK + AAB on the VPS maxed its CPU and could
+#   damage a concurrent deploy. GitHub Actions now builds, UNSIGNED:
+#     • BLASTI-v<version>-release.aab      PLAY edition (in-app payments
+#       stripped per Google Play policy) — gradle bundleRelease
+#     • BLASTI-v<version>-release.apk      FULL edition (payments enabled) —
+#       gradle assembleRelease
+#     • BLASTI-v<version>-google-play.apk  the "Google Play APK version":
+#       bundletool --mode=universal converts the Play AAB into one installable
+#       APK so the stripped payment module can be TESTED on a device
+#   The committed stable keystore is HIDDEN in that job (no Gradle signing
+#   source → unsigned artifacts; gradle.js allows it via
+#   BLASTI_ALLOW_UNSIGNED_RELEASE=1). The VPS signs all three afterwards:
+#   publish-to-vps pushes them to POST /api/app-builds/ci-artifacts → the
+#   signing inbox → a resource-limited signing job (lib/release-signing.ts)
+#   signs with the configured release key (taskset to one core, nice 19,
+#   ionice idle — it can no longer starve the server) and registers the
+#   drafts. The signing key NEVER leaves the VPS — CI ships unsigned binaries
+#   only.
+#
 # Nothing is committed back to git — GitHub rejects files > 100 MB and the
 # NSIS installer is ~155 MB. Per-run artifacts remain as a fallback copy.
 #
@@ -33,7 +56,7 @@ name: Build Installers
 # Layout rationale:
 #   • desktop job runs on windows-latest — NSIS + electron-builder are native
 #     there, no emulation, no wine needed.
-#   • mobile job runs on ubuntu-latest — Android SDK is preinstalled and the
+#   • mobile jobs run on ubuntu-latest — Android SDK is preinstalled and the
 #     repo's scripts/gradle.js auto-detects JAVA_HOME (set by setup-java) and
 #     the SDK path, and even copies the finished APK to the repo root itself.
 #   • A separate `publish-to-vps` job publishes PARTIAL results: if only one
@@ -275,13 +298,256 @@ jobs:
           if-no-files-found: error
 
   # ─────────────────────────────────────────────────────────────────────────
+  # ─────────────────────────────────────────────────────────────────────────
+  # 0.6.154 — JOB 1/3: Play-edition AAB, UNSIGNED (payments stripped).
+  # Runs in PARALLEL with the direct-edition APK job below.
+  mobile-release-aab:
+    name: Mobile Play AAB (unsigned → VPS signs)
+    runs-on: ubuntu-latest
+    # One Gradle pass + headroom for the 3× retry loop below.
+    timeout-minutes: 45
+    # Selective builds: a manual run with targets=desktop-only skips this job.
+    if: github.event_name == 'push' || inputs.targets != 'desktop-only'
+    steps:
+      - uses: actions/checkout@v5
+
+      # Capacitor 8 / AGP 8.x require JDK 21
+      - name: Setup JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Cache Gradle wrapper distribution
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle/wrapper/dists
+          key: gradle-wrapper-${{ runner.os }}-${{ hashFiles('apps/mobile/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-wrapper-${{ runner.os }}-
+
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Ensure gradlew is executable
+        run: chmod +x apps/mobile/android/gradlew
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # THE SIGNING HAND-OFF: the committed stable keystore (blasti-signing.p12)
+      # is HIDDEN so Gradle has NO signing source (build.gradle priority:
+      # uploaded > CI env > stable — none present) and the release buildType
+      # emits UNSIGNED artifacts. gradle.js's "unsigned release must fail" gate
+      # is disabled for this run via BLASTI_ALLOW_UNSIGNED_RELEASE=1. The VPS
+      # signs everything later with the real release key (never shared with CI).
+      - name: Hide the stable keystore — build UNSIGNED (the VPS signs)
+        run: |
+          mv apps/mobile/android/app/blasti-signing.p12 apps/mobile/android/app/blasti-signing.p12.ci-hidden
+          echo "Stable keystore hidden — bundleRelease now emits an UNSIGNED AAB."
+
+      # PLAY edition (BLASTI_EDITION=play baked into the export): every
+      # payment-starting surface is stripped per Google Play policy.
+      - name: Build Play-edition AAB — unsigned (3× retry)
+        run: |
+          for i in 1 2 3; do
+            echo "::group::AAB build (PLAY edition, unsigned) — attempt $i/3"
+            if bun run --filter @blasti/mobile build:android:aab; then
+              echo "::endgroup::"
+              exit 0
+            fi
+            echo "::endgroup::"
+            if [ "$i" -lt 3 ]; then
+              echo "::warning::AAB build failed (attempt $i/3) — likely a transient GitHub 504; retrying in 20s."
+              sleep 20
+            fi
+          done
+          echo "::error::AAB build failed after 3 attempts."
+          exit 1
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+          BLASTI_ALLOW_UNSIGNED_RELEASE: '1'
+
+      - name: Collect unsigned Play AAB
+        run: |
+          mkdir -p installer/mobile-release/aab
+          cp -f BLASTI-v*-release.aab installer/mobile-release/aab/
+          ls -lh installer/mobile-release/aab
+
+      - name: Upload Play bundle artifact (unsigned)
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-release-aab
+          path: installer/mobile-release/aab/*.aab
+          retention-days: 30
+          if-no-files-found: error
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # 0.6.154 — JOB 2/3: direct-edition release APK, UNSIGNED (payments
+  # enabled). Independent of the AAB job — a failure in one never blocks the
+  # other.
+  mobile-release-apk:
+    name: Mobile release APK (unsigned → VPS signs)
+    runs-on: ubuntu-latest
+    # One Gradle pass + headroom for the 3× retry loop below.
+    timeout-minutes: 45
+    # Selective builds: a manual run with targets=desktop-only skips this job.
+    if: github.event_name == 'push' || inputs.targets != 'desktop-only'
+    steps:
+      - uses: actions/checkout@v5
+
+      # Capacitor 8 / AGP 8.x require JDK 21
+      - name: Setup JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Cache Gradle wrapper distribution
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle/wrapper/dists
+          key: gradle-wrapper-${{ runner.os }}-${{ hashFiles('apps/mobile/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-wrapper-${{ runner.os }}-
+
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Ensure gradlew is executable
+        run: chmod +x apps/mobile/android/gradlew
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Hide the stable keystore — build UNSIGNED (the VPS signs)
+        run: |
+          mv apps/mobile/android/app/blasti-signing.p12 apps/mobile/android/app/blasti-signing.p12.ci-hidden
+          echo "Stable keystore hidden — assembleRelease now emits an UNSIGNED APK."
+
+      # DIRECT/FULL edition (BLASTI_EDITION=direct): payments fully enabled.
+      - name: Build direct-edition release APK — unsigned (3× retry)
+        run: |
+          for i in 1 2 3; do
+            echo "::group::APK build (DIRECT edition, unsigned) — attempt $i/3"
+            if bun run --filter @blasti/mobile build:android:release; then
+              echo "::endgroup::"
+              exit 0
+            fi
+            echo "::endgroup::"
+            if [ "$i" -lt 3 ]; then
+              echo "::warning::APK build failed (attempt $i/3) — likely a transient GitHub 504; retrying in 20s."
+              sleep 20
+            fi
+          done
+          echo "::error::APK build failed after 3 attempts."
+          exit 1
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+          BLASTI_ALLOW_UNSIGNED_RELEASE: '1'
+
+      - name: Collect unsigned release APK
+        run: |
+          mkdir -p installer/mobile-release/apk
+          cp -f BLASTI-v*-release.apk installer/mobile-release/apk/
+          ls -lh installer/mobile-release/apk
+
+      - name: Upload release APK artifact (unsigned)
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-release-apk
+          path: installer/mobile-release/apk/*.apk
+          retention-days: 30
+          if-no-files-found: error
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # 0.6.154 — JOB 3/3: the "GOOGLE PLAY APK VERSION". bundletool merges the
+  # unsigned Play AAB into ONE installable universal APK so the admin can
+  # sideload it and TEST whether the payment module is gone from the Play
+  # edition (it is, by design). Its own job: a bundletool/URL failure can
+  # never take the AAB/APK builds down with it.
+  mobile-google-play-apk:
+    name: Google-Play universal APK (Play AAB → bundletool, unsigned)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Needs the Play AAB artifact — skipped when that build failed or a
+    # desktop-only manual run was requested.
+    needs: [mobile-release-aab]
+    if: (github.event_name == 'push' || inputs.targets != 'desktop-only') && needs.mobile-release-aab.result == 'success'
+    steps:
+      - uses: actions/checkout@v5
+
+      # bundletool is a Java tool — JDK 21 (same runtime family as the builds).
+      - name: Setup JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Download the unsigned Play AAB
+        uses: actions/download-artifact@v4
+        with:
+          name: mobile-release-aab
+          path: installer/mobile-release/aab
+
+      # bundletool lives on GOOGLE MAVEN (dl.google.com/dl/android/maven2) —
+      # repo1.maven.org has NO com.android.tools.build:bundletool artifact and
+      # returns 404 (that 404 failed the 0.6.154 run's conversion step).
+      # No --ks is passed: bundletool signs with an ephemeral debug key — the
+      # VPS RE-SIGNS this APK with the release key (apksigner replaces the
+      # signature), so the artifact stays a CI-local throwaway signature only.
+      - name: Convert the Play AAB → universal Google-Play APK (bundletool)
+        run: |
+          set -e
+          VERSION="$(node -p "require('./apps/mobile/package.json').version.split('-')[0]")"
+          echo "RELEASE_VERSION=${VERSION}" >> "$GITHUB_ENV"
+          AAB="BLASTI-v${VERSION}-release.aab"
+          if [ ! -f "installer/mobile-release/aab/$AAB" ]; then
+            echo "::error::$AAB not found in the mobile-release-aab artifact — the AAB build job did not produce it."
+            ls -la installer/mobile-release/aab || true
+            exit 1
+          fi
+          curl -fsSL --retry 3 -o bundletool.jar \
+            "https://dl.google.com/dl/android/maven2/com/android/tools/build/bundletool/1.17.0/bundletool-1.17.0.jar"
+          java -jar bundletool.jar build-apks \
+            --bundle="installer/mobile-release/aab/$AAB" \
+            --output=play-universal.apks \
+            --mode=universal \
+            --overwrite
+          unzip -o -j play-universal.apks universal.apk -d .
+          mv universal.apk "BLASTI-v${VERSION}-google-play.apk"
+          ls -lh "BLASTI-v${VERSION}-google-play.apk"
+
+      - name: Collect the Google-Play universal APK
+        run: |
+          mkdir -p installer/mobile-release/google-play
+          cp -f BLASTI-v*-google-play.apk installer/mobile-release/google-play/
+          ls -lh installer/mobile-release/google-play
+
+      - name: Upload Google-Play APK artifact (universal, unsigned)
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-google-play-apk
+          path: installer/mobile-release/google-play/*.apk
+          retention-days: 30
+          if-no-files-found: error
+
+  # ─────────────────────────────────────────────────────────────────────────
   publish-to-vps:
     name: Publish installers → BLASTI VPS
     runs-on: ubuntu-latest
-    needs: [desktop-exe, mobile-apk]
+    needs: [desktop-exe, mobile-apk, mobile-release-aab, mobile-release-apk, mobile-google-play-apk]
     # Partial-publish mode: run even when one build failed, upload whichever
     # artifact exists, and never touch the other platform's stored version.
-    if: always() && (needs.desktop-exe.result == 'success' || needs.mobile-apk.result == 'success')
+    if: always() && (needs.desktop-exe.result == 'success' || needs.mobile-apk.result == 'success' || needs.mobile-release-aab.result == 'success' || needs.mobile-release-apk.result == 'success' || needs.mobile-google-play-apk.result == 'success')
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
@@ -307,6 +573,29 @@ jobs:
         with:
           name: mobile-apk
           path: installer/mobile
+
+      # 0.6.154 — the UNSIGNED mobile release trio; the VPS signs them. Each
+      # download is gated on its OWN build job (three dedicated jobs).
+      - name: Download Play bundle (unsigned)
+        if: needs.mobile-release-aab.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: mobile-release-aab
+          path: installer/mobile-release/aab
+
+      - name: Download release APK (unsigned)
+        if: needs.mobile-release-apk.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: mobile-release-apk
+          path: installer/mobile-release/apk
+
+      - name: Download Google-Play APK (unsigned)
+        if: needs.mobile-google-play-apk.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: mobile-google-play-apk
+          path: installer/mobile-release/google-play
 
       # scripts/publish-installer.mjs POSTs multipart to /api/app-versions/upload?create=1
       # with the x-deploy-token header. The API stores the binary under
@@ -404,6 +693,36 @@ jobs:
               uploaded=true
             fi
           done
+
+          # 0.6.154 — the UNSIGNED mobile release trio → VPS SIGNING INBOX.
+          # These are NOT version uploads: each goes to
+          # POST /api/app-builds/ci-artifacts (publish-installer.mjs
+          # --ci-artifact) and the server QUEUES a resource-limited signing
+          # job with the configured release key. A signing failure keeps the
+          # inbox file — retry via Public Apps Settings → Signing
+          # ("Process inbox") or by re-running this workflow.
+          REL_VERSION="$(node -p "require('./apps/mobile/package.json').version.split('-')[0]")"
+          rel_uploaded=false
+          for f in installer/mobile-release/*/*; do
+            [ -f "$f" ] || continue
+            base="$(basename "$f")"
+            case "$base" in
+              *-google-play.apk) kind="google-play-apk" ;;
+              *-release.aab)     kind="release-aab" ;;
+              *-release.apk)     kind="release-apk" ;;
+              *) echo "::warning::unrecognized mobile release artifact $base — skipped"; continue ;;
+            esac
+            node scripts/publish-installer.mjs \
+              --file "$f" \
+              --version "$REL_VERSION" \
+              --ci-artifact "$kind" \
+              --api-url "$BLASTI_API_URL" \
+              --token "$BLASTI_DEPLOY_TOKEN" \
+              --commit "$GITHUB_SHA" \
+              --run-number "$GITHUB_RUN_NUMBER"
+            rel_uploaded=true
+          done
+          if [ "$rel_uploaded" = "true" ]; then uploaded=true; fi
           echo "uploaded=$uploaded" >> "$GITHUB_OUTPUT"
 
       # ── 0.6.58 — DELTA SELF-HEAL ────────────────────────────────────────────
@@ -511,9 +830,14 @@ jobs:
             echo "|---|---|"
             echo "| desktop .exe | ${{ needs.desktop-exe.result }} |"
             echo "| mobile debug APK | ${{ needs.mobile-apk.result }} |"
+            echo "| mobile Play AAB (unsigned → VPS signs) | ${{ needs.mobile-release-aab.result }} |"
+            echo "| mobile release APK (unsigned → VPS signs) | ${{ needs.mobile-release-apk.result }} |"
+            echo "| Google-Play universal APK (unsigned) | ${{ needs.mobile-google-play-apk.result }} |"
             echo ""
             if [ -n "$API_URL" ]; then
               echo "**Delivered to:** ${API_URL%/} → Admin → Public Apps Settings (activate as published installer)"
+              echo ""
+              echo "The unsigned mobile release artifacts are queued for SIGNING on the VPS with the configured release key — the signed drafts appear in Public Apps Settings once the signing jobs finish."
               echo ""
               echo "**Storage Manager:** app-versions category → \`desktop/\` + \`mobile/\` installer folders"
             else

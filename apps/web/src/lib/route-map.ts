@@ -55,6 +55,12 @@ export const viewToUrl: Record<ViewName, string> = {
   'admin-billing-manager': '/admin/billing',
   // Billing 0.6.53 — public verify landing (hash-only, no filesystem route).
   'invoice-verify': '/invoice/verify',
+  // 0.6.142 — branch profiles view was missing from this Record (pre-existing
+  // type hole surfaced by the category-landing addition).
+  'agency-branches-profile': '/agency/branches-profile',
+  // 0.6.148 — public category landing pages (hash-only view, no filesystem
+  // route): the slug rides the hash tail (#/category/lawyers).
+  'category-landing': '/category',
   // Task 5-a: Agencies Management group. The role guard for all three is
   // inherited from the `admin-` prefix branch in getAllowedRolesForView
   // (SUPER_ADMIN only), same as every other admin view.
@@ -66,6 +72,8 @@ export const viewToUrl: Record<ViewName, string> = {
   // 0.6.61 — AI Translation Agent console (was in ViewName but missing here —
   // failed the exhaustive Record<ViewName,string> typecheck).
   'admin-translation-agent': '/admin/translation-agent',
+  // 0.6.152 — AI Services Manager (Agencies Management group).
+  'admin-ai-services-manager': '/admin/ai-services-manager',
   // Legal & Agreements — SUPER_ADMIN console (documents + consent ledger).
   // Role guard inherited from the `admin-` prefix branch in
   // getAllowedRolesForView (SUPER_ADMIN only).
@@ -84,6 +92,8 @@ export const viewToUrl: Record<ViewName, string> = {
   'admin-settings-security': '/admin/settings/security',
   'admin-settings-faq': '/admin/settings/faq',
   'admin-settings-config': '/admin/settings/config',
+  // 0.6.156 — Environment Manager. Role guard inherited from the `admin-`
+  'admin-settings-env': '/admin/settings/environment',
   'admin-settings-financial': '/admin/settings/financial',
   // r21-6 — unified Payment Center. Role guard inherited from the `admin-`
   // prefix branch in getAllowedRolesForView (SUPER_ADMIN only).
@@ -145,7 +155,9 @@ export function getViewForUrl(pathname: string): ViewName {
  * Used by route pages for auth/role guards.
  */
 export function getAllowedRolesForView(view: ViewName): Array<'CUSTOMER' | 'AGENCY_STAFF' | 'AGENCY_OWNER' | 'SUPER_ADMIN'> {
-  if (view === 'landing' || view === 'login' || view === 'register') {
+  if (view === 'landing' || view === 'login' || view === 'register'
+    // 0.6.148 — public category landings are anonymous-first, like invoice-verify.
+    || view === 'category-landing') {
     return []; // No auth required
   }
   if (view.startsWith('customer-')) {

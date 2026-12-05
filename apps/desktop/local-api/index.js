@@ -9522,6 +9522,19 @@ function createApp() {
         return c.json({ success: false, error: 'Service and name are required' }, 400)
       }
 
+      // 0.6.149 — manual walk-in CUSTOM SLOT (parity with the cloud route):
+      // optional reservedDate (YYYY-MM-DD, not in the past) + preferredTime
+      // (HH:MM 24h). The ticket is WAITING either way; the callable criteria
+      // (FUTURE_DATE / FIXED_TIME_LATER) keep it non-callable until the slot.
+      const slotReservedDate = typeof body.reservedDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.reservedDate) ? body.reservedDate : ''
+      const slotPreferredTime = typeof body.preferredTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(body.preferredTime) ? body.preferredTime : ''
+      if (slotReservedDate) {
+        const p = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+        if (slotReservedDate < p) {
+          return c.json({ success: false, error: 'Walk-in reservation date cannot be in the past' }, 400)
+        }
+      }
+
       // Task 37-d: open/paused/full gates (mirror of the cloud walk-in path).
       const issuanceGate = await checkQueueIssuanceGates(agencyId)
       if (issuanceGate) return c.json(issuanceGate.body, issuanceGate.status)
@@ -9547,7 +9560,14 @@ function createApp() {
         const central = await callCentralQueueApi(
           'POST',
           '/api/agency/queue/walk-in',
-          { agencyId, serviceId, customerName },
+          {
+            agencyId,
+            serviceId,
+            customerName,
+            // 0.6.149 — forward the custom slot to the central transaction.
+            ...(slotReservedDate ? { reservedDate: slotReservedDate } : {}),
+            ...(slotPreferredTime ? { preferredTime: slotPreferredTime } : {}),
+          },
           { idempotencyKey: walkInIdempotencyKey },
         )
         if (central.ok && central.data && central.data.success && central.data.reservation) {
@@ -9595,6 +9615,12 @@ function createApp() {
             isWalkIn: true,
             joinedAt: now,
             estimatedWait: 0,
+            // 0.6.149 — offline custom-slot parity: same columns, same callable
+            // criteria as the cloud, so an offline scheduled walk-in can never
+            // be called early after a later sync/replay.
+            reservedDate: slotReservedDate || null,
+            preferredTime: slotPreferredTime || null,
+            fixedTimeEnabled: !!slotPreferredTime,
           },
         })
         // Keep the global issued-number cursor in lockstep (same transaction).

@@ -21,9 +21,10 @@
  * activate-file flow).
  *
  * Execution model mirrors routes/app-builds.ts: ONE in-memory job at a time
- * with a rolling log tail polled by the admin UI. bundletool-all.jar ships
- * with the repo (apps/api/tools/) so the watcher-driven VPS deployment needs
- * no runtime download.
+ * with a rolling log tail polled by the admin UI. bundletool-all.jar lives in
+ * apps/api/tools/ (or BLASTI_BUNDLETOOL_JAR) as a GITIGNORED runtime asset
+ * (0.6.150: untracked — it alone was ~60% of the repo payload); a fresh
+ * server fetches it from Maven Central on first conversion (ensureBundletoolJar).
  */
 
 import { spawn, type ChildProcessByStdio } from 'child_process'
@@ -38,6 +39,9 @@ import { auditLog } from './audit'
 import { APP_BUCKET_DIR, artifactStorageKey, resolveArtifactPath, classifyBucketFile } from './app-version-layout'
 import { extractZipEntry, listZipEntries } from './minizip'
 import { resolveJavaHome } from './android-env'
+// 0.6.154 — bundletool now runs under the same CPU/IO degradation wrapper as
+// the release-signing pipeline (it is minutes of Java on the small VPS).
+import { limitResources } from './resource-limits'
 import { readSigningConfig, type SigningResolution } from './signing-config'
 import { activeKeystoreInfo } from './apk-signature'
 import { verifyAndroidArtifactSignature } from './apk-signature'
@@ -122,6 +126,49 @@ function resolveBundletoolJar(root: string): string | null {
     if (jars.length === 0) return null
     return path.join(toolsDir, jars[jars.length - 1])
   } catch {
+    return null
+  }
+}
+
+// 0.6.150 — the 31MB bundletool jar is no longer committed (it alone was most
+// of the repo's payload and pushed the project download past 120MB). The jar
+// stays on machines that already have it (apps/api/tools/ or the path in
+// BLASTI_BUNDLETOOL_JAR — the sandbox supervisor points at
+// /home/z/blasti-tools/); a fresh clone / new server fetches it from Maven
+// Central on FIRST USE below. Same version the repo used to vendor, so
+// converted APKs stay byte-compatible.
+const BUNDLETOOL_VERSION = '1.17.0'
+const BUNDLETOOL_MAVEN_URL =
+  `https://repo1.maven.org/maven2/com/android/tools/build/bundletool/` +
+  `${BUNDLETOOL_VERSION}/bundletool-${BUNDLETOOL_VERSION}.jar`
+
+/**
+ * Resolve bundletool, downloading it into apps/api/tools/ when absent.
+ * Returns the jar path or null (caller turns null into a loud job error).
+ */
+async function ensureBundletoolJar(root: string): Promise<string | null> {
+  const resolved = resolveBundletoolJar(root)
+  if (resolved) return resolved
+  const toolsDir = path.join(root, 'apps', 'api', 'tools')
+  const target = path.join(toolsDir, `bundletool-all-${BUNDLETOOL_VERSION}.jar`)
+  try {
+    fs.mkdirSync(toolsDir, { recursive: true })
+    const res = await fetch(BUNDLETOOL_MAVEN_URL, { signal: AbortSignal.timeout(120_000) })
+    if (!res.ok || !res.body) {
+      console.error(`[aab-convert] bundletool download failed: HTTP ${res.status}`)
+      return null
+    }
+    const buf = Buffer.from(await res.arrayBuffer())
+    if (buf.length < 1024 * 1024) {
+      console.error(`[aab-convert] bundletool download suspiciously small (${buf.length}B) — discarded`)
+      return null
+    }
+    fs.writeFileSync(target, buf)
+    console.log(`[aab-convert] bundletool ${BUNDLETOOL_VERSION} downloaded → ${target} (${Math.round(buf.length / 1048576)}MB)`)
+    return target
+  } catch (err) {
+    console.error(`[aab-convert] bundletool download failed: ${err instanceof Error ? err.message : err}`)
+    try { if (fs.existsSync(target)) fs.unlinkSync(target) } catch { /* cleanup best-effort */ }
     return null
   }
 }
@@ -269,10 +316,12 @@ async function runConversionJob(job: ConvertJob, userId: string): Promise<void> 
       )
     }
 
-    const bundletoolJar = resolveBundletoolJar(root)
+    // 0.6.150 — resolve OR download-on-demand (the jar is no longer committed)
+    pushLog(job, '[resolve] locating bundletool…')
+    const bundletoolJar = await ensureBundletoolJar(root)
     if (!bundletoolJar) {
       throw new Error(
-        'bundletool not found — expected apps/api/tools/bundletool-all-*.jar in the repo (BLASTI_BUNDLETOOL_JAR overrides the path)',
+        'bundletool unavailable — expected apps/api/tools/bundletool-all-*.jar on disk (BLASTI_BUNDLETOOL_JAR overrides the path); the automatic Maven Central download failed. Check the server log and network, then retry',
       )
     }
     const javaBin = resolveJavaBinary(root)
@@ -294,7 +343,12 @@ async function runConversionJob(job: ConvertJob, userId: string): Promise<void> 
     job.step = 'bundletool'
     workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'blasti-aab-convert-'))
     const outApks = path.join(workDir, 'universal.apks')
+    // 0.6.154 — run under the resource-limiter wrapper (taskset/nice/ionice):
+    // a conversion can no longer starve the serving processes on the VPS.
+    const limits = limitResources()
+    pushLog(job, `[limits] ${limits.description}`)
     const cmd = [
+      ...limits.commandPrefix,
       javaBin,
       '-jar',
       bundletoolJar,

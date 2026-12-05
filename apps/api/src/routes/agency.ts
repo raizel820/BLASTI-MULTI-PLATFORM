@@ -4373,13 +4373,37 @@ app.post('/queue/walk-in', async (c) => {
       agencyId: z.string().min(1, 'Agency ID is required'),
       serviceId: z.string().optional(),
       customerName: z.string().min(1, 'Customer name is required').max(100),
+      // 0.6.149 — manual walk-ins may book a CUSTOM reservation slot instead of
+      // joining the live queue: reservedDate (YYYY-MM-DD, agency-local Algiers
+      // calendar) + preferredTime (HH:MM 24h). Both optional — absent means the
+      // historic "ticket now" behavior. The ticket is created WAITING either
+      // way; the existing callable machinery (queue-waiting.scheduledReason →
+      // FUTURE_DATE / FIXED_TIME_LATER) keeps it non-callable until the slot
+      // arrives, so call-next never picks it early. Self-healing: no sweeper.
+      reservedDate: z.string()
+        .regex(/^\d{4}-\d{2}-\d{2}$/, 'reservedDate must be YYYY-MM-DD')
+        .optional(),
+      preferredTime: z.string()
+        .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'preferredTime must be HH:MM (24h)')
+        .optional(),
     })
     const validation = validateBody(walkInSchema, body)
     if (validation.error) {
       return c.json({ success: false, error: validation.error.error, details: validation.error.details }, 400)
     }
 
-    const { agencyId, serviceId, customerName } = validation.data
+    const { agencyId, serviceId, customerName, reservedDate, preferredTime } = validation.data
+
+    // 0.6.149 — custom slot sanity: the date must not be in the past (today is
+    // fine — it becomes a fixed-time ticket when a time is given). Time alone
+    // on today's queue is also fine; a past time today is simply callable
+    // immediately (shouldSkipForPreferredTime returns false after the slot).
+    if (reservedDate) {
+      const today = todayLocalDateString()
+      if (reservedDate < today) {
+        return c.json({ success: false, error: 'Walk-in reservation date cannot be in the past' }, 400)
+      }
+    }
 
     // Phase 2c: Explicit ownership check
     await ensureAgencyIdOwnership(c, agencyId)
@@ -4530,7 +4554,14 @@ app.post('/queue/walk-in', async (c) => {
           isWalkIn: true,
           walkInCustomerName: customerName.trim(),
           userId: null,
-          reservedDate: todayLocalDateString(),
+          // 0.6.149 — custom slot support: reservedDate defaults to today (the
+          // historic behavior); a preferredTime rides the existing
+          // fixed-time machinery (fixedTimeEnabled=true so the callable
+          // criteria honor it; FUTURE_DATE/FIXED_TIME_LATER keep it
+          // non-callable until the slot arrives).
+          reservedDate: reservedDate || todayLocalDateString(),
+          preferredTime: preferredTime || null,
+          fixedTimeEnabled: !!preferredTime,
         },
         include: {
           agency: { select: { id: true, name: true, nameFr: true, nameAr: true } },
@@ -4561,6 +4592,9 @@ app.post('/queue/walk-in', async (c) => {
             displayNumber,
             customerName: customerName.trim(),
             estimatedWait,
+            // 0.6.149 — audit the custom slot when one was set.
+            ...(reservedDate ? { reservedDate } : {}),
+            ...(preferredTime ? { preferredTime } : {}),
           }),
         },
       })

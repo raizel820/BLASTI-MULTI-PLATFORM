@@ -29,6 +29,11 @@ import { createHash } from 'node:crypto'
 import { db } from '@blasti/db'
 import { CATEGORY_TERM_KEYS, createMissingBuiltInTermRows } from './ensure-category-dictionary'
 import { invalidateResponseCacheTag } from './response-cache'
+// 0.6.152 — AI SERVICES MANAGER: when a registered service (translation-agent
+// / category-creation) has a default/fallback key+model bound on the AI
+// Services Manager page, the managed chain resolves BEFORE the legacy
+// TranslationApiKey path below.
+import { aiChatForService } from './ai-manager'
 
 // ─── Action trail (0.6.62 — Logs Manager + Category Language page) ──────────
 
@@ -972,9 +977,47 @@ async function chatCompletionWithRetry(opts: {
   return last
 }
 
+/**
+ * 0.6.152 — AI SERVICES MANAGER resolution. Walks the registered service
+ * bindings IN ORDER (category windows prefer 'category-creation', falling
+ * back to the general 'translation-agent' binding; pure text windows use only
+ * 'translation-agent'). Each binding already chains its own default →
+ * fallback key/model. Returns null when NO service in the chain is configured
+ * so the legacy TranslationApiKey + bundled-SDK path below stays in charge.
+ */
+async function callManagedLLM(
+  serviceKeys: string[],
+  userPrompt: string,
+): Promise<LLMCallResult | null> {
+  for (const serviceKey of serviceKeys) {
+    const managed = await aiChatForService(
+      serviceKey,
+      [
+        { role: 'system', content: AGENT_SYSTEM_PROMPT },
+        { role: 'user', content: userPrompt },
+      ],
+      { temperature: 0.2, timeoutMs: LLM_TIMEOUT_MS },
+    )
+    if (managed.configured) {
+      if (managed.ok) {
+        const via = `${managed.provider}·${managed.model}${managed.used === 'fallback' ? ' (fallback)' : ''}`
+        return { ok: true, content: managed.content, provider: `ai-manager:${serviceKey}→${via}` }
+      }
+      return { ok: false, error: managed.error, provider: `ai-manager:${serviceKey}` }
+    }
+  }
+  return null
+}
+
 async function callTranslationLLM(
   userPrompt: string,
+  serviceKeys: string[] = ['translation-agent'],
 ): Promise<LLMCallResult> {
+  // 0.6.152 — AI SERVICES MANAGER first: a bound service (default key+model
+  // with its own fallback) wins over the legacy key resolution below.
+  const managed = await callManagedLLM(serviceKeys, userPrompt)
+  if (managed) return managed
+
   // Key priority: an explicit openai-compatible key first; then a REAL key
   // material stored under the 'zai' provider (0.6.63 — admins paste their
   // z.ai platform key there, the UI even invites them to — never ignore it).
@@ -1344,6 +1387,10 @@ export async function runTranslationBatch(force = false, actor = 'scheduler'): P
 
   const llm = await callTranslationLLM(
     `Translate for a queue-management platform. For any category carrying "termKeys", also produce its specialized domain terminology (system rule 8); for any category carrying "specialties", also produce its trilingual specialty catalog (system rule 9). Return ONLY the JSON object.\n${JSON.stringify(promptPayload)}`,
+    // 0.6.152 — category windows resolve through the 'category-creation'
+    // binding first (falling back to the general 'translation-agent'
+    // binding); pure text windows use 'translation-agent' only.
+    categoryJobs.length > 0 ? ['category-creation', 'translation-agent'] : ['translation-agent'],
   )
 
   if (!llm.ok) {

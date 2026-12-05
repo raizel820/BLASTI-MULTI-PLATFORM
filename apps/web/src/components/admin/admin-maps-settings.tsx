@@ -8,21 +8,20 @@
  *
  *   General     — main provider radios, fallback provider, enable maps /
  *                 enable customer directions switches
- *   Google Maps — masked API key (Replace / Remove, never round-trips the
- *                 mask — the API rejects "••••" placeholders), geocoding
- *                 toggle, Validate Configuration, Test Map
+ *   Google Maps — geocoding toggle, Test Map. The Google Maps API key
+ *                 itself MOVED (0.6.153) to AI Services Manager → Platform
+ *                 Keys (see the banner) — this page no longer edits secrets.
  *   OpenFreeMap — style URL input, Validate Configuration, Test Map
- *   Geocoding   — provider radios (Google / OSM-compatible), API key only
- *                 when Google, Validate
+ *   Geocoding   — provider radios (Google / OSM-compatible), key managed in
+ *                 AI Services Manager
  *   Directions  — destination mode, origin, open behavior, button label
  *   Monitoring  — per-provider status chips (Configured ✓ / Not configured ⚠ /
  *                 Invalid ✕), last configuration change, last validation
  *
  * SAVE FLOW (spec §43): everything is edited in LOCAL form state and pushed
  * with one PUT /api/admin/settings/maps (validate-all-then-write server-side,
- * atomic). Validation is EXPLICIT via the per-section Validate buttons
- * (POST /api/admin/settings/maps/validate). Masked placeholders are never
- * sent back: secrets only travel as a fresh value (Replace) or null (Remove).
+ * atomic). API keys are NOT part of this form anymore — they are owned by
+ * the AI Services Manager Platform Keys tab.
  *
  * TEST MAP: reuses 51-b's provider abstraction (createMapProvider via
  * @/lib/map) against the SAVED config — useMapConfig() is the baseline
@@ -49,6 +48,7 @@ import {
   ChevronDown,
   Database,
   ExternalLink,
+  KeyRound,
   Loader2,
   Map as MapIcon,
   MapPin,
@@ -57,7 +57,6 @@ import {
   Save,
   Search,
   ShieldCheck,
-  Trash2,
   XCircle,
   type LucideIcon,
 } from 'lucide-react';
@@ -115,6 +114,27 @@ type ValidationTarget = 'google' | 'openfreemap' | 'geocoding';
 const GOOGLE_KEY = 'maps.google.apiKey';
 const GEOCODING_KEY = 'maps.geocoding.apiKey';
 
+// 0.6.153 — moved-pointer banner (trilingual, local to this file — the
+// global i18n dictionaries are untouched). The Google Maps / Geocoding API
+// keys are now edited in the unified AI Services Manager.
+const KEY_MOVED_BANNER: Record<'ar' | 'fr' | 'en', { title: string; desc: string; cta: string }> = {
+  ar: {
+    title: 'مفاتيح API أصبحت في مدير خدمات الذكاء الاصطناعي',
+    desc: 'مفاتيح Google Maps والترميز الجغرافي (مثل كل مفاتيح المنصة: SMS، البريد، واتساب، Chargily، الذكاء الاصطناعي) تُدار من مكان واحد: مدير خدمات الذكاء الاصطناعي ← مفاتيح المنصة.',
+    cta: 'فتح مدير خدمات الذكاء الاصطناعي',
+  },
+  fr: {
+    title: 'Les clés API vivent désormais dans le Gestionnaire des services IA',
+    desc: 'Les clés Google Maps et Geocoding (comme toutes les clés de la plateforme : SMS, e-mail, WhatsApp, Chargily, IA) sont gérées au même endroit : Gestionnaire des services IA → Clés de la plateforme.',
+    cta: 'Ouvrir le Gestionnaire des services IA',
+  },
+  en: {
+    title: 'API keys now live in AI Services Manager',
+    desc: 'Google Maps and Geocoding keys (like all platform keys: SMS, Email, WhatsApp, Chargily, AI) are managed in one place: AI Services Manager → Platform Keys.',
+    cta: 'Open AI Services Manager',
+  },
+};
+
 // ─── Local form state ───────────────────────────────────────────────────────
 
 interface MapsFormState {
@@ -130,11 +150,6 @@ interface MapsFormState {
   openBehavior: 'AUTO' | 'APP' | 'WEB';
   buttonLabel: string;
 }
-
-type SecretAction =
-  | { mode: 'idle' }
-  | { mode: 'replace'; value: string }
-  | { mode: 'remove' };
 
 interface ValidationState {
   running: boolean;
@@ -226,6 +241,9 @@ function normalizeSearchText(value: string): string {
 export function AdminMapsSettings() {
   const { t, lang } = useLanguage();
 
+  // Trilingual moved-pointer banner copy (local dict — i18n dictionaries untouched)
+  const banner = KEY_MOVED_BANNER[lang === 'ar' ? 'ar' : lang === 'fr' ? 'fr' : 'en'];
+
   // ── Snapshot / loading ──
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -234,10 +252,6 @@ export function AdminMapsSettings() {
   // ── Form state (local until Save — spec §43) ──
   const [form, setForm] = useState<MapsFormState | null>(null);
   const [saving, setSaving] = useState(false);
-
-  // ── Pending secret edits (never round-trip the mask) ──
-  const [googleKeyAction, setGoogleKeyAction] = useState<SecretAction>({ mode: 'idle' });
-  const [geocodingKeyAction, setGeocodingKeyAction] = useState<SecretAction>({ mode: 'idle' });
 
   // ── Per-target validation results ──
   const [validations, setValidations] = useState<Record<ValidationTarget, ValidationState>>({
@@ -306,20 +320,12 @@ export function AdminMapsSettings() {
     if (form.googleGeocodingEnabled !== (c.google?.geocodingEnabled ?? true)) {
       body.google = { ...(body.google as object | undefined), geocodingEnabled: form.googleGeocodingEnabled };
     }
-    if (googleKeyAction.mode === 'replace' && googleKeyAction.value.trim()) {
-      body.google = { ...(body.google as object | undefined), apiKey: googleKeyAction.value.trim() };
-    } else if (googleKeyAction.mode === 'remove') {
-      body.google = { ...(body.google as object | undefined), apiKey: null };
-    }
-
     if (form.geocodingProvider !== (c.geocoding?.provider ?? 'OSM')) {
       body.geocoding = { ...(body.geocoding as object | undefined), provider: form.geocodingProvider };
     }
-    if (geocodingKeyAction.mode === 'replace' && geocodingKeyAction.value.trim()) {
-      body.geocoding = { ...(body.geocoding as object | undefined), apiKey: geocodingKeyAction.value.trim() };
-    } else if (geocodingKeyAction.mode === 'remove') {
-      body.geocoding = { ...(body.geocoding as object | undefined), apiKey: null };
-    }
+    // 0.6.153 — API keys are NOT editable here anymore: the Google Maps /
+    // Geocoding secrets are owned by AI Services Manager → Platform Keys,
+    // so `apiKey` never travels in this PUT body.
 
     const label = form.buttonLabel.trim();
     if (form.destinationMode !== (c.directions?.destinationMode ?? 'COORDINATES')) {
@@ -336,7 +342,7 @@ export function AdminMapsSettings() {
     }
 
     return Object.keys(body).length > 0 ? body : null;
-  }, [snapshot, form, googleKeyAction, geocodingKeyAction]);
+  }, [snapshot, form]);
 
   const isDirty = useMemo(() => buildSaveBody() !== null, [buildSaveBody]);
   const styleUrlInvalid = !!form && !!form.styleUrl.trim() && !isValidStyleUrl(form.styleUrl.trim());
@@ -366,8 +372,6 @@ export function AdminMapsSettings() {
         // envelope) — adopt it directly instead of a second round-trip.
         const snap = extractSnapshot(data);
         if (snap) applySnapshot(snap);
-        setGoogleKeyAction({ mode: 'idle' });
-        setGeocodingKeyAction({ mode: 'idle' });
         toast.success(t('adminMapsSettings.saved'));
       } else {
         const errBody = await res.json().catch(() => null);
@@ -596,6 +600,26 @@ export function AdminMapsSettings() {
       </Card>
       </motion.div>
 
+      {/* ─── Moved pointer: Google Maps / Geocoding API keys (0.6.153) ─── */}
+      <motion.div {...fadeUp} transition={{ delay: 0.12 }}>
+        <Card className="border-amber-200 dark:border-amber-900/40 bg-amber-50/60 dark:bg-amber-950/20">
+          <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+            <KeyRound className="h-5 w-5 text-amber-600 shrink-0" />
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-semibold">{banner.title}</p>
+              <p className="text-xs text-muted-foreground">{banner.desc}</p>
+            </div>
+            <Button
+              size="sm"
+              className="shrink-0"
+              onClick={() => { window.location.hash = '#/admin/ai-services-manager'; }}
+            >
+              {banner.cta}
+            </Button>
+          </CardContent>
+        </Card>
+      </motion.div>
+
       {/* ─── Google Maps (spec §10/§11/§45) ─── */}
       <motion.div {...fadeUp} transition={{ delay: 0.15 }}>
       <Card className="border-0 shadow-sm bg-white dark:bg-gray-900/80 dark:border-gray-800/50">
@@ -606,13 +630,12 @@ export function AdminMapsSettings() {
           </CardTitle>
         </CardHeader>
         <CardContent className="pt-0 space-y-4">
-          <MaskedKeyField
-            label={t('adminMapsSettings.googleApiKey')}
-            description={t('adminMapsSettings.googleApiKeyDesc')}
-            secret={googleSecret}
-            action={googleKeyAction}
-            onAction={setGoogleKeyAction}
-          />
+          {/* 0.6.153 — the Google Maps API key is edited in AI Services Manager
+              → Platform Keys now; this card keeps the service-level switches. */}
+          <p className="text-[11px] text-amber-700 dark:text-amber-400 flex items-start gap-1.5">
+            <KeyRound className="h-3 w-3 mt-0.5 shrink-0" />
+            {banner.desc}
+          </p>
 
           {/* Google Geocoding service toggle (spec §11 — only services actually used) */}
           <div className="space-y-3 p-3 rounded-xl bg-gray-50 dark:bg-gray-800/40 border border-gray-100 dark:border-gray-800">
@@ -633,13 +656,6 @@ export function AdminMapsSettings() {
             <ExternalLink className="h-3 w-3 mt-0.5 shrink-0" />
             {t('adminMapsSettings.googleJsKeyNote')}
           </p>
-
-          <SectionActions
-            validating={validations.google.running}
-            onValidate={() => runValidate('google')}
-            onTestMap={openTestMap}
-          />
-          <ValidationResults state={validations.google} validText={t('adminMapsSettings.validationValid')} invalidText={t('adminMapsSettings.validationInvalid')} />
         </CardContent>
       </Card>
       </motion.div>
@@ -714,30 +730,18 @@ export function AdminMapsSettings() {
           </div>
 
           {form.geocodingProvider === 'GOOGLE' ? (
-            <MaskedKeyField
-              label={t('adminMapsSettings.geocodingApiKey')}
-              description={t('adminMapsSettings.googleApiKeyDesc')}
-              secret={geocodingSecret}
-              action={geocodingKeyAction}
-              onAction={setGeocodingKeyAction}
-            />
+            /* 0.6.153 — the Google Geocoding key is edited in AI Services
+               Manager → Platform Keys now. */
+            <p className="text-[11px] text-amber-700 dark:text-amber-400 flex items-start gap-1.5">
+              <KeyRound className="h-3 w-3 mt-0.5 shrink-0" />
+              {banner.desc}
+            </p>
           ) : (
             <p className="text-[11px] text-emerald-700 dark:text-emerald-400 flex items-start gap-1.5">
               <CheckCircle2 className="h-3 w-3 mt-0.5 shrink-0" />
               {t('adminMapsSettings.geocodingNoKeyNeeded')}
             </p>
           )}
-
-          <SectionActions
-            validating={validations.geocoding.running}
-            onValidate={() => runValidate('geocoding')}
-            showTestMap={false}
-          />
-          <ValidationResults
-            state={validations.geocoding}
-            validText={t('adminMapsSettings.validationValid')}
-            invalidText={t('adminMapsSettings.validationInvalid')}
-          />
         </CardContent>
       </Card>
       </motion.div>
@@ -896,9 +900,6 @@ export function AdminMapsSettings() {
               <AlertTriangle className="h-3 w-3" />
               {t('adminMapsSettings.unsavedChanges')}
             </span>
-            {(googleKeyAction.mode !== 'idle' || geocodingKeyAction.mode !== 'idle') && (
-              <span>{t('adminMapsSettings.dirtySecretHint')}</span>
-            )}
           </div>
         )}
       </motion.div>
@@ -1177,105 +1178,6 @@ function StatusRow({
           </span>
         )}
       </div>
-    </div>
-  );
-}
-
-// ─── Masked key field (spec §10/§45) ────────────────────────────────────────
-
-function MaskedKeyField({
-  label,
-  description,
-  secret,
-  action,
-  onAction,
-}: {
-  label: string;
-  description: string;
-  secret: MapsSecretStatus | undefined;
-  action: SecretAction;
-  onAction: (a: SecretAction) => void;
-}) {
-  const { t, lang } = useLanguage();
-  const configured = !!secret?.configured;
-
-  return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Label className="text-xs font-medium">{label}</Label>
-        {configured ? (
-          <Badge variant="outline" className="gap-1 text-[10px] bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/60">
-            <CheckCircle2 className="h-3 w-3" />
-            {t('adminMapsSettings.keyConfigured')}
-            {secret?.masked ? ` · ${secret.masked}` : ''}
-          </Badge>
-        ) : (
-          <Badge variant="outline" className="gap-1 text-[10px] bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300 border-amber-200 dark:border-amber-800/60">
-            <AlertTriangle className="h-3 w-3" />
-            {t('adminMapsSettings.keyNotConfigured')}
-          </Badge>
-        )}
-      </div>
-      <p className="text-[11px] text-muted-foreground">{description}</p>
-      {configured && secret?.source && action.mode === 'idle' && (
-        <p className="text-[10px] text-muted-foreground">
-          {secret.source === 'DB' ? t('adminMapsSettings.keySourceDb') : secret.source === 'ENV' ? t('adminMapsSettings.keySourceEnv') : ''}
-          {secret.lastUpdatedAt ? ` · ${formatDateTime(secret.lastUpdatedAt, lang)}` : ''}
-        </p>
-      )}
-
-      {action.mode === 'replace' && (
-        <div className="space-y-1.5">
-          <Input
-            type="password"
-            value={action.value}
-            onChange={(e) => onAction({ mode: 'replace', value: e.target.value })}
-            placeholder={t('adminMapsSettings.enterKeyPlaceholder')}
-            className="h-9 text-xs font-mono"
-            dir="ltr"
-            autoComplete="off"
-          />
-          <Button variant="ghost" size="sm" className="h-7 text-[11px] gap-1" onClick={() => onAction({ mode: 'idle' })}>
-            {t('cancel')}
-          </Button>
-        </div>
-      )}
-
-      {action.mode === 'remove' && (
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-900/20 p-2.5">
-          <Trash2 className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
-          <span className="text-[11px] text-amber-800 dark:text-amber-200">{t('adminMapsSettings.dirtySecretHint')}</span>
-          <Button variant="ghost" size="sm" className="h-7 text-[11px] ms-auto" onClick={() => onAction({ mode: 'idle' })}>
-            {t('cancel')}
-          </Button>
-        </div>
-      )}
-
-      {action.mode === 'idle' && (
-        <div className="flex flex-wrap gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-8 text-[11px] gap-1.5"
-            onClick={() => onAction({ mode: 'replace', value: '' })}
-          >
-            {configured ? t('adminMapsSettings.replaceKey') : t('adminMapsSettings.setKey')}
-          </Button>
-          {configured && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-8 text-[11px] gap-1.5 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 border-red-200 dark:border-red-800/60"
-              onClick={() => onAction({ mode: 'remove' })}
-            >
-              <Trash2 className="h-3 w-3" />
-              {t('adminMapsSettings.removeKey')}
-            </Button>
-          )}
-        </div>
-      )}
     </div>
   );
 }

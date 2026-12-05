@@ -1,6 +1,6 @@
 {
   "name": "@blasti/api",
-  "version": "0.6.147",
+  "version": "0.6.156",
   "private": true,
   "main": "src/index.ts",
   "scripts": {

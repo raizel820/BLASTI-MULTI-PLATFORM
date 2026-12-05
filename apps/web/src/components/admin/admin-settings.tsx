@@ -58,6 +58,10 @@ const SETTINGS_SECTIONS: SettingsSection[] = [
   { view: 'admin-settings-security', icon: ShieldCheck, titleKey: 'settingsSecuritySub', descKey: 'settingsSecuritySubDesc' },
   { view: 'admin-settings-faq', icon: HelpCircle, titleKey: 'settingsFaqSub', descKey: 'settingsFaqSubDesc' },
   { view: 'admin-settings-config', icon: SlidersHorizontal, titleKey: 'settingsSystemConfig', descKey: 'settingsSystemConfigDesc' },
+  // 0.6.156 — Environment Manager: secure super-admin configuration service
+  // for the platform's .env files (masked secrets, password confirmation,
+  // backups, audit trail, controlled restarts).
+  { view: 'admin-settings-env', icon: FileCog, titleKey: 'settingsEnvSub', descKey: 'settingsEnvSubDesc' },
 ];
 
 // ─── Component ─────────────────────────────────────────────────────

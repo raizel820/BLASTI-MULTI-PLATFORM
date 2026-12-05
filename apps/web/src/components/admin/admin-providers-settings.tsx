@@ -3,23 +3,18 @@
 /**
  * Admin → Notifications & Providers (Task 22-c)
  *
- * Full provider management hub replacing the legacy SMS-only settings page.
- * One tab per delivery channel plus templates and delivery logs:
+ * Provider management hub. Channel API keys were MOVED (0.6.153) to the
+ * unified AI Services Manager → Platform Keys, so the per-channel credential
+ * tabs are gone. Remaining structure:
  *
  *   Overview  — per-channel status cards (enabled / configured / last test)
- *   SMS       → eSMS Africa            (API key + sender ID + API URL override)
- *   Email     → Resend                 (API key + from address + API URL override)
- *   WhatsApp  → Meta WhatsApp Cloud    (token + phone number ID + WABA ID + Graph URL)
+ *               + the verification-mode gate. A banner links to the
+ *               AI Services Manager where credentials are now edited.
  *   Templates — editable notification templates (NotificationTemplate rows)
  *   Logs      — recent outbound delivery log
  *
- * The channel forms are rendered GENERICALLY from the backend registry
- * (GET /api/admin/providers → registry[].fields / extraFields / notes), so a
- * provider change on the API is reflected in the UI without a frontend edit.
- *
- * Secrets come back masked ('esm••••••••abcd'); when saving, a value that
- * still contains the mask is flagged with apiKeyIsMasked / omitted from the
- * extras diff so the stored secret is kept untouched.
+ * Secrets still come back masked ('esm••••••••abcd'); the new hub keeps the
+ * same masked-never-round-trips contract.
  *
  * All user-visible strings live in a LOCAL bilingual COPY dict (AR/EN, with
  * the global i18n dictionaries untouched — see unified-login.tsx for
@@ -52,9 +47,9 @@ import {
 } from '@/components/ui/dialog';
 import {
   Settings2, MessageSquare, Mail, MessageCircle, LayoutGrid, FileText, ScrollText,
-  Eye, EyeOff, Send, Save, Loader2, RefreshCw, CheckCircle2, XCircle, Clock,
-  AlertTriangle, Info, ExternalLink, KeyRound, FlaskConical, ChevronDown, Trash2,
-  ShieldCheck, Hash, Webhook, Copy, Check, Phone,
+  Eye, Save, Loader2, RefreshCw, CheckCircle2, XCircle, Clock,
+  AlertTriangle, Info, KeyRound, FlaskConical, ChevronDown, Trash2,
+  ShieldCheck, Phone,
   type LucideIcon,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -156,29 +151,6 @@ interface ProvidersData {
   devCodes?: { SMS?: string; EMAIL?: string };
 }
 
-/** Editable form state for one channel tab */
-interface ChannelFormState {
-  enabled: boolean;
-  /** keyed by registry field key (apiKey, senderId, phoneNumberId, accountId, apiUrl) */
-  values: Record<string, string>;
-  /** keyed by extra field key (testPhoneNumber, replyTo, webhookVerifyToken, otpChannel, ...) */
-  extras: Record<string, string>;
-}
-
-/** Test request mode — connection = free key probe · otp = real verification template · message = raw text */
-type TestMode = 'connection' | 'otp' | 'message';
-
-interface TestResult {
-  success: boolean;
-  error?: string;
-  responseRaw?: string;
-  providerMessageId?: string;
-  /** Which test mode produced this result — drives the mode-specific details rendering */
-  mode?: TestMode;
-  /** Mode-specific payload: balance / verified number / template key / delivered-via */
-  details?: Record<string, unknown>;
-}
-
 /** Editor state for one (key, channel, language) template */
 interface TemplateDraft {
   language: TemplateLanguage;
@@ -195,15 +167,6 @@ interface TemplateDraft {
 
 // ─── Local bilingual copy (AR/EN — global i18n dictionaries untouched) ──
 
-/** GET /api/admin/providers/webhook-urls response shape */
-interface WebhookUrlsInfo {
-  baseUrl: string;
-  urls: {
-    SMS?: { url: string; signatureEnforced: boolean };
-    WHATSAPP?: { url: string; verifyTokenConfigured: boolean; signatureEnforced: boolean };
-  };
-}
-
 const COPY = {
   ar: {
     title: 'الإشعارات والمزودون',
@@ -215,7 +178,7 @@ const COPY = {
     tabTemplates: 'القوالب',
     tabLogs: 'السجلات',
     // Overview
-    overviewSubtitle: 'حالة قنوات الإشعارات الثلاث — فعّل القناة، تحقق من الإعداد وآخر اختبار، أو انتقل إلى تبويبها للتهيئة.',
+    overviewSubtitle: 'حالة قنوات الإشعارات الثلاث — حالة التفعيل والإعداد وآخر اختبار. مفاتيح القنوات تُدار من مدير خدمات الذكاء الاصطناعي.',
     configured: 'مُهيأ',
     notConfigured: 'غير مُهيأ',
     enabledLabel: 'مُفعّل',
@@ -224,72 +187,25 @@ const COPY = {
     neverTested: 'لم يُجرَ اختبار بعد',
     testPassed: 'نجح الاختبار',
     testFailed: 'فشل الاختبار',
-    configure: 'تهيئة',
     hasKey: 'المفتاح محفوظ',
     noKey: 'لا يوجد مفتاح API',
+    movedBannerTitle: 'مفاتيح API أصبحت في مدير خدمات الذكاء الاصطناعي',
+    movedBannerDesc: 'جميع مفاتيح المزودين (SMS، البريد، واتساب، الخرائط، Chargily، الذكاء الاصطناعي) تُدار من مكان واحد: مدير خدمات الذكاء الاصطناعي ← مفاتيح المنصة.',
+    openAiManager: 'فتح مدير خدمات الذكاء الاصطناعي',
     devModeTitle: 'وضع التطوير مُفعّل — رموز التحقق ثابتة',
     devModeDesc: 'يمكنك تجاوز التحقق في بيئة التطوير بهذه الرموز:',
     devSmsCode: 'رمز SMS',
     devEmailCode: 'رمز البريد',
-    // Channel tab
-    channelDocs: 'وثائق المزود',
-    channelFormSection: 'بيانات الاعتماد',
-    extraFieldsSection: 'إعدادات إضافية',
-    otpSection: 'رموز التحقق (OTP)',
-    otpChannelLabel: 'قناة إرسال رمز التحقق',
-    otpChannelHelp: 'أي قناة تحمل رموز تأكيد الهاتف — رسائل SMS أو واتساب.',
-    otpChannelSms: 'رسائل SMS',
-    otpChannelWhatsapp: 'واتساب',
-    otpTemplateNameLabel: 'اسم قالب واتساب للتحقق',
-    otpTemplateNameHelp: 'اسم قالب المصادقة المعتمد من ميتا (مطلوب لإرسال OTP عبر واتساب). بدون قالب معتمد يرتد الإرسال تلقائياً إلى SMS.',
-    otpTemplateLangLabel: 'لغة قالب التحقق',
-    otpTemplateLangHelp: 'رمز لغة القالب عند ميتا (مثل ar أو en_US).',
+    // Channel tab — credential forms moved to AI Services Manager → Platform Keys
     providerTemplatesTitle: 'قوالب ميتا المعتمدة',
     providerTemplatesHint: 'اختر قالباً معتمداً لملء اسم القالب ولغته تلقائياً.',
     providerTemplatesEmpty: 'لا توجد قوالب معتمدة في هذا حساب واتساب للأعمال.',
     providerTemplatesFailed: 'تعذر جلب قوالب المزود',
     fetchTemplates: 'جلب قوالب المزود',
     fetching: 'جارٍ الجلب...',
-    secretMaskHint: 'القيمة مخفية — اتركها كما هي للاحتفاظ بالمفتاح المحفوظ، أو أدخل مفتاحاً جديداً.',
-    requiredMark: 'إلزامي',
-    save: 'حفظ',
-    saving: 'جارٍ الحفظ...',
-    saved: 'تم حفظ إعدادات القناة',
-    sendTest: 'إرسال رسالة اختبار',
-    testConnection: 'اختبار الاتصال (مجاني)',
-    testOtp: 'اختبار إرسال OTP',
-    testing: 'جارٍ الإرسال...',
-    testingConnection: 'جارٍ الاختبار...',
-    testTargetRequired: 'أدخل رقم هاتف / بريد الاختبار أولاً',
-    testOkMsg: 'تم إرسال رسالة الاختبار بنجاح',
-    testConnectionOk: 'المفاتيح تعمل — الطلب وصل إلى المزود',
-    testOtpOk: 'تم إرسال رمز التحقق التجريبي بنجاح',
-    testFailMsg: 'فشل إرسال رسالة الاختبار',
-    testMessageId: 'معرّف الرسالة لدى المزود',
-    testRawResponse: 'رد المزود الخام',
-    testBalance: 'الرصيد',
-    testVerifiedNumber: 'الرقم المعتمد لدى ميتا',
-    testDisplayName: 'الاسم المعتمد',
-    testQualityRating: 'تقييم الجودة',
-    testDomainCount: 'عدد النطاقات الموثقة',
-    testTemplateSent: 'القالب المُرسل',
-    testDeliveredVia: 'تم التسليم عبر',
-    testButtonsHint: '«اختبار الاتصال» مجاني ويتحقق من صلاحية المفاتيح لدى المزود دون إرسال أي رسالة. «اختبار إرسال OTP» يرسل قالب التحقق الفعلي المُستخدم عند التسجيل مع رمز تجريبي (قد تُطبّق رسوم المزود).',
-    testRecipientHintPhone: 'اختبارات هذه القناة (رسالة اختبار + OTP) تُرسل إلى رقم هاتف — أدخل رقماً بالصيغة الدولية مثل ‎+213555123456. القنوات التي تحتاج بريداً إلكترونياً لها حقل بريد خاص بها.',
-    testRecipientHintEmail: 'اختبارات هذه القناة (رسالة اختبار + OTP) تُرسل إلى بريد إلكتروني — أدخل عنوان بريد صالحاً. القنوات التي تحتاج رقم هاتف لها حقل رقم خاص بها.',
-    previewEmailView: 'عرض البريد (نهائي)',
     previewTextView: 'النسخة النصية',
     previewFromLine: 'BLASTI <no-reply@blasti.app>',
     previewDeliveredBadge: 'ما سيظهر على هاتف العميل',
-    webhookUrlTitle: 'رابط Webhook تقارير التسليم',
-    webhookUrlHintSms: 'انسخ هذا الرابط إلى بوابة eSMS Africa (الإعدادات ← Webhooks ← DLR URL) لاستقبال تقارير التسليم.',
-    webhookUrlHintWa: 'سجّل هذا الرابط في Meta App Dashboard ← WhatsApp ← Configuration، واستخدم رمز التحقق أدناه عند الاشتراك.',
-    webhookCopy: 'نسخ',
-    webhookCopied: 'تم النسخ',
-    webhookSigEnforced: 'التوقيع مُفعّل',
-    webhookSigOpen: 'بدون تحقق توقيع (أضف السر أدناه لتأمينه)',
-    webhookVerifyTokenLabel: 'رمز تحقق Webhook',
-    notesTitle: 'ملاحظات',
     loadFailed: 'تعذر تحميل بيانات المزودين',
     authRequired: 'هذه الصفحة تتطلب صلاحية مدير عام (SUPER_ADMIN).',
     retry: 'إعادة المحاولة',
@@ -380,7 +296,7 @@ const COPY = {
     tabTemplates: 'Templates',
     tabLogs: 'Logs',
     // Overview
-    overviewSubtitle: 'Health of the three delivery channels — toggle them on, check configuration and last test, or jump to their tab.',
+    overviewSubtitle: 'Health of the three delivery channels — enablement, configuration and last test. Channel keys are managed in the AI Services Manager.',
     configured: 'Configured',
     notConfigured: 'Not configured',
     enabledLabel: 'Enabled',
@@ -389,72 +305,25 @@ const COPY = {
     neverTested: 'Never tested',
     testPassed: 'Test passed',
     testFailed: 'Test failed',
-    configure: 'Configure',
     hasKey: 'Key stored',
     noKey: 'No API key',
+    movedBannerTitle: 'API keys now live in AI Services Manager',
+    movedBannerDesc: 'All provider keys (SMS, Email, WhatsApp, Maps, Chargily, AI) are managed in one place: AI Services Manager → Platform Keys.',
+    openAiManager: 'Open AI Services Manager',
     devModeTitle: 'Dev mode active — fixed verification codes',
     devModeDesc: 'Verification can be bypassed in development with these codes:',
     devSmsCode: 'SMS code',
     devEmailCode: 'Email code',
-    // Channel tab
-    channelDocs: 'Provider docs',
-    channelFormSection: 'Credentials',
-    extraFieldsSection: 'Extra settings',
-    otpSection: 'Verification codes (OTP)',
-    otpChannelLabel: 'OTP delivery channel',
-    otpChannelHelp: 'Which channel carries phone verification codes — SMS or WhatsApp.',
-    otpChannelSms: 'SMS',
-    otpChannelWhatsapp: 'WhatsApp',
-    otpTemplateNameLabel: 'WhatsApp OTP template name',
-    otpTemplateNameHelp: 'Name of the Meta-APPROVED authentication template (required for WhatsApp OTP). Without an approved template, WhatsApp OTP automatically falls back to SMS.',
-    otpTemplateLangLabel: 'OTP template language',
-    otpTemplateLangHelp: 'Meta template language code (e.g. ar, en_US).',
+    // Channel tab — credential forms moved to AI Services Manager → Platform Keys
     providerTemplatesTitle: 'Approved Meta templates',
     providerTemplatesHint: 'Pick an approved template to fill its name and language automatically.',
     providerTemplatesEmpty: 'No approved templates in this WhatsApp Business Account yet.',
     providerTemplatesFailed: 'Could not fetch provider templates',
     fetchTemplates: 'Fetch provider templates',
     fetching: 'Fetching...',
-    secretMaskHint: 'Value hidden — leave as-is to keep the stored secret, or type a new one to replace it.',
-    requiredMark: 'required',
-    save: 'Save',
-    saving: 'Saving...',
-    saved: 'Channel settings saved',
-    sendTest: 'Send test message',
-    testConnection: 'Test connection (free)',
-    testOtp: 'Test OTP delivery',
-    testing: 'Sending...',
-    testingConnection: 'Testing...',
-    testTargetRequired: 'Enter a test phone number / email first',
-    testOkMsg: 'Test message sent successfully',
-    testConnectionOk: 'Keys are working — the request reached the provider',
-    testOtpOk: 'Test verification code delivered successfully',
-    testFailMsg: 'Test message failed',
-    testMessageId: 'Provider message ID',
-    testRawResponse: 'Raw provider response',
-    testBalance: 'Balance',
-    testVerifiedNumber: 'Verified number',
-    testDisplayName: 'Verified name',
-    testQualityRating: 'Quality rating',
-    testDomainCount: 'Verified domains',
-    testTemplateSent: 'Template sent',
-    testDeliveredVia: 'Delivered via',
-    testButtonsHint: '"Test connection" is free and validates the API key against the provider without sending any message. "Test OTP delivery" sends the real verification template used at signup with a sample code (provider fees may apply).',
-    testRecipientHintPhone: 'Tests on this channel (test message + OTP) are sent to a PHONE NUMBER — enter an international number (e.g. +213555123456). Channels that need an email have their own email field.',
-    testRecipientHintEmail: 'Tests on this channel (test message + OTP) are sent to an EMAIL ADDRESS — enter a valid address. Channels that need a phone number have their own phone field.',
-    previewEmailView: 'Final email view',
     previewTextView: 'Text version',
     previewFromLine: 'BLASTI <no-reply@blasti.app>',
     previewDeliveredBadge: 'What the customer\'s phone shows',
-    webhookUrlTitle: 'Delivery-report webhook URL',
-    webhookUrlHintSms: 'Paste this URL into the eSMS Africa portal (Settings → Webhooks → DLR URL) to receive delivery reports.',
-    webhookUrlHintWa: 'Subscribe at Meta App Dashboard → WhatsApp → Configuration, and use the verify token below during the handshake.',
-    webhookCopy: 'Copy',
-    webhookCopied: 'Copied',
-    webhookSigEnforced: 'Signature enforced',
-    webhookSigOpen: 'No signature check (add the secret below to secure it)',
-    webhookVerifyTokenLabel: 'Webhook verify token',
-    notesTitle: 'Notes',
     loadFailed: 'Failed to load provider data',
     authRequired: 'This page requires SUPER_ADMIN permissions.',
     retry: 'Retry',
@@ -547,9 +416,6 @@ const CHANNEL_ICONS: Record<Channel, LucideIcon> = {
   WHATSAPP: MessageCircle,
 };
 
-/** Mask marker used by the backend when returning secrets */
-const MASK = '••••';
-
 /** Sample variables for the template preview dialog, per catalog key */
 const SAMPLE_VARS: Record<string, Record<string, string>> = {
   verify_email: { fullName: 'أحمد بن علي', code: '123456', expiryMinutes: '10' },
@@ -626,65 +492,7 @@ const withAbsoluteAssetUrls = (html: string): string => {
   return out.replace(/(src|href)="\/(api\/[^"]*)"/g, `$1="${base}/$2"`);
 };
 
-/** Build the editable form state for a channel from its masked config */
-const buildFormState = (config: ChannelConfig, registry: RegistryEntry | undefined): ChannelFormState => {
-  const values: Record<string, string> = {};
-  const extras: Record<string, string> = {};
-  if (registry) {
-    for (const f of registry.fields) {
-      if (f.target === 'extra') values[f.key] = config.extra?.[f.key] ?? '';
-      else values[f.key] = (config as unknown as Record<string, string>)[f.target] ?? '';
-    }
-    for (const f of registry.extraFields ?? []) {
-      extras[f.key] = config.extra?.[f.key] ?? '';
-    }
-  }
-  // WhatsApp OTP routing extras (not part of the static registry list)
-  if (config.channel === 'WHATSAPP') {
-    extras.otpChannel = config.extra?.otpChannel || 'SMS';
-    extras.otpTemplateName = config.extra?.otpTemplateName ?? '';
-    extras.otpTemplateLang = config.extra?.otpTemplateLang ?? '';
-  }
-  return { enabled: config.enabled, values, extras };
-};
-
 // ─── Reusable bits ──────────────────────────────────────────────────
-
-/** Password input with an eye toggle (for secret fields) */
-function SecretInput({
-  value, onChange, placeholder, label,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  placeholder?: string;
-  label: string;
-}) {
-  const [show, setShow] = useState(false);
-  return (
-    <div className="relative">
-      <Input
-        type={show ? 'text' : 'password'}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        className="h-9 text-sm font-mono pe-9"
-        dir="ltr"
-        aria-label={label}
-      />
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        className="absolute end-0 top-0 h-9 w-9 text-muted-foreground hover:text-foreground"
-        onClick={() => setShow(!show)}
-        aria-label={show ? 'Hide value' : 'Show value'}
-        tabIndex={-1}
-      >
-        {show ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-      </Button>
-    </div>
-  );
-}
 
 /** Provider-side (Meta) approved template list with fetch + pick */
 function ProviderTemplateList({
@@ -774,53 +582,9 @@ function ProviderTemplateList({
   );
 }
 
-/** One field of the generic registry-driven form */
-function RegistryFieldInput({
-  field, value, onChange, copy,
-}: {
-  field: ProviderFieldMeta;
-  value: string;
-  onChange: (v: string) => void;
-  copy: (typeof COPY)['en'];
-}) {
-  return (
-    <div className="space-y-1.5">
-      <Label className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
-        {field.key === 'apiKey' && <KeyRound className="h-3 w-3" />}
-        {field.label}
-        {field.required && <span className="text-red-500">*</span>}
-        {field.secret && value.includes(MASK) && (
-          <Badge variant="outline" className="text-[9px] px-1 py-0 text-amber-600 dark:text-amber-400 border-amber-200 dark:border-amber-800">
-            <Eye className="h-2.5 w-2.5" />
-            {copy.secretMaskHint}
-          </Badge>
-        )}
-      </Label>
-      {field.secret ? (
-        <SecretInput value={value} onChange={onChange} placeholder={field.placeholder} label={field.label} />
-      ) : (
-        <Input
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={field.placeholder}
-          className="h-9 text-sm font-mono"
-          dir="ltr"
-          aria-label={field.label}
-        />
-      )}
-      {field.help && (
-        <p className="text-[10px] text-muted-foreground flex items-start gap-1">
-          <Info className="h-3 w-3 mt-0.5 shrink-0" />
-          {field.help}
-        </p>
-      )}
-    </div>
-  );
-}
-
 // ─── Main component ─────────────────────────────────────────────────
 
-type TabKey = 'overview' | Channel | 'templates' | 'logs';
+type TabKey = 'overview' | 'templates' | 'logs';
 type VerificationModeUI = 'none' | 'email' | 'phone' | 'both';
 
 export function AdminProvidersSettings() {
@@ -833,48 +597,6 @@ export function AdminProvidersSettings() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey>('overview');
-
-  // ── Per-channel form state ──
-  const [forms, setForms] = useState<Record<Channel, ChannelFormState>>({
-    SMS: { enabled: false, values: {}, extras: {} },
-    EMAIL: { enabled: false, values: {}, extras: {} },
-    WHATSAPP: { enabled: false, values: {}, extras: {} },
-  });
-  const [savingChannel, setSavingChannel] = useState<Channel | null>(null);
-
-  // ── Delivery-report webhook URLs (SMS + WHATSAPP tabs) ──
-  // Lazily fetched once per page mount; the API resolves the public base
-  // (PUBLIC_BASE_URL env → CORS_ORIGIN → ?origin= hint → request origin).
-  const [webhookInfo, setWebhookInfo] = useState<WebhookUrlsInfo | null>(null);
-  const [webhookCopied, setWebhookCopied] = useState<Channel | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    apiFetch(`/api/admin/providers/webhook-urls${origin ? `?origin=${encodeURIComponent(origin)}` : ''}`)
-      .then(async (res) => {
-        const json = await res.json().catch(() => null);
-        if (!cancelled && res.ok && json?.success) setWebhookInfo(json as WebhookUrlsInfo);
-      })
-      .catch(() => {
-        // Silent — the panel simply stays hidden
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const copyWebhookUrl = async (channel: Channel, url: string) => {
-    try {
-      await navigator.clipboard.writeText(url);
-      setWebhookCopied(channel);
-      setTimeout(() => setWebhookCopied(null), 2000);
-    } catch {
-      // Clipboard unavailable — the URL is selectable text anyway
-    }
-  };
-  const [testingChannel, setTestingChannel] = useState<Channel | null>(null);
-  const [testingMode, setTestingMode] = useState<TestMode>('message');
-  const [testResults, setTestResults] = useState<Partial<Record<Channel, TestResult>>>({});
 
   // ── Templates state ──
   const [templates, setTemplates] = useState<TemplateRow[]>([]);
@@ -931,16 +653,6 @@ export function AdminProvidersSettings() {
             devCodes: json.devCodes,
           };
           setData(providersData);
-          // Rebuild form state from the (fresh) masked configs
-          const nextForms = {} as Record<Channel, ChannelFormState>;
-          for (const channel of CHANNELS) {
-            const config = providersData.channels.find((ch) => ch.channel === channel);
-            const registry = providersData.registry.find((r) => r.channel === channel);
-            nextForms[channel] = config
-              ? buildFormState(config, registry)
-              : { enabled: false, values: {}, extras: {} };
-          }
-          setForms(nextForms);
         } else {
           setLoadError(json.error || c.loadFailed);
         }
@@ -1013,164 +725,6 @@ export function AdminProvidersSettings() {
       fetchLogs();
     }
   }, [activeTab, logsLoaded]);
-
-  // ── Channel form mutation helpers ──
-  const updateForm = (channel: Channel, patch: Partial<ChannelFormState>) => {
-    setForms((prev) => ({ ...prev, [channel]: { ...prev[channel], ...patch } }));
-  };
-
-  const setFieldValue = (channel: Channel, key: string, value: string) => {
-    setForms((prev) => ({
-      ...prev,
-      [channel]: { ...prev[channel], values: { ...prev[channel].values, [key]: value } },
-    }));
-  };
-
-  const setExtraValue = (channel: Channel, key: string, value: string) => {
-    setForms((prev) => ({
-      ...prev,
-      [channel]: { ...prev[channel], extras: { ...prev[channel].extras, [key]: value } },
-    }));
-  };
-
-  /** Replace the stored config + rebuild the form after a successful save */
-  const applySavedConfig = (config: ChannelConfig) => {
-    setData((prev) =>
-      prev
-        ? { ...prev, channels: prev.channels.map((ch) => (ch.channel === config.channel ? config : ch)) }
-        : prev,
-    );
-    const registry = data?.registry.find((r) => r.channel === config.channel);
-    setForms((prev) => ({ ...prev, [config.channel]: buildFormState(config, registry) }));
-  };
-
-  /** Build the PUT payload — masked secrets are flagged / omitted, not overwritten */
-  const buildSavePayload = (channel: Channel, form: ChannelFormState): Record<string, unknown> => {
-    const registry = getRegistry(channel);
-    const body: Record<string, unknown> = { enabled: form.enabled };
-    for (const f of registry?.fields ?? []) {
-      const v = (form.values[f.key] ?? '').trim();
-      if (f.target === 'apiKey') {
-        if (v.includes(MASK)) body.apiKeyIsMasked = true;
-        else body.apiKey = v;
-      } else if (f.target !== 'extra') {
-        body[f.target] = v;
-      }
-    }
-    const extra: Record<string, string | undefined> = {};
-    for (const f of registry?.extraFields ?? []) {
-      const v = form.extras[f.key] ?? '';
-      // Secret extra still showing the mask → omit so the stored value is kept
-      if (f.secret && v.includes(MASK)) continue;
-      extra[f.key] = v;
-    }
-    if (channel === 'WHATSAPP') {
-      extra.otpChannel = form.extras.otpChannel || 'SMS';
-      extra.otpTemplateName = form.extras.otpTemplateName ?? '';
-      extra.otpTemplateLang = form.extras.otpTemplateLang ?? '';
-    }
-    body.extra = extra;
-    return body;
-  };
-
-  const saveChannel = async (channel: Channel): Promise<boolean> => {
-    setSavingChannel(channel);
-    try {
-      const res = await apiFetch(`/api/admin/providers/${channel}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(buildSavePayload(channel, forms[channel])),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (res.ok && json.success) {
-        applySavedConfig(json.config as ChannelConfig);
-        toast.success(c.saved);
-        return true;
-      }
-      toast.error(json.error || c.loadFailed);
-      return false;
-    } catch {
-      toast.error(c.loadFailed);
-      return false;
-    } finally {
-      setSavingChannel(null);
-    }
-  };
-
-  /** Fire a channel test — mode: connection (free key probe) / otp (real verification template) / message (raw text) */
-  const sendTest = async (channel: Channel, mode: TestMode) => {
-    const registry = getRegistry(channel);
-    const testField = registry?.extraFields?.find((f) => f.key.toLowerCase().startsWith('test'));
-    const target = testField ? (forms[channel].extras[testField.key] ?? '').trim() : '';
-    // Connection mode validates the keys only — it works even with an empty target
-    if (mode !== 'connection' && !target) {
-      toast.error(c.testTargetRequired);
-      return;
-    }
-    // Save first so the test exercises the credentials currently on screen
-    const saved = await saveChannel(channel);
-    if (!saved) return;
-    setTestingChannel(channel);
-    setTestingMode(mode);
-    try {
-      const res = await apiFetch(`/api/admin/providers/${channel}/test`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(mode === 'connection' ? { mode } : { to: target, mode }),
-      });
-      const json = await res.json().catch(() => ({}));
-      const result: TestResult = {
-        success: res.ok && json.success === true,
-        error: json.error,
-        responseRaw: json.responseRaw,
-        providerMessageId: json.providerMessageId,
-        mode,
-        details: (json.details ?? undefined) as Record<string, unknown> | undefined,
-      };
-      setTestResults((prev) => ({ ...prev, [channel]: result }));
-      if (result.success) {
-        toast.success(mode === 'connection' ? c.testConnectionOk : mode === 'otp' ? c.testOtpOk : c.testOkMsg);
-      } else {
-        toast.error(json.error || c.testFailMsg);
-      }
-      // Refresh last-test metadata in the background
-      fetchData(true);
-    } catch {
-      setTestResults((prev) => ({ ...prev, [channel]: { success: false, error: c.testFailMsg, mode } }));
-      toast.error(c.testFailMsg);
-    } finally {
-      setTestingChannel(null);
-    }
-  };
-
-  /** Overview toggle — optimistic, PUT { enabled } only */
-  const toggleChannelEnabled = async (channel: Channel, checked: boolean) => {
-    const prevConfig = getConfig(channel);
-    // Optimistic update
-    setData((prev) =>
-      prev
-        ? { ...prev, channels: prev.channels.map((ch) => (ch.channel === channel ? { ...ch, enabled: checked } : ch)) }
-        : prev,
-    );
-    updateForm(channel, { enabled: checked });
-    try {
-      const res = await apiFetch(`/api/admin/providers/${channel}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabled: checked }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (res.ok && json.success) {
-        applySavedConfig(json.config as ChannelConfig);
-      } else {
-        throw new Error(json.error || 'save failed');
-      }
-    } catch {
-      // Revert on failure
-      if (prevConfig) applySavedConfig(prevConfig);
-      toast.error(c.loadFailed);
-    }
-  };
 
   // ── Template editor helpers ──
 
@@ -1474,16 +1028,6 @@ export function AdminProvidersSettings() {
             <LayoutGrid className="h-3.5 w-3.5" />
             {c.tabOverview}
           </TabsTrigger>
-          {CHANNELS.map((channel) => {
-            const Icon = CHANNEL_ICONS[channel];
-            const label = channel === 'SMS' ? c.tabSms : channel === 'EMAIL' ? c.tabEmail : c.tabWhatsapp;
-            return (
-              <TabsTrigger key={channel} value={channel} className="gap-1.5 text-xs rounded-lg px-3 py-1.5">
-                <Icon className="h-3.5 w-3.5" />
-                {label}
-              </TabsTrigger>
-            );
-          })}
           <TabsTrigger value="templates" className="gap-1.5 text-xs rounded-lg px-3 py-1.5">
             <FileText className="h-3.5 w-3.5" />
             {c.tabTemplates}
@@ -1496,6 +1040,24 @@ export function AdminProvidersSettings() {
 
         {/* ═════════ OVERVIEW ═════════ */}
         <TabsContent value="overview" className="mt-4 space-y-4">
+          {/* ── Moved pointer: channel credentials now live in AI Services Manager ── */}
+          <Card className="border-amber-200 dark:border-amber-900/40 bg-amber-50/60 dark:bg-amber-950/20">
+            <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+              <KeyRound className="h-5 w-5 text-amber-600 shrink-0" />
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-semibold">{c.movedBannerTitle}</p>
+                <p className="text-xs text-muted-foreground">{c.movedBannerDesc}</p>
+              </div>
+              <Button
+                size="sm"
+                className="shrink-0"
+                onClick={() => { window.location.hash = '#/admin/ai-services-manager'; }}
+              >
+                {c.openAiManager}
+              </Button>
+            </CardContent>
+          </Card>
+
           <p className="text-xs text-muted-foreground">{c.overviewSubtitle}</p>
 
           {/* Dev bypass alert */}
@@ -1548,11 +1110,6 @@ export function AdminProvidersSettings() {
                             <p className="text-[10px] font-medium text-muted-foreground">{label}</p>
                           </div>
                         </div>
-                        <Switch
-                          checked={config.enabled}
-                          onCheckedChange={(checked) => toggleChannelEnabled(channel, checked)}
-                          aria-label={`${label} — ${c.enabledLabel}`}
-                        />
                       </div>
 
                       <div className="flex items-center gap-1.5 flex-wrap">
@@ -1607,11 +1164,11 @@ export function AdminProvidersSettings() {
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={() => setActiveTab(channel)}
-                        className="w-full h-8 rounded-lg text-xs gap-1.5 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/20"
+                        onClick={() => { window.location.hash = '#/admin/ai-services-manager'; }}
+                        className="w-full h-8 rounded-lg text-xs gap-1.5 border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/20"
                       >
-                        <Settings2 className="h-3 w-3" />
-                        {c.configure}
+                        <KeyRound className="h-3 w-3" />
+                        {c.openAiManager}
                       </Button>
                     </CardContent>
                   </Card>
@@ -1674,416 +1231,6 @@ export function AdminProvidersSettings() {
             </CardContent>
           </Card>
         </TabsContent>
-        {CHANNELS.map((channel) => {
-          const registry = getRegistry(channel);
-          const config = getConfig(channel);
-          const form = forms[channel];
-          const Icon = CHANNEL_ICONS[channel];
-          const label = channel === 'SMS' ? c.tabSms : channel === 'EMAIL' ? c.tabEmail : c.tabWhatsapp;
-          const testField = registry?.extraFields?.find((f) => f.key.toLowerCase().startsWith('test'));
-          const otherExtras = registry?.extraFields?.filter((f) => f !== testField) ?? [];
-          const testResult = testResults[channel];
-          const testing = testingChannel === channel;
-          const saving = savingChannel === channel;
-          if (!registry || !form) return null;
-          return (
-            <TabsContent key={channel} value={channel} className="mt-4">
-              <motion.div {...fadeUp} transition={{ duration: 0.35 }}>
-                <Card className="border-0 shadow-sm bg-white dark:bg-gray-900/80 dark:border-gray-800/50">
-                  <CardHeader className="pb-3">
-                    <div className="flex items-start justify-between gap-3 flex-wrap">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-emerald-200 to-teal-300 dark:from-emerald-900/40 dark:to-teal-800/40 flex items-center justify-center shadow-sm shrink-0">
-                          <Icon className="h-5 w-5 text-emerald-700 dark:text-emerald-400" />
-                        </div>
-                        <div className="min-w-0">
-                          <CardTitle className="text-base flex items-center gap-2 flex-wrap">
-                            {registry.name}
-                            <Badge variant="outline" className="text-[9px] px-1.5 py-0 text-muted-foreground">{channel}</Badge>
-                            {config?.configured ? (
-                              <Badge className="bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400 text-[9px] px-1.5 py-0">{c.configured}</Badge>
-                            ) : (
-                              <Badge className="bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400 text-[9px] px-1.5 py-0">{c.notConfigured}</Badge>
-                            )}
-                          </CardTitle>
-                          <p className="text-xs text-muted-foreground mt-0.5">{registry.description}</p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {registry.docsUrl && (
-                          <a
-                            href={registry.docsUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="h-8 w-8 rounded-lg flex items-center justify-center text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 transition-colors"
-                            aria-label={`${registry.name} — ${c.channelDocs}`}
-                          >
-                            <ExternalLink className="h-3.5 w-3.5" />
-                          </a>
-                        )}
-                        <div className="flex items-center gap-2 rounded-lg bg-muted/50 px-2.5 py-1.5">
-                          <span className="text-xs font-medium text-foreground">{form.enabled ? c.enabledLabel : c.disabledLabel}</span>
-                          <Switch
-                            checked={form.enabled}
-                            onCheckedChange={(checked) => updateForm(channel, { enabled: checked })}
-                            aria-label={`${label} — ${c.enabledLabel}`}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  </CardHeader>
-
-                  <CardContent className="pt-0 space-y-5">
-                    {/* ── Credentials (registry fields) ── */}
-                    <section className="space-y-3">
-                      <p className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                        <KeyRound className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                        {c.channelFormSection}
-                      </p>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        {registry.fields.map((field) => (
-                          <RegistryFieldInput
-                            key={field.key}
-                            field={field}
-                            value={form.values[field.key] ?? ''}
-                            onChange={(v) => setFieldValue(channel, field.key, v)}
-                            copy={c}
-                          />
-                        ))}
-                      </div>
-                    </section>
-
-                    {/* ── Extra settings (registry extraFields) ── */}
-                    {(otherExtras.length > 0 || channel === 'WHATSAPP') && (
-                      <>
-                        <Separator />
-                        <section className="space-y-3">
-                          <p className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                            <Settings2 className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
-                            {c.extraFieldsSection}
-                          </p>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            {otherExtras.map((field) => (
-                              <div key={field.key} className="space-y-1.5">
-                                <Label className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
-                                  {field.label}
-                                  {field.required && <span className="text-red-500">*</span>}
-                                </Label>
-                                {field.secret ? (
-                                  <SecretInput
-                                    value={form.extras[field.key] ?? ''}
-                                    onChange={(v) => setExtraValue(channel, field.key, v)}
-                                    placeholder={field.placeholder}
-                                    label={field.label}
-                                  />
-                                ) : (
-                                  <Input
-                                    value={form.extras[field.key] ?? ''}
-                                    onChange={(e) => setExtraValue(channel, field.key, e.target.value)}
-                                    placeholder={field.placeholder}
-                                    className="h-9 text-sm"
-                                    dir={field.key.toLowerCase().includes('email') || field.key.toLowerCase().includes('phone') ? 'ltr' : undefined}
-                                    aria-label={field.label}
-                                  />
-                                )}
-                                {field.help && (
-                                  <p className="text-[10px] text-muted-foreground flex items-start gap-1">
-                                    <Info className="h-3 w-3 mt-0.5 shrink-0" />
-                                    {field.help}
-                                  </p>
-                                )}
-                              </div>
-                            ))}
-
-                            {/* WhatsApp OTP routing extras */}
-                            {channel === 'WHATSAPP' && (
-                              <>
-                                <div className="space-y-1.5">
-                                  <Label className="text-xs font-medium text-muted-foreground">{c.otpChannelLabel}</Label>
-                                  <Select
-                                    value={form.extras.otpChannel || 'SMS'}
-                                    onValueChange={(v) => setExtraValue(channel, 'otpChannel', v)}
-                                  >
-                                    <SelectTrigger className="h-9 text-sm w-full" aria-label={c.otpChannelLabel}>
-                                      <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                      <SelectItem value="SMS">{c.otpChannelSms}</SelectItem>
-                                      <SelectItem value="WHATSAPP">{c.otpChannelWhatsapp}</SelectItem>
-                                    </SelectContent>
-                                  </Select>
-                                  <p className="text-[10px] text-muted-foreground flex items-start gap-1">
-                                    <Info className="h-3 w-3 mt-0.5 shrink-0" />
-                                    {c.otpChannelHelp}
-                                  </p>
-                                </div>
-                                <div className="space-y-1.5">
-                                  <Label className="text-xs font-medium text-muted-foreground">{c.otpTemplateLangLabel}</Label>
-                                  <Input
-                                    value={form.extras.otpTemplateLang ?? ''}
-                                    onChange={(e) => setExtraValue(channel, 'otpTemplateLang', e.target.value)}
-                                    placeholder="en_US"
-                                    className="h-9 text-sm font-mono"
-                                    dir="ltr"
-                                    aria-label={c.otpTemplateLangLabel}
-                                  />
-                                  <p className="text-[10px] text-muted-foreground flex items-start gap-1">
-                                    <Info className="h-3 w-3 mt-0.5 shrink-0" />
-                                    {c.otpTemplateLangHelp}
-                                  </p>
-                                </div>
-                                <div className="space-y-1.5 sm:col-span-2">
-                                  <Label className="text-xs font-medium text-muted-foreground">{c.otpTemplateNameLabel}</Label>
-                                  <Input
-                                    value={form.extras.otpTemplateName ?? ''}
-                                    onChange={(e) => setExtraValue(channel, 'otpTemplateName', e.target.value)}
-                                    placeholder="blasti_otp_code"
-                                    className="h-9 text-sm font-mono"
-                                    dir="ltr"
-                                    aria-label={c.otpTemplateNameLabel}
-                                  />
-                                  <p className="text-[10px] text-muted-foreground flex items-start gap-1">
-                                    <Info className="h-3 w-3 mt-0.5 shrink-0" />
-                                    {c.otpTemplateNameHelp}
-                                  </p>
-                                  <div className="pt-1">
-                                    <ProviderTemplateList
-                                      channel={channel}
-                                      copy={c}
-                                      onPick={(tpl) => {
-                                        setExtraValue(channel, 'otpTemplateName', tpl.name);
-                                        setExtraValue(channel, 'otpTemplateLang', tpl.language);
-                                      }}
-                                    />
-                                  </div>
-                                </div>
-                              </>
-                            )}
-                          </div>
-                        </section>
-                      </>
-                    )}
-
-                    {/* ── Registry notes ── */}
-                    {registry.notes && registry.notes.length > 0 && (
-                      <div className="rounded-xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200/50 dark:border-emerald-900/40 p-3">
-                        <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 mb-1.5 flex items-center gap-1.5">
-                          <Info className="h-3.5 w-3.5" />
-                          {c.notesTitle}
-                        </p>
-                        <ul className="space-y-1">
-                          {registry.notes.map((note, i) => (
-                            <li key={i} className="text-[11px] text-muted-foreground flex items-start gap-1.5 leading-relaxed">
-                              <span className="mt-1.5 h-1 w-1 rounded-full bg-emerald-500 shrink-0" />
-                              {note}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-
-                    {/* ── Delivery-report webhook URL (SMS / WHATSAPP) ── */}
-                    {(channel === 'SMS' || channel === 'WHATSAPP') && webhookInfo?.urls?.[channel] && (
-                      <div className="rounded-xl border border-emerald-200/70 dark:border-emerald-800/40 bg-white dark:bg-gray-900/40 p-3 space-y-2">
-                        <p className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                          <Webhook className="h-3.5 w-3.5 text-emerald-600" />
-                          {c.webhookUrlTitle}
-                        </p>
-                        <p className="text-[11px] text-muted-foreground leading-relaxed">
-                          {channel === 'SMS' ? c.webhookUrlHintSms : c.webhookUrlHintWa}
-                        </p>
-                        <div className="flex items-center gap-2">
-                          <code
-                            dir="ltr"
-                            className="flex-1 min-w-0 truncate rounded-lg bg-emerald-50 dark:bg-emerald-950/30 px-2.5 py-1.5 text-[11px] font-mono text-emerald-800 dark:text-emerald-300"
-                          >
-                            {webhookInfo.urls[channel]!.url}
-                          </code>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            className="h-8 rounded-lg gap-1.5 px-3 text-xs shrink-0"
-                            onClick={() => copyWebhookUrl(channel, webhookInfo.urls[channel]!.url)}
-                          >
-                            {webhookCopied === channel ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                            {webhookCopied === channel ? c.webhookCopied : c.webhookCopy}
-                          </Button>
-                        </div>
-                        {channel === 'SMS' && (
-                          <p className={`text-[10px] font-medium ${webhookInfo.urls.SMS?.signatureEnforced ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
-                            {webhookInfo.urls.SMS?.signatureEnforced ? `✓ ${c.webhookSigEnforced}` : `⚠ ${c.webhookSigOpen}`}
-                          </p>
-                        )}
-                        {channel === 'WHATSAPP' && (
-                          <p className={`text-[10px] font-medium ${webhookInfo.urls.WHATSAPP?.verifyTokenConfigured ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
-                            {c.webhookVerifyTokenLabel}: {webhookInfo.urls.WHATSAPP?.verifyTokenConfigured
-                              ? `✓ ${c.webhookSigEnforced}`
-                              : `⚠ ${c.webhookSigOpen}`}
-                          </p>
-                        )}
-                      </div>
-                    )}
-
-                    {/* ── Actions ── */}
-                    <div className="space-y-3">
-                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                        <Button
-                          onClick={() => saveChannel(channel)}
-                          disabled={saving || testing}
-                          className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl h-10 gap-2"
-                        >
-                          {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                          {saving ? c.saving : c.save}
-                        </Button>
-                      </div>
-                      {/* ── Test recipient input — SMS/WhatsApp need a PHONE, Email needs an EMAIL ── */}
-                      {testField && (
-                        <div className="space-y-1.5">
-                          <Label className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
-                            {channel === 'EMAIL' ? <Mail className="h-3 w-3" /> : <Phone className="h-3 w-3" />}
-                            {testField.label}
-                            <Badge variant="outline" className="text-[9px] px-1 py-0 text-muted-foreground">
-                              {channel === 'EMAIL' ? 'email' : 'phone'}
-                            </Badge>
-                          </Label>
-                          <Input
-                            type={channel === 'EMAIL' ? 'email' : 'tel'}
-                            inputMode={channel === 'EMAIL' ? 'email' : 'tel'}
-                            autoComplete={channel === 'EMAIL' ? 'email' : 'tel'}
-                            value={form.extras[testField.key] ?? ''}
-                            onChange={(e) => setExtraValue(channel, testField.key, e.target.value)}
-                            placeholder={testField.placeholder}
-                            className="h-9 text-sm font-mono max-w-xs"
-                            dir="ltr"
-                            aria-label={testField.label}
-                          />
-                          <p className="text-[10px] text-muted-foreground flex items-start gap-1">
-                            <Info className="h-3 w-3 mt-0.5 shrink-0" />
-                            {channel === 'EMAIL' ? c.testRecipientHintEmail : c.testRecipientHintPhone}
-                          </p>
-                        </div>
-                      )}
-                      {testField && (
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                          <Button
-                            onClick={() => sendTest(channel, 'connection')}
-                            disabled={saving || testing}
-                            variant="outline"
-                            className="rounded-xl h-10 gap-2 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/20"
-                          >
-                            {testing && testingMode === 'connection' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
-                            {testing && testingMode === 'connection' ? c.testingConnection : c.testConnection}
-                          </Button>
-                          <Button
-                            onClick={() => sendTest(channel, 'message')}
-                            disabled={saving || testing}
-                            variant="outline"
-                            className="rounded-xl h-10 gap-2 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/20"
-                          >
-                            {testing && testingMode === 'message' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-                            {testing && testingMode === 'message' ? c.testing : c.sendTest}
-                          </Button>
-                          <Button
-                            onClick={() => sendTest(channel, 'otp')}
-                            disabled={saving || testing}
-                            variant="outline"
-                            className="rounded-xl h-10 gap-2 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/20"
-                          >
-                            {testing && testingMode === 'otp' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Hash className="h-4 w-4" />}
-                            {testing && testingMode === 'otp' ? c.testing : c.testOtp}
-                          </Button>
-                        </div>
-                      )}
-                      {testField && (
-                        <p className="text-[10px] text-muted-foreground flex items-start gap-1">
-                          <Info className="h-3 w-3 mt-0.5 shrink-0" />
-                          {c.testButtonsHint}
-                        </p>
-                      )}
-                    </div>
-
-                    {/* ── Inline test result ── */}
-                    {testResult && (
-                      <div
-                        className={`rounded-xl p-3 border text-xs space-y-1.5 ${
-                          testResult.success
-                            ? 'bg-emerald-50 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-900/40'
-                            : 'bg-red-50 dark:bg-red-950/20 border-red-200 dark:border-red-900/40'
-                        }`}
-                        role="status"
-                      >
-                        <p className={`font-semibold flex items-center gap-1.5 ${testResult.success ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'}`}>
-                          {testResult.success ? <CheckCircle2 className="h-3.5 w-3.5" /> : <XCircle className="h-3.5 w-3.5" />}
-                          {testResult.success
-                            ? (testResult.mode === 'connection' ? c.testConnectionOk : testResult.mode === 'otp' ? c.testOtpOk : c.testOkMsg)
-                            : (testResult.error || c.testFailMsg)}
-                        </p>
-                        {/* Connection probe details (balance / verified number / domains) */}
-                        {testResult.success && testResult.mode === 'connection' && testResult.details && (
-                          <div className="space-y-0.5">
-                            {testResult.details.balance !== undefined && (
-                              <p className="text-[11px] text-muted-foreground">
-                                {c.testBalance}: <span className="font-semibold text-foreground" dir="ltr">
-                                  {String(testResult.details.balance)}{testResult.details.currency !== undefined ? ` ${String(testResult.details.currency)}` : ''}
-                                </span>
-                              </p>
-                            )}
-                            {testResult.details.displayPhoneNumber !== undefined && (
-                              <p className="text-[11px] text-muted-foreground">
-                                {c.testVerifiedNumber}: <span className="font-semibold text-foreground" dir="ltr">{String(testResult.details.displayPhoneNumber)}</span>
-                              </p>
-                            )}
-                            {testResult.details.verifiedName !== undefined && (
-                              <p className="text-[11px] text-muted-foreground">
-                                {c.testDisplayName}: <span className="font-semibold text-foreground">{String(testResult.details.verifiedName)}</span>
-                              </p>
-                            )}
-                            {testResult.details.qualityRating !== undefined && (
-                              <p className="text-[11px] text-muted-foreground">
-                                {c.testQualityRating}: <span className="font-semibold text-foreground">{String(testResult.details.qualityRating)}</span>
-                              </p>
-                            )}
-                            {testResult.details.domainCount !== undefined && (
-                              <p className="text-[11px] text-muted-foreground">
-                                {c.testDomainCount}: <span className="font-semibold text-foreground">{String(testResult.details.domainCount)}</span>
-                              </p>
-                            )}
-                          </div>
-                        )}
-                        {/* OTP-path details (which template was sent, actual delivery channel) */}
-                        {testResult.success && testResult.mode === 'otp' && (
-                          <div className="space-y-0.5">
-                            {testResult.details?.templateKey !== undefined && (
-                              <p className="text-[11px] text-muted-foreground">
-                                {c.testTemplateSent}: <code className="font-mono" dir="ltr">{String(testResult.details.templateKey)}</code>
-                              </p>
-                            )}
-                            {testResult.details?.deliveredVia !== undefined && (
-                              <p className="text-[11px] text-muted-foreground">
-                                {c.testDeliveredVia}: <span className="font-semibold text-foreground">{String(testResult.details.deliveredVia)}</span>
-                              </p>
-                            )}
-                          </div>
-                        )}
-                        {testResult.providerMessageId && (
-                          <p className="text-[11px] text-muted-foreground">
-                            {c.testMessageId}: <code className="font-mono" dir="ltr">{testResult.providerMessageId}</code>
-                          </p>
-                        )}
-                        {testResult.responseRaw && (
-                          <p className="text-[10px] text-muted-foreground break-all line-clamp-3 font-mono" dir="ltr">
-                            {c.testRawResponse}: {testResult.responseRaw.slice(0, 300)}
-                            {testResult.responseRaw.length > 300 ? '…' : ''}
-                          </p>
-                        )}
-                      </div>
-                    )}
-                  </CardContent>
-                </Card>
-              </motion.div>
-            </TabsContent>
-          );
-        })}
 
         {/* ═════════ TEMPLATES ═════════ */}
         <TabsContent value="templates" className="mt-4">

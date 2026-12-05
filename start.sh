@@ -12,6 +12,9 @@ export DATABASE_URL="${DATABASE_URL:-postgresql://blasti:blasti@127.0.0.1:5432/b
 export NEXTAUTH_SECRET="${NEXTAUTH_SECRET:-}"
 export CORS_ORIGIN="${CORS_ORIGIN:-*}"
 export INTERNAL_SECRET="${INTERNAL_SECRET:-blast1-internal-secret-dev}"
+# 0.6.150 — bundletool jar moved out of the repo (31MB payload diet); point
+# the API at the machine-local copy (aab-convert.ts auto-downloads if absent)
+export BLASTI_BUNDLETOOL_JAR="${BLASTI_BUNDLETOOL_JAR:-/home/z/blasti-tools/bundletool-all-1.17.0.jar}"
 export NEXTAUTH_URL="${NEXTAUTH_URL:-http://localhost:3000/}"
 
 if curl -sf -m 2 http://127.0.0.1:3003/health >/dev/null 2>&1; then
@@ -21,11 +24,13 @@ else
   bun src/index.ts > /tmp/api.log 2>&1 &
 fi
 
-if curl -sf -m 3 -o /dev/null http://127.0.0.1:3000/; then
-  echo "[start.sh] Web already serving on :3000 — skipping (no duplicate)"
+if (exec 3<>/dev/tcp/127.0.0.1/3000) 2>/dev/null; then
+  exec 3>&- 3<&- 2>/dev/null || true
+  echo "[start.sh] Web already has a listener on :3000 — skipping (no duplicate)"
 else
-  cd /home/z/my-project/apps/web
-  PORT=3000 HOST=127.0.0.1 NODE_OPTIONS="--max-old-space-size=2048" node ../../scripts/dev-web.mjs > /tmp/web.log 2>&1 &
+  # 0.6.149 — single web authority (flock + TCP probe + stale cleanup); a bare
+  # HTTP GET here raced the first compile and killed healthy servers mid-compile.
+  bash /home/z/my-project/scripts/dev-web-spawn.sh
 fi
 
 # wait forever to keep the script alive

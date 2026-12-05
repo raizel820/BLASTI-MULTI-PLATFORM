@@ -27,9 +27,17 @@ import { ConnectivityGate } from '@/components/auth/connectivity-gate';
 // diverges per account type, and its settings are enforced on completion.
 import { completeDeviceOnboarding, fetchOnboardingStatus } from '@/lib/onboarding-device';
 import { applyAccountLanguage } from '@/lib/account-language';
+// 0.6.148 — stuck-loading forensics (armed once at module evaluation below):
+// if the app has not raised __BLASTI_BOOTED__ within ~12s, a bounded diagnostic
+// bundle is POSTed to the PUBLIC /api/diagnostics/boot-stall endpoint — the
+// missing server-side trail for the recurring "stuck on the loading screen"
+// incident.
+import { startBootStallReporter } from '@/lib/boot-stall-reporter';
 
 // Auth Views — lazy loaded to reduce initial compilation footprint
 const LandingPage = lazyNamed(() => import('@/components/auth/landing-page'), 'LandingPage');
+// 0.6.148 — public per-category marketing landing pages (#/category/<slug>)
+const CategoryLanding = lazyNamed(() => import('@/components/landing/category-landing'), 'CategoryLanding');
 // 0.6.48 — ONE unified login for every platform and account type (no role
 // tabs; the server auto-detects the account). The component adapts its layout
 // to the REAL app shell (Electron split-screen / Capacitor touch / web card).
@@ -104,6 +112,8 @@ const AdminCategoryManager = lazyNamed(() => import('@/components/admin/admin-ca
 const AdminCategoryLanguage = lazyNamed(() => import('@/components/admin/admin-category-language'), 'AdminCategoryLanguage');
 // 0.6.61 — AI Translation Agent console (agent settings + local dictionary + API keys)
 const AdminTranslationAgent = lazyNamed(() => import('@/components/admin/admin-translation-agent'), 'AdminTranslationAgent');
+// 0.6.152 — AI Services Manager (provider API keys + AI service bindings)
+const AdminAiServicesManager = lazyNamed(() => import('@/components/admin/admin-ai-services-manager'), 'AdminAiServicesManager');
 const AdminAuditLogs = lazyNamed(() => import('@/components/admin/admin-audit-logs'), 'AdminAuditLogs');
 // Legal & Agreements — SUPER_ADMIN trilingual document console + consent ledger.
 const AdminLegalManager = lazyNamed(() => import('@/components/admin/admin-legal-manager'), 'AdminLegalManager');
@@ -124,6 +134,8 @@ const AdminPaymentSettingsPage = lazyNamed(() => import('@/components/admin/admi
 const AdminSettingsSecurityPage = lazyNamed(() => import('@/components/admin/admin-settings-security-page'), 'AdminSettingsSecurityPage');
 const AdminSettingsFaqPage = lazyNamed(() => import('@/components/admin/admin-settings-faq-page'), 'AdminSettingsFaqPage');
 const AdminSettingsConfigPage = lazyNamed(() => import('@/components/admin/admin-settings-config-page'), 'AdminSettingsConfigPage');
+// 0.6.156 — Environment Manager (Platform Settings, SUPER_ADMIN only).
+const AdminSettingsEnvPage = lazyNamed(() => import('@/components/admin/admin-settings-env-page'), 'AdminSettingsEnvPage');
 // Task 2-b: standalone super-admin Maps & Location page (same component that
 // is also mounted on the admin-settings-maps subsection — promoted to its own view).
 const AdminMaps = lazyNamed(() => import('@/components/admin/admin-maps-settings'), 'AdminMapsSettings');
@@ -245,6 +257,7 @@ function warmRoleViews(role: string): void {
       () => import('@/components/admin/admin-settings-security-page'),
       () => import('@/components/admin/admin-settings-faq-page'),
       () => import('@/components/admin/admin-settings-config-page'),
+      () => import('@/components/admin/admin-settings-env-page'),
       () => import('@/components/admin/admin-maps-settings'),
       () => import('@/components/admin/admin-subscription-plans'),
       () => import('@/components/admin/admin-app-settings'),
@@ -289,6 +302,11 @@ if (typeof window !== 'undefined' && (window.location.hash || '').startsWith('#/
     /* private mode — PaymentResult falls back to its other id sources */
   }
 }
+
+// 0.6.148 — arm the client boot-stall reporter at module evaluation (the
+// earliest reliable client moment). Healthy boots disarm it via the
+// __BLASTI_BOOTED__ check inside the reporter itself.
+startBootStallReporter();
 
 // Suspense fallback for lazy-loaded views — branded BLASTI skeleton
 function ViewSpinner() {
@@ -427,6 +445,9 @@ const ViewRouter = memo(function ViewRouter() {
             case 'admin-translation-agent':
               // 0.6.61 — AI Translation Agent console.
               return <AdminTranslationAgent />;
+            case 'admin-ai-services-manager':
+              // 0.6.152 — AI Services Manager (keys + services).
+              return <AdminAiServicesManager />;
             case 'admin-audit':
               return <AdminAuditLogs />;
             // Legal & Agreements — documents (edit-publish/rollback) + ledger.
@@ -464,6 +485,9 @@ const ViewRouter = memo(function ViewRouter() {
               return <AdminSettingsFaqPage />;
             case 'admin-settings-config':
               return <AdminSettingsConfigPage />;
+            // 0.6.156 — Environment Manager.
+            case 'admin-settings-env':
+              return <AdminSettingsEnvPage />;
             case 'admin-maps':
               // Task 2-b: standalone Maps & Location — AdminMapsSettings owns
               // no page padding, so the view root provides the standard admin
@@ -504,6 +528,10 @@ const ViewRouter = memo(function ViewRouter() {
             // anonymous camera scans of the invoice QR land here).
             case 'invoice-verify':
               return <InvoiceVerifyView />;
+            // 0.6.148 — public category landing page (NO role gate: reached
+            // from the homepage header dropdown + shared SEO links).
+            case 'category-landing':
+              return <CategoryLanding />;
             default:
               return <LandingPage />;
           }
@@ -926,6 +954,8 @@ export default function Home() {
     'admin-settings-security': t('settingsSecuritySub') + ' - BLASTI',
     'admin-settings-faq': t('settingsFaqSub') + ' - BLASTI',
     'admin-settings-config': t('settingsSystemConfig') + ' - BLASTI',
+    // 0.6.156 — Environment Manager.
+    'admin-settings-env': t('settingsEnvSub') + ' - BLASTI',
     'admin-maps': t('adminMaps') + ' - BLASTI',
     'admin-subscription-plans': t('subscriptionPlans') + ' - BLASTI',
     'admin-app-settings': t('publicAppsSettings') + ' - BLASTI',
@@ -1079,7 +1109,10 @@ export default function Home() {
   // anonymous camera scans land here with no session, full-screen, no chrome.
   const isAuthPage = currentView === 'landing' || currentView === 'login' || currentView === 'register'
     || currentView === 'payment-result'
-    || currentView === 'invoice-verify';
+    || currentView === 'invoice-verify'
+    // 0.6.148 — public category landing pages render full-screen without the
+    // authed shell, for anonymous visitors AND logged-in users alike.
+    || currentView === 'category-landing';
 
   // Agency fullscreen mode bypasses sidebar + header
   if (currentView === 'agency-fullscreen' || currentView === 'agency-fullscreen-history') {

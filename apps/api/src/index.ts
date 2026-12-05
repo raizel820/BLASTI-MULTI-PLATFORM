@@ -47,6 +47,16 @@ import {
   invalidateResponseCacheTag,
   responseCacheStats,
 } from './lib/response-cache'
+// 0.6.148 — stuck-loading forensics: the "works after a rebuild, degrades later"
+// incident needs runtime evidence (event-loop lag, in-flight requests, memory
+// trend, DB latency) recorded WHILE it happens, not after the next restart.
+import {
+  startRuntimeWatchdog,
+  stopRuntimeWatchdog,
+  beginApiRequest,
+  endApiRequest,
+  getRuntimeHealthSnapshot,
+} from './lib/runtime-watchdog'
 
 // ─── API version — single source of truth ──────────────────────────────────
 // Read live from apps/api/package.json. This was previously hardcoded as
@@ -61,6 +71,9 @@ const API_VERSION = (
 // ─── Route Modules ──────────────────────────────────────────────────────────
 
 import { authRoutes } from './routes/auth'
+// 0.6.148 — public boot-stall ingest (stuck-loading reports from stuck, and
+// therefore UNAUTHENTICATED, web clients) + SUPER_ADMIN forensics read.
+import { diagnosticsRoutes } from './routes/diagnostics'
 import { agencyRoutes } from './routes/agency'
 import { lanTopologyRoutes } from './routes/lan-topology'
 import { adminRoutes } from './routes/admin'
@@ -109,6 +122,12 @@ import { logRoutes } from './routes/logs'
 import { serverLogRoutes } from './routes/server-logs'
 // 0.6.61 — AI Translation Agent console (SUPER_ADMIN) + batch scheduler
 import translationAgentRoutes, { startTranslationAgentScheduler } from './routes/translation-agent'
+// 0.6.152 — AI Services Manager (SUPER_ADMIN): provider API keys + AI service
+// bindings (default key+model with fallback) for every AI-consuming service.
+import aiManagerRoutes, { ensureAiServicesSeeded } from './routes/ai-manager'
+// 0.6.156 — Environment Manager (SUPER_ADMIN): secure .env configuration
+// service (masked values, password confirmation, backups, audit, restarts).
+import envManagerRoutes from './routes/env-manager'
 import { startBackupScheduler, stopBackupScheduler } from './workers/backup-scheduler'
 import { ensureCategoryDictionary } from './lib/ensure-category-dictionary'
 // UID-0.6.14 — boot-time backfill: every account without a UID gets one
@@ -378,7 +397,20 @@ app.use('/api/*', async (c, next) => {
     return
   }
   const componentBytesIn = Number(c.req.header('content-length') ?? 0)
-  await next()
+  // 0.6.148 — runtime-watchdog in-flight tracking: requests that never answer
+  // (handler hang, DB pool exhausted, event loop starved) are the exact
+  // signature of the "loading screen forever" incident. The watchdog dumps
+  // anything older than 10s every 30s so the stuck route is in the log.
+  const watchId = beginApiRequest(c.req.method, c.req.path)
+  try {
+    await next()
+  } finally {
+    try {
+      endApiRequest(watchId, c.res?.status ?? 0)
+    } catch {
+      // tracking bug — never the response
+    }
+  }
   try {
     const res = c.res
     const contentLength = res?.headers?.get('content-length')
@@ -671,6 +703,10 @@ app.get('/health', (c) => {
     // Performance Round — response-cache introspection (entries, single-flight
     // in-flight count, invalidation tags currently indexed).
     cache: responseCacheStats(),
+    // 0.6.148 — stuck-loading forensics: event-loop lag, memory trend, DB
+    // latency, in-flight/stuck requests. `runtime.verdict === 'DEGRADED'`
+    // means the API is heading toward (or is in) the loading-screen state.
+    runtime: getRuntimeHealthSnapshot(),
   })
 })
 
@@ -684,6 +720,15 @@ app.get('/api/health', (c) => c.json({
   bootId: BOOT_ID,
   sync: SYNC_HEALTH,
   uptime: Math.floor(process.uptime()),
+  // 0.6.148 — compact degradation verdict for client-side stall reports: the
+  // boot-stall reporter attaches `verdict` + loop lag so "server degraded" vs
+  // "client broke" is decidable from one stuck-boot report.
+  runtime: {
+    verdict: getRuntimeHealthSnapshot().verdict,
+    uptimeSec: getRuntimeHealthSnapshot().uptimeSec,
+    inflight: getRuntimeHealthSnapshot().requests.inflight,
+    dbConsecutiveFailures: getRuntimeHealthSnapshot().db.consecutiveFailures,
+  },
 }))
 
 // ─── DEV-ONLY: Web Dev Server Supervisor (sandbox lifecycle fix, Task 53) ──
@@ -726,10 +771,17 @@ if (process.env.NODE_ENV !== 'production' && fs.existsSync('/home/z/my-project/.
     webSpawnTimer = setTimeout(() => {
       webSpawnTimer = null
       try {
+        // 0.6.149 — spawn through the SINGLE web authority (scripts/dev-web-spawn.sh)
+        // instead of `bun run dev:web`. Four supervisors used to probe :3000 and
+        // spawn their own dev server; two overlapping spawns crash with
+        // `listen EADDRINUSE :3000` and the preview stays dead. The script is
+        // flock-guarded, re-probes the port under the lock (TCP, never an HTTP
+        // GET that would kill a healthy-but-compiling server), cleans stale
+        // holders, and only then spawns. Every supervisor now delegates.
         const result = spawnSync(
           'sh',
-          ['-c', 'cd /home/z/my-project && setsid nohup bun run dev:web >> dev.log 2>&1 < /dev/null & echo spawned-pid $!'],
-          { stdin: 'ignore' as const, timeout: 10000 },
+          ['-c', 'bash /home/z/my-project/scripts/dev-web-spawn.sh'],
+          { stdin: 'ignore' as const, timeout: 15000 },
         )
         console.log('[dev-tools] web dev server spawn requested →', String(result.stdout || '').trim() || 'no output')
       } catch (err) {
@@ -803,12 +855,16 @@ app.route('/api/admin/backups', adminBackupRoutes)
 app.route('/api/admin/reset', adminResetRoutes)
 // logs-1 — account log vault: POST /api/logs (ingest), GET /api/logs[/uid[/file]] (admin browse)
 app.route('/api/logs', logRoutes)
+// 0.6.148 — boot-stall ingest (public POST) + SUPER_ADMIN forensics (GET)
+app.route('/api/diagnostics', diagnosticsRoutes)
 // 0.6.59 — server-logs section: /api/logs/server (sources/view/download/analysis)
 // MUST be mounted on a DIFFERENT base than logRoutes' param routes — /api/logs/server
 // would otherwise be captured by GET /api/logs/:uid. Separate mount keeps both live.
 app.route('/api/logs-server', serverLogRoutes)
 // 0.6.61 — AI Translation Agent console (dictionary, keys, settings, queue)
 app.route('/api/translation-agent', translationAgentRoutes)
+app.route('/api/admin/ai-manager', aiManagerRoutes)
+app.route('/api/admin/env-manager', envManagerRoutes)
 // Task C — Services Management: per-agency-type service policies
 app.route('/api/admin/service-policies', adminServicePolicyRoutes)
 // P0-5: public kiosk walk-in surface (device tokens handled inside)
@@ -1936,6 +1992,13 @@ httpServer.listen(PORT, HOST, async () => {
   // 0.6.61 — AI Translation Agent: dictionary-first batched translation
   // windows (default every 5 minutes). Never blocks boot; failures only log.
   startTranslationAgentScheduler()
+
+  // 0.6.152 — AI Services Manager: ensure every known AI service has its
+  // config row (translation-agent, category-creation, …). Idempotent;
+  // failures only log — the GET endpoints re-ensure lazily.
+  ensureAiServicesSeeded().catch((e) => {
+    console.error('[AI-MANAGER] service registry seeding failed:', e instanceof Error ? e.message : e)
+  })
   // Task 5-a (0.6.120) — Legal & Agreements: seed the four default documents
   // (or refresh still-system-default v1 rows to the current audited master
   // text). Fire-and-forget: every read path re-ensures as a fallback.
@@ -1945,6 +2008,11 @@ httpServer.listen(PORT, HOST, async () => {
   // Server analyzer collector: 60s VPS resource samples + per-component
   // counters + boot outage records (SUPER ADMIN analytics → Server section).
   startServerMetricsCollector()
+  // 0.6.148 — runtime watchdog: event-loop lag probes, in-flight/stuck request
+  // dumps, memory + leak-trend sampling, DB latency probe, 60s heartbeat line.
+  // This is the evidence trail for the recurring "stuck on the loading screen
+  // until the server restarts" incident.
+  startRuntimeWatchdog()
   console.log(`🚀 @blasti/api server running on port ${PORT} (bootId: ${BOOT_ID.substring(0, 8)}…)`)
   console.log(`   API:    http://localhost:${PORT}/ (bound to ${HOST})`)
   console.log(`   Health: http://localhost:${PORT}/health`)
@@ -2016,6 +2084,7 @@ process.on('SIGTERM', () => {
   stopNotificationWorker()
   stopCounterControlSweeper()
   stopBackupScheduler()
+  stopRuntimeWatchdog()
   if (io) io.close()
   process.exit(0)
 })
@@ -2023,6 +2092,7 @@ process.on('SIGINT', () => {
   stopNotificationWorker()
   stopCounterControlSweeper()
   stopBackupScheduler()
+  stopRuntimeWatchdog()
   if (io) io.close()
   process.exit(0)
 })

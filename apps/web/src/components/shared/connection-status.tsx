@@ -160,6 +160,10 @@ async function runHealthCheck(): Promise<ApiHealthStatus> {
   }
 
   // ── 1. Check Cloud API ───────────────────────────────────────────────
+  // 0.6.151 — healthUrl lives in the OUTER scope: the catch block now logs
+  // it (the error detail needs the URL) and a try-scoped let would throw
+  // "healthUrl is not defined" exactly when the probe fails.
+  let healthUrl = '(unresolved)';
   try {
     const controller = new AbortController();
     // Task 69: a FIXED 5s budget on every attempt. The old scheme shortened
@@ -173,7 +177,6 @@ async function runHealthCheck(): Promise<ApiHealthStatus> {
     // cloud API on port 3003. /api/health is the canonical alias.
     const isElectronOrigin = typeof window !== 'undefined' &&
       (!!((window as unknown as Record<string, unknown>).electronAPI) || navigator.userAgent.includes('Electron'));
-    let healthUrl: string;
     if (isElectronOrigin) {
       healthUrl = `${await resolveCloudBaseUrl()}/api/health`;
     } else {
@@ -203,7 +206,12 @@ async function runHealthCheck(): Promise<ApiHealthStatus> {
     if (_consecutiveCloudFailures >= 2) {
       _healthStatus.cloudReachable = false;
     }
-    console.log(`[HealthCheck] CLOUD FAIL (${_consecutiveCloudFailures} consecutive)`);
+    // 0.6.151 — the old line logged ONLY a counter ("CLOUD FAIL (N
+    // consecutive)"), which made the exported vault useless for the
+    // stuck-loading investigation: nobody could tell timeout vs DNS vs
+    // refused-connection from the log. Log the real error too.
+    const detail = err instanceof Error ? `${err.name}: ${err.message}` : String(err ?? 'unknown');
+    console.log(`[HealthCheck] CLOUD FAIL (${_consecutiveCloudFailures} consecutive) — ${healthUrl} — ${detail}`);
   }
 
   // ── 2. In Electron, check LAN when cloud is down ────────────────────

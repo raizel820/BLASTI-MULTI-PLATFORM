@@ -123,6 +123,11 @@ export type ViewName =
   // (the QR on every invoice encodes #/invoice/verify/<token>). Public,
   // role-agnostic: anonymous camera scans must be able to verify.
   | 'invoice-verify'
+  // 0.6.148 — public per-category marketing landing pages
+  // (#/category/<slug> → doctors / clinics / lawyers / barbers / banks).
+  // Public + role-agnostic like invoice-verify: SEO links and shared URLs
+  // must open for anonymous visitors.
+  | 'category-landing'
   | 'agency-dashboard'
   | 'agency-settings'
   | 'agency-employees'
@@ -151,6 +156,11 @@ export type ViewName =
   | 'admin-category-manager'
   | 'admin-category-language'
   | 'admin-translation-agent'
+  // 0.6.152 — AI Services Manager: register/test AI provider API keys
+  // (ZAI GLM / Gemini / Claude / DeepSeek / ChatGPT) + bind every AI-consuming
+  // service to a default (key+model) with a fallback chain. Same group as the
+  // translation agent console.
+  | 'admin-ai-services-manager'
   // Legal & Agreements — SUPER_ADMIN trilingual legal-document console
   // (read/edit-publish/download/rollback) + consent ledger. Sidebar entry
   // next to admin-audit; deep-links from /admin/legal.
@@ -170,6 +180,8 @@ export type ViewName =
   | 'admin-settings-security'
   | 'admin-settings-faq'
   | 'admin-settings-config'
+  // 0.6.156 — Environment Manager (Platform Settings, SUPER_ADMIN only).
+  | 'admin-settings-env'
   | 'admin-settings-financial'
   // r21-6 — unified Payment Center (replaces the retired
   // admin-settings-payments / admin-settings-financial pair in the sidebar;
@@ -368,6 +380,11 @@ const viewHashMap: Record<ViewName, string> = {
   // Billing 0.6.53 — invoice verification QR target. Resolved via the
   // prefix match in parseHashToView (token rides the hash tail).
   'invoice-verify': '#/invoice/verify',
+  // 0.6.148 — category landing pages: the slug rides the hash tail
+  // (#/category/lawyers) exactly like the invoice token rides
+  // #/invoice/verify/<token>. parseHashToView prefix-matches; the
+  // updateHashForView guard below keeps the slug across setView calls.
+  'category-landing': '#/category',
   'agency-dashboard': '#/agency',
   'agency-settings': '#/agency/settings',
   'agency-employees': '#/agency/employees',
@@ -391,6 +408,8 @@ const viewHashMap: Record<ViewName, string> = {
   'admin-category-manager': '#/admin/category-manager',
   'admin-category-language': '#/admin/category-language',
   'admin-translation-agent': '#/admin/translation-agent',
+  // 0.6.152 — AI Services Manager (Agencies Management group).
+  'admin-ai-services-manager': '#/admin/ai-services-manager',
   'admin-legal': '#/admin/legal',
   'admin-audit': '#/admin/audit',
   'admin-users': '#/admin/users',
@@ -407,6 +426,8 @@ const viewHashMap: Record<ViewName, string> = {
   'admin-settings-security': '#/admin/settings/security',
   'admin-settings-faq': '#/admin/settings/faq',
   'admin-settings-config': '#/admin/settings/config',
+  // 0.6.156 — Environment Manager.
+  'admin-settings-env': '#/admin/settings/environment',
   'admin-settings-financial': '#/admin/settings/financial',
   // r21-6 — unified Payment Center (Gateways + Transfers + Reconciliation).
   'admin-payment-settings': '#/admin/payment-settings',
@@ -456,6 +477,13 @@ export function updateHashForView(view: ViewName): void {
     const current = window.location.hash || '';
     if (/^#\/invoice\/verify\/.+/.test(current)) hash = current;
   }
+  // 0.6.148 — category landings carry their slug in the hash tail
+  // (#/category/lawyers). setView() rewrites the hash on every navigation;
+  // without this guard the slug would be stripped back to bare #/category.
+  if (view === 'category-landing') {
+    const current = window.location.hash || '';
+    if (/^#\/category\/./.test(current)) hash = current;
+  }
   _suppressHashChange = true;
   window.location.hash = hash;
   setTimeout(() => { _suppressHashChange = false; }, 50);
@@ -470,6 +498,11 @@ export function parseHashToView(hash: string): ViewName | null {
   // must survive sanitization, so keep it in the raw hash and let the view
   // read it via parseInvoiceVerifyToken().
   if (/^#\/invoice\/verify\//.test(hash)) return 'invoice-verify';
+
+  // 0.6.148 — #/category/<slug> public category landing pages. The slug must
+  // survive sanitization: keep it in the raw hash and let the view read it
+  // via parseCategorySlugFromHash().
+  if (/^#\/category\//.test(hash)) return 'category-landing';
 
   // Handle #/kiosk/CODE deep link
   const kioskMatch = hash.match(/^#\/kiosk\/?(.*)$/);
@@ -508,6 +541,16 @@ export function parseJoinCodeFromHash(hash: string): string | null {
 export function parseInvoiceVerifyToken(hash: string): string | null {
   const match = hash.match(/^#\/invoice\/verify\/([A-Za-z0-9_.\-]+)$/);
   return match ? match[1] : null;
+}
+
+/**
+ * 0.6.148 — extract the category slug from a `#/category/<slug>` hash.
+ * Returns null when the hash carries no recognizable slug (the view falls
+ * back to the first category).
+ */
+export function parseCategorySlugFromHash(hash: string): string | null {
+  const match = hash.match(/^#\/category\/([a-z\-]+)/i);
+  return match ? match[1].toLowerCase() : null;
 }
 
 // Set view from hash
@@ -559,6 +602,9 @@ const VALID_VIEW_NAMES: Set<string> = new Set<string>([
   'payment-result',
   // Billing 0.6.53 — public invoice verification view (same rationale).
   'invoice-verify',
+  // 0.6.148 — public category landing pages (same rationale: must survive
+  // persisted-state sanitization instead of bouncing anonymous visitors).
+  'category-landing',
   'agency-dashboard', 'agency-settings', 'agency-employees', 'agency-profile',
   'agency-reviews', 'agency-subscription', 'agency-branches', 'agency-devices',
   'agency-analytics',
@@ -575,7 +621,7 @@ const VALID_VIEW_NAMES: Set<string> = new Set<string>([
   // (VALID_VIEW_NAMES mirrors the ViewName union).
   'admin-settings-vps', 'admin-settings-providers', 'admin-settings-maps',
   'admin-settings-payments', 'admin-settings-security', 'admin-settings-faq',
-  'admin-settings-config', 'admin-settings-financial',
+  'admin-settings-config', 'admin-settings-env', 'admin-settings-financial',
   // r21-6 — unified Payment Center (survives persisted-state sanitization).
   'admin-payment-settings',
   'admin-hardware', 'admin-enterprise-requests',
@@ -587,6 +633,8 @@ const VALID_VIEW_NAMES: Set<string> = new Set<string>([
   'admin-legal',
   'admin-agencies-management', 'admin-category-manager', 'admin-category-language',
   'admin-translation-agent', 'admin-tickets',
+  // 0.6.152 — AI Services Manager (survives persisted-state sanitization).
+  'admin-ai-services-manager',
   'agency-support', 'customer-support',
   'kiosk', 'agency-fullscreen', 'agency-fullscreen-history',
 ]);
