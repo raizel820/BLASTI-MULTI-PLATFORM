@@ -2531,3 +2531,67 @@ model ConsentRecord {
   @@index([consentedAt])
   @@map("consent_records")
 }
+
+// ─── AI Services Manager (0.6.152) ────────────────────────────────────────────
+// Central registry of AI provider API keys + the platform services that consume
+// AI. Managed from the super-admin "AI Services Manager" page
+// (admin-ai-services-manager.tsx ↔ /api/admin/ai-manager/*).
+//
+// A registered KEY stores AES-256-CBC encrypted material (lib/encryption.ts)
+// for one provider (ZAI | GEMINI | CLAUDE | DEEPSEEK | OPENAI) plus the model
+// ids discovered from the provider's model-list endpoint (discoveredModels —
+// JSON string array) and the model SELECTED for this key (model). A SERVICE
+// binds one default (key + model) and one fallback (key + model) so a failing
+// default call transparently retries on the fallback pair.
+
+/// A registered AI provider API key (encrypted at rest, testable, with a
+/// discoverable model list and one selected default model).
+model AiApiKey {
+  id               String    @id @default(cuid())
+  label            String
+  /// 'ZAI' | 'GEMINI' | 'CLAUDE' | 'DEEPSEEK' | 'OPENAI' | 'CLOUDFLARE'
+  /// (CLOUDFLARE stores "ACCOUNT_ID:TOKEN" — or a bare token with an
+  /// account-scoped baseUrl — inside apiKeyEncrypted, 0.6.154)
+  provider         String
+  /// AES-256-CBC encrypted (`iv:ciphertext`, lib/encryption.ts). Never sent to
+  /// the client in full — only a masked form (first 4 … last 4).
+  apiKeyEncrypted  String
+  /// Optional base URL override (OpenAI-compatible providers mainly).
+  baseUrl          String?
+  /// Selected model id — one of the discovered models; used when a service
+  /// binds this key without naming a model.
+  model            String?
+  /// JSON string[] — model ids discovered from the provider for this key
+  /// (last successful discovery; static provider list when discovery fails).
+  discoveredModels String?
+  isActive         Boolean   @default(true)
+  lastTestAt       DateTime?
+  lastTestOk       Boolean?
+  lastTestMessage  String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([provider, isActive])
+}
+
+/// A platform service that consumes AI (translation agent, category creation,
+/// …). Stores its DEFAULT key+model and FALLBACK key+model — resolved at call
+/// time by aiChatForService() with automatic default→fallback failover.
+model AiService {
+  id                String    @id @default(cuid())
+  /// Stable registry key, e.g. 'translation-agent' | 'category-creation'.
+  serviceKey        String    @unique
+  /// Default registered key (AiApiKey.id) + model id used on every call.
+  defaultKeyId      String?
+  defaultModel      String?
+  /// Fallback registered key (AiApiKey.id) + model used when the default
+  /// call fails (any error — auth, quota, model, network).
+  fallbackKeyId     String?
+  fallbackModel     String?
+  enabled           Boolean   @default(true)
+  /// Last real call outcome (written by aiChatForService on every run).
+  lastUsedAt        DateTime?
+  lastResultOk      Boolean?
+  lastResultMessage String?
+  updatedAt         DateTime  @updatedAt
+}

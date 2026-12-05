@@ -641,6 +641,22 @@ function registerArtifactInStorageBucket(platform, version, finalPath) {
   }
 }
 
+// ─── Unsigned-release escape hatch (0.6.154) ───────────────────────────────
+// The release pair is now built by GitHub Actions (build-installers.yml →
+// job mobile-release): CI HIDES the committed stable keystore so Gradle has
+// NO signing source and emits UNSIGNED artifacts — the BLASTI VPS then signs
+// them with the real release key (apps/api/src/lib/release-signing.ts),
+// resource-limited. This module's own "an unsigned release must fail the
+// build" gate (0.6.138) would kill that CI job, so the env var below is the
+// explicit CI-only opt-out. It ONLY skips the release signature gates —
+// everything else (edition-marker verification, version sync, keytool
+// prechecks) still applies, and the hatch is NOT set for local/VPS builds
+// where an unsigned release stays a hard failure.
+function unsignedReleaseAllowed() {
+  const v = String(process.env.BLASTI_ALLOW_UNSIGNED_RELEASE || '').trim().toLowerCase();
+  return v === '1' || v === 'true';
+}
+
 function reportBundle(variant, version) {
   const outDir = path.join(androidDir, 'app', 'build', 'outputs', 'bundle', variant);
   const bundles = findArtifacts(outDir, '.aab', []);
@@ -657,6 +673,8 @@ function reportBundle(variant, version) {
     const sig = verifyReleaseSignature('aab', aab);
     if (sig.ok) {
       console.log(`  Signature: VERIFIED via ${sig.tool}.`);
+    } else if (unsignedReleaseAllowed()) {
+      console.warn('  ⚠ BLASTI_ALLOW_UNSIGNED_RELEASE=1 — UNSIGNED release AAB accepted (CI → VPS signing pipeline: GitHub Actions builds unsigned, the BLASTI VPS signs with the release key).');
     } else {
       verificationFailed = true;
       console.error(`  UNSIGNED/invalid release AAB — ${sig.tool} failed${sig.detail ? ` (${sig.detail})` : ''}.`);
@@ -724,6 +742,8 @@ function reportVariant(variant, version) {
     const sig = verifyReleaseSignature('apk', apk);
     if (sig.ok) {
       console.log(`  Signature: VERIFIED via ${sig.tool}.`);
+    } else if (unsignedReleaseAllowed()) {
+      console.warn('  ⚠ BLASTI_ALLOW_UNSIGNED_RELEASE=1 — UNSIGNED release APK accepted (CI → VPS signing pipeline: GitHub Actions builds unsigned, the BLASTI VPS signs with the release key).');
     } else {
       verificationFailed = true;
       console.error(`  UNSIGNED/invalid release APK — ${sig.tool} failed${sig.detail ? ` (${sig.detail})` : ''}.`);

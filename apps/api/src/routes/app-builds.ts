@@ -4,6 +4,7 @@ import fs from 'fs'
 import path from 'path'
 import os from 'os'
 import crypto from 'crypto'
+import { timingSafeEqual } from 'node:crypto'
 import { spawn, type ChildProcessByStdio } from 'child_process'
 import type { Readable } from 'stream'
 import { fileURLToPath } from 'url'
@@ -20,78 +21,69 @@ import {
 import { applyUpdateMessageNotes } from '../lib/update-messages'
 // 0.6.147 — canonical type-aware storage keys (mobile/release/apk, mobile/play-store/aab)
 import { artifactStorageKey } from '../lib/app-version-layout'
+// 0.6.154 — CI artifacts → signing inbox → resource-limited server signing
+import {
+  CI_ARTIFACT_KINDS,
+  KIND_EXTENSION,
+  cancelSigningJob,
+  enqueueSigningJob,
+  processInbox,
+  saveToInbox,
+  signingStatusPayload,
+  type CiArtifactKind,
+} from '../lib/release-signing'
 
 /**
- * app-builds — SERVER-SIDE RELEASE BUILDER (0.6.134, Public Apps Settings →
- * App Signing → "Build on server").
+ * app-builds — RELEASE ARTIFACT ROUTES (0.6.134 builder → 0.6.154 CI + sign).
  * ─────────────────────────────────────────────────────────────────────────────
  *
  * WHERE THE ARTIFACTS ARE BUILT (the admin's question, answered in code):
  *
- *   GitHub Actions NEVER builds release artifacts. CI (build-installers.yml)
- *   builds only the desktop .exe and the DEBUG APK — the machine-local
- *   distribution keystore used there is committed for sideload update-in-place.
- *   The RELEASE pair (AAB + release APK) is built HERE, on the BLASTI VPS,
- *   by this route: it drives the same Gradle pipeline the local CLI uses
- *   (web export → Capacitor sync → gradle bundleRelease + assembleRelease)
- *   inside the repo checkout the VPS already serves from.
+ *   0.6.154 — the RELEASE pair (AAB + release APK) and the converted
+ *   "Google Play APK version" are built by GITHUB ACTIONS (workflow
+ *   build-installers.yml → job mobile-release): web export → cap sync →
+ *   gradle bundleRelease + assembleRelease + bundletool universal-APK
+ *   conversion, all UNSIGNED (BLASTI_ALLOW_UNSIGNED_RELEASE=1). The change
+ *   was forced by the small VPS: Gradle maxed the CPU there, the serving
+ *   processes starved and a maxed build could damage a concurrent deploy.
+ *
+ *   CI uploads the three UNSIGNED binaries to POST /api/app-builds/
+ *   ci-artifacts (x-deploy-token) → they land in the SIGNING INBOX and a
+ *   signing job (lib/release-signing.ts) signs them SEQUENTIALLY with the
+ *   configured release key under STRICT resource limits (one pinned core,
+ *   nice 19, IO idle — see lib/resource-limits.ts):
+ *
+ *     release-apk     → draft AppVersion platform 'android'        (FULL edition)
+ *     release-aab     → draft AppVersion platform 'android-bundle' (PLAY edition)
+ *     google-play-apk → bucket artifact ONLY (the payment TEST build of the
+ *                       Play bundle — never auto-linked to a version row)
+ *
+ *   The key NEVER leaves this server — GitHub receives unsigned binaries
+ *   only, and every signed artifact must pass the same signature gate the
+ *   upload route applies before it is registered.
+ *
+ *   The LEGACY on-server Gradle build (this module's original POST /) is
+ *   DISABLED by default — it is the exact load pattern that damaged the VPS.
+ *   Escape hatch for a genuine emergency: BLASTI_ALLOW_SERVER_RELEASE_BUILD=1.
  *
  * WHY THE KEY STAYS ON THE VPS (strict security standard):
  *
  *   The signing key uploaded in Public Apps Settings → App Signing lives in
- *   <android>/uploaded-signing/ next to the Android project, with its config
- *   in blasti-release-signing.json. Both are GITIGNORED — they never travel
- *   through GitHub, never appear in any workflow log, and are never returned
- *   by any API (see app-signing.ts: GET returns presence flags only). This
- *   route refuses to start a build when NO signing source resolves (uploaded
- *   key or the machine-local stable keystore) — unsigned release artifacts
- *   cannot be produced through this endpoint, period.
- *
- * WHAT ONE BUILD PRODUCES (the pair — built from TWO SEPARATE web exports):
- *
- *   Google Play policy (0.6.135) makes the pair two different products, so a
- *   single web export can no longer feed both Gradle tasks. The job runs
- *   TWO passes:
- *
- *     PASS 1/2 — PLAY EDITION (BLASTI_EDITION=play baked into the export):
- *       every payment-starting surface is stripped (no checkout dialog, no
- *       "Subscribe Now" CTA, no SMS-pack purchase, no external payment
- *       links); subscriptions/invoices/status stay read-only. →
- *       bundleRelease →
- *
- *   1. BLASTI-v<version>-release.aab  → registered as platform 'android-bundle'
- *      (draft). The AAB is the Google Play upload format ONLY — the mobile
- *      app never downloads it, no delta patches are generated for it (Play
- *      builds its own device-targeted deltas), and it never appears in the
- *      public download section.
- *
- *     PASS 2/2 — DIRECT/FULL EDITION (BLASTI_EDITION=direct baked in):
- *       payments fully enabled — this is the distribution users actually pay
- *       through (website APK / desktop / web app). →
- *       assembleRelease →
- *
- *   2. BLASTI-v<version>-release.apk  → registered as platform 'android'
- *      (draft). SIGNED BY THE SAME KEY (Gradle resolves ONE signingConfig for
- *      the release buildType and applies it to both bundle and assemble
- *      tasks). Activating it enables the full delta-update pipeline for
- *      sideloaded devices (APK_PLATFORMS includes 'android').
- *
- *   scripts/gradle.js independently VERIFIES the baked edition marker
- *   (apps/web/out/blasti-edition.json) before each Gradle run and refuses a
- *   mismatched build — the passes below therefore cannot silently swap
- *   editions even if an env var is lost somewhere.
- *
- *   Both rows land as DRAFTS — an admin activates them in the Installers tab
- *   exactly like CI uploads.
+ *   ~/.blasti/signing/ outside the repo, with its AES-256-GCM-encrypted
+ *   config in blasti-release-signing.json. Both are GITIGNORED — they never
+ *   travel through GitHub, never appear in any workflow log, and are never
+ *   returned by any API (see app-signing.ts: GET returns presence flags
+ *   only).
  *
  * SECURITY
- *   • POST/GET/cancel require an admin session (deploy-token is deliberately
- *     NOT accepted — starting a signed release build is a secret-management
- *     operation, same policy as app-signing.ts).
- *   • Only ONE build at a time; concurrent POSTs get 409.
- *   • Build output streams to a log file under <storage>/app-builds/ and a
- *     bounded tail is returned by GET — the log contains Gradle output but
- *     NEVER the passwords (Gradle reads them from the config file, not env).
+ *   • Legacy build POST/GET/cancel require an admin session (deploy-token is
+ *     deliberately NOT accepted — starting a signed release build is a
+ *     secret-management operation, same policy as app-signing.ts).
+ *   • CI artifact upload / signing status accept the shared DEPLOY_TOKEN
+ *     (x-deploy-token) OR an admin session — the same policy as the
+ *     installer upload route.
+ *   • Signing runs ONE job at a time with a bounded log tail; the log
+ *     contains tool output but NEVER the passwords (masked before storage).
  *   • Every start/success/failure is audit-logged.
  */
 
@@ -700,6 +692,25 @@ app.get('/', async (c: Context) => {
 app.post('/', async (c: Context) => {
   try {
     const session = await requireAdmin(c)
+
+    // 0.6.154 — the legacy on-server Gradle build is DISABLED by default: it
+    // is the exact CPU-maxing load that moved releases to GitHub Actions
+    // ("generating release apk and aab files on the vps server put a big load
+    // on the server and might damage the build when cpu usage is maxed").
+    // Releases are now built in CI and this server only SIGNS (see the
+    // /ci-artifacts route + lib/release-signing.ts). Escape hatch for a
+    // genuine emergency: BLASTI_ALLOW_SERVER_RELEASE_BUILD=1 + API restart.
+    const allowServerBuild = String(process.env.BLASTI_ALLOW_SERVER_RELEASE_BUILD || '').trim() === '1'
+    if (!allowServerBuild) {
+      return c.json(
+        {
+          success: false,
+          error: 'Server-side release builds are disabled — releases are built by GitHub Actions (workflow "Build Installers" → job "mobile-release") and this server only SIGNS the incoming artifacts (Public Apps Settings → Signing). To re-enable the legacy on-server Gradle build — heavy: it saturates this machine — set BLASTI_ALLOW_SERVER_RELEASE_BUILD=1 and restart the API.',
+        },
+        410,
+      )
+    }
+
     if (activeJob && activeJob.status === 'running') {
       return c.json(
         { success: false, error: `A release build is already running (step: ${activeJob.step}) — wait for it to finish or cancel it first.` },
@@ -808,6 +819,155 @@ app.post('/cancel', async (c: Context) => {
     activeJob.finishedAt = new Date().toISOString()
     pushLog(activeJob, '[cancelled] cancelled by an admin — any partially built artifacts are discarded (not registered).')
     return c.json({ success: true, message: 'Build cancelled.', ...statusPayload(activeJob) })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as never)
+  }
+})
+
+// ─── 0.6.154 — CI artifact intake (GitHub Actions → signing inbox) ──────────
+//
+// Deploy-token auth (CI / automation) — mirrors routes/app-versions.ts:
+// requests with a valid x-deploy-token header bypass the admin session
+// check; everyone else still needs an admin session. If no token is
+// configured the header is simply ignored.
+
+const DEPLOY_TOKEN = () => process.env.BLASTI_DEPLOY_TOKEN || process.env.DEPLOY_TOKEN || ''
+
+function safeEqual(a: string, b: string): boolean {
+  const ab = Buffer.from(a)
+  const bb = Buffer.from(b)
+  if (ab.length !== bb.length) {
+    const n = Math.min(ab.length, bb.length) || 1
+    timingSafeEqual(ab.subarray(0, n), ab.subarray(0, n))
+    return false
+  }
+  return timingSafeEqual(ab, bb)
+}
+
+async function requireAdminOrDeployToken(c: Context): Promise<void> {
+  const expected = DEPLOY_TOKEN()
+  const provided = c.req.header('x-deploy-token')
+  // constant-time compare — the deploy token authenticates CI uploads.
+  if (expected && provided && safeEqual(provided, expected)) return
+  await requireAdmin(c)
+}
+
+/**
+ * POST /ci-artifacts — receive an UNSIGNED release artifact built by GitHub
+ * Actions (job mobile-release), save it into the signing inbox and enqueue a
+ * resource-limited signing job (lib/release-signing.ts). Auth: deploy token
+ * (CI) or admin session.
+ */
+app.post('/ci-artifacts', async (c: Context) => {
+  try {
+    await requireAdminOrDeployToken(c)
+
+    const formData = await c.req.formData()
+    const file = formData.get('file') as File | null
+    const kind = String(formData.get('kind') ?? '').trim()
+    const version = String(formData.get('version') ?? '').trim()
+    const sourceCommit = String(formData.get('sourceCommit') ?? '').trim()
+    const sourceRun = String(formData.get('sourceRun') ?? '').trim()
+
+    if (!file) {
+      return c.json({ success: false, error: 'No file provided' }, 400)
+    }
+    if (!CI_ARTIFACT_KINDS.includes(kind as CiArtifactKind)) {
+      return c.json({ success: false, error: `Invalid kind — expected one of: ${CI_ARTIFACT_KINDS.join(', ')}` }, 400)
+    }
+    if (!/^\d+\.\d+\.\d+/.test(version)) {
+      return c.json({ success: false, error: 'Version must be semver (e.g. 1.2.3)' }, 400)
+    }
+    const artifactKind = kind as CiArtifactKind
+    if (!file.name.toLowerCase().endsWith(KIND_EXTENSION[artifactKind])) {
+      return c.json(
+        { success: false, error: `${kind} expects a ${KIND_EXTENSION[artifactKind]} file (got "${file.name}")` },
+        400,
+      )
+    }
+
+    const buffer = Buffer.from(await file.arrayBuffer())
+    const saved = saveToInbox(artifactKind, version, buffer, file.name)
+    const job = enqueueSigningJob(artifactKind, saved.inboxKey, version, { sourceCommit, sourceRun })
+
+    try {
+      await auditLog.userAction({
+        userId: '',
+        action: 'SETTINGS_UPDATE',
+        entityType: 'QUEUE_SETTINGS',
+        entityId: 'release-signing',
+        details: {
+          action: 'ci-artifact-received',
+          kind,
+          version,
+          run: sourceRun,
+          commit: sourceCommit,
+          sizeBytes: saved.sizeBytes,
+          jobId: job.id,
+        },
+      })
+    } catch { /* audit is best-effort */ }
+
+    return c.json({
+      success: true,
+      jobId: job.id,
+      message: `${kind} v${version} received — queued for signing with the configured release key (resource-limited). Track it in Public Apps Settings → Signing.`,
+    })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as never)
+  }
+})
+
+/** GET /signing-status — signing queue + readiness (admin or deploy token). */
+app.get('/signing-status', async (c: Context) => {
+  try {
+    await requireAdminOrDeployToken(c)
+    return c.json({ success: true, signing: signingStatusPayload() })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as never)
+  }
+})
+
+/** POST /signing-cancel — cancel a queued/running signing job (admin only). */
+app.post('/signing-cancel', async (c: Context) => {
+  try {
+    await requireAdmin(c)
+    const body = await c.req.json().catch(() => ({}) as Record<string, unknown>)
+    const id = String((body as { jobId?: unknown }).jobId ?? '').trim()
+    if (!id) {
+      return c.json({ success: false, error: 'jobId is required' }, 400)
+    }
+    const ok = cancelSigningJob(id)
+    if (!ok) {
+      return c.json({ success: false, error: 'No signing job with that id (or it already finished).' }, 404)
+    }
+    return c.json({ success: true, message: 'Signing job cancelled.', signing: signingStatusPayload() })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as never)
+  }
+})
+
+/**
+ * POST /signing-process-inbox — scan the signing inbox and enqueue every
+ * parseable file. Covers artifacts left behind by an API restart (the queue
+ * is in-memory) or a failed signing attempt (the file is kept for retry).
+ * Admin only.
+ */
+app.post('/signing-process-inbox', async (c: Context) => {
+  try {
+    await requireAdmin(c)
+    const result = processInbox()
+    return c.json({
+      success: true,
+      enqueued: result.enqueued,
+      skipped: result.skipped,
+      message: `Enqueued ${result.enqueued} inbox file(s) for signing${result.skipped.length > 0 ? ` — ${result.skipped.length} unparseable file(s) skipped` : ''}.`,
+      signing: signingStatusPayload(),
+    })
   } catch (error: unknown) {
     const err = authErrorResponse(error)
     return c.json({ success: err.success, error: err.error }, err.status as never)

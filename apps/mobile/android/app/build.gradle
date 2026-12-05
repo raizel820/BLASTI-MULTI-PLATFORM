@@ -150,8 +150,8 @@ android {
         applicationId "com.blasti.dz"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 6151
-        versionName "0.6.151"
+        versionCode 6154
+        versionName "0.6.154"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

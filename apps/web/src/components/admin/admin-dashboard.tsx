@@ -2148,10 +2148,11 @@ export function AdminDashboard() {
                           <Label className="text-xs font-medium text-muted-foreground">{t('smsApiUrl')}</Label>
                           <Input value={smsSettings.apiUrl} onChange={(e) => setSmsSettings({ ...smsSettings, apiUrl: e.target.value })} className="h-9 text-sm" placeholder="https://api.example.com/sms" />
                         </div>
-                        <div className="space-y-1.5">
-                          <Label className="text-xs font-medium text-muted-foreground">{t('smsApiKey')}</Label>
-                          <Input value={smsSettings.apiKey} onChange={(e) => setSmsSettings({ ...smsSettings, apiKey: e.target.value })} className="h-9 text-sm" type="password" placeholder="••••••••••" />
-                        </div>
+                        {/* 0.6.153 — the SMS API key input moved to AI Services Manager → Platform Keys.
+                            The masked apiKey state stays for the save handler (omitted when unchanged). */}
+                        <p className="text-[11px] text-muted-foreground">
+                          SMS API key is now managed in AI Services Manager → Platform Keys.
+                        </p>
                         <div className="space-y-1.5">
                           <Label className="text-xs font-medium text-muted-foreground">{t('testPhoneNumber')}</Label>
                           <Input value={smsSettings.testPhoneNumber ?? ''} onChange={(e) => setSmsSettings({ ...smsSettings, testPhoneNumber: e.target.value })} className="h-9 text-sm" placeholder="+213XXXXXXXXX" dir="ltr" />

@@ -12,6 +12,9 @@ import { splitAdditions06144ByLanguage } from './06144-additions';
 import { splitAdditions06147ByLanguage } from './06147-additions';
 import { splitAdditions06148ByLanguage } from './06148-additions';
 import { splitAdditions06149ByLanguage } from './06149-additions';
+import { splitAdditions06152ByLanguage } from './06152-additions';
+import { splitAdditions06153ByLanguage } from './06153-additions';
+import { splitAdditions06154ByLanguage } from './06154-additions';
 
 // 0.6.128 — the reservation-redesign/language-controls release ships its 16
 // new strings as a standalone additions module (see 06128-additions.ts —
@@ -44,10 +47,13 @@ const ADDITIONS_06144 = splitAdditions06144ByLanguage();
 const ADDITIONS_06147 = splitAdditions06147ByLanguage();
 const ADDITIONS_06148 = splitAdditions06148ByLanguage();
 const ADDITIONS_06149 = splitAdditions06149ByLanguage();
+const ADDITIONS_06152 = splitAdditions06152ByLanguage();
+const ADDITIONS_06153 = splitAdditions06153ByLanguage();
+const ADDITIONS_06154 = splitAdditions06154ByLanguage();
 const ADDITIONS = {
-  ar: { ...ADDITIONS_06128.ar, ...ADDITIONS_06129.ar, ...ADDITIONS_06133.ar, ...ADDITIONS_06134.ar, ...ADDITIONS_06136.ar, ...ADDITIONS_06137.ar, ...ADDITIONS_06142.ar, ...ADDITIONS_06143.ar, ...ADDITIONS_06144.ar, ...ADDITIONS_06147.ar, ...ADDITIONS_06148.ar, ...ADDITIONS_06149.ar },
-  fr: { ...ADDITIONS_06128.fr, ...ADDITIONS_06129.fr, ...ADDITIONS_06133.fr, ...ADDITIONS_06134.fr, ...ADDITIONS_06136.fr, ...ADDITIONS_06137.fr, ...ADDITIONS_06142.fr, ...ADDITIONS_06143.fr, ...ADDITIONS_06144.fr, ...ADDITIONS_06147.fr, ...ADDITIONS_06148.fr, ...ADDITIONS_06149.fr },
-  en: { ...ADDITIONS_06128.en, ...ADDITIONS_06129.en, ...ADDITIONS_06133.en, ...ADDITIONS_06134.en, ...ADDITIONS_06136.en, ...ADDITIONS_06137.en, ...ADDITIONS_06142.en, ...ADDITIONS_06143.en, ...ADDITIONS_06144.en, ...ADDITIONS_06147.en, ...ADDITIONS_06148.en, ...ADDITIONS_06149.en },
+  ar: { ...ADDITIONS_06128.ar, ...ADDITIONS_06129.ar, ...ADDITIONS_06133.ar, ...ADDITIONS_06134.ar, ...ADDITIONS_06136.ar, ...ADDITIONS_06137.ar, ...ADDITIONS_06142.ar, ...ADDITIONS_06143.ar, ...ADDITIONS_06144.ar, ...ADDITIONS_06147.ar, ...ADDITIONS_06148.ar, ...ADDITIONS_06149.ar, ...ADDITIONS_06152.ar, ...ADDITIONS_06153.ar, ...ADDITIONS_06154.ar },
+  fr: { ...ADDITIONS_06128.fr, ...ADDITIONS_06129.fr, ...ADDITIONS_06133.fr, ...ADDITIONS_06134.fr, ...ADDITIONS_06136.fr, ...ADDITIONS_06137.fr, ...ADDITIONS_06142.fr, ...ADDITIONS_06143.fr, ...ADDITIONS_06144.fr, ...ADDITIONS_06147.fr, ...ADDITIONS_06148.fr, ...ADDITIONS_06149.fr, ...ADDITIONS_06152.fr, ...ADDITIONS_06153.fr, ...ADDITIONS_06154.fr },
+  en: { ...ADDITIONS_06128.en, ...ADDITIONS_06129.en, ...ADDITIONS_06133.en, ...ADDITIONS_06134.en, ...ADDITIONS_06136.en, ...ADDITIONS_06137.en, ...ADDITIONS_06142.en, ...ADDITIONS_06143.en, ...ADDITIONS_06144.en, ...ADDITIONS_06147.en, ...ADDITIONS_06148.en, ...ADDITIONS_06149.en, ...ADDITIONS_06152.en, ...ADDITIONS_06153.en, ...ADDITIONS_06154.en },
 };
 
 export type TranslationKeys = ArTranslationKeys
@@ -204,7 +210,61 @@ export type TranslationKeys = ArTranslationKeys
   | 'categoryStatWait' | 'categoryStatCalls' | 'categoryStatShowup'
   // 0.6.149 — manual walk-in custom reservation slot (date & time)
   | 'walkInScheduleSwitch' | 'walkInScheduleSwitchHint' | 'walkInReservationDate'
-  | 'walkInReservationTime' | 'walkInSlotInvalidDate' | 'walkInSlotNote';
+  | 'walkInReservationTime' | 'walkInSlotInvalidDate' | 'walkInSlotNote'
+  // 0.6.152 — AI Services Manager (keys + services)
+  | 'aiManagerTitle' | 'aiManagerDesc' | 'aiManagerTabKeys' | 'aiManagerTabServices'
+  // 0.6.153 — AI Services Manager → Platform Keys tab (API-key unification)
+  | 'aiManagerTabPlatform' | 'aiManagerPlatformLegacyTitle' | 'aiManagerPlatformLegacyDesc'
+  | 'aiManagerPlatformLegacyEmpty' | 'aiManagerPlatformImportHint' | 'aiManagerPlatformImport'
+  | 'aiManagerPlatformImportAll' | 'aiManagerPlatformImported' | 'aiManagerPlatformAutoBound'
+  | 'aiManagerPlatformChannelsTitle' | 'aiManagerPlatformChannelsDesc'
+  | 'aiManagerPlatformChannelSms' | 'aiManagerPlatformChannelEmail' | 'aiManagerPlatformChannelWhatsapp'
+  | 'aiManagerPlatformEnabled' | 'aiManagerPlatformEnabledHint'
+  | 'aiManagerPlatformSave' | 'aiManagerPlatformSaved' | 'aiManagerPlatformTestConn'
+  | 'aiManagerPlatformTestOk' | 'aiManagerPlatformTestFail'
+  | 'aiManagerPlatformKeyExists' | 'aiManagerPlatformNoKey' | 'aiManagerPlatformNeverTested'
+  | 'aiManagerPlatformLoadFailed' | 'aiManagerPlatformRetry'
+  | 'aiManagerPlatformMapsTitle' | 'aiManagerPlatformMapsDesc'
+  | 'aiManagerPlatformConfigured' | 'aiManagerPlatformNotSet' | 'aiManagerPlatformSource'
+  | 'aiManagerPlatformReplace' | 'aiManagerPlatformRemove' | 'aiManagerPlatformRemoved'
+  | 'aiManagerPlatformKeySaved' | 'aiManagerPlatformNeedFullKey'
+  | 'aiManagerPlatformChargilyTitle' | 'aiManagerPlatformChargilyDesc'
+  | 'aiManagerPlatformApiKey' | 'aiManagerPlatformSecretKey'
+  | 'aiManagerPlatformChargilyKeyHint' | 'aiManagerPlatformChargilySecretHint'
+  | 'aiManagerPlatformMode' | 'aiManagerPlatformSandbox' | 'aiManagerPlatformLive'
+  | 'aiManagerPlatformTestCheckout' | 'aiManagerPlatformCheckoutOk'
+  | 'aiManagerProvidersRow' | 'aiManagerAddKey' | 'aiManagerNoKeys' | 'aiManagerNoKeysHint'
+  | 'aiManagerKeyColumn' | 'aiManagerProviderColumn' | 'aiManagerModelColumn'
+  | 'aiManagerStatusColumn' | 'aiManagerActionsColumn' | 'aiManagerStatusActive'
+  | 'aiManagerStatusInactive' | 'aiManagerLastTest' | 'aiManagerNeverTested'
+  | 'aiManagerTest' | 'aiManagerRefreshModels' | 'aiManagerEdit' | 'aiManagerDelete'
+  | 'aiManagerDeleteConfirmTitle' | 'aiManagerDeleteConfirmText' | 'aiManagerEditTitle'
+  | 'aiManagerEditKeyHint' | 'aiManagerProvider' | 'aiManagerKeyLabel'
+  | 'aiManagerKeyLabelPlaceholder' | 'aiManagerKeyValue' | 'aiManagerKeyValuePlaceholder'
+  | 'aiManagerBaseUrl' | 'aiManagerBaseUrlHint' | 'aiManagerTestDiscover'
+  | 'aiManagerTestRunning' | 'aiManagerTestOk' | 'aiManagerTestFailed' | 'aiManagerModel'
+  | 'aiManagerModelPlaceholder' | 'aiManagerModelsFound' | 'aiManagerModelsStatic'
+  | 'aiManagerKeyHint' | 'aiManagerSaveKey' | 'aiManagerKeyAdded' | 'aiManagerKeyUpdated'
+  | 'aiManagerKeyDeleted' | 'aiManagerModelSaved' | 'aiManagerKeySaved'
+  | 'aiServiceDefaultSection' | 'aiServiceFallbackSection' | 'aiServiceDefaultKey'
+  | 'aiServiceDefaultModel' | 'aiServiceFallbackKey' | 'aiServiceFallbackModel'
+  | 'aiServiceNoBinding' | 'aiServiceModelAuto' | 'aiServiceTestNow' | 'aiServiceEnabled'
+  | 'aiServiceDisabled' | 'aiServiceLastCall' | 'aiServiceNeverCalled'
+  | 'aiServiceNotConfigured' | 'aiServiceUsedDefault' | 'aiServiceUsedFallback'
+  | 'aiServiceTestFailed' | 'aiServiceSaved' | 'aiServiceBindHint' | 'aiManagerOverviewFailed'
+  | 'aiManagerKeysFailed' | 'aiManagerServicesFailed' | 'aiManagerActionFailed'
+  | 'aiManagerDeleteFailed'
+  // 0.6.154 — releases built by GitHub Actions, signed (resource-limited) on the VPS
+  | 'ciBuildTitle' | 'ciBuildDesc' | 'ciSigningReadinessTitle'
+  | 'ciTriggerTitle' | 'ciTriggerDesc' | 'ciLimitsNote'
+  | 'ciInboxPending' | 'ciProcessInboxBtn' | 'ciInboxProcessed'
+  | 'ciQueueTitle' | 'ciQueueEmpty' | 'ciQueuedBadge'
+  | 'ciCancelJobBtn' | 'ciJobCancelled'
+  | 'ciSignStepResolve' | 'ciSignStepSign' | 'ciSignStepVerify'
+  | 'ciSignStepRegister' | 'ciSignStepDone'
+  | 'ciPrecheckApksigner' | 'ciPrecheckJarsigner' | 'ciPrecheckKeytool'
+  | 'ciKindReleaseApk' | 'ciKindReleaseAab' | 'ciKindGooglePlayApk'
+  | 'ciGooglePlayNote' | 'ciFlowNote';
 
 export type Language = 'ar' | 'fr' | 'en';
 

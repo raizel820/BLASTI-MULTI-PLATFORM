@@ -39,6 +39,9 @@ import { auditLog } from './audit'
 import { APP_BUCKET_DIR, artifactStorageKey, resolveArtifactPath, classifyBucketFile } from './app-version-layout'
 import { extractZipEntry, listZipEntries } from './minizip'
 import { resolveJavaHome } from './android-env'
+// 0.6.154 — bundletool now runs under the same CPU/IO degradation wrapper as
+// the release-signing pipeline (it is minutes of Java on the small VPS).
+import { limitResources } from './resource-limits'
 import { readSigningConfig, type SigningResolution } from './signing-config'
 import { activeKeystoreInfo } from './apk-signature'
 import { verifyAndroidArtifactSignature } from './apk-signature'
@@ -340,7 +343,12 @@ async function runConversionJob(job: ConvertJob, userId: string): Promise<void> 
     job.step = 'bundletool'
     workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'blasti-aab-convert-'))
     const outApks = path.join(workDir, 'universal.apks')
+    // 0.6.154 — run under the resource-limiter wrapper (taskset/nice/ionice):
+    // a conversion can no longer starve the serving processes on the VPS.
+    const limits = limitResources()
+    pushLog(job, `[limits] ${limits.description}`)
     const cmd = [
+      ...limits.commandPrefix,
       javaBin,
       '-jar',
       bundletoolJar,

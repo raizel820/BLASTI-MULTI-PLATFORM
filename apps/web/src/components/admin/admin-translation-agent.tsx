@@ -4,7 +4,9 @@
  * AdminTranslationAgent (0.6.61) — "Agency Category Translations" console.
  *
  * The admin surface of the AI Translation Agent (lib/translation-agent.ts on
- * the API). THREE tabs:
+ * the API). TWO tabs (0.6.153: the legacy "API Keys" tab was MOVED to the
+ * unified AI Services Manager → Platform Keys, which also owns the import of
+ * the old TranslationApiKey rows):
  *
  *   1. Agent & Queue  — enable/disable, batching interval (minutes), batch
  *      size, GLM model, last-window outcome, force "process now", recent
@@ -13,10 +15,6 @@
  *      (words AND sentences, keyed by normalized source hash). Search,
  *      filter by language pair / domain, manual corrections (origin flips to
  *      'manual'), delete rows. Dictionary hits NEVER cost an agent call.
- *   3. API Keys — manage + TEST the agent's keys: the bundled 'zai' SDK
- *      (free GLM flash) or 'openai-compatible' endpoints (z.ai open
- *      platform / any OpenAI-shaped provider). The newest active
- *      openai-compatible key wins; otherwise the SDK is used.
  *
  * Registered as view 'admin-translation-agent' → /admin/translation-agent
  * (Agencies Management group, SUPER_ADMIN-only via the admin- prefix guard).
@@ -68,10 +66,8 @@ import {
 } from '@/components/ui/alert-dialog';
 import {
   Languages,
-  Plus,
   Loader2,
   RefreshCw,
-  Sparkles,
   BookA,
   KeyRound,
   Play,
@@ -137,20 +133,29 @@ interface DictionaryEntry {
   updatedAt: string;
 }
 
-interface ApiKeyRow {
-  id: string;
-  label: string;
-  provider: string;
-  baseUrl: string | null;
-  model: string | null;
-  isActive: boolean;
-  maskedKey: string;
-  lastTestAt: string | null;
-  lastTestOk: boolean | null;
-  lastTestMessage: string | null;
-}
-
 const DOMAIN_OPTIONS = ['agency', 'service', 'category', 'term', 'manual', 'general'];
+
+// 0.6.153 — moved-pointer banner (trilingual, local to this file — the
+// global i18n dictionaries are untouched). The legacy agent AI keys
+// (TranslationApiKey CRUD) are managed in AI Services Manager → Platform
+// Keys now, which also imports the existing rows.
+const KEY_MOVED_BANNER: Record<'ar' | 'fr' | 'en', { title: string; desc: string; cta: string }> = {
+  ar: {
+    title: 'مفاتيح API أصبحت في مدير خدمات الذكاء الاصطناعي',
+    desc: 'مفاتيح وكيل الترجمة (مفاتيح GLM / OpenAI-compatible القديمة) — مثل كل مفاتيح المنصة: SMS، البريد، واتساب، الخرائط، Chargily — تُدار من مكان واحد: مدير خدمات الذكاء الاصطناعي ← مفاتيح المنصة، مع استيراد المفاتيح المحفوظة تلقائياً.',
+    cta: 'فتح مدير خدمات الذكاء الاصطناعي',
+  },
+  fr: {
+    title: 'Les clés API vivent désormais dans le Gestionnaire des services IA',
+    desc: 'Les clés de l\'agent de traduction (GLM / OpenAI-compatible) — comme toutes les clés de la plateforme : SMS, e-mail, WhatsApp, Maps, Chargily — sont gérées au même endroit : Gestionnaire des services IA → Clés de la plateforme, avec import automatique des clés existantes.',
+    cta: 'Ouvrir le Gestionnaire des services IA',
+  },
+  en: {
+    title: 'API keys now live in AI Services Manager',
+    desc: 'The translation-agent keys (legacy GLM / OpenAI-compatible keys) — like all platform keys: SMS, Email, WhatsApp, Maps, Chargily — are managed in one place: AI Services Manager → Platform Keys, which imports the existing rows automatically.',
+    cta: 'Open AI Services Manager',
+  },
+};
 
 /** apiClient auto-unwraps `{ success, data }` envelopes — accept both shapes. */
 function unwrapPayload<T>(payload: unknown): T {
@@ -187,6 +192,9 @@ function timeAgo(iso: string | null, lang: string): string {
 export function AdminTranslationAgent() {
   const { t, lang } = useLanguage();
 
+  // Trilingual moved-pointer banner copy (local dict — i18n dictionaries untouched)
+  const banner = KEY_MOVED_BANNER[lang === 'ar' ? 'ar' : lang === 'fr' ? 'fr' : 'en'];
+
   // ── Settings + queue ──
   const [settings, setSettings] = useState<SettingsPayload | null>(null);
   const [settingsLoading, setSettingsLoading] = useState(true);
@@ -211,15 +219,6 @@ export function AdminTranslationAgent() {
   const [editText, setEditText] = useState('');
   const [savingEntry, setSavingEntry] = useState(false);
   const [deleteEntryId, setDeleteEntryId] = useState<string | null>(null);
-
-  // ── API keys ──
-  const [keys, setKeys] = useState<ApiKeyRow[] | null>(null);
-  const [keysLoading, setKeysLoading] = useState(true);
-  const [addKeyOpen, setAddKeyOpen] = useState(false);
-  const [keyForm, setKeyForm] = useState({ label: '', provider: 'zai', baseUrl: '', apiKey: '' });
-  const [savingKey, setSavingKey] = useState(false);
-  const [testingKeyId, setTestingKeyId] = useState<string | null>(null);
-  const [deleteKeyId, setDeleteKeyId] = useState<string | null>(null);
 
   // ── Loaders ──
   const loadSettings = useCallback(async () => {
@@ -259,16 +258,6 @@ export function AdminTranslationAgent() {
     setEntriesLoading(false);
   }, [dictSearch, dictSourceLang, dictTargetLang, dictDomain]);
 
-  const loadKeys = useCallback(async () => {
-    setKeysLoading(true);
-    try {
-      const res = await apiFetch('/api/translation-agent/keys');
-      const data = unwrapPayload<{ keys: ApiKeyRow[] }>(await res.json().catch(() => null));
-      if (res.ok && data?.keys) setKeys(data.keys);
-    } catch { /* keep previous */ }
-    setKeysLoading(false);
-  }, []);
-
   useEffect(() => { void loadSettings(); }, [loadSettings]);
   useEffect(() => { void loadJobs(jobFilter); }, [jobFilter, loadJobs]);
   useEffect(() => {
@@ -276,7 +265,6 @@ export function AdminTranslationAgent() {
     return () => clearTimeout(timer);
   }, [entriesPage, loadEntries]);
   useEffect(() => { setEntriesPage(1); }, [dictSearch, dictSourceLang, dictTargetLang, dictDomain]);
-  useEffect(() => { void loadKeys(); }, [loadKeys]);
 
   // ── Actions ──
   const patchSettings = async (patch: Partial<AgentConfig>) => {
@@ -288,7 +276,7 @@ export function AdminTranslationAgent() {
         body: JSON.stringify(patch),
       });
       const body = await res.json().catch(() => null);
-      // 0.6.65 — res.ok is the ONLY success signal (see addKey below).
+      // 0.6.65 — res.ok is the ONLY success signal for this endpoint.
       if (res.ok) {
         toast.success(t('trAgentSaved') as any);
         await loadSettings();
@@ -306,7 +294,7 @@ export function AdminTranslationAgent() {
     try {
       const res = await apiFetch('/api/translation-agent/process-now', { method: 'POST' });
       const body = await res.json().catch(() => null);
-      // 0.6.65 — res.ok is the ONLY success signal (see addKey below).
+      // 0.6.65 — res.ok is the ONLY success signal for this endpoint.
       if (res.ok) {
         const stats = unwrapPayload<{ stats?: { ran?: boolean; textJobs?: number; categoryJobs?: number } }>(body)?.stats ?? {};
         if (stats.ran) {
@@ -376,7 +364,7 @@ export function AdminTranslationAgent() {
         body: JSON.stringify({ targetText: editText.trim() }),
       });
       const body = await res.json().catch(() => null);
-      // 0.6.65 — res.ok is the ONLY success signal (see addKey below).
+      // 0.6.65 — res.ok is the ONLY success signal for this endpoint.
       if (res.ok) {
         toast.success(t('trAgentSaved') as any);
         setEditEntry(null);
@@ -394,7 +382,7 @@ export function AdminTranslationAgent() {
     try {
       const res = await apiFetch(`/api/translation-agent/dictionary/${id}`, { method: 'DELETE' });
       const body = await res.json().catch(() => null);
-      // 0.6.65 — res.ok is the ONLY success signal (see addKey below).
+      // 0.6.65 — res.ok is the ONLY success signal for this endpoint.
       if (res.ok) {
         toast.success(t('trAgentEntryDeleted') as any);
         await loadEntries(entriesPage);
@@ -405,85 +393,6 @@ export function AdminTranslationAgent() {
       toast.error(t('error'));
     }
     setDeleteEntryId(null);
-  };
-
-  const addKey = async () => {
-    if (!keyForm.label.trim() || (keyForm.provider === 'openai-compatible' && (!keyForm.apiKey.trim() || !keyForm.baseUrl.trim()))) {
-      toast.error(t('trAgentKeyMissingFields') as any);
-      return;
-    }
-    setSavingKey(true);
-    try {
-      const res = await apiFetch('/api/translation-agent/keys', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(keyForm),
-      });
-      const body = await res.json().catch(() => null);
-      /**
-       * 0.6.65 — THE "حدث خطأ on add" ROOT CAUSE: apiClient.parseResponse
-       * strips the `{ success, data }` envelope for small bodies (a `data`
-       * field + ≤3 top-level keys), so the 201 response arrived as `{ id }`
-       * and `data?.success` was undefined → the generic error toast fired
-       * WHILE the key was actually created (the exact "حدث خطأ + the key
-       * got registered anyway" report). res.ok is the ONLY success signal;
-       * error text comes from the raw non-ok body (never stripped).
-       */
-      if (res.ok) {
-        toast.success(t('trAgentKeyAdded') as any);
-        setAddKeyOpen(false);
-        setKeyForm({ label: '', provider: 'zai', baseUrl: '', apiKey: '' });
-        await loadKeys();
-        await loadSettings();
-      } else {
-        toast.error(String(errTextOf(body) || t('error')));
-      }
-    } catch {
-      toast.error(t('error'));
-    }
-    setSavingKey(false);
-  };
-
-  const testKey = async (id: string) => {
-    setTestingKeyId(id);
-    try {
-      const res = await apiFetch(`/api/translation-agent/keys/${id}/test`, { method: 'POST' });
-      const body = await res.json().catch(() => null);
-      // 0.6.65 — res.ok is the ONLY success signal; the test result IS the
-      // stripped payload ({ ok, message, sample }) — no nested .data anymore.
-      if (res.ok) {
-        const result = unwrapPayload<{ ok?: boolean; message?: string; sample?: string }>(body) ?? {};
-        if (result.ok) {
-          toast.success((t('trAgentKeyTestOk') as any as string) + (result.sample ? ` — "${String(result.sample).slice(0, 60)}"` : ''));
-        } else {
-          toast.error(`${t('trAgentKeyTestFail') as any}: ${String(result.message || '')}`);
-        }
-        await loadKeys();
-      } else {
-        toast.error(String(errTextOf(body) || t('error')));
-      }
-    } catch {
-      toast.error(t('error'));
-    }
-    setTestingKeyId(null);
-  };
-
-  const deleteKey = async (id: string) => {
-    try {
-      const res = await apiFetch(`/api/translation-agent/keys/${id}`, { method: 'DELETE' });
-      const body = await res.json().catch(() => null);
-      // 0.6.65 — res.ok is the ONLY success signal (see addKey below).
-      if (res.ok) {
-        toast.success(t('trAgentKeyDeleted') as any);
-        await loadKeys();
-        await loadSettings();
-      } else {
-        toast.error(String(errTextOf(body) || t('error')));
-      }
-    } catch {
-      toast.error(t('error'));
-    }
-    setDeleteKeyId(null);
   };
 
   const statusBadge = (status: string, job?: JobRow) => {
@@ -516,16 +425,31 @@ export function AdminTranslationAgent() {
       titleKey={'trAgentTitle' as TranslationKeys}
       descKey={'trAgentDesc' as TranslationKeys}
     >
+      {/* ── Moved pointer: agent API keys now live in AI Services Manager (0.6.153) ── */}
+      <Card className="border-amber-200 dark:border-amber-900/40 bg-amber-50/60 dark:bg-amber-950/20">
+        <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+          <KeyRound className="h-5 w-5 text-amber-600 shrink-0" />
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-semibold">{banner.title}</p>
+            <p className="text-xs text-muted-foreground">{banner.desc}</p>
+          </div>
+          <Button
+            size="sm"
+            className="shrink-0"
+            onClick={() => { window.location.hash = '#/admin/ai-services-manager'; }}
+          >
+            {banner.cta}
+          </Button>
+        </CardContent>
+      </Card>
+
       <Tabs defaultValue="agent" className="space-y-4">
-        <TabsList className="grid grid-cols-3 w-full sm:w-auto sm:inline-grid">
+        <TabsList className="grid grid-cols-2 w-full sm:w-auto sm:inline-grid">
           <TabsTrigger value="agent" className="gap-1.5 text-xs sm:text-sm">
             <Bot className="h-4 w-4" />{t('trAgentTabAgent')}
           </TabsTrigger>
           <TabsTrigger value="dictionary" className="gap-1.5 text-xs sm:text-sm">
             <BookA className="h-4 w-4" />{t('trAgentTabDictionary')}
-          </TabsTrigger>
-          <TabsTrigger value="keys" className="gap-1.5 text-xs sm:text-sm">
-            <KeyRound className="h-4 w-4" />{t('trAgentTabKeys')}
           </TabsTrigger>
         </TabsList>
 
@@ -842,84 +766,6 @@ export function AdminTranslationAgent() {
           </Card>
         </TabsContent>
 
-        {/* ── Tab 3: API Keys ── */}
-        <TabsContent value="keys" className="space-y-4">
-          <Card className="border-0 shadow-lg shadow-black/5 dark:shadow-black/20">
-            <CardContent className="p-5 space-y-4">
-              <div className="flex items-start justify-between gap-3">
-                <p className="text-xs text-muted-foreground leading-relaxed flex-1">{t('trAgentKeysHint')}</p>
-                <Button size="sm" className="gap-1.5 bg-teal-600 hover:bg-teal-700 text-white shrink-0" onClick={() => setAddKeyOpen(true)}>
-                  <Plus className="h-4 w-4" />{t('trAgentKeyAdd')}
-                </Button>
-              </div>
-
-              {keysLoading ? (
-                <div className="space-y-3">{[...Array(2)].map((_, i) => <Skeleton key={i} className="h-16 w-full" />)}</div>
-              ) : !keys || keys.length === 0 ? (
-                <div className="rounded-xl border border-dashed p-6 text-center space-y-2">
-                  <Sparkles className="h-6 w-6 mx-auto text-teal-500" />
-                  <p className="text-xs text-muted-foreground">{t('trAgentKeysEmpty')}</p>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {keys.map((key) => (
-                    <div key={key.id} className="rounded-xl border p-3 space-y-2">
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <KeyRound className="h-4 w-4 text-teal-600 shrink-0" />
-                          <span className="text-sm font-medium truncate">{key.label}</span>
-                          <Badge variant="outline" className="text-[10px] shrink-0">{key.provider === 'zai' ? 'GLM SDK' : 'OpenAI-compatible'}</Badge>
-                          {key.provider === 'openai-compatible' && key.model && (
-                            <Badge variant="outline" className="text-[10px] font-mono shrink-0" dir="ltr">{key.model}</Badge>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <Switch
-                            checked={key.isActive}
-                            onCheckedChange={(v) => {
-                              void (async () => {
-                                await apiFetch(`/api/translation-agent/keys/${key.id}`, {
-                                  method: 'PATCH',
-                                  headers: { 'Content-Type': 'application/json' },
-                                  body: JSON.stringify({ isActive: v }),
-                                });
-                                await loadKeys();
-                              })();
-                            }}
-                            aria-label={key.label}
-                          />
-                          <Button
-                            variant="outline" size="sm" className="h-7 gap-1 text-xs"
-                            disabled={testingKeyId === key.id}
-                            onClick={() => void testKey(key.id)}
-                          >
-                            {testingKeyId === key.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
-                            {t('trAgentKeyTest')}
-                          </Button>
-                          <Button
-                            variant="ghost" size="sm" className="h-7 w-7 p-0 text-red-500 hover:text-red-600"
-                            onClick={() => setDeleteKeyId(key.id)}
-                            aria-label={t('delete') as any}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2 text-[11px] text-muted-foreground flex-wrap" dir="ltr">
-                        <span className="font-mono">{key.maskedKey}</span>
-                        {key.baseUrl && <span className="truncate">· {key.baseUrl}</span>}
-                        <span>· {t('trAgentLastTest')}: {timeAgo(key.lastTestAt, lang)}</span>
-                        {key.lastTestOk === true && <CheckCircle2 className="h-3 w-3 text-emerald-500" />}
-                        {key.lastTestOk === false && <XCircle className="h-3 w-3 text-red-500" />}
-                        {key.lastTestMessage && <span className="truncate max-w-[200px]" title={key.lastTestMessage}>· {key.lastTestMessage}</span>}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        </TabsContent>
       </Tabs>
 
       {/* Edit dictionary entry dialog */}
@@ -945,62 +791,6 @@ export function AdminTranslationAgent() {
         </DialogContent>
       </Dialog>
 
-      {/* Add API key dialog */}
-      <Dialog open={addKeyOpen} onOpenChange={setAddKeyOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>{t('trAgentKeyAdd')}</DialogTitle>
-            <DialogDescription>{t('trAgentKeyAddHint')}</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3">
-            <div className="space-y-1.5">
-              <Label className="text-xs">{t('trAgentKeyLabel')}</Label>
-              <Input value={keyForm.label} onChange={(e) => setKeyForm((f) => ({ ...f, label: e.target.value }))} maxLength={60} />
-            </div>
-            <div className="space-y-1.5">
-              <Label className="text-xs">{t('trAgentKeyProvider')}</Label>
-              <Select value={keyForm.provider} onValueChange={(v) => setKeyForm((f) => ({ ...f, provider: v }))}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="zai">GLM SDK ({t('trAgentProviderZai')})</SelectItem>
-                  <SelectItem value="openai-compatible">OpenAI-compatible</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            {keyForm.provider === 'openai-compatible' && (
-              <div className="space-y-1.5">
-                <Label className="text-xs">{t('trAgentKeyBaseUrl')}</Label>
-                <Input value={keyForm.baseUrl} onChange={(e) => setKeyForm((f) => ({ ...f, baseUrl: e.target.value }))} dir="ltr" placeholder="https://api.z.ai/api/paas/v4" />
-              </div>
-            )}
-            <div className="space-y-1.5">
-              <Label className="text-xs">{t('trAgentKeyModel')}</Label>
-              {/* 0.6.64 — display-only: the model is PINNED server-side in
-                  ALL cases (glm-4.7-flash, the free flash tier on api.z.ai);
-                  there is no model input to get wrong anymore. */}
-              <Input value="glm-4.7-flash" readOnly dir="ltr" className="font-mono bg-muted/50 cursor-default" aria-readonly />
-            </div>
-            <div className="space-y-1.5">
-              <Label className="text-xs">{t('trAgentKeyValue')}</Label>
-              <Input
-                type="password"
-                value={keyForm.apiKey}
-                onChange={(e) => setKeyForm((f) => ({ ...f, apiKey: e.target.value }))}
-                dir="ltr"
-                placeholder={keyForm.provider === 'zai' ? t('trAgentKeyZaiOptional') as any : 'sk-…'}
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setAddKeyOpen(false)}>{t('cancel')}</Button>
-            <Button onClick={addKey} disabled={savingKey} className="gap-1.5">
-              {savingKey ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-              {t('save')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
       {/* Delete dictionary entry confirm */}
       <AlertDialog open={!!deleteEntryId} onOpenChange={(open) => { if (!open) setDeleteEntryId(null); }}>
         <AlertDialogContent>
@@ -1017,21 +807,6 @@ export function AdminTranslationAgent() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Delete API key confirm */}
-      <AlertDialog open={!!deleteKeyId} onOpenChange={(open) => { if (!open) setDeleteKeyId(null); }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('trAgentDeleteKeyTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>{t('trAgentDeleteKeyDesc')}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
-            <AlertDialogAction className="bg-red-600 hover:bg-red-700 text-white" onClick={() => deleteKeyId && void deleteKey(deleteKeyId)}>
-              {t('delete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </AdminAgenciesManagementSectionPage>
   );
 }

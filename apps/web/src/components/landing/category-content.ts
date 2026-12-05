@@ -4,7 +4,13 @@
  * One entry per public category landing page (#/category/<slug>). Everything
  * the CategoryLanding component renders comes from here: name, accent colors
  * (STATIC Tailwind class strings — never interpolate class fragments), the
- * trilingual fun copy (hero, pain points, benefits, steps, fun fact, quote).
+ * trilingual fun copy (hero, scenario chapters, benefits, steps, fun fact,
+ * quote).
+ *
+ * 0.6.153 — `scenario` tells ONE DAY in the life of a typical Algerian
+ * customer: three chapters, each pairing the everyday problem (issue scene)
+ * with how BLASTI solves it (fix scene), every scene with its own animated
+ * illustration under public/landing/scenarios/.
  *
  * Slugs map onto the AgencyCategory dictionary:
  *   doctors → DOCTOR    clinics → CLINIC    lawyers → LAW_FIRM
@@ -40,6 +46,25 @@ export interface CategoryAccent {
   chipBg: string;
 }
 
+/**
+ * 0.6.153 — one chapter of the landing "scenario": a real everyday moment
+ * (issue) and the same moment with BLASTI (fix), each with its scene
+ * illustration (1152×864 PNG under public/landing/scenarios/).
+ */
+export interface CategoryScenarioChapter {
+  /** 1-based chapter number (rendered as the big numbered badge). */
+  chapter: number;
+  /** The everyday problem, trilingual. */
+  issueTitle: L;
+  issueText: L;
+  /** How BLASTI solves it, trilingual. */
+  fixTitle: L;
+  fixText: L;
+  /** Scene images: the "before" and the "with BLASTI" moments. */
+  issueImage: string;
+  fixImage: string;
+}
+
 export interface CategoryLandingDef {
   slug: string;
   dictionarySlug: string;
@@ -62,10 +87,21 @@ export interface CategoryLandingDef {
   heroTitle: L;
   heroSubtitle: L;
   pains: Array<{ title: L; text: L }>;
+  /**
+   * 0.6.153 — the scenario section (the heart of the page): three chapters
+   * of issue→fix scenes with animated illustrations. Optional: when absent
+   * or empty the landing falls back to the classic pains cards.
+   */
+  scenario?: CategoryScenarioChapter[];
   benefits: Array<{ title: L; text: L }>;
   steps: Array<{ title: L; text: L }>;
   funFact: L;
   quote: { text: L; author: L };
+}
+
+/** Path helper for the scenario illustrations (public/landing/scenarios/). */
+function scenarioImg(slug: string, chapter: number, kind: 'issue' | 'fix'): string {
+  return `/landing/scenarios/${slug}-${chapter}-${kind}.png`;
 }
 
 // ─── Doctors ─────────────────────────────────────────────────────────────────
@@ -174,6 +210,59 @@ const DOCTORS: CategoryLandingDef = {
     text: { ar: 'قاعة الانتظار صارت أخفض من صوت هاتفي أخيراً.', fr: 'Ma salle d\u2019attente est enfin plus silencieuse que mon téléphone.', en: 'My waiting room is finally quieter than my phone.' },
     author: { ar: 'طبيب عام — الجزائر العاصمة', fr: 'Médecin généraliste — Alger', en: 'General practitioner — Algiers' },
   },
+  scenario: [
+    {
+      chapter: 1,
+      issueTitle: { ar: 'طابور الفجر على الدرج', fr: 'La file de l\u2019aube sur les marches', en: 'The dawn line on the stairs' },
+      issueText: {
+        ar: 'السادسة صباحاً والشمس ما زالت نائمة، لكن السلم أمام العيادة ممتلئ منذ وقت مبكر: مرضى بالأغطية، فناجين قهوة، وسباق صامت على الباب قبل أن يُفتح.',
+        fr: '6 h du matin, le soleil dort encore, mais l\u2019escalier du cabinet est déjà plein : patients sous couvertures, cafés refroidis et course silencieuse vers la porte.',
+        en: '6 AM, the sun is still asleep, but the clinic stairs are already full: patients in blankets, cold coffee cups, and a silent race for the door.',
+      },
+      fixTitle: { ar: 'التذكرة من تحت الغطاء', fr: 'Le ticket depuis sous la couverture', en: 'A ticket from under the blanket' },
+      fixText: {
+        ar: 'بلال لم يلمس حذاءه بعد: من فراشه، بضغطة واحدة، يأخذ تذكرة افتراضية ويظهر رقمه على شاشة هاتفه — والسلم ينام هادئاً.',
+        fr: 'Bilal n\u2019a pas encore touché ses chaussures : depuis son lit, un clic lui prend un ticket virtuel et affiche sa position sur l\u2019écran — et l\u2019escalier dort tranquille.',
+        en: 'Bilal hasn\u2019t touched his shoes yet: from his bed, one tap takes a virtual ticket and shows his spot on screen — the stairs sleep in peace.',
+      },
+      issueImage: scenarioImg('doctors', 1, 'issue'),
+      fixImage: scenarioImg('doctors', 1, 'fix'),
+    },
+    {
+      chapter: 2,
+      issueTitle: { ar: 'قاعة بلا كرسي فارغ', fr: 'Une salle sans une seule chaise libre', en: 'A room with no free chair' },
+      issueText: {
+        ar: 'كل كرسي محجوز وواقفون على الحائط، والسؤال نفسه يقاطع كل دقيقتين: «كم قبلي؟» — والأرقام الورقية ليست جواباً.',
+        fr: 'Chaque chaise est prise, des gens appuyés au mur, et la même question toutes les deux minutes : « Combien avant moi ? » — le papier ne répond pas.',
+        en: 'Every chair taken, folks leaning on the wall, and the same question every two minutes: “How many before me?” — paper tickets don\u2019t answer.',
+      },
+      fixTitle: { ar: 'الطابور حيّ في مطبخه', fr: 'La file en direct dans sa cuisine', en: 'The queue, live, in his kitchen' },
+      fixText: {
+        ar: 'عبد القادر يشرب قهوته في بيته ويرى العدد المتبقي قبله يتحدّث مباشرة. يخرج في الدقيقة المناسبة — فيصل كأن العيادة كانت تنتظره هو.',
+        fr: 'Abdelkader sirote son café chez lui, l\u2019œil sur sa position qui avance en direct. Il sort à la bonne minute — il arrive comme si le cabinet l\u2019attendait, lui.',
+        en: 'Abdelkader sips his coffee at home, watching his spot move up live. He leaves at just the right minute — like the clinic was waiting for him.',
+      },
+      issueImage: scenarioImg('doctors', 2, 'issue'),
+      fixImage: scenarioImg('doctors', 2, 'fix'),
+    },
+    {
+      chapter: 3,
+      issueTitle: { ar: '«ضاع دوري؟!» — ركض إلى الباب', fr: '« Mon tour est passé ?! » — sprint vers la porte', en: '“Did I lose my turn?!” — a sprint to the door' },
+      issueText: {
+        ar: 'خرج لحظة ليشرب ماءً، فسمع اسمه من بعيد: يركض، يتصادم مع الاستقبال، والموظفة تحاول تهدئته — «دورك… ربما ما زال قائماً».',
+        fr: 'Il sort une seconde chercher de l\u2019eau et entend son nom au loin : sprint, collision à l\u2019accueil, et la réceptionniste qui tente de le calmer — « peut-être… ».',
+        en: 'He steps out for a bottle of water and hears his name from afar: sprint, doorway collision, and a receptionist trying to calm him — “maybe it\u2019s still…”.',
+      },
+      fixTitle: { ar: 'إشعار واحد يكفي', fr: 'Une notification suffit', en: 'One notification is enough' },
+      fixText: {
+        ar: 'هاتفه يرن بوضوح: 🔔 «دورك الآن — الكاونتر 2». يمشي بهدوء، يفتح الباب، ويجلس أمام الطبيب بينما الآخرون ما زالوا يترقبون من بعيد.',
+        fr: 'Son téléphone sonne clairement : 🔔 « C\u2019est votre tour — guichet 2 ». Il entre calmement et s\u2019assoit devant le médecin pendant que les autres guettent encore.',
+        en: 'His phone chimes clearly: 🔔 “Your turn now — counter 2.” He walks in calmly and sits with the doctor while the others keep watching from afar.',
+      },
+      issueImage: scenarioImg('doctors', 3, 'issue'),
+      fixImage: scenarioImg('doctors', 3, 'fix'),
+    },
+  ],
 };
 
 // ─── Clinics ─────────────────────────────────────────────────────────────────
@@ -282,6 +371,59 @@ const CLINICS: CategoryLandingDef = {
     text: { ar: 'الاستقبال صار يبتسم. هذا مؤشر أداء جديد عندنا.', fr: 'L\u2019accueil sourit maintenant. C\u2019est notre nouvel indicateur de performance.', en: 'The front desk smiles now. That\u2019s our new performance indicator.' },
     author: { ar: 'مديرة عيادة متعددة الخدمات — وهران', fr: 'Directrice de clinique pluridisciplinaire — Oran', en: 'Manager, multi-service clinic — Oran' },
   },
+  scenario: [
+    {
+      chapter: 1,
+      issueTitle: { ar: 'ثلاثة ممرات ووجه تائه', fr: 'Trois couloirs, un visiteur perdu', en: 'Three corridors, one lost visitor' },
+      issueText: {
+        ar: '«أين التحاليل؟ الأشعة فوق أم تحت؟» الزائر يدور رأسه بين ثلاثة ممرات عند الاستقبال، والطابور يطول خلفه بينما يتلقى التوجيهات.',
+        fr: '« Le labo, c\u2019est où ? L\u2019imagerie en haut ou en bas ? » Le visiteur pivote la tête entre trois couloirs, et la file s\u2019allonge derrière lui.',
+        en: '“Where\u2019s the lab? Imaging up or down?” The visitor\u2019s head spins between three corridors while the queue grows behind him.',
+      },
+      fixTitle: { ar: 'التطبيق يوجّهه بدل الاستقبال', fr: 'L\u2019appli l\u2019oriente à la place de l\u2019accueil', en: 'The app routes him, not the receptionist' },
+      fixText: {
+        ar: 'يختار «تحاليل» في التطبيق، فيفتح له طابور المختبر مباشرة مع إشارة واضحة إلى القسم الصحيح — لا أسئلة عند الاستقبال، ولا ممر خاطئ.',
+        fr: 'Il choisit « analyses » dans l\u2019appli : la file du labo s\u2019ouvre aussitôt, flèche vers le bon service — ni question, ni couloir raté.',
+        en: 'He taps “Lab tests” in the app: the lab queue opens instantly, arrow pointing to the right department — no questions, no wrong corridor.',
+      },
+      issueImage: scenarioImg('clinics', 1, 'issue'),
+      fixImage: scenarioImg('clinics', 1, 'fix'),
+    },
+    {
+      chapter: 2,
+      issueTitle: { ar: 'ورقة تحوم… ثم تختفي', fr: 'Un ticket qui s\u2019envole… puis disparaît', en: 'A ticket that flies… then vanishes' },
+      issueText: {
+        ar: 'تذكرة رقم 47 تطير من يد، أخرى تبقى في جاكيت الشتاء، وثالثة في جيب طفل. في الصالة، أصابع تنقب في الجيوب بحثاً عن أرقام ضائعة.',
+        fr: 'Le ticket n° 47 s\u2019envole, un autre reste dans la veste d\u2019hiver, un troisième au fond de la poche d\u2019un enfant — et des doigts fouillent partout.',
+        en: 'Ticket #47 flies off, one stays in a winter jacket, another in a kid\u2019s pocket — and fingers dig through pockets everywhere.',
+      },
+      fixTitle: { ar: 'التذكرة رقمية لا تضيع', fr: 'Un ticket numérique qui ne se perd pas', en: 'A digital ticket can\u2019t get lost' },
+      fixText: {
+        ar: 'تذكرته تسكن في التطبيق: رقمها وترتيبها ووقتها المتوقع — وعندما يقترب دوره يهتز هاتفه قبل أن يهتز أي ورق.',
+        fr: 'Son ticket vit dans l\u2019appli : numéro, position, heure estimée — et quand le tour approche, le téléphone vibre avant n\u2019importe quel papier.',
+        en: 'His ticket lives in the app: number, position, estimated time — and when his turn nears, the phone buzzes before any paper would.',
+      },
+      issueImage: scenarioImg('clinics', 2, 'issue'),
+      fixImage: scenarioImg('clinics', 2, 'fix'),
+    },
+    {
+      chapter: 3,
+      issueTitle: { ar: '«هل الزحام الآن؟» — المكالمة العاشرة', fr: '« C\u2019est bondé là-bas ? » — dixième appel', en: '“Is it crowded now?” — the tenth call' },
+      issueText: {
+        ar: 'استقبال المركز يرفع السماعة للمرة العاشرة قبل العاشرة صباحاً: «هل الزحام؟ كم الانتظار؟» — ولا جواب يطمئن أحداً على الهاتف.',
+        fr: 'L\u2019accueil décroche pour la dixième fois avant 10 h : « C\u2019est bondé ? Ça attend combien ? » — et aucune réponse ne rassure vraiment.',
+        en: 'Reception picks up for the tenth time before 10 AM: “Is it packed? How long?” — and no answer ever truly reassures.',
+      },
+      fixTitle: { ar: 'الحالة الحية قبل الخروج من البيت', fr: 'L\u2019état en direct avant de sortir', en: 'Live status before leaving home' },
+      fixText: {
+        ar: 'الزائر يفتح التطبيق من مطبخه: «المختبر: 8 في الانتظار · الأشعة: هادئ». يقرر متى يخرج — والاستقبال أخيراً يشرب قهوتها وهي ساخنة.',
+        fr: 'Le visiteur ouvre l\u2019appli depuis sa cuisine : « Labo : 8 en attente · Imagerie : tranquille ». Il décide quand partir — l\u2019accueil boit enfin son café chaud.',
+        en: 'He opens the app from his kitchen: “Lab: 8 waiting · Imaging: quiet.” He decides when to leave — reception finally drinks her coffee hot.',
+      },
+      issueImage: scenarioImg('clinics', 3, 'issue'),
+      fixImage: scenarioImg('clinics', 3, 'fix'),
+    },
+  ],
 };
 
 // ─── Lawyers ─────────────────────────────────────────────────────────────────
@@ -390,6 +532,59 @@ const LAWYERS: CategoryLandingDef = {
     text: { ar: 'أول مرة يدخل موكلي ويقول «في الوقت تماماً».', fr: 'Première fois qu\u2019un client entre en disant « pile à l\u2019heure ».', en: 'The first time a client walked in and said “exactly on time.”' },
     author: { ar: 'محامٍ — قسنطينة', fr: 'Avocat — Constantine', en: 'Attorney — Constantine' },
   },
+  scenario: [
+    {
+      chapter: 1,
+      issueTitle: { ar: 'طابور يحمل ملفات', fr: 'Une file qui porte des dossiers', en: 'A queue carrying folders' },
+      issueText: {
+        ar: 'أمام المكتب صفيّة من الموكلين، كل واحد تحت إبطه ملف أسمر وورق يرفرف في الريح — و«من قبلي؟» تسألها الأعين قبل الألسن.',
+        fr: 'Devant l\u2019office, une rangée de clients, chacun un dossier brun sous le bras et des papiers qui claquent au vent — « qui avant moi ? » se lit dans les yeux.',
+        en: 'Outside the office, a line of clients, each with a brown folder under the arm, papers flapping in the wind — “who\u2019s ahead of me?” written in their eyes.',
+      },
+      fixTitle: { ar: 'التذكرة من داخل البيت', fr: 'Le ticket depuis son propre bureau', en: 'A ticket from his own desk' },
+      fixText: {
+        ar: 'السيد حمدي يرتّب أوراقه على طاولته، يأخذ تذكرة افتراضية من هاتفه ويقرأ ترتيبه وهو ما زال في بيته — لا في الشارع.',
+        fr: 'Me Hamdi range ses papiers sur sa table, prend un ticket virtuel au téléphone et lit sa position… chez lui, pas dans la rue.',
+        en: 'Me Hamdi sorts his papers at his desk, takes a virtual ticket on his phone and reads his spot — at home, not in the street.',
+      },
+      issueImage: scenarioImg('lawyers', 1, 'issue'),
+      fixImage: scenarioImg('lawyers', 1, 'fix'),
+    },
+    {
+      chapter: 2,
+      issueTitle: { ar: '«ارجع غداً» — رحلة بلا ثمرة', fr: '« Revenez demain » — un trajet pour rien', en: '“Come back tomorrow” — a trip for nothing' },
+      issueText: {
+        ar: 'عبر المدينة تحت الشمس الحارقة، الملف تحت الإبط، ليقول له الموظف: «وثيقة ناقصة… ارجع غداً». يوم كامل ذهب في الطريق لا في القضية.',
+        fr: 'Traverser la ville sous le soleil, dossier sous le bras, pour entendre : « il manque une pièce… revenez demain ». Une journée perdue en trajet, pas en dossier.',
+        en: 'Crossing town under the burning sun, folder under the arm, only to hear: “a document is missing… come back tomorrow.” A whole day spent commuting, not case-working.',
+      },
+      fixTitle: { ar: 'الإشعار يوفّر الرحلة', fr: 'La notification évite le trajet', en: 'The notification saves the trip' },
+      fixText: {
+        ar: 'حين تجهز الوثيقة أو يحين دوره، يصله إشعار واضح: «ملفك جاهز — غداً 10:30». لا رحلة بلا سبب، ولا شمس فوق الرأس بلا داعٍ.',
+        fr: 'Quand la pièce est prête ou que son tour approche, une notification claire arrive : « votre dossier est prêt — demain 10 h 30 ». Zéro trajet inutile.',
+        en: 'When the document is ready or his turn nears, a clear notification arrives: “your file is ready — tomorrow 10:30.” Zero wasted trips, zero sun for nothing.',
+      },
+      issueImage: scenarioImg('lawyers', 2, 'issue'),
+      fixImage: scenarioImg('lawyers', 2, 'fix'),
+    },
+    {
+      chapter: 3,
+      issueTitle: { ar: 'مكتب مغطى بالملاحظات اللاصقة', fr: 'Un bureau enseveli sous les post-it', en: 'A desk buried in sticky notes' },
+      issueText: {
+        ar: 'ورقة لاصقة على كل زاوية، تقويم ورقي مليء بالشطب، وسكرتيرة تسأل كل موكِل: «متى كان موعدك بالضبط؟» — الذاكرة ليست نظاماً.',
+        fr: 'Un post-it à chaque coin, un calendrier papier raturé, et une secrétaire qui demande : « c\u2019était pour quelle heure, déjà ? » — la mémoire n\u2019est pas un système.',
+        en: 'A sticky note on every corner, a paper calendar full of crossings-out, and a secretary asking “what time was it, again?” — memory is not a system.',
+      },
+      fixTitle: { ar: 'تقويم رقمي نظيف وواضح', fr: 'Un calendrier numérique limpide', en: 'A clean digital calendar' },
+      fixText: {
+        ar: 'حجوزات المكتب كلها في شاشة واحدة: الفتحات الفارغة مضاءة بالأخضر، والسكرتيرة تنظر وتستدعي — لا ورقة تسقط من الطاولة بعد اليوم.',
+        fr: 'Toutes les réservations sur un seul écran : les créneaux libres brillent en vert, la secrétaire regarde et appelle — plus aucun papier qui s\u2019envole.',
+        en: 'All reservations on one screen: open slots glow green, the secretary looks and calls — no more papers falling off the desk.',
+      },
+      issueImage: scenarioImg('lawyers', 3, 'issue'),
+      fixImage: scenarioImg('lawyers', 3, 'fix'),
+    },
+  ],
 };
 
 // ─── Barbers ─────────────────────────────────────────────────────────────────
@@ -498,6 +693,59 @@ const BARBERS: CategoryLandingDef = {
     text: { ar: 'السبت صار يشبه بقية الأسبوع… ومداخيلي تعترف بذلك.', fr: 'Le samedi ressemble enfin aux autres jours… et mon chiffre d\u2019affaires approuve.', en: 'Saturday finally feels like any other day… and my revenue agrees.' },
     author: { ar: 'حلاق — سطيف', fr: 'Barbier — Sétif', en: 'Barber — Sétif' },
   },
+  scenario: [
+    {
+      chapter: 1,
+      issueTitle: { ar: 'زحام الجمعة في حارة المدينة', fr: 'Le rush du vendredi dans la ruelle', en: 'The Friday rush in the medina alley' },
+      issueText: {
+        ar: 'ليلة العيد، الصف أمام الصالون يصل إلى الحانوت المجاور: شباب بأفواه مستعجلة، أمهات يحملن أطفالاً — وساعة كاملة تحت الشمس.',
+        fr: 'La veille de l\u2019Aïd, la file devant le salon touche la boutique d\u2019à côté : jeunes impatients, mamans avec enfants — une heure entière au soleil.',
+        en: 'The night before Eid, the line reaches the next shop: impatient guys, moms holding kids — a full hour in the sun.',
+      },
+      fixTitle: { ar: 'حجز من البيت… مع كأس شاي', fr: 'Une réservation depuis la maison… thé inclus', en: 'Booking from home… mint tea included' },
+      fixText: {
+        ar: 'كريم يحجز موعده من الأريكة وكأس الشاي في يده: «دورك غداً على الساعة الخامسة». الجمعة صارت للاستجمام لا للاصطفاف.',
+        fr: 'Karim réserve depuis le canapé, un thé à la menthe à la main : « votre créneau demain 17 h ». Le vendredi redevient détente, pas attente.',
+        en: 'Karim books from the couch, mint tea in hand: “your slot, tomorrow 5 PM.” Friday is for relaxing again, not queueing.',
+      },
+      issueImage: scenarioImg('barbers', 1, 'issue'),
+      fixImage: scenarioImg('barbers', 1, 'fix'),
+    },
+    {
+      chapter: 2,
+      issueTitle: { ar: 'بنش الانتظار: أطفال يبكون', fr: 'Le banc d\u2019attente : enfants en larmes', en: 'The waiting bench: crying kids' },
+      issueText: {
+        ar: 'بنش واحد وثلاثة عشر جالساً؛ طفلٌ ملّ من الانتظار بدأ يبكي، والباب يُفتح كل دقيقة ليزيد الازدحام.',
+        fr: 'Un banc pour treize personnes ; un enfant, ennuyé d\u2019attendre, finit par pleurer, et chaque ouverture de porte apporte encore du monde.',
+        en: 'One bench, thirteen seated; a kid bored of waiting starts crying, and every door swing brings more waiting.',
+      },
+      fixTitle: { ar: 'يدخل في توقيته… إلى الكرسي مباشرة', fr: 'Il arrive à l\u2019heure… et file au fauteuil', en: 'He arrives on time… straight to the chair' },
+      fixText: {
+        ar: 'يوسف يصل في الدقيقة المحددة فيجلس على كرسي الحلاقة مباشرة: لا بنش مزدحم ولا طفل يبكي — الصالون هادئ والماكينة تتكلم.',
+        fr: 'Youssef arrive à la minute choisie et s\u2019installe directement au fauteuil : ni banc bondé ni enfant en larmes — le salon est calme, la tondeuse parle.',
+        en: 'Youssef arrives at his exact minute and goes straight to the chair: no crowded bench, no crying kid — the shop is calm, the clippers do the talking.',
+      },
+      issueImage: scenarioImg('barbers', 2, 'issue'),
+      fixImage: scenarioImg('barbers', 2, 'fix'),
+    },
+    {
+      chapter: 3,
+      issueTitle: { ar: '«التالي!» — والدفتر الممزق', fr: '« Le suivant ! » — et le carnet déchiré', en: '“Next!” — and the torn notebook' },
+      issueText: {
+        ar: 'الحلاق يرفع صوته فوق ضجيج الماكينات: «التالي!» — ثم يقلّب دفتراً ورقياً ممزقاً يبحث عن ترتيب ضاع منذ الصباح.',
+        fr: 'Le barbier crie par-dessus les tondeuses : « Le suivant ! » — puis fouille un carnet déchiré où l\u2019ordre s\u2019est perdu dès le matin.',
+        en: 'The barber shouts over the clippers: “Next!” — then flips through a torn notebook where the order got lost since morning.',
+      },
+      fixTitle: { ar: 'ضغطة على التابلت… والاسم يُنادى', fr: 'Un clic sur la tablette… et le nom est appelé', en: 'One tap on the tablet… the name is called' },
+      fixText: {
+        ar: 'على التابلت قائمة مرتبة بالأسماء والأوقات؛ ضغطة واحدة فيصل «دورك يا محمد» إلى هاتف صاحبه — والصالون أخيراً منظّم.',
+        fr: 'Sur la tablette, une liste ordonnée ; un clic et « c\u2019est votre tour, Mohamed » arrive sur le téléphone du client — le salon est enfin organisé.',
+        en: 'On the tablet sits one tidy list; one tap and “your turn, Mohamed” lands on his phone — the shop finally runs organized.',
+      },
+      issueImage: scenarioImg('barbers', 3, 'issue'),
+      fixImage: scenarioImg('barbers', 3, 'fix'),
+    },
+  ],
 };
 
 // ─── Banks ───────────────────────────────────────────────────────────────────
@@ -606,6 +854,59 @@ const BANKS: CategoryLandingDef = {
     text: { ar: 'الصالة صارت تُشبه المكتبة أكثر من سوق يوم الأحد.', fr: 'Le hall ressemble enfin à une bibliothèque plutôt qu\u2019au souk du dimanche.', en: 'The hall finally resembles a library instead of a Sunday market.' },
     author: { ar: 'مدير وكالة بنكية — البليدة', fr: 'Directeur d\u2019agence bancaire — Blida', en: 'Branch manager — Blida' },
   },
+  scenario: [
+    {
+      chapter: 1,
+      issueTitle: { ar: 'قبل رفع الستارة', fr: 'Avant le lever du rideau', en: 'Before the shutters open' },
+      issueText: {
+        ar: 'الفجر، والصف أمام البنك يطول: كبار السن بحقائبهم، وموظفون يوازنون بين البطاقة والوقت — والجميع يراقب الستارة المعدنية التي لا تتحرك.',
+        fr: 'À l\u2019aube, la file s\u2019allonge devant la banque : seniors avec leurs sacs, employés qui négocient avec leur montre — tous fixent le rideau métallique immobile.',
+        en: 'At dawn, the line grows in front of the bank: seniors with their bags, employees racing the clock — all staring at the motionless metal shutter.',
+      },
+      fixTitle: { ar: 'رقمك من طاولة الفطور', fr: 'Votre numéro depuis la table du petit-déjeuner', en: 'Your number from the breakfast table' },
+      fixText: {
+        ar: 'السيدة أمينة تأخذ رقمها من التطبيق وهي على الطاولة: «أنت رقم 12، ثلاثة من قبلك». تخرج من البيت بعد الفطور بهدوء تام.',
+        fr: 'Mme Amina prend son numéro depuis l\u2019appli, à table : « vous êtes n° 12, trois devant vous ». Elle sort de chez elle l\u2019esprit tranquille.',
+        en: 'Mrs. Amina takes her number from the app at the table: “you\u2019re #12, three ahead of you.” She leaves home after breakfast, completely at ease.',
+      },
+      issueImage: scenarioImg('banks', 1, 'issue'),
+      fixImage: scenarioImg('banks', 1, 'fix'),
+    },
+    {
+      chapter: 2,
+      issueTitle: { ar: 'ورقة صغيرة… وذوبان في الصالة', fr: 'Un minuscule ticket… et la panique au hall', en: 'A tiny ticket… and hallway panic' },
+      issueText: {
+        ar: 'تذكرة الرقم اختلطت بفاتورة الغاز في الجيب. ينادون الرقم 31 — لا أحد يجيب. يفتش الجيوب بيد سريعة والرقم يُنادى للمرة الثالثة.',
+        fr: 'Le ticket s\u2019est mêlé à la facture de gaz dans la poche. On appelle le n° 31 — personne. Les mains fouillent, et l\u2019appel se répète pour la troisième fois.',
+        en: 'The ticket got mixed with the gas bill in his pocket. They call #31 — no answer. Hands dig as the number is called a third time.',
+      },
+      fixTitle: { ar: 'اهتزاز الهاتف يقودك إلى الكاونتر', fr: 'La vibration du téléphone guide jusqu\u2019au guichet', en: 'The phone buzz leads to the counter' },
+      fixText: {
+        ar: 'الهاتف يهتز برسالة واضحة: «رقمك — الكاونتر 4». ينهض بهدوء، يبتسم، ويصل إلى الكاونتر الصحيح من أول مرة.',
+        fr: 'Le téléphone vibre avec un message clair : « votre tour — guichet 4 ». Il se lève tranquillement, sourit, et atteint le bon guichet du premier coup.',
+        en: 'The phone buzzes with a clear message: “your turn — counter 4.” He rises calmly, smiles, and reaches the right counter on the first try.',
+      },
+      issueImage: scenarioImg('banks', 2, 'issue'),
+      fixImage: scenarioImg('banks', 2, 'fix'),
+    },
+    {
+      chapter: 3,
+      issueTitle: { ar: 'صالة تشبه المتاهة', fr: 'Un hall digne d\u2019un labyrinthe', en: 'A hall like a maze' },
+      issueText: {
+        ar: 'ثلاثة صفوف تتشابك وإشارات متضاربة: «هنا؟ لا، هناك!» — زبون يقف في طابور التحويلات وهو يحتاج التمويل، فيعود إلى النهاية.',
+        fr: 'Trois files entremêlées, des indications contradictoires : « ici ? non, là-bas ! » — un client s\u2019est planté de file pour un crédit : retour à la fin.',
+        en: 'Three tangled lines, conflicting directions: “here? no, over there!” — a client joins transfers while needing a loan: back to the end he goes.',
+      },
+      fixTitle: { ar: 'الشاشة والهاتف يتفقان: هذا كاونترك', fr: 'L\u2019écran et le téléphone d\u2019accord : voici votre guichet', en: 'Screen and phone agree: this is your counter' },
+      fixText: {
+        ar: 'شاشة الصالة وهاتفه يقولان الشيء نفسه: الرقم والكاونتر بوضوح تام. الصفوف تختصر نفسها، والصالة تتنفس أخيراً.',
+        fr: 'L\u2019écran du hall et son téléphone disent la même chose : numéro et guichet, limpides. Les files se raccourcissent, le hall respire enfin.',
+        en: 'The hall screen and his phone say the same thing: number and counter, crystal clear. Lines shorten themselves; the hall finally breathes.',
+      },
+      issueImage: scenarioImg('banks', 3, 'issue'),
+      fixImage: scenarioImg('banks', 3, 'fix'),
+    },
+  ],
 };
 
 // ─── Registry ────────────────────────────────────────────────────────────────

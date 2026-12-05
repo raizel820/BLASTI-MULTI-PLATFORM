@@ -122,6 +122,9 @@ import { logRoutes } from './routes/logs'
 import { serverLogRoutes } from './routes/server-logs'
 // 0.6.61 — AI Translation Agent console (SUPER_ADMIN) + batch scheduler
 import translationAgentRoutes, { startTranslationAgentScheduler } from './routes/translation-agent'
+// 0.6.152 — AI Services Manager (SUPER_ADMIN): provider API keys + AI service
+// bindings (default key+model with fallback) for every AI-consuming service.
+import aiManagerRoutes, { ensureAiServicesSeeded } from './routes/ai-manager'
 import { startBackupScheduler, stopBackupScheduler } from './workers/backup-scheduler'
 import { ensureCategoryDictionary } from './lib/ensure-category-dictionary'
 // UID-0.6.14 — boot-time backfill: every account without a UID gets one
@@ -857,6 +860,7 @@ app.route('/api/diagnostics', diagnosticsRoutes)
 app.route('/api/logs-server', serverLogRoutes)
 // 0.6.61 — AI Translation Agent console (dictionary, keys, settings, queue)
 app.route('/api/translation-agent', translationAgentRoutes)
+app.route('/api/admin/ai-manager', aiManagerRoutes)
 // Task C — Services Management: per-agency-type service policies
 app.route('/api/admin/service-policies', adminServicePolicyRoutes)
 // P0-5: public kiosk walk-in surface (device tokens handled inside)
@@ -1984,6 +1988,13 @@ httpServer.listen(PORT, HOST, async () => {
   // 0.6.61 — AI Translation Agent: dictionary-first batched translation
   // windows (default every 5 minutes). Never blocks boot; failures only log.
   startTranslationAgentScheduler()
+
+  // 0.6.152 — AI Services Manager: ensure every known AI service has its
+  // config row (translation-agent, category-creation, …). Idempotent;
+  // failures only log — the GET endpoints re-ensure lazily.
+  ensureAiServicesSeeded().catch((e) => {
+    console.error('[AI-MANAGER] service registry seeding failed:', e instanceof Error ? e.message : e)
+  })
   // Task 5-a (0.6.120) — Legal & Agreements: seed the four default documents
   // (or refresh still-system-default v1 rows to the current audited master
   // text). Fire-and-forget: every read path re-ensures as a fallback.

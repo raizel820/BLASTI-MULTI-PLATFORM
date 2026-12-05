@@ -27,22 +27,19 @@ import {
   RefreshCw,
   Loader2,
   Save,
-  Eye,
-  EyeOff,
   CheckCircle2,
   XCircle,
   AlertTriangle,
   BarChart3,
   Calendar,
   FileText,
-  Shield,
   Zap,
   Link,
   Copy,
   ArrowRight,
   DollarSign,
   Activity,
-  Key,
+  KeyRound,
   Info,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -66,6 +63,27 @@ const fadeUp = {
   initial: { opacity: 0, y: 12 },
   animate: { opacity: 1, y: 0 },
   transition: { duration: 0.3 },
+};
+
+// 0.6.153 — moved-pointer banner (trilingual, local to this file — the global
+// i18n dictionaries are untouched). The Chargily API/secret keys are edited
+// in the unified AI Services Manager → Platform Keys now.
+const KEY_MOVED_BANNER: Record<'ar' | 'fr' | 'en', { title: string; desc: string; cta: string }> = {
+  ar: {
+    title: 'مفاتيح API أصبحت في مدير خدمات الذكاء الاصطناعي',
+    desc: 'مفتاحا Chargily (API والمفتاح السري) — مثل كل مفاتيح المنصة: SMS، البريد، واتساب، الخرائط، الذكاء الاصطناعي — تُدار من مكان واحد: مدير خدمات الذكاء الاصطناعي ← مفاتيح المنصة.',
+    cta: 'فتح مدير خدمات الذكاء الاصطناعي',
+  },
+  fr: {
+    title: 'Les clés API vivent désormais dans le Gestionnaire des services IA',
+    desc: 'Les clés Chargily (API et secrète) — comme toutes les clés de la plateforme : SMS, e-mail, WhatsApp, Maps, IA — sont gérées au même endroit : Gestionnaire des services IA → Clés de la plateforme.',
+    cta: 'Ouvrir le Gestionnaire des services IA',
+  },
+  en: {
+    title: 'API keys now live in AI Services Manager',
+    desc: 'The Chargily API and secret keys (like all platform keys: SMS, Email, WhatsApp, Maps, AI) are managed in one place: AI Services Manager → Platform Keys.',
+    cta: 'Open AI Services Manager',
+  },
 };
 
 // ─── Color palette for charts ───────────────────────────────────────────────
@@ -141,7 +159,10 @@ interface UnreconciledData {
 // ─── Component ───────────────────────────────────────────────────────────────
 
 export function AdminPaymentEngine() {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
+
+  // Trilingual moved-pointer banner copy (local dict — i18n dictionaries untouched)
+  const banner = KEY_MOVED_BANNER[lang === 'ar' ? 'ar' : lang === 'fr' ? 'fr' : 'en'];
 
   // Chargily config state
   const [config, setConfig] = useState<ChargilyConfig>({
@@ -155,8 +176,6 @@ export function AdminPaymentEngine() {
     chargily_api_key: false,
     chargily_secret_key: false,
   });
-  const [showApiKey, setShowApiKey] = useState(false);
-  const [showSecretKey, setShowSecretKey] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
   const [loadingConfig, setLoadingConfig] = useState(true);
 
@@ -528,6 +547,24 @@ export function AdminPaymentEngine() {
 
           {/* ─── Chargily Config Tab ─── */}
           <TabsContent value="chargily" className="mt-4 space-y-4">
+            {/* ── Moved pointer: Chargily keys now live in AI Services Manager (0.6.153) ── */}
+            <Card className="border-amber-200 dark:border-amber-900/40 bg-amber-50/60 dark:bg-amber-950/20">
+              <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+                <KeyRound className="h-5 w-5 text-amber-600 shrink-0" />
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-semibold">{banner.title}</p>
+                  <p className="text-xs text-muted-foreground">{banner.desc}</p>
+                </div>
+                <Button
+                  size="sm"
+                  className="shrink-0"
+                  onClick={() => { window.location.hash = '#/admin/ai-services-manager'; }}
+                >
+                  {banner.cta}
+                </Button>
+              </CardContent>
+            </Card>
+
             <Card>
               <CardHeader className="pb-3">
                 <CardTitle className="text-base flex items-center gap-2">
@@ -547,90 +584,6 @@ export function AdminPaymentEngine() {
                   </div>
                 ) : (
                   <>
-                    {/* API Key */}
-                    <div className="space-y-2">
-                      <Label className="text-sm font-medium flex items-center gap-2">
-                        <Key className="h-3.5 w-3.5 text-amber-600" />
-                        {t('chargilyApiKey')}
-                        {savedKeys.chargily_api_key && (
-                          <Badge
-                            variant="outline"
-                            className="text-[10px] border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 bg-emerald-50/50 dark:bg-emerald-900/10"
-                          >
-                            <CheckCircle2 className="h-3 w-3 me-1" />
-                            {t('keySavedBadge')}
-                          </Badge>
-                        )}
-                      </Label>
-                      <div className="relative">
-                        <Input
-                          type={showApiKey ? 'text' : 'password'}
-                          value={config.chargily_api_key}
-                          onChange={(e) => setConfig({ ...config, chargily_api_key: e.target.value })}
-                          placeholder={savedKeys.chargily_api_key ? t('savedKeyPlaceholder') : 'test_sk_xxxxxxxxxxxxx'}
-                          className="pr-10"
-                        />
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="absolute right-0 top-0 h-full px-3"
-                          onClick={() => setShowApiKey(!showApiKey)}
-                        >
-                          {showApiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                        </Button>
-                      </div>
-                      <p className="text-[11px] text-muted-foreground">
-                        {t('apiKeyHint')}
-                      </p>
-                      {config.chargily_api_key.includes('pk_') && (
-                        <p className="text-[11px] font-medium text-red-600 dark:text-red-400">
-                          {t('chargilyPublicKeyWarning')}
-                        </p>
-                      )}
-                    </div>
-
-                    {/* Secret Key */}
-                    <div className="space-y-2">
-                      <Label className="text-sm font-medium flex items-center gap-2">
-                        <Shield className="h-3.5 w-3.5 text-rose-600" />
-                        {t('chargilySecretKey')}
-                        {savedKeys.chargily_secret_key && (
-                          <Badge
-                            variant="outline"
-                            className="text-[10px] border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 bg-emerald-50/50 dark:bg-emerald-900/10"
-                          >
-                            <CheckCircle2 className="h-3 w-3 me-1" />
-                            {t('keySavedBadge')}
-                          </Badge>
-                        )}
-                      </Label>
-                      <div className="relative">
-                        <Input
-                          type={showSecretKey ? 'text' : 'password'}
-                          value={config.chargily_secret_key}
-                          onChange={(e) => setConfig({ ...config, chargily_secret_key: e.target.value })}
-                          placeholder={savedKeys.chargily_secret_key ? t('savedKeyPlaceholder') : 'test_sk_xxxxxxxxxxxxx'}
-                          className="pr-10"
-                        />
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="absolute right-0 top-0 h-full px-3"
-                          onClick={() => setShowSecretKey(!showSecretKey)}
-                        >
-                          {showSecretKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                        </Button>
-                      </div>
-                      <p className="text-[11px] text-muted-foreground">
-                        {t('secretKeyHint')}
-                      </p>
-                      {config.chargily_secret_key.includes('pk_') && (
-                        <p className="text-[11px] font-medium text-red-600 dark:text-red-400">
-                          {t('chargilyPublicKeyWarning')}
-                        </p>
-                      )}
-                    </div>
-
                     {/* Mode Toggle */}
                     <div className="flex items-center justify-between p-3 rounded-xl bg-muted/50">
                       <div className="space-y-0.5">

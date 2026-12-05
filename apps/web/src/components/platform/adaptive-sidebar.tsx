@@ -79,6 +79,7 @@ import {
   RefreshCw,
   BookOpen,
   QrCode,
+  Sparkles,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { toast } from 'sonner';
@@ -696,6 +697,8 @@ export function AdaptiveAdminSidebar({ open, onClose }: { open: boolean; onClose
         { view: 'admin-category-manager', icon: LayoutGrid, label: t('agenciesMgmtCategories' as TranslationKeys) },
         { view: 'admin-category-language', icon: Languages, label: t('agenciesMgmtCategoryLanguage' as TranslationKeys) },
         { view: 'admin-translation-agent', icon: Bot, label: t('trAgentTitle' as TranslationKeys) },
+        // 0.6.152 — AI Services Manager: provider API keys + AI service bindings.
+        { view: 'admin-ai-services-manager', icon: Sparkles, label: t('aiManagerTitle' as TranslationKeys) },
       ],
     },
     { view: 'admin-audit', icon: ClipboardList, label: t('auditLogsPage') },

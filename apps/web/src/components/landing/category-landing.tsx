@@ -7,9 +7,11 @@
  * header "Categories" dropdown and the "other categories" chips. Each page
  * is fully driven by its CategoryLandingDef (see category-content.ts):
  *
- *   sticky mini-header → animated hero → stat strip → "sound familiar?"
- *   pain cards → benefits grid → 3-step timeline → fun fact + quote →
- *   other categories → final CTA → footer
+ *   sticky mini-header → animated hero → stat strip → SCENARIO (0.6.153):
+ *   three numbered chapters, each pairing an everyday-issue scene with its
+ *   BLASTI fix (animated Ken Burns illustrations + issue→fix connector) →
+ *   benefits grid → 3-step timeline → fun fact + quote → other categories →
+ *   final CTA → footer
  *
  * Design notes:
  *  - framer-motion whileInView with once:true keeps scroll animations cheap;
@@ -24,7 +26,9 @@ import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   ArrowRight,
+  ArrowDown,
   ChevronDown,
+  CloudRain,
   Clock,
   BellRing,
   Smartphone,
@@ -54,6 +58,40 @@ import { CATEGORY_LANDINGS, getCategoryLanding, pick, type CategoryLandingDef, t
 
 const viewportOnce = { once: true, margin: '-60px' } as const;
 
+/* ─── Scenario section copy (0.6.153) ────────────────────────────────────
+ * Self-contained like the rest of the landing copy: local trilingual L
+ * objects, NOT wired into the global i18n files. */
+const SCENARIO_COPY = {
+  badge: { ar: 'قصة يوم كامل', fr: 'L\u2019histoire d\u2019une journée', en: 'A whole day\u2019s story' },
+  title: {
+    ar: 'يوم واحد من الحياة… قبل بلاصتي وبعدها',
+    fr: 'Une journée sans BLASTI… puis avec',
+    en: 'One ordinary day… before BLASTI, and with it',
+  },
+  sub: {
+    ar: 'ثلاثة مشاهد صغيرة يتكررها كل جزائري — وكيف تتحوّل تماماً مع بلاصتي.',
+    fr: 'Trois petites scènes que tout Algérien connaît — et comment BLASTI les transforme.',
+    en: 'Three little scenes every Algerian knows — and how BLASTI flips them.',
+  },
+  sceneLabel: { ar: 'المشهد', fr: 'Scène', en: 'Scene' },
+  issueChip: { ar: 'المشكلة اليومية', fr: 'Le quotidien', en: 'The everyday problem' },
+  fixChip: { ar: 'مع بلاصتي', fr: 'Avec BLASTI', en: 'With BLASTI' },
+  fixBadge: { ar: 'دورك الآن!', fr: 'C\u2019est votre tour !', en: 'Your turn is up!' },
+  heroAnchor: { ar: 'شاهد الفرق في يوم واحد', fr: 'Voir la différence en une journée', en: 'See the difference in one day' },
+} as const;
+
+/**
+ * Ken Burns pan/zoom variants (0.6.153) — rotated per scene so the six
+ * images on a page never move in lockstep. Keyframe values are kept safe
+ * for object-cover: offsets never exceed the zoom margin, so no background
+ * edge ever peeks out (framer-motion drives it inline — no global CSS).
+ */
+const KEN_BURNS: Array<{ scale: number[]; x: number[]; y: number[] }> = [
+  { scale: [1, 1.08, 1], x: [0, -6, 0], y: [0, 4, 0] },
+  { scale: [1.06, 1.03, 1.06], x: [4, -4, 4], y: [0, 0, 0] },
+  { scale: [1.04, 1.1, 1.04], x: [0, 0, 0], y: [-4, 4, -4] },
+];
+
 /** Scroll-reveal wrapper — one motion.div per block, staggered by index. */
 function Reveal({ children, delay = 0, className }: { children: React.ReactNode; delay?: number; className?: string }) {
   return (
@@ -65,6 +103,86 @@ function Reveal({ children, delay = 0, className }: { children: React.ReactNode;
       transition={{ duration: 0.55, delay, ease: [0.22, 1, 0.36, 1] }}
     >
       {children}
+    </motion.div>
+  );
+}
+
+/**
+ * One scene card of the scenario section (0.6.153): the ISSUE (muted — amber
+ * chip, slightly grayscale illustration) or the FIX (emerald chip, subtle
+ * glow ring, floating "your turn" notification badge with a pulsing green
+ * dot over the image). The illustration is animated with a slow, infinitely
+ * looping Ken Burns zoom/pan via framer-motion keyframes — inline styles,
+ * no global CSS keyframes needed.
+ */
+function ScenarioScene({ kind, index, lang, imageBorder, title, text, image, alt }: {
+  kind: 'issue' | 'fix';
+  /** 0-based chapter index — picks the Ken Burns variant. */
+  index: number;
+  lang: LandingLanguage;
+  /** Category accent border classes (STATIC strings from the def). */
+  imageBorder: string;
+  title: string;
+  text: string;
+  image: string;
+  alt: string;
+}) {
+  const isFix = kind === 'fix';
+  const kbIdx = (index + (isFix ? 1 : 0)) % KEN_BURNS.length;
+  const kb = KEN_BURNS[kbIdx] ?? { scale: [1, 1.08, 1], x: [0, -6, 0], y: [0, 4, 0] };
+  return (
+    <motion.div
+      whileHover={{ y: -4 }}
+      transition={{ type: 'spring', stiffness: 300, damping: 24 }}
+      className={`relative flex h-full flex-col rounded-3xl border bg-card p-4 shadow-sm sm:p-5 ${
+        isFix
+          ? 'border-emerald-200/80 shadow-[0_10px_36px_rgba(16,185,129,0.16)] ring-1 ring-emerald-500/15 dark:border-emerald-800/50'
+          : 'border-amber-200/70 dark:border-amber-900/40'
+      }`}
+    >
+      <span
+        className={`inline-flex w-fit items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-bold ${
+          isFix
+            ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+            : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+        }`}
+      >
+        {isFix ? <Sparkles className="h-3.5 w-3.5" aria-hidden /> : <CloudRain className="h-3.5 w-3.5" aria-hidden />}
+        {pick(isFix ? SCENARIO_COPY.fixChip : SCENARIO_COPY.issueChip, lang)}
+      </span>
+
+      {/* Ken Burns illustration — the overflow-hidden wrapper crops the slow zoom/pan */}
+      <div className={`relative mt-3 overflow-hidden rounded-2xl border bg-muted/30 ${imageBorder}`}>
+        <motion.img
+          src={image}
+          alt={alt}
+          loading="lazy"
+          width={1152}
+          height={864}
+          className={`block aspect-[4/3] w-full object-cover ${isFix ? '' : 'grayscale-[15%]'}`}
+          animate={{ scale: kb.scale, x: kb.x, y: kb.y }}
+          transition={{ duration: 14, repeat: Infinity, ease: 'easeInOut' }}
+        />
+        {isFix && (
+          <motion.div
+            className="absolute end-2.5 top-2.5 inline-flex items-center gap-1.5 rounded-full border border-emerald-200/80 bg-white/90 px-2.5 py-1 shadow-md backdrop-blur dark:border-emerald-700/60 dark:bg-gray-900/90"
+            animate={{ y: [0, -3, 0] }}
+            transition={{ duration: 3, repeat: Infinity, ease: 'easeInOut' }}
+          >
+            <span className="relative flex h-2 w-2" aria-hidden>
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+            </span>
+            <BellRing className="h-3 w-3 text-emerald-600 dark:text-emerald-300" aria-hidden />
+            <span className="text-[10px] font-extrabold text-emerald-700 dark:text-emerald-300">
+              {pick(SCENARIO_COPY.fixBadge, lang)}
+            </span>
+          </motion.div>
+        )}
+      </div>
+
+      <h3 className="mt-4 text-base font-bold leading-snug">{title}</h3>
+      <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{text}</p>
     </motion.div>
   );
 }
@@ -99,6 +217,13 @@ export function CategoryLanding() {
 
   const Icon = cat.icon;
   const a = cat.accent;
+
+  // 0.6.153 — scenario section data & helpers
+  const scenario = cat.scenario ?? [];
+  const isRtl = lang === 'ar';
+  const scrollToScenario = () => {
+    document.getElementById('scenario')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   return (
     <div className="min-h-dvh flex flex-col bg-background text-foreground overflow-x-hidden">
@@ -254,6 +379,24 @@ export function CategoryLanding() {
                   </Button>
                 </div>
               </Reveal>
+              {/* 0.6.153 — anchor CTA scrolling to the scenario section */}
+              <Reveal delay={0.25}>
+                <button
+                  type="button"
+                  onClick={scrollToScenario}
+                  className="mt-5 inline-flex min-h-10 items-center gap-2 rounded-xl px-3 text-sm font-bold text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                >
+                  <span aria-hidden>🎬</span>
+                  {pick(SCENARIO_COPY.heroAnchor, lang)}
+                  <motion.span
+                    animate={{ y: [0, 4, 0] }}
+                    transition={{ duration: 1.6, repeat: Infinity, ease: 'easeInOut' }}
+                    aria-hidden
+                  >
+                    <ArrowDown className="h-4 w-4" />
+                  </motion.span>
+                </button>
+              </Reveal>
             </div>
 
             {/* Floating illustration card */}
@@ -315,30 +458,126 @@ export function CategoryLanding() {
           </Reveal>
         </section>
 
-        {/* ─── Pain points ──────────────────────────────────────────────── */}
-        <section className="px-4 pb-20">
-          <div className="max-w-5xl mx-auto">
+        {/* ─── Scenario — one day, before & after (0.6.153) ─────────────── */}
+        <section id="scenario" className="scroll-mt-24 px-4 pb-20">
+          <div className="max-w-6xl mx-auto">
             <Reveal className="text-center mb-10">
-              <h2 className="text-2xl md:text-3xl font-extrabold tracking-tight">{t('categoryPainTitle')}</h2>
-              <p className="mt-2 text-sm md:text-base text-muted-foreground">{t('categoryPainSub')}</p>
+              {scenario.length > 0 ? (
+                <>
+                  <span className={`inline-flex items-center gap-2 rounded-full ${a.chipBg} ${a.text} px-4 py-1.5 text-xs font-bold mb-4`}>
+                    <Sparkles className="h-3.5 w-3.5" aria-hidden />
+                    {pick(SCENARIO_COPY.badge, lang)}
+                  </span>
+                  <h2 className="text-2xl md:text-3xl font-extrabold tracking-tight">{pick(SCENARIO_COPY.title, lang)}</h2>
+                  <p className="mt-2 text-sm md:text-base text-muted-foreground">{pick(SCENARIO_COPY.sub, lang)}</p>
+                </>
+              ) : (
+                <>
+                  <h2 className="text-2xl md:text-3xl font-extrabold tracking-tight">{t('categoryPainTitle')}</h2>
+                  <p className="mt-2 text-sm md:text-base text-muted-foreground">{t('categoryPainSub')}</p>
+                </>
+              )}
             </Reveal>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {cat.pains.map((pain, i) => (
-                <Reveal key={pick(pain.title, lang)} delay={i * 0.12}>
-                  <motion.div
-                    whileHover={{ y: -6 }}
-                    transition={{ type: 'spring', stiffness: 300, damping: 22 }}
-                    className={`h-full rounded-2xl border ${a.border} bg-card p-6 shadow-sm`}
-                  >
-                    <span className={`inline-flex h-11 w-11 items-center justify-center rounded-xl ${a.chipBg} mb-4`}>
-                      <span className="text-xl" aria-hidden>{['⏳', '🗣️', '🙈'][i] ?? '•'}</span>
+
+            {scenario.length > 0 ? (
+              scenario.map((ch, ci) => (
+                <article key={ch.chapter} className="mb-12 last:mb-0">
+                  {/* Chapter header: big numbered badge + spine */}
+                  <Reveal className="mb-5 flex items-center gap-3">
+                    <span
+                      className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br ${a.gradient} text-lg font-extrabold text-white shadow-lg ${a.shadow}`}
+                      aria-hidden
+                    >
+                      {ch.chapter}
                     </span>
-                    <h3 className="text-base font-bold mb-2">{pick(pain.title, lang)}</h3>
-                    <p className="text-sm text-muted-foreground leading-relaxed">{pick(pain.text, lang)}</p>
-                  </motion.div>
-                </Reveal>
-              ))}
-            </div>
+                    <span className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
+                      {pick(SCENARIO_COPY.sceneLabel, lang)} · {ch.chapter}/3
+                    </span>
+                    <span className="h-px flex-1 bg-border/60" aria-hidden />
+                  </Reveal>
+
+                  <div className="relative grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2 lg:gap-10">
+                    {/* ISSUE — the everyday problem (muted). First in DOM; RTL
+                        puts it on the right, which is correct for Arabic. */}
+                    <Reveal>
+                      <ScenarioScene
+                        kind="issue"
+                        index={ci}
+                        lang={lang}
+                        imageBorder={a.border}
+                        title={pick(ch.issueTitle, lang)}
+                        text={pick(ch.issueText, lang)}
+                        image={ch.issueImage}
+                        alt={pick(ch.issueTitle, lang)}
+                      />
+                    </Reveal>
+
+                    {/* Connector — bouncing downward arrow on mobile */}
+                    <div className="flex items-center justify-center lg:hidden" aria-hidden>
+                      <motion.span
+                        animate={{ y: [0, 6, 0] }}
+                        transition={{ duration: 1.5, repeat: Infinity, ease: 'easeInOut' }}
+                      >
+                        <ArrowDown className="h-6 w-6 text-emerald-500" />
+                      </motion.span>
+                    </div>
+
+                    {/* FIX — the same moment with BLASTI */}
+                    <Reveal delay={0.12}>
+                      <ScenarioScene
+                        kind="fix"
+                        index={ci}
+                        lang={lang}
+                        imageBorder={a.border}
+                        title={pick(ch.fixTitle, lang)}
+                        text={pick(ch.fixText, lang)}
+                        image={ch.fixImage}
+                        alt={pick(ch.fixTitle, lang)}
+                      />
+                    </Reveal>
+
+                    {/* Connector — animated arrow line between the two cards on
+                        desktop; the dot travels issue→fix (flipped in RTL). */}
+                    <div
+                      className="pointer-events-none absolute left-1/2 top-1/2 z-10 hidden -translate-x-1/2 -translate-y-1/2 items-center lg:flex"
+                      aria-hidden
+                    >
+                      <span className="flex items-center rounded-full border border-border/60 bg-background/90 px-2 py-1.5 shadow-md backdrop-blur">
+                        <span className="relative h-0.5 w-12 rounded-full bg-gradient-to-r from-amber-400/80 to-emerald-500/80 rtl:bg-gradient-to-l">
+                          <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
+                            <motion.span
+                              className="block h-2.5 w-2.5 rounded-full bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.9)]"
+                              animate={{ x: isRtl ? [10, -10, 10] : [-10, 10, -10] }}
+                              transition={{ duration: 1.5, repeat: Infinity, ease: 'easeInOut' }}
+                            />
+                          </span>
+                        </span>
+                        <ArrowRight className="ms-1 h-4 w-4 text-emerald-500 rtl:rotate-180" aria-hidden />
+                      </span>
+                    </div>
+                  </div>
+                </article>
+              ))
+            ) : (
+              /* Defensive fallback — legacy pains cards when a def ships no scenario */
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {cat.pains.map((pain, i) => (
+                  <Reveal key={pick(pain.title, lang)} delay={i * 0.12}>
+                    <motion.div
+                      whileHover={{ y: -6 }}
+                      transition={{ type: 'spring', stiffness: 300, damping: 22 }}
+                      className={`h-full rounded-2xl border ${a.border} bg-card p-6 shadow-sm`}
+                    >
+                      <span className={`inline-flex h-11 w-11 items-center justify-center rounded-xl ${a.chipBg} mb-4`}>
+                        <span className="text-xl" aria-hidden>{['⏳', '🗣️', '🙈'][i] ?? '•'}</span>
+                      </span>
+                      <h3 className="text-base font-bold mb-2">{pick(pain.title, lang)}</h3>
+                      <p className="text-sm text-muted-foreground leading-relaxed">{pick(pain.text, lang)}</p>
+                    </motion.div>
+                  </Reveal>
+                ))}
+              </div>
+            )}
           </div>
         </section>
 

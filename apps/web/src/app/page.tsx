@@ -112,6 +112,8 @@ const AdminCategoryManager = lazyNamed(() => import('@/components/admin/admin-ca
 const AdminCategoryLanguage = lazyNamed(() => import('@/components/admin/admin-category-language'), 'AdminCategoryLanguage');
 // 0.6.61 — AI Translation Agent console (agent settings + local dictionary + API keys)
 const AdminTranslationAgent = lazyNamed(() => import('@/components/admin/admin-translation-agent'), 'AdminTranslationAgent');
+// 0.6.152 — AI Services Manager (provider API keys + AI service bindings)
+const AdminAiServicesManager = lazyNamed(() => import('@/components/admin/admin-ai-services-manager'), 'AdminAiServicesManager');
 const AdminAuditLogs = lazyNamed(() => import('@/components/admin/admin-audit-logs'), 'AdminAuditLogs');
 // Legal & Agreements — SUPER_ADMIN trilingual document console + consent ledger.
 const AdminLegalManager = lazyNamed(() => import('@/components/admin/admin-legal-manager'), 'AdminLegalManager');
@@ -440,6 +442,9 @@ const ViewRouter = memo(function ViewRouter() {
             case 'admin-translation-agent':
               // 0.6.61 — AI Translation Agent console.
               return <AdminTranslationAgent />;
+            case 'admin-ai-services-manager':
+              // 0.6.152 — AI Services Manager (keys + services).
+              return <AdminAiServicesManager />;
             case 'admin-audit':
               return <AdminAuditLogs />;
             // Legal & Agreements — documents (edit-publish/rollback) + ledger.

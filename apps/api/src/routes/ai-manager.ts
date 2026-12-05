@@ -1,0 +1,494 @@
+import { Hono } from 'hono'
+import { requireRole, authErrorResponse } from '../lib/auth'
+import { db } from '@blasti/db'
+import { encrypt } from '../lib/encryption'
+import {
+  AI_PROVIDERS,
+  AI_PROVIDER_IDS,
+  KNOWN_AI_SERVICES,
+  ensureAiServicesSeeded,
+  getAiServiceRuntime,
+  aiChatForService,
+  listProviderModels,
+  testAiKeyMaterial,
+  testStoredAiKey,
+  refreshStoredKeyModels,
+  maskApiKey,
+  decryptKeySafe,
+  parseDiscoveredModels,
+  isAiProviderId,
+  type AiProviderId,
+} from '../lib/ai-manager'
+
+/**
+ * BLASTI AI Services Manager API (0.6.152) — SUPER_ADMIN console behind the
+ * "AI Services Manager" admin page. ONE surface for:
+ *
+ *   1. AI API KEYS  — register/test keys from ZAI GLM, Google Gemini, Claude,
+ *      DeepSeek, ChatGPT and Cloudflare Workers AI; discover the models each
+ *      key is allowed to use; select the model the key uses.
+ *   2. AI SERVICES  — every platform service that consumes AI (translation
+ *      agent, category creation, …): bind a default (key + model) and a
+ *      fallback (key + model), probe the live chain.
+ *
+ *   GET    /api/admin/ai-manager/overview            → providers meta + counts
+ *   GET    /api/admin/ai-manager/keys                → registered keys (masked)
+ *   POST   /api/admin/ai-manager/keys                → register a key
+ *   PATCH  /api/admin/ai-manager/keys/:id            → edit label/key/base/model/active
+ *   DELETE /api/admin/ai-manager/keys/:id            → remove + unbind services
+ *   POST   /api/admin/ai-manager/keys/:id/test       → live test + refresh models
+ *   POST   /api/admin/ai-manager/keys/:id/models     → re-run model discovery
+ *   POST   /api/admin/ai-manager/test                → test UNSAVED key material
+ *   POST   /api/admin/ai-manager/models              → discover models for UNSAVED key
+ *   GET    /api/admin/ai-manager/legacy-keys         → translation-agent legacy rows (0.6.153)
+ *   POST   /api/admin/ai-manager/legacy-keys/:id/import → import into registry + delete legacy (0.6.153)
+ *   GET    /api/admin/ai-manager/services            → registry + config + resolved keys
+ *   PATCH  /api/admin/ai-manager/services/:serviceKey→ default/fallback binding + enabled
+ *   POST   /api/admin/ai-manager/services/:serviceKey/test → live chain probe
+ */
+
+const app = new Hono()
+
+// Boot consumers (index.ts) import the seeding helper through this module —
+// same pattern as the translation-agent route's scheduler re-export.
+export { ensureAiServicesSeeded }
+
+app.use('*', async (c, next) => {
+  try {
+    await requireRole(c, 'SUPER_ADMIN')
+    await next()
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as 401 | 403)
+  }
+})
+
+// ─── Overview ────────────────────────────────────────────────────────────────
+
+app.get('/overview', async (c) => {
+  try {
+    await ensureAiServicesSeeded()
+    const [keys, services] = await Promise.all([
+      db.aiApiKey.findMany({ select: { provider: true, isActive: true, lastTestOk: true } }),
+      db.aiService.findMany({ select: { serviceKey: true, enabled: true, defaultKeyId: true } }),
+    ])
+    const perProvider = AI_PROVIDER_IDS.map((id) => ({
+      id,
+      label: AI_PROVIDERS[id].defaultBase,
+      kind: AI_PROVIDERS[id].kind,
+      defaultBase: AI_PROVIDERS[id].defaultBase,
+      keyHint: AI_PROVIDERS[id].keyHint,
+      staticModels: AI_PROVIDERS[id].staticModels,
+      keys: keys.filter((k) => k.provider === id).length,
+      activeKeys: keys.filter((k) => k.provider === id && k.isActive).length,
+    }))
+    return c.json({
+      success: true,
+      data: {
+        providers: perProvider,
+        totals: {
+          keys: keys.length,
+          activeKeys: keys.filter((k) => k.isActive).length,
+          services: services.length,
+          configuredServices: services.filter((s) => Boolean(s.defaultKeyId)).length,
+          healthyKeys: keys.filter((k) => k.isActive && k.lastTestOk === true).length,
+        },
+      },
+    })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: false, error: (error as Error)?.message || err.error }, 500)
+  }
+})
+
+// ─── Registered keys ─────────────────────────────────────────────────────────
+
+function keyView(key: {
+  id: string
+  label: string
+  provider: string
+  apiKeyEncrypted: string
+  baseUrl: string | null
+  model: string | null
+  discoveredModels: string | null
+  isActive: boolean
+  lastTestAt: Date | null
+  lastTestOk: boolean | null
+  lastTestMessage: string | null
+  updatedAt: Date
+}) {
+  return {
+    id: key.id,
+    label: key.label,
+    provider: key.provider,
+    maskedKey: maskApiKey(decryptKeySafe(key.apiKeyEncrypted)),
+    baseUrl: key.baseUrl,
+    model: key.model,
+    models: parseDiscoveredModels(key.discoveredModels),
+    isActive: key.isActive,
+    lastTestAt: key.lastTestAt,
+    lastTestOk: key.lastTestOk,
+    lastTestMessage: key.lastTestMessage,
+    updatedAt: key.updatedAt,
+  }
+}
+
+app.get('/keys', async (c) => {
+  try {
+    const keys = await db.aiApiKey.findMany({ orderBy: [{ provider: 'asc' }, { updatedAt: 'desc' }] })
+    return c.json({ success: true, data: { keys: keys.map(keyView) } })
+  } catch (error: unknown) {
+    return c.json({ success: false, error: (error as Error)?.message || 'failed to list keys' }, 500)
+  }
+})
+
+app.post('/keys', async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}))
+    const provider = String(body.provider || '')
+    if (!isAiProviderId(provider)) {
+      return c.json({ success: false, error: `provider must be one of: ${AI_PROVIDER_IDS.join(', ')}` }, 400)
+    }
+    const apiKey = String(body.apiKey || '').trim()
+    if (!apiKey) return c.json({ success: false, error: 'apiKey is required' }, 400)
+    const label = String(body.label || '').trim() || `${provider} key`
+    const baseUrl = String(body.baseUrl || '').trim() || null
+    const model = String(body.model || '').trim() || null
+    const discovered = Array.isArray(body.models) ? body.models.filter((m: unknown): m is string => typeof m === 'string' && m.length > 0) : null
+    const key = await db.aiApiKey.create({
+      data: {
+        label: label.slice(0, 120),
+        provider,
+        apiKeyEncrypted: encrypt(apiKey),
+        baseUrl,
+        model,
+        discoveredModels: discovered ? JSON.stringify(discovered) : null,
+        isActive: body.isActive === undefined ? true : Boolean(body.isActive),
+      },
+    })
+    return c.json({ success: true, data: { key: keyView(key) } })
+  } catch (error: unknown) {
+    return c.json({ success: false, error: (error as Error)?.message || 'failed to create key' }, 500)
+  }
+})
+
+app.patch('/keys/:id', async (c) => {
+  try {
+    const id = c.req.param('id')
+    const existing = await db.aiApiKey.findUnique({ where: { id } })
+    if (!existing) return c.json({ success: false, error: 'key not found' }, 404)
+    const body = await c.req.json().catch(() => ({}))
+    const data: Record<string, unknown> = {}
+    if (body.label !== undefined) {
+      const label = String(body.label || '').trim()
+      if (!label) return c.json({ success: false, error: 'label cannot be empty' }, 400)
+      data.label = label.slice(0, 120)
+    }
+    if (body.apiKey !== undefined) {
+      const apiKey = String(body.apiKey || '').trim()
+      if (!apiKey) return c.json({ success: false, error: 'apiKey cannot be empty' }, 400)
+      // Rotated material invalidates the previous discovery — clear it so the
+      // manager UI re-runs discovery against the NEW key.
+      data.apiKeyEncrypted = encrypt(apiKey)
+      data.discoveredModels = null
+      data.lastTestAt = null
+      data.lastTestOk = null
+      data.lastTestMessage = null
+    }
+    if (body.baseUrl !== undefined) data.baseUrl = String(body.baseUrl || '').trim() || null
+    if (body.model !== undefined) data.model = String(body.model || '').trim() || null
+    if (body.isActive !== undefined) data.isActive = Boolean(body.isActive)
+    const key = await db.aiApiKey.update({ where: { id }, data })
+    return c.json({ success: true, data: { key: keyView(key) } })
+  } catch (error: unknown) {
+    return c.json({ success: false, error: (error as Error)?.message || 'failed to update key' }, 500)
+  }
+})
+
+app.delete('/keys/:id', async (c) => {
+  try {
+    const id = c.req.param('id')
+    const existing = await db.aiApiKey.findUnique({ where: { id } })
+    if (!existing) return c.json({ success: false, error: 'key not found' }, 404)
+    // Unbind first — services must never point at a ghost key.
+    await db.aiService.updateMany({ where: { defaultKeyId: id }, data: { defaultKeyId: null, defaultModel: null } })
+    await db.aiService.updateMany({ where: { fallbackKeyId: id }, data: { fallbackKeyId: null, fallbackModel: null } })
+    await db.aiApiKey.delete({ where: { id } })
+    return c.json({ success: true, data: { deleted: id } })
+  } catch (error: unknown) {
+    return c.json({ success: false, error: (error as Error)?.message || 'failed to delete key' }, 500)
+  }
+})
+
+app.post('/keys/:id/test', async (c) => {
+  try {
+    const id = c.req.param('id')
+    const body = await c.req.json().catch(() => ({}))
+    const result = await testStoredAiKey(id, typeof body?.model === 'string' ? body.model : undefined)
+    return c.json({ success: true, data: result })
+  } catch (error: unknown) {
+    return c.json({ success: false, error: (error as Error)?.message || 'test failed' }, 500)
+  }
+})
+
+app.post('/keys/:id/models', async (c) => {
+  try {
+    const discovery = await refreshStoredKeyModels(c.req.param('id'))
+    return c.json({ success: true, data: discovery })
+  } catch (error: unknown) {
+    return c.json({ success: false, error: (error as Error)?.message || 'model discovery failed' }, 500)
+  }
+})
+
+// ─── Unsaved key material (Add-key flow: test + discover BEFORE saving) ──────
+
+app.post('/test', async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}))
+    const provider = String(body.provider || '')
+    if (!isAiProviderId(provider)) return c.json({ success: false, error: 'invalid provider' }, 400)
+    const apiKey = String(body.apiKey || '').trim()
+    if (!apiKey) return c.json({ success: false, error: 'apiKey is required' }, 400)
+    const result = await testAiKeyMaterial({
+      provider: provider as AiProviderId,
+      apiKey,
+      baseUrl: String(body.baseUrl || '').trim() || null,
+      model: String(body.model || '').trim() || null,
+    })
+    return c.json({ success: true, data: result })
+  } catch (error: unknown) {
+    return c.json({ success: false, error: (error as Error)?.message || 'test failed' }, 500)
+  }
+})
+
+app.post('/models', async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}))
+    const provider = String(body.provider || '')
+    if (!isAiProviderId(provider)) return c.json({ success: false, error: 'invalid provider' }, 400)
+    const apiKey = String(body.apiKey || '').trim()
+    if (!apiKey) return c.json({ success: false, error: 'apiKey is required' }, 400)
+    const discovery = await listProviderModels(provider as AiProviderId, apiKey, String(body.baseUrl || '').trim() || null)
+    return c.json({ success: true, data: discovery })
+  } catch (error: unknown) {
+    return c.json({ success: false, error: (error as Error)?.message || 'model discovery failed' }, 500)
+  }
+})
+
+// ─── Legacy translation-agent keys (0.6.153 unification) ────────────────────
+//
+// The translation-agent page used to manage its OWN key rows
+// (TranslationApiKey: 'zai' bundled-SDK or 'openai-compatible' endpoints).
+// Those inputs were moved to THIS manager: every legacy row can be imported
+// into the unified AiApiKey registry (encrypted), after which the legacy row
+// is DELETED — a true move, not a copy. The first imported key is auto-bound
+// as the translation-agent service default when that service has no binding
+// yet, so the agent never loses its key mid-migration.
+
+/** Map a legacy translation-agent key row onto a unified registry provider. */
+function mapLegacyProvider(provider: string, baseUrl: string | null): AiProviderId {
+  const base = String(baseUrl || '').toLowerCase()
+  if (provider === 'zai') return 'ZAI'
+  if (/z\.ai|bigmodel\.cn/.test(base)) return 'ZAI'
+  if (/deepseek/.test(base)) return 'DEEPSEEK'
+  if (/anthropic/.test(base)) return 'CLAUDE'
+  if (/generativelanguage|googleapis/.test(base)) return 'GEMINI'
+  // Plain https://api.openai.com or any other OpenAI-shaped gateway.
+  return 'OPENAI'
+}
+
+app.get('/legacy-keys', async (c) => {
+  try {
+    const rows = await db.translationApiKey.findMany({ orderBy: { updatedAt: 'desc' } })
+    return c.json({
+      success: true,
+      data: {
+        keys: rows.map((row) => ({
+          id: row.id,
+          label: row.label,
+          provider: row.provider,
+          baseUrl: row.baseUrl,
+          model: row.model,
+          mappedProvider: mapLegacyProvider(row.provider, row.baseUrl),
+          maskedKey: maskApiKey(row.apiKey),
+          isActive: row.isActive,
+          lastTestAt: row.lastTestAt,
+          lastTestOk: row.lastTestOk,
+          lastTestMessage: row.lastTestMessage,
+          updatedAt: row.updatedAt,
+        })),
+      },
+    })
+  } catch (error: unknown) {
+    return c.json({ success: false, error: (error as Error)?.message || 'failed to list legacy keys' }, 500)
+  }
+})
+
+app.post('/legacy-keys/:id/import', async (c) => {
+  try {
+    const row = await db.translationApiKey.findUnique({ where: { id: c.req.param('id') } })
+    if (!row) return c.json({ success: false, error: 'legacy key not found' }, 404)
+    const provider = mapLegacyProvider(row.provider, row.baseUrl)
+    const created = await db.aiApiKey.create({
+      data: {
+        label: `${row.label} (legacy import)`.slice(0, 120),
+        provider,
+        apiKeyEncrypted: encrypt(row.apiKey),
+        baseUrl: row.baseUrl,
+        model: row.model || null,
+        isActive: row.isActive,
+        lastTestAt: row.lastTestAt,
+        lastTestOk: row.lastTestOk,
+        lastTestMessage: row.lastTestMessage ? 'imported — ' + row.lastTestMessage.slice(0, 380) : null,
+      },
+    })
+    // Auto-bind the translation-agent service when it has no default yet, so
+    // deleting the legacy row never strands the agent without a key.
+    const service = await db.aiService.findUnique({ where: { serviceKey: 'translation-agent' } })
+    if (service && !service.defaultKeyId && created.isActive) {
+      await db.aiService.update({
+        where: { serviceKey: 'translation-agent' },
+        data: { defaultKeyId: created.id, defaultModel: created.model },
+      })
+    }
+    await db.translationApiKey.delete({ where: { id: row.id } })
+    return c.json({ success: true, data: { key: keyView(created), autoBound: Boolean(service && !service.defaultKeyId && created.isActive) } })
+  } catch (error: unknown) {
+    return c.json({ success: false, error: (error as Error)?.message || 'failed to import legacy key' }, 500)
+  }
+})
+
+// ─── Services (registry + bindings) ──────────────────────────────────────────
+
+app.get('/services', async (c) => {
+  try {
+    await ensureAiServicesSeeded()
+    const [rows, keys] = await Promise.all([
+      db.aiService.findMany({ orderBy: { serviceKey: 'asc' } }),
+      db.aiApiKey.findMany({ where: { isActive: true }, orderBy: { updatedAt: 'desc' } }),
+    ])
+    const keyById = new Map(keys.map((k) => [k.id, k]))
+    const services = KNOWN_AI_SERVICES.map((meta) => {
+      const row = rows.find((r) => r.serviceKey === meta.serviceKey)
+      const bindKey = (keyId: string | null | undefined) => {
+        const k = keyId ? keyById.get(keyId) : undefined
+        if (!k) return null
+        return {
+          id: k.id,
+          label: k.label,
+          provider: k.provider,
+          model: k.model,
+          models: parseDiscoveredModels(k.discoveredModels).length
+            ? parseDiscoveredModels(k.discoveredModels)
+            : (AI_PROVIDERS[k.provider as AiProviderId]?.staticModels ?? []),
+        }
+      }
+      return {
+        serviceKey: meta.serviceKey,
+        name: meta.name,
+        description: meta.description,
+        enabled: row?.enabled ?? true,
+        defaultKeyId: row?.defaultKeyId ?? null,
+        defaultModel: row?.defaultModel ?? null,
+        defaultKey: bindKey(row?.defaultKeyId),
+        fallbackKeyId: row?.fallbackKeyId ?? null,
+        fallbackModel: row?.fallbackModel ?? null,
+        fallbackKey: bindKey(row?.fallbackKeyId),
+        lastUsedAt: row?.lastUsedAt ?? null,
+        lastResultOk: row?.lastResultOk ?? null,
+        lastResultMessage: row?.lastResultMessage ?? null,
+      }
+    })
+    return c.json({
+      success: true,
+      data: {
+        services,
+        keys: keys.map((k) => ({
+          id: k.id,
+          label: k.label,
+          provider: k.provider,
+          model: k.model,
+          models: parseDiscoveredModels(k.discoveredModels).length
+            ? parseDiscoveredModels(k.discoveredModels)
+            : (AI_PROVIDERS[k.provider as AiProviderId]?.staticModels ?? []),
+        })),
+      },
+    })
+  } catch (error: unknown) {
+    return c.json({ success: false, error: (error as Error)?.message || 'failed to load services' }, 500)
+  }
+})
+
+app.patch('/services/:serviceKey', async (c) => {
+  try {
+    const serviceKey = c.req.param('serviceKey')
+    if (!KNOWN_AI_SERVICES.some((s) => s.serviceKey === serviceKey)) {
+      return c.json({ success: false, error: 'unknown service' }, 404)
+    }
+    const body = await c.req.json().catch(() => ({}))
+    const data: Record<string, unknown> = {}
+    if (body.enabled !== undefined) data.enabled = Boolean(body.enabled)
+    for (const [idField, modelField] of [
+      ['defaultKeyId', 'defaultModel'],
+      ['fallbackKeyId', 'fallbackModel'],
+    ] as const) {
+      if (body[idField] !== undefined) {
+        const keyId = String(body[idField] || '').trim() || null
+        if (keyId) {
+          const key = await db.aiApiKey.findUnique({ where: { id: keyId } })
+          if (!key) return c.json({ success: false, error: `${idField} does not reference a registered key` }, 400)
+          if (!key.isActive) return c.json({ success: false, error: `${idField} references an INACTIVE key` }, 400)
+        }
+        data[idField] = keyId
+        // Changing the key invalidates the stored model unless the request
+        // also carries an explicit model for this slot.
+        if (body[modelField] === undefined) data[modelField] = null
+      }
+      if (body[modelField] !== undefined) {
+        data[modelField] = String(body[modelField] || '').trim() || null
+      }
+    }
+    const row = await db.aiService.upsert({
+      where: { serviceKey },
+      create: { serviceKey, ...data },
+      update: data,
+    })
+    const runtime = await getAiServiceRuntime(serviceKey)
+    return c.json({
+      success: true,
+      data: {
+        service: row,
+        configured: runtime.configured,
+        defaultModel: runtime.default?.model ?? null,
+        fallbackModel: runtime.fallback?.model ?? null,
+      },
+    })
+  } catch (error: unknown) {
+    return c.json({ success: false, error: (error as Error)?.message || 'failed to update service' }, 500)
+  }
+})
+
+app.post('/services/:serviceKey/test', async (c) => {
+  try {
+    const serviceKey = c.req.param('serviceKey')
+    if (!KNOWN_AI_SERVICES.some((s) => s.serviceKey === serviceKey)) {
+      return c.json({ success: false, error: 'unknown service' }, 404)
+    }
+    const result = await aiChatForService(
+      serviceKey,
+      [
+        { role: 'system', content: 'You are a connectivity probe. Reply with exactly: OK' },
+        { role: 'user', content: 'Reply with OK' },
+      ],
+      { maxTokens: 20, timeoutMs: 30_000 },
+    )
+    if (!result.configured) {
+      return c.json({ success: false, error: 'service has no configured key — bind a default key first' }, 400)
+    }
+    return c.json({ success: true, data: result })
+  } catch (error: unknown) {
+    return c.json({ success: false, error: (error as Error)?.message || 'service test failed' }, 500)
+  }
+})
+
+export default app

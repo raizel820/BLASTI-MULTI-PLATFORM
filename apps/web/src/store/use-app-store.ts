@@ -156,6 +156,11 @@ export type ViewName =
   | 'admin-category-manager'
   | 'admin-category-language'
   | 'admin-translation-agent'
+  // 0.6.152 — AI Services Manager: register/test AI provider API keys
+  // (ZAI GLM / Gemini / Claude / DeepSeek / ChatGPT) + bind every AI-consuming
+  // service to a default (key+model) with a fallback chain. Same group as the
+  // translation agent console.
+  | 'admin-ai-services-manager'
   // Legal & Agreements — SUPER_ADMIN trilingual legal-document console
   // (read/edit-publish/download/rollback) + consent ledger. Sidebar entry
   // next to admin-audit; deep-links from /admin/legal.
@@ -401,6 +406,8 @@ const viewHashMap: Record<ViewName, string> = {
   'admin-category-manager': '#/admin/category-manager',
   'admin-category-language': '#/admin/category-language',
   'admin-translation-agent': '#/admin/translation-agent',
+  // 0.6.152 — AI Services Manager (Agencies Management group).
+  'admin-ai-services-manager': '#/admin/ai-services-manager',
   'admin-legal': '#/admin/legal',
   'admin-audit': '#/admin/audit',
   'admin-users': '#/admin/users',
@@ -622,6 +629,8 @@ const VALID_VIEW_NAMES: Set<string> = new Set<string>([
   'admin-legal',
   'admin-agencies-management', 'admin-category-manager', 'admin-category-language',
   'admin-translation-agent', 'admin-tickets',
+  // 0.6.152 — AI Services Manager (survives persisted-state sanitization).
+  'admin-ai-services-manager',
   'agency-support', 'customer-support',
   'kiosk', 'agency-fullscreen', 'agency-fullscreen-history',
 ]);

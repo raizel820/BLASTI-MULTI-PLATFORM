@@ -37,10 +37,9 @@ import {
   CheckCircle2,
   Inbox,
   XCircle,
-  Hammer,
+  Cloud,
   Cpu,
   Coffee,
-  Layers,
   ScrollText,
   X,
   PackageCheck,
@@ -106,56 +105,67 @@ interface SigningStatus {
   migrationWarnings?: string[];
 }
 
-/** 0.6.134 — GET /api/app-builds payload (server-side release builder). */
-interface BuildArtifactInfo {
-  platform: 'android-bundle' | 'android';
+/** 0.6.154 — the CI artifact kinds the server signs (lib/release-signing.ts). */
+type CiArtifactKind = 'release-apk' | 'release-aab' | 'google-play-apk';
+
+interface SignedArtifactInfo {
+  kind: CiArtifactKind;
   fileName: string;
   storageKey: string;
   sizeBytes: number;
   sha256: string;
+  /** null for the Google-Play test APK (never auto-linked to a version row). */
   appVersionId: string | null;
-  created: boolean;
+  signature: { ok: boolean; status: string; reason?: string; tool?: string } | null;
 }
 
-interface BuildJobInfo {
+interface SignJobInfo {
   id: string;
-  status: 'running' | 'success' | 'failed' | 'cancelled';
-  step: 'queued' | 'precheck' | 'web-export' | 'cap-sync' | 'gradle' | 'register' | 'done';
+  status: 'queued' | 'running' | 'success' | 'failed' | 'cancelled';
+  step: 'queued' | 'resolve' | 'sign' | 'verify' | 'register' | 'done';
+  kind: CiArtifactKind;
+  inboxKey: string;
   version: string;
+  sourceCommit: string;
+  sourceRun: string;
   startedAt: string;
   finishedAt: string | null;
   error: string | null;
   logTail: string[];
-  artifacts: BuildArtifactInfo[];
-  signingSource: 'uploaded' | 'stable' | 'none';
+  result: SignedArtifactInfo | null;
 }
 
-interface BuildStatusPayload {
-  job: BuildJobInfo | null;
-  building: boolean;
-  prechecks: {
-    signingSource: 'uploaded' | 'stable' | 'none';
-    signingVerified: boolean | null;
-    javaAvailable: boolean;
-    sdkAvailable: boolean;
-    keytoolAvailable: boolean;
-    gradleWrapperAvailable: boolean;
-    repoRoot: string;
+/** GET /api/app-builds/signing-status payload (0.6.154). */
+interface SignStatusPayload {
+  success: boolean;
+  signing: {
+    active: SignJobInfo | null;
+    queue: SignJobInfo[];
+    /** Most recent finished job — stays visible after the queue drains. */
+    last: SignJobInfo | null;
+    busy: boolean;
+    prechecks: {
+      signingSource: string;
+      javaAvailable: boolean;
+      keytoolAvailable: boolean;
+      apksignerAvailable: boolean;
+      jarsignerAvailable: boolean;
+    };
     mobileVersion: string | null;
-    /** Exact one-command fix when java/sdk/keytool are missing (0.6.136). */
-    setupHint: string;
+    /** Human-readable resource-limit summary (lib/resource-limits.ts). */
+    limits: string;
+    inboxCount: number;
   };
 }
 
 /** Ordered step labels — the current step lights up while running. */
-const BUILD_STEPS: Array<{ key: BuildJobInfo['step']; i18nKey: Parameters<ReturnType<typeof useLanguage>['t']>[0] }> = [
+const SIGN_STEPS: Array<{ key: SignJobInfo['step']; i18nKey: Parameters<ReturnType<typeof useLanguage>['t']>[0] }> = [
   { key: 'queued', i18nKey: 'buildStepQueued' },
-  { key: 'precheck', i18nKey: 'buildStepPrecheck' },
-  { key: 'web-export', i18nKey: 'buildStepWebExport' },
-  { key: 'cap-sync', i18nKey: 'buildStepCapSync' },
-  { key: 'gradle', i18nKey: 'buildStepGradle' },
-  { key: 'register', i18nKey: 'buildStepRegister' },
-  { key: 'done', i18nKey: 'buildStepDone' },
+  { key: 'resolve', i18nKey: 'ciSignStepResolve' },
+  { key: 'sign', i18nKey: 'ciSignStepSign' },
+  { key: 'verify', i18nKey: 'ciSignStepVerify' },
+  { key: 'register', i18nKey: 'ciSignStepRegister' },
+  { key: 'done', i18nKey: 'ciSignStepDone' },
 ];
 
 /** Keystore file extension guard — mirrors the server's accepted list. */
@@ -318,78 +328,98 @@ export function SigningTab() {
     }
   };
 
-  // ── Server-side release build (0.6.134) ──
-  const [buildStatus, setBuildStatus] = useState<BuildStatusPayload | null>(null);
-  const [startingBuild, setStartingBuild] = useState(false);
-  const [cancellingBuild, setCancellingBuild] = useState(false);
+  // ── 0.6.154 — CI builds + resource-limited server signing ──
+  // The release APK + Play AAB + the converted Google-Play APK are built by
+  // GitHub Actions (workflow "Build Installers" → job mobile-release) and
+  // arrive UNSIGNED into this server's signing inbox; the panel below polls
+  // the serial signing queue (apksigner/jarsigner under CPU/IO limits).
+  const [signStatus, setSignStatus] = useState<SignStatusPayload | null>(null);
   const logBoxRef = useRef<HTMLPreElement>(null);
 
-  const fetchBuildStatus = useCallback(async () => {
+  const fetchSignStatus = useCallback(async () => {
     try {
-      const res = await apiFetch('/api/app-builds');
+      const res = await apiFetch('/api/app-builds/signing-status');
       const data = await res.json().catch(() => null);
-      if (res.ok && data?.success) setBuildStatus(data as BuildStatusPayload);
+      if (res.ok && data?.success) setSignStatus(data as SignStatusPayload);
     } catch { /* status panel is best-effort */ }
   }, []);
 
   useEffect(() => {
-    fetchBuildStatus();
-  }, [fetchBuildStatus]);
+    fetchSignStatus();
+  }, [fetchSignStatus]);
 
-  // Poll every 3 s while a build is running; auto-scroll the log tail.
+  // Poll every 3 s while a job is running or queued; auto-scroll the log tail.
+  const signingBusy = !!signStatus?.signing?.busy || (signStatus?.signing?.queue?.length ?? 0) > 0;
   useEffect(() => {
-    if (!buildStatus?.building) return;
-    const timer = setInterval(fetchBuildStatus, 3_000);
+    if (!signingBusy) return;
+    const timer = setInterval(fetchSignStatus, 3_000);
     return () => clearInterval(timer);
-  }, [buildStatus?.building, fetchBuildStatus]);
+  }, [signingBusy, fetchSignStatus]);
 
   useEffect(() => {
     if (logBoxRef.current) logBoxRef.current.scrollTop = logBoxRef.current.scrollHeight;
-  }, [buildStatus?.job?.logTail.length]);
+  }, [signStatus?.signing?.active?.logTail.length]);
 
-  const startBuild = useCallback(async () => {
-    setStartingBuild(true);
+  const [cancellingSign, setCancellingSign] = useState(false);
+  const cancelSignJob = useCallback(async () => {
+    const id = signStatus?.signing?.active?.id;
+    if (!id) return;
+    setCancellingSign(true);
     try {
-      const res = await apiFetch('/api/app-builds', { method: 'POST', timeout: 30_000 });
+      const res = await apiFetch('/api/app-builds/signing-cancel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jobId: id }),
+        timeout: 30_000,
+      });
       const data = await res.json().catch(() => null);
       if (res.ok && data?.success) {
-        toast.success(t('buildStarted'));
-        setBuildStatus(data as BuildStatusPayload);
-      } else if (res.status === 409) {
-        toast.error(t('buildConflict'));
-        await fetchBuildStatus();
+        toast.info(t('ciJobCancelled'));
+        setSignStatus(data as SignStatusPayload);
       } else {
         toast.error(data?.error || `HTTP ${res.status}`);
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
     } finally {
-      setStartingBuild(false);
+      setCancellingSign(false);
     }
-  }, [fetchBuildStatus, t]);
+  }, [signStatus?.signing?.active?.id, t]);
 
-  const cancelBuild = useCallback(async () => {
-    setCancellingBuild(true);
+  // Retry path: artifacts left in the inbox by an API restart (the queue is
+  // in-memory) or a failed signing attempt. One click re-enqueues them.
+  const [processingInbox, setProcessingInbox] = useState(false);
+  const processInboxNow = useCallback(async () => {
+    setProcessingInbox(true);
     try {
-      const res = await apiFetch('/api/app-builds/cancel', { method: 'POST', timeout: 30_000 });
+      const res = await apiFetch('/api/app-builds/signing-process-inbox', { method: 'POST', timeout: 30_000 });
       const data = await res.json().catch(() => null);
       if (res.ok && data?.success) {
-        toast.info(t('buildCancelled'));
-        setBuildStatus(data as BuildStatusPayload);
+        toast.success(data.message || t('ciInboxProcessed'));
+        setSignStatus(data as SignStatusPayload);
       } else {
         toast.error(data?.error || `HTTP ${res.status}`);
       }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
     } finally {
-      setCancellingBuild(false);
+      setProcessingInbox(false);
     }
   }, [t]);
 
-  const pre = buildStatus?.prechecks;
-  const building = !!buildStatus?.building;
-  const job = buildStatus?.job ?? null;
-  // A build can only start when a signing source resolves (the server also
-  // enforces this — the button just makes it obvious before the round trip).
-  const canBuild = !!pre && pre.signingSource !== 'none' && pre.gradleWrapperAvailable && !building && !startingBuild;
+  const sign = signStatus?.signing ?? null;
+  const activeJob = sign?.active ?? null;
+  const queuedJobs = sign?.queue ?? [];
+  const lastJob = sign?.last ?? null;
+
+  const kindLabel = (kind: CiArtifactKind): string => {
+    switch (kind) {
+      case 'release-apk': return t('ciKindReleaseApk');
+      case 'release-aab': return t('ciKindReleaseAab');
+      case 'google-play-apk': return t('ciKindGooglePlayApk');
+      default: return kind;
+    }
+  };
 
   const precheckRow = (label: string, ok: boolean | null, icon: React.ReactNode) => (
     <div className="flex items-center justify-between gap-2 text-xs">
@@ -776,177 +806,282 @@ export function SigningTab() {
         </CardContent>
       </Card>
 
-      {/* ─── Server-side release build (0.6.134) ─── */}
+      {/* ─── 0.6.154 — Release builds (GitHub Actions) + server signing ─── */}
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
-            <Hammer className="h-4 w-4 text-primary" />
-            {t('buildTitle')}
+            <Cloud className="h-4 w-4 text-primary" />
+            {t('ciBuildTitle')}
           </CardTitle>
-          <CardDescription className="text-xs leading-relaxed">{t('buildDesc')}</CardDescription>
+          <CardDescription className="text-xs leading-relaxed">{t('ciBuildDesc')}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          {/* Server readiness */}
-          {pre && (
+          {/* Signing readiness (the VPS no longer BUILDS — it signs) */}
+          {sign && (
             <div className="rounded-xl border p-3 space-y-2 bg-muted/30">
               <div className="flex items-center gap-1.5 text-xs font-medium">
                 <Cpu className="h-3.5 w-3.5 text-muted-foreground" />
-                {t('buildPrecheckTitle')}
+                {t('ciSigningReadinessTitle')}
               </div>
-              {precheckRow(t('buildPrecheckSigning'), pre.signingSource !== 'none', <KeyRound className="h-3 w-3" />)}
-              {precheckRow(t('buildPrecheckJava'), pre.javaAvailable, <Coffee className="h-3 w-3" />)}
-              {precheckRow(t('buildPrecheckSdk'), pre.sdkAvailable, <Layers className="h-3 w-3" />)}
-              {precheckRow(t('buildPrecheckKeytool'), pre.keytoolAvailable, <ShieldCheck className="h-3 w-3" />)}
-              {precheckRow(t('buildPrecheckGradle'), pre.gradleWrapperAvailable, <Terminal className="h-3 w-3" />)}
-              {pre.mobileVersion && (
+              {precheckRow(t('buildPrecheckSigning'), sign.prechecks.signingSource !== 'none', <KeyRound className="h-3 w-3" />)}
+              {precheckRow(t('buildPrecheckJava'), sign.prechecks.javaAvailable, <Coffee className="h-3 w-3" />)}
+              {precheckRow(t('ciPrecheckApksigner'), sign.prechecks.apksignerAvailable, <ShieldCheck className="h-3 w-3" />)}
+              {precheckRow(t('ciPrecheckJarsigner'), sign.prechecks.jarsignerAvailable, <ShieldCheck className="h-3 w-3" />)}
+              {precheckRow(t('ciPrecheckKeytool'), sign.prechecks.keytoolAvailable, <ShieldCheck className="h-3 w-3" />)}
+              {sign.mobileVersion && (
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="flex items-center gap-1.5 text-muted-foreground">
                     <PackageCheck className="h-3 w-3" />
                     {t('buildPrecheckBuildVersion')}
                   </span>
-                  <span className="font-mono" dir="ltr">v{pre.mobileVersion}</span>
+                  <span className="font-mono" dir="ltr">v{sign.mobileVersion}</span>
                 </div>
               )}
-            </div>
-          )}
-
-          {/* 0.6.136 — environment-fix hint: names the ONE command that turns
-              a bare VPS into a build machine (JDK 17 → java + keytool, Android
-              SDK, .android-env.json wiring). Shown whenever any toolchain
-              precheck is red so the admin never has to guess from a failed
-              Gradle log again. */}
-          {pre && (!pre.javaAvailable || !pre.sdkAvailable || !pre.keytoolAvailable) && (
-            <div className="flex gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
-              <div className="min-w-0 space-y-2">
-                <p className="text-xs font-medium text-amber-700 dark:text-amber-500">{t('buildEnvFixTitle')}</p>
-                <p className="text-xs leading-relaxed text-muted-foreground">{t('buildEnvFixDesc')}</p>
-                <pre
-                  className="overflow-x-auto rounded-lg bg-muted px-2.5 py-1.5 font-mono text-[11px] text-foreground"
-                  dir="ltr"
-                >
-                  {pre.setupHint}
-                </pre>
-                <p className="text-[11px] leading-relaxed text-muted-foreground">{t('buildEnvFixRefresh')}</p>
+              <div className="flex items-start gap-2 rounded-lg bg-muted/50 p-2.5 text-xs">
+                <Cpu className="h-3.5 w-3.5 shrink-0 text-muted-foreground mt-0.5" />
+                <span className="text-muted-foreground">
+                  {t('ciLimitsNote')}
+                  {sign.limits ? ` — ${sign.limits}` : ''}
+                </span>
               </div>
             </div>
           )}
 
-          {/* Action row */}
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              className="h-10 min-h-[44px] text-xs"
-              onClick={startBuild}
-              disabled={!canBuild}
-            >
-              {building || startingBuild ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  {t('buildBtnRunning')}
-                </>
-              ) : (
-                <>
-                  <Hammer className="h-4 w-4" />
-                  {t('buildBtn')}
-                </>
-              )}
-            </Button>
-            {building && (
+          {/* How to trigger the CI build */}
+          <div className="flex gap-2.5 rounded-xl border border-primary/30 bg-primary/5 p-3">
+            <Cloud className="h-4 w-4 shrink-0 text-primary mt-0.5" />
+            <div className="min-w-0 space-y-1.5">
+              <p className="text-xs font-medium">{t('ciTriggerTitle')}</p>
+              <p className="text-xs leading-relaxed text-muted-foreground">{t('ciTriggerDesc')}</p>
+            </div>
+          </div>
+
+          {/* Inbox retry hint — artifacts left by an API restart or a failed job */}
+          {sign && sign.inboxCount > 0 && !signingBusy && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
+                <p className="text-xs text-amber-700 dark:text-amber-500">
+                  {t('ciInboxPending').replace('{n}', String(sign.inboxCount))}
+                </p>
+              </div>
               <Button
                 size="sm"
                 variant="outline"
-                className="h-10 min-h-[44px] text-xs"
-                onClick={cancelBuild}
-                disabled={cancellingBuild}
+                className="h-9 min-h-[44px] text-xs"
+                onClick={processInboxNow}
+                disabled={processingInbox || !!activeJob}
               >
-                {cancellingBuild ? <Loader2 className="h-4 w-4 animate-spin" /> : <X className="h-4 w-4" />}
-                {t('buildCancelBtn')}
+                {processingInbox ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+                {t('ciProcessInboxBtn')}
               </Button>
+            </div>
+          )}
+
+          {/* Signing queue */}
+          <div className="space-y-2">
+            <div className="flex items-center gap-1.5 text-xs font-medium">
+              <Inbox className="h-3.5 w-3.5 text-muted-foreground" />
+              {t('ciQueueTitle')}
+            </div>
+            {!sign || (!activeJob && queuedJobs.length === 0) ? (
+              <p className="text-xs text-muted-foreground">{t('ciQueueEmpty')}</p>
+            ) : (
+              <div className="space-y-2">
+                {queuedJobs.map((q) => (
+                  <div
+                    key={q.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-2.5 text-xs"
+                  >
+                    <span className="font-mono text-[10px] text-muted-foreground truncate min-w-0" dir="ltr" title={q.inboxKey}>
+                      {q.inboxKey}
+                    </span>
+                    <Badge variant="outline" className="gap-1 text-[10px] shrink-0">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      {t('ciQueuedBadge')}
+                    </Badge>
+                  </div>
+                ))}
+                {activeJob && (
+                  <div className="rounded-xl border p-3 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Badge variant="secondary" className="gap-1 font-mono text-[10px]" dir="ltr">
+                        {kindLabel(activeJob.kind)} · v{activeJob.version}
+                      </Badge>
+                      {activeJob.status === 'running' && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-8 min-h-[44px] text-xs"
+                          onClick={cancelSignJob}
+                          disabled={cancellingSign}
+                        >
+                          {cancellingSign ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <X className="h-3.5 w-3.5" />}
+                          {t('ciCancelJobBtn')}
+                        </Button>
+                      )}
+                    </div>
+
+                    {/* Step tracker */}
+                    <div className="flex flex-wrap items-center gap-1.5" aria-live="polite">
+                      {SIGN_STEPS.map((step, idx) => {
+                        const order = SIGN_STEPS.findIndex((s) => s.key === activeJob.step);
+                        const done = idx < order || activeJob.status === 'success';
+                        const active = activeJob.status === 'running' && step.key === activeJob.step;
+                        return (
+                          <Badge
+                            key={step.key}
+                            variant={done ? 'secondary' : active ? 'default' : 'outline'}
+                            className={`gap-1 text-[10px] ${active ? 'animate-pulse' : ''}`}
+                          >
+                            {done ? <CheckCircle2 className="h-3 w-3" /> : active ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
+                            {t(step.i18nKey)}
+                          </Badge>
+                        );
+                      })}
+                    </div>
+
+                    {/* Log tail */}
+                    {activeJob.logTail.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                          <ScrollText className="h-3.5 w-3.5" />
+                          {t('buildLogTitle')}
+                        </div>
+                        <pre
+                          ref={logBoxRef}
+                          className="max-h-48 overflow-y-auto rounded-lg bg-muted/60 p-3 font-mono text-[10px] leading-relaxed whitespace-pre-wrap break-all"
+                          dir="ltr"
+                          aria-label={t('buildLogTitle')}
+                        >
+                          {activeJob.logTail.join('\n')}
+                        </pre>
+                      </div>
+                    )}
+
+                    {/* Failure / cancellation notice */}
+                    {activeJob.error && (
+                      <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs">
+                        <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" />
+                        <span className="break-words">{activeJob.error}</span>
+                      </div>
+                    )}
+
+                    {/* Signed artifact result */}
+                    {activeJob.result && (
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-1.5 text-xs font-medium">
+                          <MonitorSmartphone className="h-3.5 w-3.5 text-muted-foreground" />
+                          {t('buildArtifactsTitle')}
+                        </div>
+                        <div className="rounded-xl border p-3 space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <Badge variant="secondary" className="gap-1 font-mono text-[10px]" dir="ltr">
+                              {activeJob.result.kind === 'release-aab' ? '.aab' : '.apk'} · {activeJob.result.kind}
+                            </Badge>
+                            <span className="font-mono text-xs" dir="ltr">{formatFileSize(activeJob.result.sizeBytes)}</span>
+                          </div>
+                          <p className="font-mono text-[10px] text-muted-foreground truncate" dir="ltr" title={activeJob.result.fileName}>
+                            {activeJob.result.fileName}
+                          </p>
+                          <p className="text-xs text-muted-foreground flex items-start gap-1.5">
+                            <Info className="h-3 w-3 shrink-0 mt-0.5" />
+                            {activeJob.result.kind === 'release-aab'
+                              ? t('buildAabNote')
+                              : activeJob.result.kind === 'google-play-apk'
+                                ? t('ciGooglePlayNote')
+                                : t('buildApkNote')}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 rounded-lg bg-emerald-500/10 p-2.5 text-xs">
+                          <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                          <span>{t('buildSameKeyNote')}</span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+                {lastJob && !activeJob && (
+                  <div className="rounded-xl border p-3 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Badge
+                        variant={lastJob.status === 'failed' ? 'outline' : 'secondary'}
+                        className={`gap-1 font-mono text-[10px] ${lastJob.status === 'failed' ? 'border-destructive/50 text-destructive' : ''}`}
+                        dir="ltr"
+                      >
+                        {kindLabel(lastJob.kind)} · v{lastJob.version} · {lastJob.status}
+                      </Badge>
+                      {lastJob.finishedAt && (
+                        <span className="font-mono text-[10px] text-muted-foreground" dir="ltr">
+                          {formatDateTime(lastJob.finishedAt, lang)}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {SIGN_STEPS.map((step, idx) => {
+                        const order = SIGN_STEPS.findIndex((s) => s.key === lastJob.step);
+                        const done = idx < order || lastJob.status === 'success';
+                        return (
+                          <Badge key={step.key} variant={done ? 'secondary' : 'outline'} className="gap-1 text-[10px]">
+                            {done ? <CheckCircle2 className="h-3 w-3" /> : null}
+                            {t(step.i18nKey)}
+                          </Badge>
+                        );
+                      })}
+                    </div>
+
+                    {lastJob.error && (
+                      <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs">
+                        <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" />
+                        <span className="break-words">{lastJob.error}</span>
+                      </div>
+                    )}
+
+                    {lastJob.logTail.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                          <ScrollText className="h-3.5 w-3.5" />
+                          {t('buildLogTitle')}
+                        </div>
+                        <pre
+                          className="max-h-40 overflow-y-auto rounded-lg bg-muted/60 p-3 font-mono text-[10px] leading-relaxed whitespace-pre-wrap break-all"
+                          dir="ltr"
+                          aria-label={t('buildLogTitle')}
+                        >
+                          {lastJob.logTail.join('\n')}
+                        </pre>
+                      </div>
+                    )}
+
+                    {lastJob.result && (
+                      <div className="rounded-xl border p-3 space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <Badge variant="secondary" className="gap-1 font-mono text-[10px]" dir="ltr">
+                            {lastJob.result.kind === 'release-aab' ? '.aab' : '.apk'} · {lastJob.result.kind}
+                          </Badge>
+                          <span className="font-mono text-xs" dir="ltr">{formatFileSize(lastJob.result.sizeBytes)}</span>
+                        </div>
+                        <p className="font-mono text-[10px] text-muted-foreground truncate" dir="ltr" title={lastJob.result.fileName}>
+                          {lastJob.result.fileName}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
           </div>
 
-          {/* Step tracker */}
-          {job && (
-            <div className="flex flex-wrap items-center gap-1.5" aria-live="polite">
-              {BUILD_STEPS.map((step, idx) => {
-                const order = BUILD_STEPS.findIndex((s) => s.key === job.step);
-                const done = idx < order || job.status === 'success';
-                const active = job.status === 'running' && step.key === job.step;
-                return (
-                  <Badge
-                    key={step.key}
-                    variant={done ? 'secondary' : active ? 'default' : 'outline'}
-                    className={`gap-1 text-[10px] ${active ? 'animate-pulse' : ''}`}
-                  >
-                    {done ? <CheckCircle2 className="h-3 w-3" /> : active ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
-                    {t(step.i18nKey)}
-                  </Badge>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Log tail */}
-          {job && job.logTail.length > 0 && (
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <ScrollText className="h-3.5 w-3.5" />
-                {t('buildLogTitle')}
-              </div>
-              <pre
-                ref={logBoxRef}
-                className="max-h-48 overflow-y-auto rounded-lg bg-muted/60 p-3 font-mono text-[10px] leading-relaxed whitespace-pre-wrap break-all"
-                dir="ltr"
-                aria-label={t('buildLogTitle')}
-              >
-                {job.logTail.join('\n')}
-              </pre>
-            </div>
-          )}
-
-          {/* Failure / cancellation notice */}
-          {job && (job.status === 'failed' || job.status === 'cancelled') && job.error && (
-            <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" />
-              <span className="break-words">{job.error}</span>
-            </div>
-          )}
-
-          {/* Registered artifacts */}
-          {job && job.artifacts.length > 0 && (
-            <div className="space-y-2">
-              <div className="flex items-center gap-1.5 text-xs font-medium">
-                <MonitorSmartphone className="h-3.5 w-3.5 text-muted-foreground" />
-                {t('buildArtifactsTitle')}
-              </div>
-              {job.artifacts.map((a) => (
-                <div key={a.platform} className="rounded-xl border p-3 space-y-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <Badge variant="secondary" className="gap-1 font-mono text-[10px]" dir="ltr">
-                      {a.platform === 'android-bundle' ? '.aab' : '.apk'} · {a.platform}
-                    </Badge>
-                    <span className="font-mono text-xs" dir="ltr">{formatFileSize(a.sizeBytes)}</span>
-                  </div>
-                  <p className="font-mono text-[10px] text-muted-foreground truncate" dir="ltr" title={a.fileName}>
-                    {a.fileName}
-                  </p>
-                  <p className="text-xs text-muted-foreground flex items-start gap-1.5">
-                    <Info className="h-3 w-3 shrink-0 mt-0.5" />
-                    {a.platform === 'android-bundle' ? t('buildAabNote') : t('buildApkNote')}
-                  </p>
-                </div>
-              ))}
-              <div className="flex items-center gap-2 rounded-lg bg-emerald-500/10 p-2.5 text-xs">
-                <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                <span>{t('buildSameKeyNote')}</span>
-              </div>
-              <div className="flex items-center gap-2 rounded-lg bg-muted/50 p-2.5 text-xs">
-                <Info className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                <span>{t('buildDraftNote')}</span>
-              </div>
-            </div>
-          )}
+          {/* Flow note */}
+          <div className="flex items-center gap-2 rounded-lg bg-muted/50 p-2.5 text-xs">
+            <Info className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            <span>{t('ciFlowNote')}</span>
+          </div>
+          <div className="flex items-center gap-2 rounded-lg bg-muted/50 p-2.5 text-xs">
+            <Info className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            <span>{t('buildDraftNote')}</span>
+          </div>
         </CardContent>
       </Card>
 
