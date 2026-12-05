@@ -80,6 +80,7 @@ import {
   RefreshCw,
   BookOpen,
   QrCode,
+  ImageIcon,
   Sparkles,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -708,6 +709,9 @@ export function AdaptiveAdminSidebar({ open, onClose }: { open: boolean; onClose
     // level as Agencies Management), not a subsection of the agencies group:
     // it governs platform-wide provider keys + AI service bindings.
     { view: 'admin-ai-services-manager', icon: Sparkles, label: t('aiManagerTitle' as TranslationKeys) },
+    // 0.6.157 — Posters Manager: AI poster service console (same dedicated
+    // top-level manager level as the AI Services Manager above).
+    { view: 'admin-posters-manager', icon: ImageIcon, label: t('postersManagerTitle' as TranslationKeys) },
     { view: 'admin-audit', icon: ClipboardList, label: t('auditLogsPage') },
     // Legal & Agreements — SUPER_ADMIN trilingual legal-document console
     // (edit-publish / download / rollback) + consent ledger.

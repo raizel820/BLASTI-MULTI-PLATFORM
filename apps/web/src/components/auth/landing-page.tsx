@@ -15,20 +15,18 @@ import { DownloadSection } from '@/components/platform/download-section';
 import { DownloadAppButton } from '@/components/platform/download-app-button';
 import { motion, useInView, AnimatePresence, MotionConfig } from 'framer-motion';
 // 0.6.148 — header "Categories" dropdown → per-category landing pages
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
+// 0.6.157 — restyled as a themed mega-menu panel (accent gradients per
+// category, art-style header, CTA footer) to match the app's visual language.
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { CATEGORY_LANDINGS, pick, type LandingLanguage } from '@/components/landing/category-content';
 import {
   Clock,
   Wifi,
   Bell,
   Smartphone,
+  ArrowLeft,
   ArrowRight,
+  Sparkles,
   Search,
   TicketCheck,
   BellRing,
@@ -619,9 +617,11 @@ export function LandingPage() {
           >
             {t('learnMore')}
           </button>
-          {/* 0.6.148 — Categories dropdown → dedicated per-category landing pages */}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
+          {/* 0.6.157 — Categories mega-menu → dedicated per-category landing
+              pages. Themed panel: gradient header, per-category accent chips
+              (emoji on the category's own gradient), hint + CTA footer. */}
+          <Popover>
+            <PopoverTrigger asChild>
               <button
                 className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-emerald-600 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded-md px-1 py-1"
                 aria-label={t('categoriesNav')}
@@ -629,28 +629,59 @@ export function LandingPage() {
                 {t('categoriesNav')}
                 <ChevronDown className="h-3.5 w-3.5" aria-hidden />
               </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="center" className="w-72">
-              <DropdownMenuLabel className="text-xs text-muted-foreground">
-                {t('exploreCategories')}
-              </DropdownMenuLabel>
-              {CATEGORY_LANDINGS.map((cat) => (
-                <DropdownMenuItem
-                  key={cat.slug}
-                  onClick={() => openCategoryLanding(cat.slug)}
-                  className="gap-3 cursor-pointer"
-                >
-                  <span className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${cat.accent.chipBg} text-base`} aria-hidden>
-                    {cat.emoji}
+            </PopoverTrigger>
+            <PopoverContent
+              align="center"
+              sideOffset={10}
+              className="w-[380px] sm:w-[420px] p-0 rounded-3xl border-border/60 shadow-2xl overflow-hidden"
+            >
+              {/* Gradient header band */}
+              <div className="relative bg-gradient-to-br from-emerald-600 via-emerald-500 to-teal-500 px-4 pt-4 pb-5 text-white overflow-hidden">
+                <div className="absolute -top-6 -end-6 h-24 w-24 rounded-full bg-white/10" aria-hidden />
+                <div className="absolute -bottom-8 -start-4 h-20 w-20 rounded-full bg-teal-300/20" aria-hidden />
+                <div className="relative flex items-center gap-2">
+                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-white/20 backdrop-blur" aria-hidden>
+                    <Sparkles className="h-4 w-4" />
                   </span>
-                  <span className="flex flex-col min-w-0">
-                    <span className="text-sm font-semibold leading-tight">{pick(cat.name, lang)}</span>
-                    <span className="text-[11px] text-muted-foreground leading-tight truncate">{pick(cat.menuHint, lang)}</span>
-                  </span>
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                  <div>
+                    <p className="text-sm font-bold leading-tight">{t('categoriesNav')}</p>
+                    <p className="text-[11px] text-emerald-50/90 leading-tight">{t('categoriesMenuHint')}</p>
+                  </div>
+                </div>
+              </div>
+              {/* Category rows — accent gradient chip per category */}
+              <div className="p-2.5 space-y-1">
+                {CATEGORY_LANDINGS.map((cat) => (
+                  <button
+                    key={cat.slug}
+                    onClick={() => openCategoryLanding(cat.slug)}
+                    className={`group flex w-full items-center gap-3 rounded-2xl border border-transparent p-2.5 text-start transition-all duration-200 hover:bg-muted/70 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 ${cat.accent.ring}`}
+                  >
+                    <span
+                      className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br ${cat.accent.gradient} text-lg shadow-md ${cat.accent.shadow} transition-transform duration-200 group-hover:scale-105`}
+                      aria-hidden
+                    >
+                      {cat.emoji}
+                    </span>
+                    <span className="flex flex-col min-w-0 flex-1">
+                      <span className="text-sm font-bold leading-tight">{pick(cat.name, lang)}</span>
+                      <span className="text-[11px] text-muted-foreground leading-tight truncate">{pick(cat.menuHint, lang)}</span>
+                    </span>
+                    <span className={`shrink-0 ${cat.accent.text} opacity-60 transition-opacity duration-200 group-hover:opacity-100`} aria-hidden>
+                      {lang === 'ar' ? <ArrowLeft className="h-4 w-4" /> : <ArrowRight className="h-4 w-4" />}
+                    </span>
+                  </button>
+                ))}
+              </div>
+              {/* Footer CTA strip */}
+              <div className="border-t border-border/60 bg-muted/40 px-4 py-2.5 flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-muted-foreground">{t('categoriesMenuCta')}</span>
+                <span className="text-[10px] font-bold uppercase tracking-widest bg-gradient-to-r from-emerald-600 to-teal-500 bg-clip-text text-transparent">
+                  BLASTI
+                </span>
+              </div>
+            </PopoverContent>
+          </Popover>
           <button
             onClick={() => scrollToSection('how-it-works')}
             className="text-sm text-muted-foreground hover:text-emerald-600 transition-colors"
@@ -724,9 +755,14 @@ export function LandingPage() {
                     <button
                       key={cat.slug}
                       onClick={() => openCategoryLanding(cat.slug)}
-                      className={`inline-flex min-h-11 items-center gap-2 rounded-xl border border-border/60 px-3 text-start text-sm font-semibold transition-colors hover:bg-muted`}
+                      className={`inline-flex min-h-11 items-center gap-2 rounded-xl border border-border/60 px-3 text-start text-sm font-semibold transition-all hover:bg-muted hover:shadow-sm`}
                     >
-                      <span aria-hidden className="text-base">{cat.emoji}</span>
+                      <span
+                        aria-hidden
+                        className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br ${cat.accent.gradient} text-sm shadow-sm`}
+                      >
+                        {cat.emoji}
+                      </span>
                       <span className="truncate">{pick(cat.name, lang)}</span>
                     </button>
                   ))}

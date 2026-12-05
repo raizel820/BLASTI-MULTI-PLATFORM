@@ -63,6 +63,9 @@ export interface InstallerDiskFile {
   parsed?: { platform: string; version: string } | null;
   /** Artifact kind — delta patches + release refs are NOT installable. */
   kind?: InstallerFileKind | null;
+  /** 0.6.157 — 'google-play' marks the CI universal APK built FROM the Play
+   *  AAB (payment-test sideload build); absent = standard artifact. */
+  variant?: 'google-play' | 'standard' | null;
   /** Delta patches only: the version the patch updates TO. */
   versionTo?: string | null;
   /** AppVersion row pointing at this exact file (if any). */
@@ -337,6 +340,15 @@ export function storageSubpathOf(file: Pick<InstallerDiskFile, 'storageKey'>): s
   const parts = file.storageKey.replace(/\\/g, '/').split('/').filter(Boolean);
   if (parts.length <= 2) return ''; // <group>/<file> or flat legacy root
   return parts.slice(1, -1).join('/');
+}
+
+/**
+ * 0.6.157 — Google-Play universal APK (built by CI FROM the Play AAB as the
+ * payment-test sideload build). Prefers the server-parsed variant; falls back
+ * to the file-name marker so the badge also works against older API payloads.
+ */
+export function isGooglePlayArtifact(file: Pick<InstallerDiskFile, 'name' | 'variant'>): boolean {
+  return file.variant === 'google-play' || /-google-play\.apk$/i.test(file.name);
 }
 
 /** True when this disk file is a Play-upload bundle the admin can convert. */

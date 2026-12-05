@@ -16,6 +16,7 @@ import { splitAdditions06152ByLanguage } from './06152-additions';
 import { splitAdditions06153ByLanguage } from './06153-additions';
 import { splitAdditions06154ByLanguage } from './06154-additions';
 import { splitAdditions06156ByLanguage } from './06156-additions';
+import { splitAdditions06157ByLanguage } from './06157-additions';
 
 // 0.6.128 — the reservation-redesign/language-controls release ships its 16
 // new strings as a standalone additions module (see 06128-additions.ts —
@@ -52,10 +53,11 @@ const ADDITIONS_06152 = splitAdditions06152ByLanguage();
 const ADDITIONS_06153 = splitAdditions06153ByLanguage();
 const ADDITIONS_06154 = splitAdditions06154ByLanguage();
 const ADDITIONS_06156 = splitAdditions06156ByLanguage();
+const ADDITIONS_06157 = splitAdditions06157ByLanguage();
 const ADDITIONS = {
-  ar: { ...ADDITIONS_06128.ar, ...ADDITIONS_06129.ar, ...ADDITIONS_06133.ar, ...ADDITIONS_06134.ar, ...ADDITIONS_06136.ar, ...ADDITIONS_06137.ar, ...ADDITIONS_06142.ar, ...ADDITIONS_06143.ar, ...ADDITIONS_06144.ar, ...ADDITIONS_06147.ar, ...ADDITIONS_06148.ar, ...ADDITIONS_06149.ar, ...ADDITIONS_06152.ar, ...ADDITIONS_06153.ar, ...ADDITIONS_06154.ar, ...ADDITIONS_06156.ar },
-  fr: { ...ADDITIONS_06128.fr, ...ADDITIONS_06129.fr, ...ADDITIONS_06133.fr, ...ADDITIONS_06134.fr, ...ADDITIONS_06136.fr, ...ADDITIONS_06137.fr, ...ADDITIONS_06142.fr, ...ADDITIONS_06143.fr, ...ADDITIONS_06144.fr, ...ADDITIONS_06147.fr, ...ADDITIONS_06148.fr, ...ADDITIONS_06149.fr, ...ADDITIONS_06152.fr, ...ADDITIONS_06153.fr, ...ADDITIONS_06154.fr, ...ADDITIONS_06156.fr },
-  en: { ...ADDITIONS_06128.en, ...ADDITIONS_06129.en, ...ADDITIONS_06133.en, ...ADDITIONS_06134.en, ...ADDITIONS_06136.en, ...ADDITIONS_06137.en, ...ADDITIONS_06142.en, ...ADDITIONS_06143.en, ...ADDITIONS_06144.en, ...ADDITIONS_06147.en, ...ADDITIONS_06148.en, ...ADDITIONS_06149.en, ...ADDITIONS_06152.en, ...ADDITIONS_06153.en, ...ADDITIONS_06154.en, ...ADDITIONS_06156.en },
+  ar: { ...ADDITIONS_06128.ar, ...ADDITIONS_06129.ar, ...ADDITIONS_06133.ar, ...ADDITIONS_06134.ar, ...ADDITIONS_06136.ar, ...ADDITIONS_06137.ar, ...ADDITIONS_06142.ar, ...ADDITIONS_06143.ar, ...ADDITIONS_06144.ar, ...ADDITIONS_06147.ar, ...ADDITIONS_06148.ar, ...ADDITIONS_06149.ar, ...ADDITIONS_06152.ar, ...ADDITIONS_06153.ar, ...ADDITIONS_06154.ar, ...ADDITIONS_06156.ar, ...ADDITIONS_06157.ar },
+  fr: { ...ADDITIONS_06128.fr, ...ADDITIONS_06129.fr, ...ADDITIONS_06133.fr, ...ADDITIONS_06134.fr, ...ADDITIONS_06136.fr, ...ADDITIONS_06137.fr, ...ADDITIONS_06142.fr, ...ADDITIONS_06143.fr, ...ADDITIONS_06144.fr, ...ADDITIONS_06147.fr, ...ADDITIONS_06148.fr, ...ADDITIONS_06149.fr, ...ADDITIONS_06152.fr, ...ADDITIONS_06153.fr, ...ADDITIONS_06154.fr, ...ADDITIONS_06156.fr, ...ADDITIONS_06157.fr },
+  en: { ...ADDITIONS_06128.en, ...ADDITIONS_06129.en, ...ADDITIONS_06133.en, ...ADDITIONS_06134.en, ...ADDITIONS_06136.en, ...ADDITIONS_06137.en, ...ADDITIONS_06142.en, ...ADDITIONS_06143.en, ...ADDITIONS_06144.en, ...ADDITIONS_06147.en, ...ADDITIONS_06148.en, ...ADDITIONS_06149.en, ...ADDITIONS_06152.en, ...ADDITIONS_06153.en, ...ADDITIONS_06154.en, ...ADDITIONS_06156.en, ...ADDITIONS_06157.en },
 };
 
 export type TranslationKeys = ArTranslationKeys
@@ -295,7 +297,47 @@ export type TranslationKeys = ArTranslationKeys
   | 'envManagerRestore' | 'envManagerRestoreConfirmTitle' | 'envManagerRestoreConfirmText'
   | 'envManagerRestored' | 'envManagerRestoreFailed'
   | 'envManagerAuditTitle' | 'envManagerAuditEmpty'
-  | 'envManagerLoadFailed' | 'envManagerActionFailed';
+  | 'envManagerLoadFailed' | 'envManagerActionFailed'
+  // 0.6.157 — AI Poster Service (agency Poster Studio + dashboard quick action;
+  // keys shipped via 06157-additions.ts, union-registered here for strict t()).
+  | 'createPoster' | 'createPosterTooltip'
+  | 'posterStudioTitle' | 'posterStudioDesc'
+  | 'posterTabTemplates' | 'posterTabAiPrompt' | 'posterTabMyPosters'
+  | 'posterTemplatesUnlimitedNote' | 'posterSelectTemplate'
+  | 'posterPromptPlaceholder' | 'posterPromptHint' | 'posterPresetChips' | 'posterNeedPrompt'
+  | 'posterGenerate' | 'posterGenerateFromTemplate' | 'posterGenerateFromPrompt' | 'posterGenerating'
+  | 'posterElementsTitle' | 'posterElementName' | 'posterElementLogo' | 'posterElementAddress'
+  | 'posterElementPhone' | 'posterElementEmail' | 'posterElementWebsite'
+  | 'posterQrTitle' | 'posterQrDownload' | 'posterQrPlay' | 'posterQrJoin' | 'posterQrHint'
+  | 'posterSizeTitle' | 'posterSizePortrait' | 'posterSizeLandscape' | 'posterSizeSquare'
+  | 'posterUploadTitle' | 'posterUploadHint' | 'posterUploadBtn' | 'posterUploadLocked'
+  | 'posterUploadLimit' | 'posterUploadUse' | 'posterUploadClear' | 'posterUploadDelete'
+  | 'posterUploadEmpty'
+  | 'posterStatusPending' | 'posterStatusGenerating' | 'posterStatusReady' | 'posterStatusFailed'
+  | 'posterNoTemplates' | 'posterNoPosters' | 'posterDownload' | 'posterDeleteConfirm'
+  | 'posterUsageAi' | 'posterUsageAiUnlimited'
+  // 0.6.157 — Posters Manager (super-admin console) + the two subscription
+  // plan poster limits (adminSubAiPostersPerMonth / adminSubPosterUploads).
+  | 'postersManagerTitle' | 'postersManagerDesc'
+  | 'posterAdminTabTemplates' | 'posterAdminTabPrompts' | 'posterAdminTabSettings' | 'posterAdminTabStats'
+  | 'posterAdminNewTemplate' | 'posterAdminEditTemplate' | 'posterAdminTemplateName'
+  | 'posterAdminNameAr' | 'posterAdminNameFr' | 'posterAdminCategory'
+  | 'posterAdminHeadline' | 'posterAdminHeadlineHint' | 'posterAdminUploadArt' | 'posterAdminActive'
+  | 'posterAdminSortOrder' | 'posterAdminDeleteConfirm' | 'posterAdminNewPrompt'
+  | 'posterAdminPromptLabel' | 'posterAdminPromptText' | 'posterAdminStyleHints'
+  | 'posterAdminSettingsHint' | 'posterAdminSettingsSite' | 'posterAdminSettingsDownload'
+  | 'posterAdminSettingsPlay' | 'posterAdminSettingsWatermark' | 'posterAdminSettingsSaved'
+  | 'posterAdminStatsTotal' | 'posterAdminStatsAi' | 'posterAdminStatsTemplateCount'
+  | 'posterAdminStatsThisMonth' | 'posterAdminStatsReady' | 'posterAdminStatsFailed'
+  | 'posterAdminStatsCatalog' | 'posterAdminStatsTopAgencies' | 'posterAdminPromptsTitle'
+  | 'catGeneral'
+  | 'adminSubAiPostersPerMonth' | 'adminSubAiPostersHint'
+  | 'adminSubPosterUploads' | 'adminSubPosterUploadsHint'
+  | 'adminSubPostersShort' | 'adminSubPosterUploadsShort'
+  // 0.6.157 — homepage categories dropdown restyle (themed mega-menu).
+  | 'categoriesMenuHint' | 'categoriesMenuOpen' | 'categoriesMenuCta'
+  // 0.6.157 — Google-Play universal APK badge (Installers tab + Storage Manager).
+  | 'googlePlayArtifactBadge' | 'googlePlayArtifactHint';
 
 export type Language = 'ar' | 'fr' | 'en';
 

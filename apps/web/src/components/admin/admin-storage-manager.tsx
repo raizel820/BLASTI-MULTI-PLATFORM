@@ -721,6 +721,17 @@ function StorageFilesTable({ files, t, lang, onCopy, onAskDelete, onAskRename, o
                       <span className={`font-mono text-[12px] truncate ${previewable ? 'group-hover:underline decoration-dotted underline-offset-2' : ''}`} title={f.name}>
                         {f.name}
                       </span>
+                      {/* 0.6.157 — CI Google-Play universal APK (built FROM the
+                          Play AAB, payment-test sideload build): badge it so the
+                          admin never mistakes it for the direct release APK. */}
+                      {/-google-play\.apk$/i.test(f.name) && (
+                        <Badge
+                          className="text-[9px] h-4 px-1.5 rounded-full shrink-0 bg-violet-100 text-violet-800 hover:bg-violet-100 dark:bg-violet-900/40 dark:text-violet-300"
+                          title={t('googlePlayArtifactHint')}
+                        >
+                          {t('googlePlayArtifactBadge')}
+                        </Badge>
+                      )}
                     </button>
                   </TableCell>
                   <TableCell className="whitespace-nowrap text-[12px]">{humanSize(f.size)}</TableCell>

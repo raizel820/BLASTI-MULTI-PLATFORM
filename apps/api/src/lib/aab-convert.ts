@@ -134,13 +134,22 @@ function resolveBundletoolJar(root: string): string | null {
 // of the repo's payload and pushed the project download past 120MB). The jar
 // stays on machines that already have it (apps/api/tools/ or the path in
 // BLASTI_BUNDLETOOL_JAR — the sandbox supervisor points at
-// /home/z/blasti-tools/); a fresh clone / new server fetches it from Maven
-// Central on FIRST USE below. Same version the repo used to vendor, so
-// converted APKs stay byte-compatible.
+// /home/z/blasti-tools/); a fresh clone / new server fetches it on FIRST USE
+// below. Same version the repo used to vendor, so converted APKs stay
+// byte-compatible.
+//
+// 0.6.157 — the download source moved to GitHub RELEASES. The RUNNABLE jar
+// ("bundletool-all-*.jar", 31MB fat jar with a Main-Class) is only published
+// there: Google Maven / Maven Central host the thin 13MB LIBRARY jar under
+// the same coordinates — it downloads fine but `java -jar` dies with
+// "no main manifest attribute" (the exact failure that burned the 0.6.155 /
+// 0.6.156 CI runs). The size gate below (>= 20MB) rejects any thin jar.
 const BUNDLETOOL_VERSION = '1.17.0'
-const BUNDLETOOL_MAVEN_URL =
-  `https://repo1.maven.org/maven2/com/android/tools/build/bundletool/` +
-  `${BUNDLETOOL_VERSION}/bundletool-${BUNDLETOOL_VERSION}.jar`
+const BUNDLETOOL_DOWNLOAD_URL =
+  `https://github.com/google/bundletool/releases/download/` +
+  `${BUNDLETOOL_VERSION}/bundletool-all-${BUNDLETOOL_VERSION}.jar`
+/** Executable fat jar ≈ 31MB; the thin library jar ≈ 13MB — reject under 20MB. */
+const BUNDLETOOL_MIN_BYTES = 20 * 1024 * 1024
 
 /**
  * Resolve bundletool, downloading it into apps/api/tools/ when absent.
@@ -153,14 +162,18 @@ async function ensureBundletoolJar(root: string): Promise<string | null> {
   const target = path.join(toolsDir, `bundletool-all-${BUNDLETOOL_VERSION}.jar`)
   try {
     fs.mkdirSync(toolsDir, { recursive: true })
-    const res = await fetch(BUNDLETOOL_MAVEN_URL, { signal: AbortSignal.timeout(120_000) })
+    const res = await fetch(BUNDLETOOL_DOWNLOAD_URL, { signal: AbortSignal.timeout(120_000) })
     if (!res.ok || !res.body) {
       console.error(`[aab-convert] bundletool download failed: HTTP ${res.status}`)
       return null
     }
     const buf = Buffer.from(await res.arrayBuffer())
-    if (buf.length < 1024 * 1024) {
-      console.error(`[aab-convert] bundletool download suspiciously small (${buf.length}B) — discarded`)
+    if (buf.length < BUNDLETOOL_MIN_BYTES) {
+      // A thin library jar (Google Maven / Maven Central coordinates) has no
+      // Main-Class — running it fails with "no main manifest attribute".
+      console.error(
+        `[aab-convert] bundletool download suspiciously small (${buf.length}B, expected the ≥31MB executable fat jar) — discarded`,
+      )
       return null
     }
     fs.writeFileSync(target, buf)
@@ -321,7 +334,7 @@ async function runConversionJob(job: ConvertJob, userId: string): Promise<void> 
     const bundletoolJar = await ensureBundletoolJar(root)
     if (!bundletoolJar) {
       throw new Error(
-        'bundletool unavailable — expected apps/api/tools/bundletool-all-*.jar on disk (BLASTI_BUNDLETOOL_JAR overrides the path); the automatic Maven Central download failed. Check the server log and network, then retry',
+        'bundletool unavailable — expected apps/api/tools/bundletool-all-*.jar on disk (BLASTI_BUNDLETOOL_JAR overrides the path); the automatic download from the bundletool GitHub Releases failed. Check the server log and network, then retry',
       )
     }
     const javaBin = resolveJavaBinary(root)

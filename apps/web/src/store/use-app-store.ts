@@ -161,6 +161,10 @@ export type ViewName =
   // service to a default (key+model) with a fallback chain. Same group as the
   // translation agent console.
   | 'admin-ai-services-manager'
+  // 0.6.157 — Posters Manager: AI poster service console (template catalog,
+  // preset prompts, service settings, usage stats). Dedicated top-level
+  // manager, same level as the AI Services Manager.
+  | 'admin-posters-manager'
   // Legal & Agreements — SUPER_ADMIN trilingual legal-document console
   // (read/edit-publish/download/rollback) + consent ledger. Sidebar entry
   // next to admin-audit; deep-links from /admin/legal.
@@ -410,6 +414,8 @@ const viewHashMap: Record<ViewName, string> = {
   'admin-translation-agent': '#/admin/translation-agent',
   // 0.6.152 — AI Services Manager (Agencies Management group).
   'admin-ai-services-manager': '#/admin/ai-services-manager',
+  // 0.6.157 — Posters Manager (dedicated top-level manager).
+  'admin-posters-manager': '#/admin/posters-manager',
   'admin-legal': '#/admin/legal',
   'admin-audit': '#/admin/audit',
   'admin-users': '#/admin/users',
@@ -635,6 +641,8 @@ const VALID_VIEW_NAMES: Set<string> = new Set<string>([
   'admin-translation-agent', 'admin-tickets',
   // 0.6.152 — AI Services Manager (survives persisted-state sanitization).
   'admin-ai-services-manager',
+  // 0.6.157 — Posters Manager (survives persisted-state sanitization).
+  'admin-posters-manager',
   'agency-support', 'customer-support',
   'kiosk', 'agency-fullscreen', 'agency-fullscreen-history',
 ]);

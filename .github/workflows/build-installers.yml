@@ -498,9 +498,12 @@ jobs:
           name: mobile-release-aab
           path: installer/mobile-release/aab
 
-      # bundletool lives on GOOGLE MAVEN (dl.google.com/dl/android/maven2) —
-      # repo1.maven.org has NO com.android.tools.build:bundletool artifact and
-      # returns 404 (that 404 failed the 0.6.154 run's conversion step).
+      # The RUNNABLE bundletool ("bundletool-all-*.jar", 31MB fat jar with a
+      # Main-Class) is only published on GitHub Releases. Google Maven /
+      # repo1.maven.org host the thin LIBRARY jar under the same coordinates —
+      # it downloads fine but `java -jar` dies with "no main manifest
+      # attribute" (that exact failure burned the 0.6.155/0.6.156 runs).
+      # The step fails fast if the manifest check below catches a thin jar.
       # No --ks is passed: bundletool signs with an ephemeral debug key — the
       # VPS RE-SIGNS this APK with the release key (apksigner replaces the
       # signature), so the artifact stays a CI-local throwaway signature only.
@@ -515,8 +518,17 @@ jobs:
             ls -la installer/mobile-release/aab || true
             exit 1
           fi
-          curl -fsSL --retry 3 -o bundletool.jar \
-            "https://dl.google.com/dl/android/maven2/com/android/tools/build/bundletool/1.17.0/bundletool-1.17.0.jar"
+          BUNDLETOOL_URL="https://github.com/google/bundletool/releases/download/1.17.0/bundletool-all-1.17.0.jar"
+          curl -fsSL --retry 3 -o bundletool.jar "$BUNDLETOOL_URL"
+          # Sanity gate: the runnable fat jar declares a Main-Class. A thin
+          # library jar (Google Maven / Maven Central) does not — abort here
+          # with a loud, actionable message instead of the cryptic
+          # "no main manifest attribute" from java -jar.
+          if ! unzip -p bundletool.jar META-INF/MANIFEST.MF | tr -d '\r' | grep -q 'Main-Class:'; then
+            echo "::error::Downloaded bundletool.jar has no Main-Class — got the thin library jar instead of the executable bundletool-all jar. Expected: $BUNDLETOOL_URL"
+            exit 1
+          fi
+          ls -lh bundletool.jar
           java -jar bundletool.jar build-apks \
             --bundle="installer/mobile-release/aab/$AAB" \
             --output=play-universal.apks \

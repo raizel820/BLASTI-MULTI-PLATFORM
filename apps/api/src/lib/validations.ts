@@ -738,6 +738,12 @@ export const createSubscriptionPlanSchema = z.object({
   walkInReservation: z.boolean().optional(),
   maxKiosks: z.number().int().min(-1).optional(),
   maxPrinters: z.number().int().min(-1).optional(),
+  // ─── 0.6.157 — AI poster service limits ──────────────────────────
+  // aiPostersPerMonth: prompt-based AI poster generations per month
+  // (-1 = unlimited); template posters are always unlimited. 0 = blocked.
+  aiPostersPerMonth: z.number().int().min(-1).optional(),
+  // posterImageUploads: paid-tier flag — custom poster background uploads.
+  posterImageUploads: z.boolean().optional(),
   // Discount % for 36 months paid upfront.
   triennialDiscount: z.number().int().min(0).max(100).optional(),
   // Dormant posture: a non-operational subscription still allows login +
@@ -781,6 +787,9 @@ export const updateSubscriptionPlanSchema = z.object({
   walkInReservation: z.boolean().optional(),
   maxKiosks: z.number().int().min(-1).optional(),
   maxPrinters: z.number().int().min(-1).optional(),
+  // ─── 0.6.157 — AI poster service limits (same as create schema) ─────
+  aiPostersPerMonth: z.number().int().min(-1).optional(),
+  posterImageUploads: z.boolean().optional(),
   triennialDiscount: z.number().int().min(0).max(100).optional(),
   dormantLoginAllowed: z.boolean().optional(),
 })
@@ -908,6 +917,9 @@ export const createEnterprisePlanFromRequestSchema = z.object({
   walkInReservation: z.boolean().optional().default(true),
   maxKiosks: z.number().int().min(-1).optional().default(-1),
   maxPrinters: z.number().int().min(-1).optional().default(-1),
+  // ─── 0.6.157 — AI poster service limits on enterprise plans ────────
+  aiPostersPerMonth: z.number().int().min(-1).optional().default(-1),
+  posterImageUploads: z.boolean().optional().default(true),
   dormantLoginAllowed: z.boolean().optional().default(true),
   // Upfront-payment discounts (% off), 0–90.
   quarterlyDiscount: z.number().int().min(0).max(90).optional().default(0),

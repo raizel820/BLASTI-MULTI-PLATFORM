@@ -102,6 +102,7 @@ import {
   compareDiskFiles,
   storageSubpathOf,
   isConvertibleBundle,
+  isGooglePlayArtifact,
   type ArtifactCategory,
   type InstallerDiskFile,
   type InstallerSortKey,
@@ -899,16 +900,30 @@ export function InstallersTab() {
                                       {file.name}
                                     </span>
                                   </div>
-                                  {subpath && (
-                                    <Badge
-                                      variant="outline"
-                                      className="text-[9px] h-4 px-1.5 rounded-full font-mono max-w-full"
-                                      dir="ltr"
-                                      title={`app-versions/${file.storageKey}`}
-                                    >
-                                      {subpath}
-                                    </Badge>
-                                  )}
+                                  <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                                    {subpath && (
+                                      <Badge
+                                        variant="outline"
+                                        className="text-[9px] h-4 px-1.5 rounded-full font-mono max-w-full"
+                                        dir="ltr"
+                                        title={`app-versions/${file.storageKey}`}
+                                      >
+                                        {subpath}
+                                      </Badge>
+                                    )}
+                                    {/* 0.6.157 — the CI Google-Play universal APK
+                                        (built FROM the Play AAB) gets its own badge
+                                        so the payment-test build is never confused
+                                        with the direct release APK. */}
+                                    {isGooglePlayArtifact(file) && (
+                                      <Badge
+                                        className="text-[9px] h-4 px-1.5 rounded-full bg-violet-100 text-violet-800 hover:bg-violet-100 dark:bg-violet-900/40 dark:text-violet-300"
+                                        title={t('googlePlayArtifactHint')}
+                                      >
+                                        {t('googlePlayArtifactBadge')}
+                                      </Badge>
+                                    )}
+                                  </div>
                                 </div>
                               </TableCell>
                               <TableCell className="text-xs whitespace-nowrap">

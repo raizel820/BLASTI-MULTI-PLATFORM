@@ -224,6 +224,8 @@ export function CategoryLanding() {
   const scrollToScenario = () => {
     document.getElementById('scenario')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
+  // Design-package refresh — the zip's "before vs after" story (optional per def).
+  const ba = cat.beforeAfter;
 
   return (
     <div className="min-h-dvh flex flex-col bg-background text-foreground overflow-x-hidden">
@@ -457,6 +459,95 @@ export function CategoryLanding() {
             </div>
           </Reveal>
         </section>
+
+        {/* ─── Before / After story (design-package refresh) ───────────────
+            The zip's scene-1 comparison: rose problem card vs emerald fix
+            card, each with its photo, then the per-category animated GIF
+            story. Rendered only when the def ships a beforeAfter block. */}
+        {ba && (
+          <section className="px-4 pb-20">
+            <div className="max-w-5xl mx-auto">
+              <Reveal className="text-center mb-8">
+                <span className={`inline-flex items-center gap-2 rounded-full ${a.chipBg} ${a.text} px-4 py-1.5 text-xs font-bold mb-4`}>
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden />
+                  {pick(cat.name, lang)}
+                </span>
+                <h2 className="text-2xl md:text-3xl font-extrabold tracking-tight">{pick(ba.sectionTitle, lang)}</h2>
+              </Reveal>
+
+              {/* Comparison grid — problem (rose) vs fix (emerald) */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
+                {/* BEFORE — the everyday problem */}
+                <Reveal>
+                  <motion.div
+                    whileHover={{ y: -4 }}
+                    transition={{ type: 'spring', stiffness: 300, damping: 24 }}
+                    className="h-full rounded-2xl p-5 border bg-rose-50 dark:bg-rose-950/20 border-rose-200 dark:border-rose-900/40"
+                  >
+                    <span className="inline-flex w-fit items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-bold bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300">
+                      <CloudRain className="h-3.5 w-3.5" aria-hidden />
+                      {pick(ba.problemBadge, lang)}
+                    </span>
+                    <h3 className="mt-3 text-base font-bold leading-snug text-rose-950 dark:text-rose-100">
+                      {pick(ba.problemTitle, lang)}
+                    </h3>
+                    <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+                      {pick(ba.problemText, lang)}
+                    </p>
+                    <img
+                      src={ba.problemImg}
+                      alt={pick(ba.problemTitle, lang)}
+                      loading="lazy"
+                      className="mt-4 rounded-xl w-full aspect-[4/3] object-cover"
+                    />
+                  </motion.div>
+                </Reveal>
+
+                {/* AFTER — the practical fix with BLASTI */}
+                <Reveal delay={0.12}>
+                  <motion.div
+                    whileHover={{ y: -4 }}
+                    transition={{ type: 'spring', stiffness: 300, damping: 24 }}
+                    className="h-full rounded-2xl p-5 border bg-emerald-50 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-900/40"
+                  >
+                    <span className="inline-flex w-fit items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">
+                      <Sparkles className="h-3.5 w-3.5" aria-hidden />
+                      {pick(ba.fixBadge, lang)}
+                    </span>
+                    <h3 className="mt-3 text-base font-bold leading-snug text-emerald-950 dark:text-emerald-100">
+                      {pick(ba.fixTitle, lang)}
+                    </h3>
+                    <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+                      {pick(ba.fixText, lang)}
+                    </p>
+                    <img
+                      src={ba.fixImg}
+                      alt={pick(ba.fixTitle, lang)}
+                      loading="lazy"
+                      className="mt-4 rounded-xl w-full aspect-[4/3] object-cover"
+                    />
+                  </motion.div>
+                </Reveal>
+              </div>
+
+              {/* Animated GIF story card — plain <img> so the browser loops it */}
+              <Reveal delay={0.15} className="mt-4">
+                <div className="rounded-2xl border border-border/60 bg-card p-4">
+                  <span className={`inline-flex items-center gap-1.5 rounded-full ${a.chipBg} ${a.text} px-3 py-1 text-[11px] font-bold`}>
+                    <Sparkles className="h-3 w-3" aria-hidden />
+                    {pick(ba.sectionTitle, lang)}
+                  </span>
+                  <img
+                    src={ba.gif}
+                    alt={pick(ba.sectionTitle, lang)}
+                    loading="lazy"
+                    className="mt-3 w-full rounded-xl"
+                  />
+                </div>
+              </Reveal>
+            </div>
+          </section>
+        )}
 
         {/* ─── Scenario — one day, before & after (0.6.153) ─────────────── */}
         <section id="scenario" className="scroll-mt-24 px-4 pb-20">

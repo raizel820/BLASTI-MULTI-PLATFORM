@@ -74,6 +74,10 @@ export const viewToUrl: Record<ViewName, string> = {
   'admin-translation-agent': '/admin/translation-agent',
   // 0.6.152 — AI Services Manager (Agencies Management group).
   'admin-ai-services-manager': '/admin/ai-services-manager',
+  // 0.6.157 — Posters Manager (AI poster service console). Role guard
+  // inherited from the `admin-` prefix branch in getAllowedRolesForView
+  // (SUPER_ADMIN only).
+  'admin-posters-manager': '/admin/posters-manager',
   // Legal & Agreements — SUPER_ADMIN console (documents + consent ledger).
   // Role guard inherited from the `admin-` prefix branch in
   // getAllowedRolesForView (SUPER_ADMIN only).

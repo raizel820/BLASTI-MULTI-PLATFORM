@@ -12,6 +12,15 @@
  * with how BLASTI solves it (fix scene), every scene with its own animated
  * illustration under public/landing/scenarios/.
  *
+ * Design-package refresh — the copy now ports the uploaded BLASTI DZ landing
+ * package (Arabic marketing copy for the Algerian market) verbatim, plus two
+ * additions driven by that package:
+ *   - `pains` becomes the hero's three quick-benefit chips (title + text).
+ *   - `beforeAfter` renders the zip's scene-1 comparison: a rose-tinted
+ *     "problem / before" card with its photo, an emerald-tinted "fix / after"
+ *     card with its photo, and the per-category animated GIF story, all
+ *     served from public/landing/dz/ (images) and public/landing/dz/gifs/.
+ *
  * Slugs map onto the AgencyCategory dictionary:
  *   doctors → DOCTOR    clinics → CLINIC    lawyers → LAW_FIRM
  *   barbers → BARBER    banks  → BANK (legacy free-text category, backfilled
@@ -19,7 +28,8 @@
  *                               Manager — kept as a public landing page).
  *
  * Copy rules: playful but concrete, "pain → relief" pairs, no jargon, and
- * always the same idea in ar/fr/en (Arabic is the primary audience).
+ * always the same idea in ar/fr/en (Arabic is the primary audience; fr/en are
+ * concise faithful renderings of the Arabic, not machine-literal).
  */
 
 import {
@@ -65,6 +75,32 @@ export interface CategoryScenarioChapter {
   fixImage: string;
 }
 
+/**
+ * Design-package refresh — the zip's "one day, before vs after" story block
+ * (scene 1 comparison): a rose-tinted problem card with its photo, an
+ * emerald-tinted solution card with its photo, and the per-category animated
+ * GIF story. Assets live under public/landing/dz/ and public/landing/dz/gifs/
+ * (copied verbatim from the design package, unrenamed).
+ */
+export interface CategoryBeforeAfter {
+  /** Section heading ("قصة يوم واحد في …"). */
+  sectionTitle: L;
+  /** Rose badge ("المشكلة اليومية — قبل بلاصتي"). */
+  problemBadge: L;
+  problemTitle: L;
+  problemText: L;
+  /** /landing/dz/<slug>-before.jpg */
+  problemImg: string;
+  /** Emerald badge ("الحل العملي — مع بلاصتي"). */
+  fixBadge: L;
+  fixTitle: L;
+  fixText: L;
+  /** /landing/dz/<slug>-after.jpg */
+  fixImg: string;
+  /** /landing/dz/gifs/<slug>-story.gif */
+  gif: string;
+}
+
 export interface CategoryLandingDef {
   slug: string;
   dictionarySlug: string;
@@ -86,6 +122,7 @@ export interface CategoryLandingDef {
   accent: CategoryAccent;
   heroTitle: L;
   heroSubtitle: L;
+  /** Design-package refresh: the hero's three quick-benefit chips. */
   pains: Array<{ title: L; text: L }>;
   /**
    * 0.6.153 — the scenario section (the heart of the page): three chapters
@@ -93,6 +130,12 @@ export interface CategoryLandingDef {
    * or empty the landing falls back to the classic pains cards.
    */
   scenario?: CategoryScenarioChapter[];
+  /**
+   * Design-package refresh — the zip's before/after comparison (scene 1
+   * cards + photos + animated GIF story). Optional: rendered between the
+   * hero area and the scenario chapters when present.
+   */
+  beforeAfter?: CategoryBeforeAfter;
   benefits: Array<{ title: L; text: L }>;
   steps: Array<{ title: L; text: L }>;
   funFact: L;
@@ -103,6 +146,19 @@ export interface CategoryLandingDef {
 function scenarioImg(slug: string, chapter: number, kind: 'issue' | 'fix'): string {
   return `/landing/scenarios/${slug}-${chapter}-${kind}.png`;
 }
+
+/* Design-package refresh — scene badges shared by every category's
+   before/after block (identical labels across the five zip pages). */
+const BA_PROBLEM_BADGE: L = {
+  ar: 'المشكلة اليومية — قبل بلاصتي',
+  fr: 'Le problème quotidien — avant BLASTI',
+  en: 'The everyday problem — before BLASTI',
+};
+const BA_FIX_BADGE: L = {
+  ar: 'الحل العملي — مع بلاصتي',
+  fr: 'La solution pratique — avec BLASTI',
+  en: 'The practical fix — with BLASTI',
+};
 
 // ─── Doctors ─────────────────────────────────────────────────────────────────
 
@@ -126,138 +182,234 @@ const DOCTORS: CategoryLandingDef = {
     chipBg: 'bg-emerald-100 dark:bg-emerald-900/40',
   },
   heroTitle: {
-    ar: 'دورك أنت… وليس صباحك كله',
-    fr: 'Votre tour… pas toute votre matinée',
-    en: 'Your turn… not your whole morning',
+    ar: 'عيادتك للطب… وليس لإدارة الطوابير والفوضى',
+    fr: 'Votre cabinet est là pour soigner… pas pour gérer files et chaos',
+    en: 'Your practice is for medicine… not for managing queues and chaos',
   },
   heroSubtitle: {
-    ar: 'مع بلاصتي يأخذ المريض تذكرة افتراضية من بيته، فيتفرّغ الانتظار للاسترخاء بدل الكراسي — ويحضر الجميع في توقيتهم بالضبط.',
-    fr: 'Avec BLASTI, le patient prend un ticket virtuel depuis chez lui : la salle d\u2019attente se vide et chacun arrive pile à son tour.',
-    en: 'With BLASTI, patients take a virtual ticket from home — the waiting room empties out and everyone shows up right on time.',
+    ar: 'يأخذ المريض دوره من بيته، ويتابع تقدّم الطابور لحظة بلحظة، ويصل إلى عيادتك قبل موعد فحصه بدقائق فقط.',
+    fr: 'Le patient prend son tour depuis chez lui, suit l’avancement de la file en direct et arrive à votre cabinet quelques minutes seulement avant son examen.',
+    en: 'Patients take their turn from home, follow the queue minute by minute, and reach your clinic just minutes before their exam.',
   },
   pains: [
     {
-      title: { ar: 'طابور السادسة صباحاً', fr: 'La file de 6 h du matin', en: 'The 6 AM line' },
+      title: { ar: 'قاعة هادئة', fr: 'Une salle calme', en: 'A calm waiting room' },
       text: {
-        ar: 'مرضاك يصطفّون على الباب قبل أن يصحو الشمس. مع بلاصتي يحجزون دورهم من الفراش — والطابور يبدأ على شاشة الهاتف لا على السلم.',
-        fr: 'Vos patients font la queue avant même le lever du soleil. Avec BLASTI, ils réservent depuis leur lit — la file vit sur l\u2019écran, pas dans l\u2019escalier.',
-        en: 'Patients camp at your door before the sun wakes up. With BLASTI they claim their spot from bed — the line lives on a screen, not on the stairs.',
+        ar: 'حضور المريض عند اقتراب دوره',
+        fr: 'Le patient arrive quand son tour approche',
+        en: 'Patients show up as their turn nears',
       },
     },
     {
-      title: { ar: '«كم قبلي؟»', fr: '« Combien avant moi ? »', en: '“How many before me?”' },
+      title: { ar: 'شفافية تامة', fr: 'Transparence totale', en: 'Total transparency' },
       text: {
-        ar: 'السؤال الذي يفتت انتباهك كل دقيقتين. بلاصتي يجيب بدلاً عنك: عدد الحاضرين والوقت المتوقع يتحدّثان مباشرة على هاتف كل مريض.',
-        fr: 'La question qui hache votre consultation toutes les deux minutes. BLASTI y répond à votre place : position et estimation en direct sur le téléphone du patient.',
-        en: 'The question that fragments every consultation. BLASTI answers it for you — live position and estimated time, straight to each patient\u2019s phone.',
+        ar: 'لا «معريفة» ولا خلافات على الدور',
+        fr: 'Ni piston ni disputes autour du tour',
+        en: 'No favoritism, no fights over turns',
       },
     },
     {
-      title: { ar: 'مريض دخل وأنت مع مريض آخر', fr: 'Un patient entre pendant une consultation', en: 'Walk-ins colliding mid-consultation' },
+      title: { ar: 'حجز هجين', fr: 'Réservation hybride', en: 'Hybrid booking' },
       text: {
-        ar: 'لا مزيد من الاصطدامات في العتبة. الزائر الجديد يأخذ تذكرة، يظهر في الترتيب فوراً، ويُستدعى بنقرة واحدة عندما تحين ساعته.',
-        fr: 'Fini les collisions au seuil du cabinet. Le nouveau venu prend un ticket, apparaît aussitôt dans la file, et l\u2019appel se fait d\u2019un clic quand son tour arrive.',
-        en: 'No more doorway pile-ups. A walk-in grabs a ticket, lands in the queue instantly, and gets called with one tap when it\u2019s their turn.',
+        ar: 'للهاتف وكبار السن عبر الاستقبال',
+        fr: 'Par téléphone et pour les seniors via l’accueil',
+        en: 'By phone and for seniors through reception',
       },
     },
   ],
   benefits: [
     {
-      title: { ar: 'تذاكر افتراضية من البيت', fr: 'Tickets virtuels depuis la maison', en: 'Virtual tickets from home' },
-      text: { ar: 'المريض يدخل الطابور وهو ما زال يتناول القهوة — ويصل قبل دوره بقليل.', fr: 'Le patient rejoint la file en sirotant son café — et arrive juste avant son tour.', en: 'Patients join the queue mid-coffee and arrive just before their turn.' },
+      title: { ar: 'مصطلحات طبية مخصصة', fr: 'Un vocabulaire médical dédié', en: 'Purpose-built medical vocabulary' },
+      text: {
+        ar: 'يعرض التطبيق «مريض» و«قاعة الفحص» في كل الشاشات بدل عبارات «العملاء والشبابيك».',
+        fr: 'L’appli affiche « patient » et « salle d’examen » sur chaque écran, au lieu de « clients » et « guichets ».',
+        en: 'The app says “patient” and “exam room” on every screen — not “customers” and “counters”.',
+      },
     },
     {
-      title: { ar: 'وقت متوقع حقيقي', fr: 'Une vraie estimation d\u2019attente', en: 'A real waiting estimate' },
-      text: { ar: 'محرك بلاصتي يحسب الانتظار من إيقاع عيادتك الفعلي، لا من التمني.', fr: 'Le moteur BLASTI calcule l\u2019attente selon le rythme réel de votre cabinet.', en: 'The ETA engine learns your practice\u2019s real pace instead of guessing.' },
+      title: { ar: 'أولوية الحالات الاستعجالية', fr: 'Priorité aux cas urgents', en: 'Priority for urgent cases' },
+      text: {
+        ar: 'أدرج حالة مستعجلة بنقرة واحدة مع تحديث فوري لوقت الانتظار لباقي المرضى.',
+        fr: 'Insérez un cas urgent en un clic : l’attente estimée des autres patients se met à jour instantanément.',
+        en: 'Slot in an urgent case with one tap — everyone else’s estimated wait updates instantly.',
+      },
     },
     {
-      title: { ar: 'استدعاء بنقرة واحدة', fr: 'Appel en un clic', en: 'One-tap calling' },
-      text: { ar: 'من الكونسول: استدعاء، تخطي، إعادة استدعاء — والتذكرة تتحدّث عند الجميع فوراً.', fr: 'Depuis la console : appeler, passer, rappeler — chaque ticket se met à jour partout instantanément.', en: 'Call, skip, recall from the console — every ticket updates everywhere instantly.' },
+      title: { ar: 'تسجيل هجين لكبار السن', fr: 'Enregistrement hybride pour les seniors', en: 'Hybrid sign-up for seniors' },
+      text: {
+        ar: 'سجّل المرضى الذين لا يملكون هاتفاً ذكياً من مكتب الاستقبال في الطابور نفسه.',
+        fr: 'Inscrivez depuis l’accueil les patients sans smartphone, dans la même file.',
+        en: 'Register phone-less patients at reception, straight into the same queue.',
+      },
     },
     {
-      title: { ar: 'تنبيه الدور بالاسم والكاونتر', fr: 'Alerte de tour nominative', en: 'Named turn alerts' },
-      text: { ar: 'إشعار واضح يخبر المريض أن دوره جاء — انتهى «كنت خارجاً للحظة».', fr: 'Une notification claire annonce le tour — fini le « j\u2019étais juste sorti ».', en: 'A clear notification announces the turn — no more “I just stepped out.”' },
+      title: { ar: 'تقدير وقت ذكي يتكيف تلقائياً', fr: 'Une estimation du temps qui s’adapte seule', en: 'Smart timing that self-adjusts' },
+      text: {
+        ar: 'إذا استغرق فحص وقتاً أطول، يتعدل الوقت المتوقع لكل مريض تلقائياً دون تدخل.',
+        fr: 'Si un examen dure plus longtemps, l’heure prévue de chaque patient s’ajuste automatiquement.',
+        en: 'If an exam runs long, every patient’s estimated time corrects itself with zero effort.',
+      },
     },
     {
-      title: { ar: 'مصطلحات طبية جاهزة', fr: 'Vocabulaire médical intégré', en: 'Medical vocabulary built-in' },
-      text: { ar: 'الواجهة تخاطب «المريض» لا «العميل» — في كل شاشة وكل لغة.', fr: 'L\u2019interface dit « patient », pas « client » — sur chaque écran et dans chaque langue.', en: 'The UI says “patient”, not “customer” — on every screen, in every language.' },
+      title: { ar: 'شاشة عرض داخل قاعة الانتظار', fr: 'Écran d’affichage dans la salle d’attente', en: 'Display screen in the waiting room' },
+      text: {
+        ar: 'اعرض رقم المريض الحالي على شاشة تلفاز مع نداء صوتي واضح بالعربية والفرنسية.',
+        fr: 'Affichez le patient en cours sur un écran TV avec un appel vocal clair, en arabe et en français.',
+        en: 'Show the current patient on a TV screen with a clear voice call in Arabic and French.',
+      },
     },
     {
-      title: { ar: 'تقارير تشرح يومك', fr: 'Des rapports qui racontent vos journées', en: 'Reports that explain your day' },
-      text: { ar: 'ذروة الحضور، متوسط الاستشارة، الحالات الملغاة — أرقام تقرأها في دقيقة.', fr: 'Pic d\u2019affluence, durée moyenne, annulations — des chiffres lisibles en une minute.', en: 'Rush hours, average consultation time, no-shows — numbers you read in a minute.' },
+      title: { ar: 'يعمل حتى عند انقطاع الإنترنت', fr: 'Fonctionne même sans Internet', en: 'Works even offline' },
+      text: {
+        ar: 'مزامنة تلقائية فورية عند عودة الشبكة حتى لا يتعطل عمل العيادة لحظة واحدة.',
+        fr: 'Synchronisation automatique dès le retour du réseau — la consultation ne s’interrompt jamais.',
+        en: 'Auto-sync the moment the network returns — the clinic never skips a beat.',
+      },
     },
   ],
   steps: [
     {
-      title: { ar: 'جهّز عيادتك', fr: 'Configurez votre cabinet', en: 'Set up your practice' },
-      text: { ar: 'أنشئ حساب العيادة، أضف الكاونترات والخدمات — في أقل من عشر دقائق.', fr: 'Créez le compte, ajoutez guichets et services — en moins de dix minutes.', en: 'Create the account, add counters and services — under ten minutes.' },
+      title: { ar: 'أنشئ ملف عيادتك', fr: 'Créez la fiche de votre cabinet', en: 'Create your practice profile' },
+      text: {
+        ar: 'أضف تخصصك، أوقات الفحص، ومتوسط مدة المعاينة في أقل من 3 دقائق.',
+        fr: 'Ajoutez spécialité, horaires et durée moyenne de consultation en moins de 3 minutes.',
+        en: 'Add your specialty, hours and average consult length in under 3 minutes.',
+      },
     },
     {
-      title: { ar: 'المرضى يأخذون دورهم', fr: 'Les patients prennent leur tour', en: 'Patients take their ticket' },
-      text: { ar: 'من التطبيق، من رمز QR عند الباب، أو من الكشك — الطابور نفسه من كل الجهات.', fr: 'Via l\u2019appli, un QR à la porte ou la borne — une seule file, tous les canaux.', en: 'From the app, a door QR, or the kiosk — one queue, every channel.' },
+      title: { ar: 'اطبع ملصق QR للباب', fr: 'Imprimez le sticker QR pour la porte', en: 'Print the door QR sticker' },
+      text: {
+        ar: 'ضعه على باب العيادة وشارك رابط الحجز مع مرضاك عبر الهاتف أو فيسبوك.',
+        fr: 'Collez-le à la porte et partagez le lien de réservation par téléphone ou sur Facebook.',
+        en: 'Stick it on the door and share the booking link by phone or on Facebook.',
+      },
     },
     {
-      title: { ar: 'استدعِ واسترح', fr: 'Appelez et respirez', en: 'Call and breathe' },
-      text: { ar: 'نقرة واحدة تستدعي التذكرة التالية؛ الجميع يظهر في توقيته والقاعة تتنفس.', fr: 'Un clic appelle le ticket suivant ; tout le monde arrive à l\u2019heure et la salle respire.', en: 'One tap calls the next ticket; everyone shows up on time and the room breathes.' },
+      title: { ar: 'استقبل مرضاك بهدوء', fr: 'Recevez vos patients en toute sérénité', en: 'Welcome patients calmly' },
+      text: {
+        ar: 'اضغط «المريض التالي» ليصل الإشعار مباشرة للمريض القادم في الوقت المثالي.',
+        fr: 'Appuyez sur « patient suivant » : la notification part aussitôt vers le bon patient, au bon moment.',
+        en: 'Tap “next patient” — the notification reaches the right person at the perfect moment.',
+      },
     },
   ],
   funFact: {
-    ar: 'الدراسات تقول إن المريض ينتظر في المتوسط 62 دقيقة من أجل استشارة تستغرق 7 دقائق. بلاصتي لا يمارس الطب، لكنه يعيد للناس 55 دقيقة من حياتهم.',
-    fr: 'Les études le disent : 62 minutes d\u2019attente pour 7 minutes de consultation en moyenne. BLASTI ne soigne pas, mais rend 55 minutes aux gens.',
-    en: 'Studies say the average patient waits 62 minutes for a 7-minute consultation. BLASTI doesn\u2019t practice medicine, but it hands people 55 minutes of their life back.',
+    ar: 'يقضي المريض في المتوسط أكثر من ساعة في الانتظار مقابل فحص لا يتجاوز 10 دقائق. تقليص الانتظار داخل القاعة يرفع رضا المرضى ويحسّن تركيز الطبيب وطاقمه.',
+    fr: 'En moyenne, le patient attend plus d’une heure pour une consultation qui ne dépasse pas 10 minutes. Réduire l’attente sur place améliore la satisfaction et la concentration du médecin comme de son équipe.',
+    en: 'Patients spend on average more than an hour waiting for an exam that takes 10 minutes. Cutting in-room waiting lifts patient satisfaction and the whole team’s focus.',
   },
   quote: {
-    text: { ar: 'قاعة الانتظار صارت أخفض من صوت هاتفي أخيراً.', fr: 'Ma salle d\u2019attente est enfin plus silencieuse que mon téléphone.', en: 'My waiting room is finally quieter than my phone.' },
-    author: { ar: 'طبيب عام — الجزائر العاصمة', fr: 'Médecin généraliste — Alger', en: 'General practitioner — Algiers' },
+    text: {
+      ar: 'منذ أن اعتمدنا بلاصتي، اختفى الازدحام الصباحي على الدرج وأصبحت المساعدة الطبية تركز على استقبال المرضى بدل الرد على عشرات الأسئلة المتكررة.',
+      fr: 'Depuis BLASTI, l’agitation du matin sur l’escalier a disparu et notre assistante accueille les patients au lieu de répondre à des dizaines de questions répétées.',
+      en: 'Since we adopted BLASTI, the morning crush on the stairs is gone and our assistant focuses on welcoming patients instead of answering dozens of repeated questions.',
+    },
+    author: { ar: 'طبيب عام — عيادة خاصة (الجزائر)', fr: 'Médecin généraliste — cabinet privé (Alger)', en: 'General practitioner — private clinic, Algiers' },
+  },
+  beforeAfter: {
+    sectionTitle: {
+      ar: 'قصة يوم واحد في الأطباء',
+      fr: 'Une journée chez le médecin',
+      en: 'One day at the doctor’s office',
+    },
+    problemBadge: BA_PROBLEM_BADGE,
+    problemTitle: {
+      ar: 'طابور الفجر في البرد على الدرج',
+      fr: 'La file de l’aube, dans le froid, sur les marches',
+      en: 'The dawn queue, in the cold, on the stairs',
+    },
+    problemText: {
+      ar: 'مرضى وكبار سن وأمهات بأطفالهن يقفون أمام باب العمارة منذ السادسة صباحاً لحجز «لا ليست» قبل أن يفتح الطبيب، فتبدأ الفوضى والمشادات قبل فتح الباب.',
+      fr: 'Patients, seniors et mères avec enfants attendent devant la porte dès 6 h pour décrocher leur ticket avant l’ouverture du médecin — et le chaos et les disputes commencent avant même le premier patient.',
+      en: 'Patients, seniors and mothers with kids stand at the building door from 6 AM to grab a spot before the doctor opens — chaos and arguments before the day even starts.',
+    },
+    problemImg: '/landing/dz/doctors-before.jpg',
+    fixBadge: BA_FIX_BADGE,
+    fixTitle: {
+      ar: 'حجز من البيت وصباح هادئ للجميع',
+      fr: 'Réserver depuis la maison, un matin paisible pour tous',
+      en: 'Booking from home, a calm morning for everyone',
+    },
+    fixText: {
+      ar: 'يفتح الحجز تلقائياً في الوقت الذي تحدده، فيحجز المريض رقمه من هاتفه وهو في بيته، وتستقبل عيادتك أول مريض في جو منظم ومريح.',
+      fr: 'Les réservations s’ouvrent automatiquement à l’heure que vous fixez : le patient prend son numéro depuis son canapé et votre cabinet accueille son premier patient dans une ambiance organisée et sereine.',
+      en: 'Booking opens automatically at the time you set: the patient takes their number from the couch and your clinic welcomes its first patient in a calm, organized flow.',
+    },
+    fixImg: '/landing/dz/doctors-after.jpg',
+    gif: '/landing/dz/gifs/doctors-story.gif',
   },
   scenario: [
     {
       chapter: 1,
-      issueTitle: { ar: 'طابور الفجر على الدرج', fr: 'La file de l\u2019aube sur les marches', en: 'The dawn line on the stairs' },
-      issueText: {
-        ar: 'السادسة صباحاً والشمس ما زالت نائمة، لكن السلم أمام العيادة ممتلئ منذ وقت مبكر: مرضى بالأغطية، فناجين قهوة، وسباق صامت على الباب قبل أن يُفتح.',
-        fr: '6 h du matin, le soleil dort encore, mais l\u2019escalier du cabinet est déjà plein : patients sous couvertures, cafés refroidis et course silencieuse vers la porte.',
-        en: '6 AM, the sun is still asleep, but the clinic stairs are already full: patients in blankets, cold coffee cups, and a silent race for the door.',
+      issueTitle: {
+        ar: 'طابور الفجر في البرد على الدرج',
+        fr: 'La file de l’aube, dans le froid, sur les marches',
+        en: 'The dawn queue, in the cold, on the stairs',
       },
-      fixTitle: { ar: 'التذكرة من تحت الغطاء', fr: 'Le ticket depuis sous la couverture', en: 'A ticket from under the blanket' },
+      issueText: {
+        ar: 'مرضى وكبار سن وأمهات بأطفالهن يقفون أمام باب العمارة منذ السادسة صباحاً لحجز «لا ليست» قبل أن يفتح الطبيب، فتبدأ الفوضى والمشادات قبل فتح الباب.',
+        fr: 'Patients, seniors et mères avec enfants attendent devant la porte dès 6 h pour décrocher leur ticket avant l’ouverture du médecin — et le chaos et les disputes commencent avant même le premier patient.',
+        en: 'Patients, seniors and mothers with kids stand at the building door from 6 AM to grab a spot before the doctor opens — chaos and arguments before the day even starts.',
+      },
+      fixTitle: {
+        ar: 'حجز من البيت وصباح هادئ للجميع',
+        fr: 'Réserver depuis la maison, un matin paisible pour tous',
+        en: 'Booking from home, a calm morning for everyone',
+      },
       fixText: {
-        ar: 'بلال لم يلمس حذاءه بعد: من فراشه، بضغطة واحدة، يأخذ تذكرة افتراضية ويظهر رقمه على شاشة هاتفه — والسلم ينام هادئاً.',
-        fr: 'Bilal n\u2019a pas encore touché ses chaussures : depuis son lit, un clic lui prend un ticket virtuel et affiche sa position sur l\u2019écran — et l\u2019escalier dort tranquille.',
-        en: 'Bilal hasn\u2019t touched his shoes yet: from his bed, one tap takes a virtual ticket and shows his spot on screen — the stairs sleep in peace.',
+        ar: 'يفتح الحجز تلقائياً في الوقت الذي تحدده، فيحجز المريض رقمه من هاتفه وهو في بيته، وتستقبل عيادتك أول مريض في جو منظم ومريح.',
+        fr: 'Les réservations s’ouvrent automatiquement à l’heure que vous fixez : le patient prend son numéro depuis son canapé et votre cabinet accueille son premier patient dans une ambiance organisée et sereine.',
+        en: 'Booking opens automatically at the time you set: the patient takes their number from the couch and your clinic welcomes its first patient in a calm, organized flow.',
       },
       issueImage: scenarioImg('doctors', 1, 'issue'),
       fixImage: scenarioImg('doctors', 1, 'fix'),
     },
     {
       chapter: 2,
-      issueTitle: { ar: 'قاعة بلا كرسي فارغ', fr: 'Une salle sans une seule chaise libre', en: 'A room with no free chair' },
-      issueText: {
-        ar: 'كل كرسي محجوز وواقفون على الحائط، والسؤال نفسه يقاطع كل دقيقتين: «كم قبلي؟» — والأرقام الورقية ليست جواباً.',
-        fr: 'Chaque chaise est prise, des gens appuyés au mur, et la même question toutes les deux minutes : « Combien avant moi ? » — le papier ne répond pas.',
-        en: 'Every chair taken, folks leaning on the wall, and the same question every two minutes: “How many before me?” — paper tickets don\u2019t answer.',
+      issueTitle: {
+        ar: 'قاعة مكتظة وسؤال متكرر كل 5 دقائق',
+        fr: 'Salle comble et la même question toutes les 5 minutes',
+        en: 'A packed room, the same question every 5 minutes',
       },
-      fixTitle: { ar: 'الطابور حيّ في مطبخه', fr: 'La file en direct dans sa cuisine', en: 'The queue, live, in his kitchen' },
+      issueText: {
+        ar: 'كراسٍ ممتلئة بالكامل، مرضى واقفون في الممر، وسؤال لا يتوقف للمساعدة الطبية: «شحال مازال عليا؟» مع ضغط نفسي وعدوى محتملة.',
+        fr: 'Chaises prises, patients debout dans le couloir, et la question qui ne s’arrête pas : « Chhal mazal 3lia ? » (combien de temps encore ?) — stress et risques d’infection.',
+        en: 'Every chair full, patients standing in the corridor, and the never-ending question: “How long left?” — psychological strain and possible infections.',
+      },
+      fixTitle: {
+        ar: 'انتظار مريح في البيت أو المقهى',
+        fr: 'Attendre confortablement chez soi ou au café',
+        en: 'Wait comfortably at home or at the café',
+      },
       fixText: {
-        ar: 'عبد القادر يشرب قهوته في بيته ويرى العدد المتبقي قبله يتحدّث مباشرة. يخرج في الدقيقة المناسبة — فيصل كأن العيادة كانت تنتظره هو.',
-        fr: 'Abdelkader sirote son café chez lui, l\u2019œil sur sa position qui avance en direct. Il sort à la bonne minute — il arrive comme si le cabinet l\u2019attendait, lui.',
-        en: 'Abdelkader sips his coffee at home, watching his spot move up live. He leaves at just the right minute — like the clinic was waiting for him.',
+        ar: 'يحسب بلاصتي الوقت المتبقي بدقة ويتكيف تلقائياً مع مدة كل فحص، فلا يدخل قاعة الانتظار إلا المريض الحالي والمريض التالي فقط.',
+        fr: 'BLASTI calcule le temps restant au plus juste et s’adapte automatiquement à la durée de chaque examen : seuls le patient en cours et le suivant entrent dans la salle.',
+        en: 'BLASTI tracks the remaining time precisely and adapts to each exam’s length — only the current and the next patient enter the waiting room.',
       },
       issueImage: scenarioImg('doctors', 2, 'issue'),
       fixImage: scenarioImg('doctors', 2, 'fix'),
     },
     {
       chapter: 3,
-      issueTitle: { ar: '«ضاع دوري؟!» — ركض إلى الباب', fr: '« Mon tour est passé ?! » — sprint vers la porte', en: '“Did I lose my turn?!” — a sprint to the door' },
-      issueText: {
-        ar: 'خرج لحظة ليشرب ماءً، فسمع اسمه من بعيد: يركض، يتصادم مع الاستقبال، والموظفة تحاول تهدئته — «دورك… ربما ما زال قائماً».',
-        fr: 'Il sort une seconde chercher de l\u2019eau et entend son nom au loin : sprint, collision à l\u2019accueil, et la réceptionniste qui tente de le calmer — « peut-être… ».',
-        en: 'He steps out for a bottle of water and hears his name from afar: sprint, doorway collision, and a receptionist trying to calm him — “maybe it\u2019s still…”.',
+      issueTitle: {
+        ar: 'ضياع الدور ومشادة عند الاستقبال',
+        fr: 'Tour manqué et dispute à l’accueil',
+        en: 'A missed turn and a scene at the front desk',
       },
-      fixTitle: { ar: 'إشعار واحد يكفي', fr: 'Une notification suffit', en: 'One notification is enough' },
+      issueText: {
+        ar: 'يخرج مريض خمس دقائق لجلب الماء أو الدواء فيعود ليجد دوره قد فات، فتبدأ المشادة: «علاش دخلتوه قبلي؟».',
+        fr: 'Le patient sort cinq minutes chercher de l’eau ou un médicament, revient… et son tour est passé : « Pourquoi il est passé avant moi ? ».',
+        en: 'A patient steps out five minutes for water or medicine, comes back to find their turn gone — “Why did they go in before me?”',
+      },
+      fixTitle: {
+        ar: 'تنبيه ذكي قبل الدور بـ 10 دقائق',
+        fr: 'Une alerte intelligente 10 minutes avant le tour',
+        en: 'A smart alert 10 minutes before the turn',
+      },
       fixText: {
-        ar: 'هاتفه يرن بوضوح: 🔔 «دورك الآن — الكاونتر 2». يمشي بهدوء، يفتح الباب، ويجلس أمام الطبيب بينما الآخرون ما زالوا يترقبون من بعيد.',
-        fr: 'Son téléphone sonne clairement : 🔔 « C\u2019est votre tour — guichet 2 ». Il entre calmement et s\u2019assoit devant le médecin pendant que les autres guettent encore.',
-        en: 'His phone chimes clearly: 🔔 “Your turn now — counter 2.” He walks in calmly and sits with the doctor while the others keep watching from afar.',
+        ar: 'يصله تنبيه صوتي وإشعار واضح على هاتفه قبل دوره بعشر دقائق، ثم نداء مباشر: «دورك الآن — تفضل إلى قاعة الفحص».',
+        fr: 'Dix minutes avant son tour, il reçoit une alerte sonore et une notification claire, puis un appel direct : « C’est votre tour — entrez en salle d’examen ».',
+        en: 'Ten minutes before their turn they get a sound alert and a clear notification, then a direct call: “Your turn now — please come in.”',
       },
       issueImage: scenarioImg('doctors', 3, 'issue'),
       fixImage: scenarioImg('doctors', 3, 'fix'),
@@ -277,148 +429,244 @@ const CLINICS: CategoryLandingDef = {
   menuHint: { ar: 'طابور لكل قسم', fr: 'Une file par service', en: 'One queue per department' },
   entityName: { ar: 'مركزك الطبي', fr: 'Votre centre', en: 'Your center' },
   accent: {
-    gradient: 'from-teal-500 to-cyan-600',
-    gradientSoft: 'from-teal-400/20 to-cyan-500/10',
-    softBg: 'bg-teal-50 dark:bg-teal-950/40',
-    text: 'text-teal-600 dark:text-teal-400',
-    ring: 'ring-teal-500/30',
-    shadow: 'shadow-teal-500/30',
-    border: 'border-teal-200/70 dark:border-teal-800/40',
-    chipBg: 'bg-teal-100 dark:bg-teal-900/40',
+    gradient: 'from-sky-600 to-blue-700',
+    gradientSoft: 'from-sky-400/20 to-blue-500/10',
+    softBg: 'bg-sky-50 dark:bg-sky-950/40',
+    text: 'text-sky-700 dark:text-sky-400',
+    ring: 'ring-sky-500/30',
+    shadow: 'shadow-sky-500/30',
+    border: 'border-sky-200/70 dark:border-sky-800/40',
+    chipBg: 'bg-sky-100 dark:bg-sky-900/40',
   },
   heroTitle: {
-    ar: 'كل قسم له طابور… والجميع في تطبيق واحد',
-    fr: 'Chaque service a sa file… dans une seule application',
-    en: 'Every department gets a queue… in one app',
+    ar: 'لكل مصلحة طابورها المنظم… في شاشة واحدة وتطبيق واحد',
+    fr: 'Chaque service a sa file organisée… sur un seul écran et dans une seule appli',
+    en: 'Every department gets its own tidy queue… on one screen, in one app',
   },
   heroSubtitle: {
-    ar: 'تحاليل، أشعة، استشارة، تلقيح — بلاصتي يدير طوابير أقسامك المختلفة في آن واحد، ويوجّه كل زائر إلى الشاشة والكاونتر الصحيحين.',
-    fr: 'Analyses, imagerie, consultation, vaccination — BLASTI gère les files de tous vos services en parallèle et oriente chaque visiteur vers le bon guichet.',
-    en: 'Lab, imaging, consultation, vaccination — BLASTI runs parallel queues for every department and steers each visitor to the right counter.',
+    ar: 'افصل بين المخبر، الأشعة، التلقيح، والاستشارات الطبية تلقائياً، وانهِ التكدس أمام مكتب الاستقبال.',
+    fr: 'Séparez automatiquement labo, imagerie, vaccination et consultations médicales, et en finissez avec la foule devant l’accueil.',
+    en: 'Automatically separate lab, imaging, vaccination and consultations — and end the pile-up at your front desk.',
   },
   pains: [
     {
-      title: { ar: 'حرب الأقسام عند الاستقبال', fr: 'La guerre des services à l\u2019accueil', en: 'The department scramble at reception' },
+      title: { ar: 'فصل المصالح', fr: 'Des services bien séparés', en: 'Separate departments' },
       text: {
-        ar: '«تحاليل؟ شمال. أشعة؟ طابق ثانٍ. استشارة؟ انتظر هنا.» مع بلاصتي يتقسّم الزوار تلقائياً على طوابير الأقسام، والاستقبال يتنفس.',
-        fr: '« Analyses ? à gauche. Imagerie ? au 2ᵉ. Consultation ? attendez ici. » Avec BLASTI, chaque visiteur rejoint automatiquement la file de son service.',
-        en: '“Labs? Left. Imaging? Upstairs. Consultation? Wait here.” With BLASTI every visitor self-routes into their department\u2019s queue.',
+        ar: 'طابور مستقل لكل قسم طبي',
+        fr: 'Une file indépendante pour chaque service médical',
+        en: 'An independent queue for every medical department',
       },
     },
     {
-      title: { ar: 'ورق التذاكر الطائر', fr: 'Le papier qui s\u2019envole', en: 'The flying paper tickets' },
+      title: { ar: 'تحويل رقمي', fr: 'Transfert numérique', en: 'Digital hand-off' },
       text: {
-        ar: 'تذاكر ورقية تُفقد، تتبدل، وتُمزق. بلاصتي يحفظ كل تذكرة رقمياً — وتنبيه الدور يصل إلى جيب صاحبها.',
-        fr: 'Des tickets papier qui se perdent et se froissent. BLASTI garde chaque ticket en numérique — l\u2019alerte arrive dans la poche.',
-        en: 'Paper tickets get lost, swapped and shredded. BLASTI keeps every ticket digital — the turn alert lands in its owner\u2019s pocket.',
+        ar: 'من الطبيب إلى المخبر أو الأشعة',
+        fr: 'Du médecin vers le labo ou l’imagerie',
+        en: 'From the doctor to the lab or imaging',
       },
     },
     {
-      title: { ar: '«هل الزحام الآن؟»', fr: '« C\u2019est bondé là ? »', en: '“Is it crowded right now?”' },
+      title: { ar: 'لوحة متابعة', fr: 'Tableau de suivi', en: 'A live dashboard' },
       text: {
-        ar: 'المكالمات التي تستنزف استقبالك. اجعل التطبيق يجيب: الحالة الحية لكل قسم ظاهرة للزائر قبل أن يخرج من البيت.',
-        fr: 'Les appels qui épuisent votre accueil. Laissez l\u2019appli répondre : l\u2019état en direct de chaque service est visible avant même de sortir.',
-        en: 'The calls that drain your front desk. Let the app answer: live status for every department, visible before visitors leave home.',
+        ar: 'رؤية حية لكل مصلحة لحظياً',
+        fr: 'Vue en direct de chaque service, à la seconde',
+        en: 'A live view of every department, second by second',
       },
     },
   ],
   benefits: [
     {
-      title: { ar: 'طوابير متوازية بلا فوضى', fr: 'Files parallèles sans chaos', en: 'Parallel queues without chaos' },
-      text: { ar: 'طابور مستقل لكل خدمة، وموظف يخدم عدة طوابير من نفس الشاشة.', fr: 'Une file par service, et un agent peut servir plusieurs files depuis le même écran.', en: 'One queue per service, and one staff screen can serve several at once.' },
+      title: { ar: 'طوابير متعددة المصالح', fr: 'Des files multi-services', en: 'Multi-department queues' },
+      text: {
+        ar: 'أنشئ طابوراً مستقلاً للمخبر، الأشعة، الاستشارات، وقسم التمريض من حساب واحد.',
+        fr: 'Créez une file indépendante pour le labo, l’imagerie, les consultations et le soin infirmier, depuis un seul compte.',
+        en: 'Create separate queues for lab, imaging, consultations and nursing — all from one account.',
+      },
     },
     {
-      title: { ar: 'كشك تذاكر عند الباب', fr: 'Borne à tickets à l\u2019entrée', en: 'Kiosk ticketing at the door' },
-      text: { ar: 'الزوار دون تطبيق يأخذون تذكرتهم من الكشك في ثوانٍ — يطبع ويصطف.', fr: 'Les visiteurs sans appli prennent un ticket en quelques secondes — impression et file.', en: 'Walk-ins without the app get a printed ticket in seconds.' },
+      title: { ar: 'تحويل التذكرة بين الأقسام', fr: 'Transfert du ticket entre services', en: 'Ticket transfer between departments' },
+      text: {
+        ar: 'نقل المريض من الاستشارة إلى المخبر أو الدفع بضغطة زر دون إعادة التسجيل.',
+        fr: 'Envoyez le patient de la consultation vers le labo ou la caisse en un clic, sans réinscription.',
+        en: 'Move a patient from consultation to lab or payment in one tap — no re-registration.',
+      },
     },
     {
-      title: { ar: 'شاشة عرض للقاعة', fr: 'Écran d\u2019affichage en salle', en: 'Hall display screen' },
-      text: { ar: 'لوحة TV تعرض التذاكر المستدعاة بالاسم والقسم — الجميع يرى حتى من بعيد.', fr: 'Un écran TV affiche les appels avec nom et service — visible de loin.', en: 'A TV board shows called tickets with name and department — visible from across the hall.' },
+      title: { ar: 'شاشات عرض ملونة لكل قسم', fr: 'Des écrans codés couleur pour chaque service', en: 'Color-coded screens per department' },
+      text: {
+        ar: 'رموز واضحة (A للمخبر، B للأشعة، C للاستشارة) سهلة القراءة للجميع.',
+        fr: 'Des codes clairs (A labo, B imagerie, C consultation), lisibles par tous.',
+        en: 'Clear codes (A for lab, B for imaging, C for consultation) that everyone can read.',
+      },
     },
     {
-      title: { ar: 'حجوزات مسبقة بوقت محدد', fr: 'Réservations à créneau fixe', en: 'Pinned-time reservations' },
-      text: { ar: 'المريض يختار يوماً وساعة — ويصل كأنه في موعد طبيب أسنان، لا في مهرجان.', fr: 'Le patient choisit jour et heure — il arrive comme à un rendez-vous, pas à une kermesse.', en: 'Patients pick a day and time — they arrive like an appointment, not a crowd.' },
+      title: { ar: 'صلاحيات مخصصة لكل عون', fr: 'Des droits sur mesure pour chaque agent', en: 'Custom permissions per staff member' },
+      text: {
+        ar: 'لكل طبيب ومخبري وموظفة استقبال واجهة خاصة تقتصر على مصلحته فقط.',
+        fr: 'Chaque médecin, technicien de labo ou hôtesse d’accueil dispose d’une interface limitée à son propre service.',
+        en: 'Each doctor, lab tech and receptionist gets an interface scoped to their own service.',
+      },
     },
     {
-      title: { ar: 'صلاحيات لكل موظف', fr: 'Des droits par agent', en: 'Per-staff permissions' },
-      text: { ar: 'استقبال، مختبر، إدارة — كل واحد يرى ما يحتاجه فقط.', fr: 'Accueil, labo, direction — chacun ne voit que ce dont il a besoin.', en: 'Reception, lab, management — everyone sees exactly what they need.' },
+      title: { ar: 'حجز عن بُعد وتذاكر فورية', fr: 'Réservation à distance et tickets instantanés', en: 'Remote booking plus instant tickets' },
+      text: {
+        ar: 'يدعم المرضى الحاجزين عبر التطبيق والزوار القادمين مباشرة إلى العيادة.',
+        fr: 'Prend en charge aussi bien les patients qui réservent via l’appli que les visiteurs qui arrivent directement à la clinique.',
+        en: 'Serves patients booking through the app and walk-ins arriving at the clinic alike.',
+      },
     },
     {
-      title: { ar: 'إحصاءات لكل قسم', fr: 'Des stats par service', en: 'Per-department statistics' },
-      text: { ar: 'أي قسم يخنق اليوم؟ متوسط الانتظار في التحاليل؟ الأرقام جاهزة.', fr: 'Quel service sature aujourd\u2019hui ? Attente moyenne au labo ? Les chiffres sont prêts.', en: 'Which department is choking today? Average lab wait? The numbers are ready.' },
+      title: { ar: 'متابعة الأداء وساعات الذروة', fr: 'Suivi des performances et des heures de pointe', en: 'Performance and peak-hour tracking' },
+      text: {
+        ar: 'إحصائيات يومية تساعد الإدارة على توزيع الأطباء والممرضين بكفاءة.',
+        fr: 'Des statistiques quotidiennes aident la direction à répartir médecins et infirmiers efficacement.',
+        en: 'Daily stats help management deploy doctors and nurses efficiently.',
+      },
     },
   ],
   steps: [
     {
-      title: { ar: 'ارسم خريطة مركزك', fr: 'Cartographiez votre centre', en: 'Map your center' },
-      text: { ar: 'أقسام، كاونترات، خدمات — تُدخلها مرة واحدة وتبقى.', fr: 'Services, guichets, prestations — saisis une fois, c\u2019est enregistré.', en: 'Departments, counters, services — entered once, saved for good.' },
+      title: { ar: 'أضف مصالح العيادة', fr: 'Ajoutez les services de la clinique', en: 'Add your clinic’s departments' },
+      text: {
+        ar: 'عرّف الأقسام (مخبر، أشعة، استشارات) وأضف حسابات الفريق.',
+        fr: 'Définissez les services (labo, imagerie, consultations) et créez les comptes de l’équipe.',
+        en: 'Define departments (lab, imaging, consultations) and add your team’s accounts.',
+      },
     },
     {
-      title: { ar: 'وزّع نقاط الالتقاط', fr: 'Placez les points d\u2019entrée', en: 'Place your entry points' },
-      text: { ar: 'رمز QR عند كل قسم، كشك عند المدخل، وتطبيق للمخططين.', fr: 'Un QR par service, une borne à l\u2019entrée, l\u2019appli pour ceux qui planifient.', en: 'A QR per department, a kiosk at the entrance, the app for planners.' },
+      title: { ar: 'شغّل شاشة العرض وملصق QR', fr: 'Activez l’écran d’affichage et le QR', en: 'Set up the display screen and QR' },
+      text: {
+        ar: 'اربط أي شاشة تلفاز في القاعة لعرض الأدوار تلقائياً.',
+        fr: 'Reliez n’importe quel écran TV de la salle pour afficher les tours automatiquement.',
+        en: 'Connect any hall TV to display called turns automatically.',
+      },
     },
     {
-      title: { ar: 'دع الشاشات تعمل', fr: 'Laissez les écrans travailler', en: 'Let the screens work' },
-      text: { ar: 'الاستدعاء، التوجيه، العرض — بلاصتي ينسّق الجميع وأنت تخدم الناس.', fr: 'Appels, orientation, affichage — BLASTI orchestre, vous soignez.', en: 'Calling, routing, display — BLASTI orchestrates while you care for people.' },
+      title: { ar: 'اربط مسار المريض بالكامل', fr: 'Connectez tout le parcours du patient', en: 'Connect the full patient journey' },
+      text: {
+        ar: 'تابع تدفق المرضى بسلاسة من الدخول حتى المغادرة.',
+        fr: 'Suivez le flux des patients sans accroc, de l’entrée à la sortie.',
+        en: 'Track patient flow smoothly from arrival to departure.',
+      },
     },
   ],
   funFact: {
-    ar: 'في المركز المتوسط، يمرّ الزائر الواحد بـ 2.4 قسم في زيارة واحدة. طابور ورقي واحد لا يستطيع ذلك — بلاصتي يديرها كلها بذاكرة واحدة.',
-    fr: 'Dans un centre moyen, un visiteur traverse 2,4 services par visite. Une file papier ne sait pas faire ça — BLASTI les orchestre d\u2019une seule mémoire.',
-    en: 'In an average center, one visitor crosses 2.4 departments per visit. A paper queue can\u2019t keep up — BLASTI orchestrates them all with one memory.',
+    ar: 'أكثر من نصف الشكاوى في العيادات متعددة التخصصات لا تتعلق بجودة العلاج بل بسوء التوجيه والانتظار غير الواضح بين الأقسام.',
+    fr: 'Plus de la moitié des réclamations dans les cliniques pluridisciplinaires ne portent pas sur la qualité des soins, mais sur la mauvaise orientation et l’attente confuse entre les services.',
+    en: 'More than half of complaints at multi-specialty clinics aren’t about care quality — they’re about poor routing and unclear waits between departments.',
   },
   quote: {
-    text: { ar: 'الاستقبال صار يبتسم. هذا مؤشر أداء جديد عندنا.', fr: 'L\u2019accueil sourit maintenant. C\u2019est notre nouvel indicateur de performance.', en: 'The front desk smiles now. That\u2019s our new performance indicator.' },
-    author: { ar: 'مديرة عيادة متعددة الخدمات — وهران', fr: 'Directrice de clinique pluridisciplinaire — Oran', en: 'Manager, multi-service clinic — Oran' },
+    text: {
+      ar: 'فصل طابور المخبر عن الأشعة والاستشارات أنهى الفوضى أمام الاستقبال، وأصبح المرضى يعرفون وجهتهم من اللحظة الأولى.',
+      fr: 'Séparer la file du labo de celle de l’imagerie et des consultations a mis fin au chaos devant l’accueil : chaque patient connaît sa destination dès la première minute.',
+      en: 'Splitting the lab queue from imaging and consultations ended the chaos at reception — patients know where they’re headed from minute one.',
+    },
+    author: { ar: 'مدير عيادة متعددة التخصصات — المسيلة', fr: 'Directeur de clinique pluridisciplinaire — M’Sila', en: 'Director, multi-specialty clinic — M’Sila' },
+  },
+  beforeAfter: {
+    sectionTitle: {
+      ar: 'قصة يوم واحد في العيادات متعددة الأقسام',
+      fr: 'Une journée dans une clinique pluridisciplinaire',
+      en: 'One day at a multi-department clinic',
+    },
+    problemBadge: BA_PROBLEM_BADGE,
+    problemTitle: {
+      ar: 'تكدس جميع المرضى أمام شباك واحد',
+      fr: 'Tous les patients entassés devant un seul guichet',
+      en: 'Every patient jammed at one counter',
+    },
+    problemText: {
+      ar: 'مريض جاء للتحاليل، وآخر للأشعة، وثالث للاستشارة، والجميع يزاحم مكتب الاستقبال لسؤال الموظفة أين يقف وكيف يسجّل.',
+      fr: 'Un patient venu pour les analyses, un autre pour la radiographie, un troisième pour la consultation — tous bousculent l’accueil pour savoir où se placer et comment s’inscrire.',
+      en: 'One patient came for lab tests, another for X-rays, a third for a consultation — all crowding reception, asking where to stand and how to sign in.',
+    },
+    problemImg: '/landing/dz/clinics-before.jpg',
+    fixBadge: BA_FIX_BADGE,
+    fixTitle: {
+      ar: 'توجيه فوري لكل مصلحة عبر QR',
+      fr: 'Orientation immédiate vers chaque service via QR',
+      en: 'Instant QR routing to every department',
+    },
+    fixText: {
+      ar: 'يمسح المريض رمز QR عند المدخل أو يحجز مسبقاً، ويختار المصلحة المطلوبة (مخبر / أشعة / استشارة) فيحصل على تذكرته فوراً.',
+      fr: 'Le patient scanne le QR à l’entrée (ou réserve à l’avance), choisit son service — labo, imagerie ou consultation — et obtient son ticket sur-le-champ.',
+      en: 'The patient scans the QR at the door or books ahead, picks their service (lab / imaging / consultation) and gets a ticket instantly.',
+    },
+    fixImg: '/landing/dz/clinics-after.jpg',
+    gif: '/landing/dz/gifs/clinics-story.gif',
   },
   scenario: [
     {
       chapter: 1,
-      issueTitle: { ar: 'ثلاثة ممرات ووجه تائه', fr: 'Trois couloirs, un visiteur perdu', en: 'Three corridors, one lost visitor' },
-      issueText: {
-        ar: '«أين التحاليل؟ الأشعة فوق أم تحت؟» الزائر يدور رأسه بين ثلاثة ممرات عند الاستقبال، والطابور يطول خلفه بينما يتلقى التوجيهات.',
-        fr: '« Le labo, c\u2019est où ? L\u2019imagerie en haut ou en bas ? » Le visiteur pivote la tête entre trois couloirs, et la file s\u2019allonge derrière lui.',
-        en: '“Where\u2019s the lab? Imaging up or down?” The visitor\u2019s head spins between three corridors while the queue grows behind him.',
+      issueTitle: {
+        ar: 'تكدس جميع المرضى أمام شباك واحد',
+        fr: 'Tous les patients entassés devant un seul guichet',
+        en: 'Every patient jammed at one counter',
       },
-      fixTitle: { ar: 'التطبيق يوجّهه بدل الاستقبال', fr: 'L\u2019appli l\u2019oriente à la place de l\u2019accueil', en: 'The app routes him, not the receptionist' },
+      issueText: {
+        ar: 'مريض جاء للتحاليل، وآخر للأشعة، وثالث للاستشارة، والجميع يزاحم مكتب الاستقبال لسؤال الموظفة أين يقف وكيف يسجّل.',
+        fr: 'Un patient venu pour les analyses, un autre pour la radiographie, un troisième pour la consultation — tous bousculent l’accueil pour savoir où se placer et comment s’inscrire.',
+        en: 'One patient came for lab tests, another for X-rays, a third for a consultation — all crowding reception, asking where to stand and how to sign in.',
+      },
+      fixTitle: {
+        ar: 'توجيه فوري لكل مصلحة عبر QR',
+        fr: 'Orientation immédiate vers chaque service via QR',
+        en: 'Instant QR routing to every department',
+      },
       fixText: {
-        ar: 'يختار «تحاليل» في التطبيق، فيفتح له طابور المختبر مباشرة مع إشارة واضحة إلى القسم الصحيح — لا أسئلة عند الاستقبال، ولا ممر خاطئ.',
-        fr: 'Il choisit « analyses » dans l\u2019appli : la file du labo s\u2019ouvre aussitôt, flèche vers le bon service — ni question, ni couloir raté.',
-        en: 'He taps “Lab tests” in the app: the lab queue opens instantly, arrow pointing to the right department — no questions, no wrong corridor.',
+        ar: 'يمسح المريض رمز QR عند المدخل أو يحجز مسبقاً، ويختار المصلحة المطلوبة (مخبر / أشعة / استشارة) فيحصل على تذكرته فوراً.',
+        fr: 'Le patient scanne le QR à l’entrée (ou réserve à l’avance), choisit son service — labo, imagerie ou consultation — et obtient son ticket sur-le-champ.',
+        en: 'The patient scans the QR at the door or books ahead, picks their service (lab / imaging / consultation) and gets a ticket instantly.',
       },
       issueImage: scenarioImg('clinics', 1, 'issue'),
       fixImage: scenarioImg('clinics', 1, 'fix'),
     },
     {
       chapter: 2,
-      issueTitle: { ar: 'ورقة تحوم… ثم تختفي', fr: 'Un ticket qui s\u2019envole… puis disparaît', en: 'A ticket that flies… then vanishes' },
-      issueText: {
-        ar: 'تذكرة رقم 47 تطير من يد، أخرى تبقى في جاكيت الشتاء، وثالثة في جيب طفل. في الصالة، أصابع تنقب في الجيوب بحثاً عن أرقام ضائعة.',
-        fr: 'Le ticket n° 47 s\u2019envole, un autre reste dans la veste d\u2019hiver, un troisième au fond de la poche d\u2019un enfant — et des doigts fouillent partout.',
-        en: 'Ticket #47 flies off, one stays in a winter jacket, another in a kid\u2019s pocket — and fingers dig through pockets everywhere.',
+      issueTitle: {
+        ar: 'العودة لطابور جديد من الصفر',
+        fr: 'Se réinscrire dans une nouvelle file à zéro',
+        en: 'Re-queueing from scratch',
       },
-      fixTitle: { ar: 'التذكرة رقمية لا تضيع', fr: 'Un ticket numérique qui ne se perd pas', en: 'A digital ticket can\u2019t get lost' },
+      issueText: {
+        ar: 'بعد إنهاء الفحص يطلب الطبيب تحليلاً أو أشعة، فيضطر المريض للنزول والوقوف في طابور جديد دون أن يعرف كم سينتظر.',
+        fr: 'Après la consultation, le médecin prescrit analyses ou radiographie : le patient redescend et se remet dans une nouvelle file sans savoir combien de temps il attendra.',
+        en: 'After the exam the doctor orders labs or imaging — the patient heads down and joins a brand-new queue with no idea how long it will take.',
+      },
+      fixTitle: {
+        ar: 'تحويل رقمي سلس بين المصالح',
+        fr: 'Un transfert numérique fluide entre les services',
+        en: 'A smooth digital hand-off between departments',
+      },
       fixText: {
-        ar: 'تذكرته تسكن في التطبيق: رقمها وترتيبها ووقتها المتوقع — وعندما يقترب دوره يهتز هاتفه قبل أن يهتز أي ورق.',
-        fr: 'Son ticket vit dans l\u2019appli : numéro, position, heure estimée — et quand le tour approche, le téléphone vibre avant n\u2019importe quel papier.',
-        en: 'His ticket lives in the app: number, position, estimated time — and when his turn nears, the phone buzzes before any paper would.',
+        ar: 'يحوّل الطبيب أو الاستقبال تذكرة المريض مباشرة إلى المخبر أو الأشعة فتظهر على الشاشة (A-04، B-12، C-07) وعلى هاتفه فوراً.',
+        fr: 'Le médecin ou l’accueil transfère le ticket directement vers le labo ou l’imagerie : il apparaît sur l’écran (A-04, B-12, C-07) et sur le téléphone du patient aussitôt.',
+        en: 'The doctor or reception transfers the ticket straight to the lab or imaging — it shows on screen (A-04, B-12, C-07) and on the patient’s phone instantly.',
       },
       issueImage: scenarioImg('clinics', 2, 'issue'),
       fixImage: scenarioImg('clinics', 2, 'fix'),
     },
     {
       chapter: 3,
-      issueTitle: { ar: '«هل الزحام الآن؟» — المكالمة العاشرة', fr: '« C\u2019est bondé là-bas ? » — dixième appel', en: '“Is it crowded now?” — the tenth call' },
-      issueText: {
-        ar: 'استقبال المركز يرفع السماعة للمرة العاشرة قبل العاشرة صباحاً: «هل الزحام؟ كم الانتظار؟» — ولا جواب يطمئن أحداً على الهاتف.',
-        fr: 'L\u2019accueil décroche pour la dixième fois avant 10 h : « C\u2019est bondé ? Ça attend combien ? » — et aucune réponse ne rassure vraiment.',
-        en: 'Reception picks up for the tenth time before 10 AM: “Is it packed? How long?” — and no answer ever truly reassures.',
+      issueTitle: {
+        ar: 'لا رؤية واضحة لمناطق الاختناق',
+        fr: 'Aucune visibilité sur les points de saturation',
+        en: 'No clear view of the bottlenecks',
       },
-      fixTitle: { ar: 'الحالة الحية قبل الخروج من البيت', fr: 'L\u2019état en direct avant de sortir', en: 'Live status before leaving home' },
+      issueText: {
+        ar: 'إدارة المصحة لا تملك أرقاماً دقيقة حول القسم الأكثر ضغطاً أو ساعات الذروة لتدعيم الطاقم الطبي.',
+        fr: 'La direction de la clinique n’a aucun chiffre précis sur le service le plus sollicité ni sur les heures de pointe pour renforcer l’équipe médicale.',
+        en: 'Clinic management has no precise numbers on which department is slammed or when peaks hit — so staffing stays a guess.',
+      },
+      fixTitle: {
+        ar: 'تقارير دقيقة لكل مصلحة',
+        fr: 'Des rapports précis pour chaque service',
+        en: 'Accurate reports for every department',
+      },
       fixText: {
-        ar: 'الزائر يفتح التطبيق من مطبخه: «المختبر: 8 في الانتظار · الأشعة: هادئ». يقرر متى يخرج — والاستقبال أخيراً يشرب قهوتها وهي ساخنة.',
-        fr: 'Le visiteur ouvre l\u2019appli depuis sa cuisine : « Labo : 8 en attente · Imagerie : tranquille ». Il décide quand partir — l\u2019accueil boit enfin son café chaud.',
-        en: 'He opens the app from his kitchen: “Lab: 8 waiting · Imaging: quiet.” He decides when to leave — reception finally drinks her coffee hot.',
+        ar: 'لوحة قيادة حية تعرض متوسط وقت الانتظار وعدد المرضى المعالجين في كل قسم لاتخاذ قرارات تشغيلية سريعة.',
+        fr: 'Un tableau de bord en direct affiche l’attente moyenne et le nombre de patients traités par service, pour décider vite et juste.',
+        en: 'A live dashboard shows average wait and patients served per department, so operational decisions get made fast.',
       },
       issueImage: scenarioImg('clinics', 3, 'issue'),
       fixImage: scenarioImg('clinics', 3, 'fix'),
@@ -434,152 +682,248 @@ const LAWYERS: CategoryLandingDef = {
   emoji: '⚖️',
   icon: Scale,
   image: '/landing/category-lawyers.png',
-  name: { ar: 'مكاتب المحاماة', fr: 'Cabinets d\u2019avocats', en: 'Law offices' },
+  name: { ar: 'مكاتب المحاماة', fr: 'Cabinets d’avocats', en: 'Law offices' },
   menuHint: { ar: 'موكلون يحضرون في موعدهم', fr: 'Des clients ponctuels', en: 'Clients who arrive on time' },
   entityName: { ar: 'مكتبك', fr: 'Votre cabinet', en: 'Your office' },
   accent: {
-    gradient: 'from-amber-500 to-orange-600',
-    gradientSoft: 'from-amber-400/20 to-orange-500/10',
-    softBg: 'bg-amber-50 dark:bg-amber-950/40',
-    text: 'text-amber-600 dark:text-amber-400',
-    ring: 'ring-amber-500/30',
-    shadow: 'shadow-amber-500/30',
-    border: 'border-amber-200/70 dark:border-amber-800/40',
-    chipBg: 'bg-amber-100 dark:bg-amber-900/40',
+    gradient: 'from-slate-700 to-slate-900',
+    gradientSoft: 'from-slate-400/20 to-slate-600/10',
+    softBg: 'bg-slate-100 dark:bg-slate-900/40',
+    text: 'text-slate-700 dark:text-slate-300',
+    ring: 'ring-slate-600/30',
+    shadow: 'shadow-slate-700/30',
+    border: 'border-slate-300/70 dark:border-slate-700/40',
+    chipBg: 'bg-slate-200 dark:bg-slate-800/40',
   },
   heroTitle: {
-    ar: 'القضايا تحتاج طوابير… الموكلون لا',
-    fr: 'Les dossiers font la queue… pas les clients',
-    en: 'Cases have queues… clients shouldn\u2019t',
+    ar: 'وقتك للجلسات والملفات… وليس لترتيب مواعيد الموكلين',
+    fr: 'Votre temps pour les audiences et les dossiers… pas pour caler les rendez-vous des clients',
+    en: 'Your time goes to hearings and case files… not to scheduling clients',
   },
   heroSubtitle: {
-    ar: 'بلاصتي يحوّل استقبال مكتبك إلى طابور هادئ: الموكل يحجز موعده، ينتظر حيث يشاء، ويصل عندما تكون أنت جاهزاً له — لا العكس.',
-    fr: 'BLASTI transforme l\u2019accueil du cabinet en file paisible : le client réserve, attend où il veut et arrive quand VOUS êtes prêt — pas l\u2019inverse.',
-    en: 'BLASTI turns your reception into a calm queue: the client books a slot, waits wherever they like, and arrives when YOU are ready — not the other way around.',
+    ar: 'اجعل كل موكل يصل إلى مكتبك في وقته بالضبط، بوقار واحترافية تليق بمهنة المحاماة، دون رنين هاتف لا يتوقف.',
+    fr: 'Faites arriver chaque client à votre cabinet à l’heure exacte, avec le calme et le professionnalisme dignes de la profession — sans téléphone qui sonne sans arrêt.',
+    en: 'Have every client reach your office at exactly the right time, with the composure the legal profession deserves — and no phone ringing off the hook.',
   },
   pains: [
     {
-      title: { ar: 'الموعد المحدد بساعتين', fr: 'Le rendez-vous « entre 14 h et 16 h »', en: 'The two-hour appointment window' },
+      title: { ar: 'سرية تامة', fr: 'Confidentialité totale', en: 'Full confidentiality' },
       text: {
-        ar: '«تعال بين الثانية والأربعة» تعني أن الموكل يخطف يومه كله. مع بلاصتي يعرف وقته بالدقيقة ويحضر فقط عند الاستدعاء.',
-        fr: '« Passez entre 14 h et 16 h » vole une journée entière au client. Avec BLASTI, il connaît son créneau à la minute près et vient à l\u2019appel.',
-        en: '“Come between 2 and 4” steals a client\u2019s whole day. With BLASTI they know their slot to the minute and show up only when called.',
+        ar: 'استقبال فردي بلا تكدس في الممر',
+        fr: 'Un accueil individuel, sans attroupement dans le couloir',
+        en: 'One-at-a-time reception, no corridor crowding',
       },
     },
     {
-      title: { ar: 'أجرك بالساعة ووقتك يُهدر', fr: 'Vous facturez à l\u2019heure… le temps perdu', en: 'You bill by the hour; waiting wastes it' },
+      title: { ar: 'مرونة المحكمة', fr: 'La souplesse du tribunal', en: 'Court-day flexibility' },
       text: {
-        ar: 'كل دقيقة تشرح فيها «من هو التالي» هي دقيقة غير مفوترة. بلاصتي يدير الترتيب فتتفرغ للقضايا — حيث المال فعلاً.',
-        fr: 'Chaque minute à expliquer « qui est le suivant » est une minute non facturée. BLASTI gère l\u2019ordre, vous restez sur les dossiers.',
-        en: 'Every minute explaining “who\u2019s next” is an unbilled minute. BLASTI manages the order so you stay on the cases — where the money is.',
+        ar: 'تحديث فوري عند تأخر الجلسات',
+        fr: 'Mise à jour instantanée quand l’audience traîne en longueur',
+        en: 'Instant updates when hearings run late',
       },
     },
     {
-      title: { ar: 'السرية في ممر الانتظار', fr: 'La confidentialité dans le couloir', en: 'Confidentiality in the hallway' },
+      title: { ar: 'هدوء المكتب', fr: 'Le calme du cabinet', en: 'A quiet office' },
       text: {
-        ar: 'موكلان لقضيتين متقابلتين يجلسان متجاوران… موقف محرج. الطابور الافتراضي يجعل الجميع ينتظر من حيث يناسبه.',
-        fr: 'Deux clients d\u2019affaires opposées côte à côte… gênant. La file virtuelle laisse chacun attendre où bon lui semble.',
-        en: 'Two clients of opposing cases seated side by side… awkward. The virtual queue lets everyone wait wherever suits them.',
+        ar: 'تقليل مكالمات «هل الأستاذ موجود؟»',
+        fr: 'Moins d’appels « Maître est-il là ? »',
+        en: 'Fewer “Is the lawyer in?” calls',
       },
     },
   ],
   benefits: [
     {
-      title: { ar: 'مصطلح «الموكل» في كل مكان', fr: '« Client » partout dans l\u2019interface', en: '“Client” vocabulary everywhere' },
-      text: { ar: 'واجهة المكتب تخاطب الموكلين بمصطلحاتهم — لا «عملاء متجر».', fr: 'L\u2019interface parle « clients » avec le vocabulaire du cabinet — pas celui d\u2019une boutique.', en: 'The UI speaks legal — “clients”, not “shoppers”.' },
+      title: { ar: 'مصطلحات قانونية ملائمة', fr: 'Un vocabulaire juridique approprié', en: 'Fitting legal vocabulary' },
+      text: {
+        ar: 'تخصيص الواجهة بعبارات «موكل» و«استشارة» و«مكتب» بما يناسب وقار المهنة.',
+        fr: 'L’interface emploie « client », « consultation » et « cabinet », à la hauteur de la dignité de la profession.',
+        en: 'The UI uses “client”, “consultation” and “office” — befitting the profession’s gravity.',
+      },
     },
     {
-      title: { ar: 'حجز موعد بنقرة الموكل', fr: 'Réservation par le client lui-même', en: 'Self-serve appointment booking' },
-      text: { ar: 'الموكل يختار من الأوقات المفتوحة — وأنت تُبقي تحكمك الكامل بالجدول.', fr: 'Le client choisit parmi vos créneaux ouverts — vous gardez le contrôle du planning.', en: 'Clients pick from your open slots — you keep full control of the calendar.' },
+      title: { ar: 'تعديل الجدول من المحكمة', fr: 'Modifiez le planning depuis le tribunal', en: 'Reschedule from the courthouse' },
+      text: {
+        ar: 'أجّل المواعيد أو أوقف الاستقبال مؤقتاً من هاتفك مع إشعار تلقائي فوري للموكلين.',
+        fr: 'Reportez les rendez-vous ou suspendez l’accueil depuis votre téléphone, avec notification automatique immédiate aux clients.',
+        en: 'Delay appointments or pause reception from your phone — clients get an automatic, instant notification.',
+      },
     },
     {
-      title: { ar: 'انتظار خارج المكتب', fr: 'L\u2019attente hors des murs', en: 'Waiting outside the office' },
-      text: { ar: 'الموكل ينتظر في سيارته أو في قاعة المحكمة المجاورة — التنبيه يصله قبل دوره.', fr: 'Le client attend dans sa voiture ou au tribunal d\u2019à côté — l\u2019alerte arrive avant son tour.', en: 'Clients wait in their car or at the court next door — alerted just before their turn.' },
+      title: { ar: 'فصل الاستشارات عن متابعة الملفات', fr: 'Séparez consultations et suivi de dossiers', en: 'Separate consultations from file follow-ups' },
+      text: {
+        ar: 'خصص مساراً سريعاً لتسليم الوثائق وآخر للاستشارات القانونية المطولة.',
+        fr: 'Réservez un circuit rapide pour la remise de documents et un autre pour les consultations juridiques longues.',
+        en: 'A fast track for document drop-offs, a separate one for longer legal consultations.',
+      },
     },
     {
-      title: { ar: 'فروع متعددة بسجل واحد', fr: 'Plusieurs bureaux, un seul registre', en: 'Multiple offices, one ledger' },
-      text: { ar: 'مكتب وسط المدينة وفرع آخر؟ طوابير منفصلة وإدارة موحدة.', fr: 'Cabinet centre-ville et antenne ? Des files séparées, une gestion unifiée.', en: 'Downtown office plus a branch? Separate queues, unified management.' },
+      title: { ar: 'تذكير تلقائي قبل الموعد', fr: 'Un rappel automatique avant le rendez-vous', en: 'Automatic pre-appointment reminders' },
+      text: {
+        ar: 'يصل الموكل إشعار لتذكيره بالموعد وإحضار وثائق ملفه كاملة.',
+        fr: 'Le client reçoit une notification qui lui rappelle le rendez-vous et les pièces complètes de son dossier.',
+        en: 'Clients get a reminder about the appointment — and to bring every document in their file.',
+      },
     },
     {
-      title: { ar: 'سجل حضور الموكلين', fr: 'Historique de présence', en: 'Attendance history' },
-      text: { ar: 'من حضر ومتى وكم استغرقت الجلسة — مفيد للفاتورة وللذاكرة المهنية.', fr: 'Qui est venu, quand, combien de temps — utile pour la facturation comme pour la mémoire du cabinet.', en: 'Who came, when, how long it took — useful for billing and professional memory.' },
+      title: { ar: 'حماية خصوصية الموكلين', fr: 'Protégez la confidentialité des clients', en: 'Protecting client privacy' },
+      text: {
+        ar: 'لا تُعرض أسماء الموكلين علناً، بل أرقام تذاكر سرية تحفظ خصوصية كل قضية.',
+        fr: 'Aucun nom affiché en public : des numéros de tickets confidentiels préservent la discrétion de chaque affaire.',
+        en: 'No names shown publicly — confidential ticket numbers keep every case discreet.',
+      },
     },
     {
-      title: { ar: 'لا سكرتارية مرهقة', fr: 'Fin de la secrétaire-métronome', en: 'No more secretary-as-metronome' },
-      text: { ar: 'الاستدعاء بنقرة، والباقي يصل إلى هاتف الموكل مباشرة.', fr: 'Un clic pour appeler — le reste arrive directement sur le téléphone du client.', en: 'One tap calls the client; the rest arrives on their phone.' },
+      title: { ar: 'سجل منظم للزيارات اليومية', fr: 'Un registre ordonné des visites du jour', en: 'An organized daily visit log' },
+      text: {
+        ar: 'توثيق واضح لعدد الاستشارات والمواعيد دون دفاتر ورقية مبعثرة.',
+        fr: 'Un suivi clair du nombre de consultations et de rendez-vous, sans carnets papier éparpillés.',
+        en: 'A clear record of consultations and appointments — no scattered paper notebooks.',
+      },
     },
   ],
   steps: [
     {
-      title: { ar: 'أنشئ مكتبك في بلاصتي', fr: 'Créez votre cabinet sur BLASTI', en: 'Create your office on BLASTI' },
-      text: { ar: 'الاسم، الفرع، الخدمات (استشارة، متابعة ملف، توقيع عقد…).', fr: 'Nom, antenne, prestations (consultation, suivi de dossier, signature…).', en: 'Name, branch, services (consultation, case follow-up, contract signing…).' },
+      title: { ar: 'حدد أوقات الاستقبال', fr: 'Fixez vos horaires d’accueil', en: 'Set your reception hours' },
+      text: {
+        ar: 'اضبط أيام وساعات الاستقبال التي تلي جلساتك القضائية.',
+        fr: 'Ajustez jours et heures d’accueil autour de vos audiences.',
+        en: 'Fit reception days and hours around your court hearings.',
+      },
     },
     {
-      title: { ar: 'شارك رمز مكتبك', fr: 'Partagez le code du cabinet', en: 'Share your office code' },
-      text: { ar: 'رمز QR على الباب أو في التوقيع البريدي — الموكل يصله بالطابور فوراً.', fr: 'Un QR sur la porte ou dans la signature mail — le client rejoint la file aussitôt.', en: 'A QR on the door or in your email signature — clients join instantly.' },
+      title: { ar: 'شارك رابط مكتبك', fr: 'Partagez le lien de votre cabinet', en: 'Share your office link' },
+      text: {
+        ar: 'أضفه على بطاقة الزيارة وملفك المهني وباب المكتب.',
+        fr: 'Ajoutez-le sur votre carte de visite, votre profil professionnel et la porte du cabinet.',
+        en: 'Add it to your business card, professional profile and office door.',
+      },
     },
     {
-      title: { ar: 'اتصل بالموكل عندما تكون جاهزاً', fr: 'Appelez le client quand vous êtes prêt', en: 'Call the client when you are ready' },
-      text: { ar: 'دور الموكل يُستدعى في الوقت المحدد — سمعتك في الالتزام تنمو.', fr: 'Le tour du client est appelé à l\u2019heure — votre réputation de ponctualité grandit.', en: 'Each client is called exactly on time — your punctuality reputation compounds.' },
+      title: { ar: 'استقبل موكليك بانضباط', fr: 'Recevez vos clients avec rigueur', en: 'Receive clients with discipline' },
+      text: {
+        ar: 'أدر مواعيدك بمرونة كاملة من الهاتف أو مكتب السكرتارية.',
+        fr: 'Gérez vos rendez-vous en toute souplesse, depuis le téléphone ou le secrétariat.',
+        en: 'Manage appointments with full flexibility from your phone or the secretary’s desk.',
+      },
     },
   ],
   funFact: {
-    ar: 'المحامي الذي يلتزم بمواعيده لا يفقد موكلاً واحداً… ويكسب ضعفهم. الالتزام ليس فضيلة أخلاقية فقط؛ إنه استراتيجية نمو.',
-    fr: 'L\u2019avocat ponctuel ne perd aucun client… il en gagne le double. La ponctualité n\u2019est pas qu\u2019une vertu : c\u2019est une stratégie de croissance.',
-    en: 'The lawyer who runs on time loses no clients and wins double. Punctuality isn\u2019t just a virtue; it\u2019s a growth strategy.',
+    ar: 'احترام وقت الموكل وخصوصية استقباله هو أول رسالة ثقة يرسلها مكتب المحاماة قبل حتى فتح ملف القضية.',
+    fr: 'Respecter le temps du client et la discrétion de son accueil est le premier message de confiance qu’envoie un cabinet d’avocats, avant même d’ouvrir le dossier.',
+    en: 'Respecting a client’s time and privacy is the first message of trust a law office sends — before the case file is even opened.',
   },
   quote: {
-    text: { ar: 'أول مرة يدخل موكلي ويقول «في الوقت تماماً».', fr: 'Première fois qu\u2019un client entre en disant « pile à l\u2019heure ».', en: 'The first time a client walked in and said “exactly on time.”' },
-    author: { ar: 'محامٍ — قسنطينة', fr: 'Avocat — Constantine', en: 'Attorney — Constantine' },
+    text: {
+      ar: 'لأول مرة يدخل الموكل إلى مكتبي في الوقت المحدد بالضبط ويقول لي: تنظيم رائع يا أستاذ.',
+      fr: 'Pour la première fois, un client entre à mon bureau exactement à l’heure et me dit : « Super organisation, Maître ».',
+      en: 'For the first time a client walked into my office at exactly the agreed time and said: “Great organization, counselor.”',
+    },
+    author: { ar: 'محامٍ معتمد — مجلس قضاء المسيلة', fr: 'Avocat agréé — cour de M’Sila', en: 'Licensed attorney — M’Sila district court' },
+  },
+  beforeAfter: {
+    sectionTitle: {
+      ar: 'قصة يوم واحد في مكاتب المحاماة',
+      fr: 'Une journée dans un cabinet d’avocats',
+      en: 'One day at a law office',
+    },
+    problemBadge: BA_PROBLEM_BADGE,
+    problemTitle: {
+      ar: 'الهاتف لا يتوقف والملفات متراكمة',
+      fr: 'Le téléphone ne s’arrête pas et les dossiers s’entassent',
+      en: 'The phone never stops and files pile up',
+    },
+    problemText: {
+      ar: 'موكلون يتصلون طوال اليوم: «الأستاذ راهو في المكتب؟ نجي دوكا ولا العشية؟»، فتنشغل السكرتارية بالرد بدل تجهيز الملفات.',
+      fr: 'Des clients appellent toute la journée : « Maître est au cabinet ? J’arrive maintenant ou ce soir ? » — et la secrétaire passe son temps à répondre au lieu de préparer les dossiers.',
+      en: 'Clients call all day: “Is the lawyer in? Should I come now or tonight?” — the secretary spends her time answering instead of preparing files.',
+    },
+    problemImg: '/landing/dz/lawyers-before.jpg',
+    fixBadge: BA_FIX_BADGE,
+    fixTitle: {
+      ar: 'حجز استشارة رقمي بدون مكالمة واحدة',
+      fr: 'Une prise de rendez-vous numérique, sans un seul appel',
+      en: 'Digital consultation booking, zero phone calls',
+    },
+    fixText: {
+      ar: 'يطلع الموكل على ساعات الاستقبال المتاحة عبر رابط مكتبك، ويحجز موعده في ثوانٍ مع تأكيد فوري.',
+      fr: 'Le client consulte vos horaires d’accueil via le lien de votre cabinet et réserve son créneau en quelques secondes, confirmation immédiate.',
+      en: 'Clients see your open reception hours through your office link and book a slot in seconds, with instant confirmation.',
+    },
+    fixImg: '/landing/dz/lawyers-after.jpg',
+    gif: '/landing/dz/gifs/lawyers-story.gif',
   },
   scenario: [
     {
       chapter: 1,
-      issueTitle: { ar: 'طابور يحمل ملفات', fr: 'Une file qui porte des dossiers', en: 'A queue carrying folders' },
-      issueText: {
-        ar: 'أمام المكتب صفيّة من الموكلين، كل واحد تحت إبطه ملف أسمر وورق يرفرف في الريح — و«من قبلي؟» تسألها الأعين قبل الألسن.',
-        fr: 'Devant l\u2019office, une rangée de clients, chacun un dossier brun sous le bras et des papiers qui claquent au vent — « qui avant moi ? » se lit dans les yeux.',
-        en: 'Outside the office, a line of clients, each with a brown folder under the arm, papers flapping in the wind — “who\u2019s ahead of me?” written in their eyes.',
+      issueTitle: {
+        ar: 'الهاتف لا يتوقف والملفات متراكمة',
+        fr: 'Le téléphone ne s’arrête pas et les dossiers s’entassent',
+        en: 'The phone never stops and files pile up',
       },
-      fixTitle: { ar: 'التذكرة من داخل البيت', fr: 'Le ticket depuis son propre bureau', en: 'A ticket from his own desk' },
+      issueText: {
+        ar: 'موكلون يتصلون طوال اليوم: «الأستاذ راهو في المكتب؟ نجي دوكا ولا العشية؟»، فتنشغل السكرتارية بالرد بدل تجهيز الملفات.',
+        fr: 'Des clients appellent toute la journée : « Maître est au cabinet ? J’arrive maintenant ou ce soir ? » — et la secrétaire passe son temps à répondre au lieu de préparer les dossiers.',
+        en: 'Clients call all day: “Is the lawyer in? Should I come now or tonight?” — the secretary spends her time answering instead of preparing files.',
+      },
+      fixTitle: {
+        ar: 'حجز استشارة رقمي بدون مكالمة واحدة',
+        fr: 'Une prise de rendez-vous numérique, sans un seul appel',
+        en: 'Digital consultation booking, zero phone calls',
+      },
       fixText: {
-        ar: 'السيد حمدي يرتّب أوراقه على طاولته، يأخذ تذكرة افتراضية من هاتفه ويقرأ ترتيبه وهو ما زال في بيته — لا في الشارع.',
-        fr: 'Me Hamdi range ses papiers sur sa table, prend un ticket virtuel au téléphone et lit sa position… chez lui, pas dans la rue.',
-        en: 'Me Hamdi sorts his papers at his desk, takes a virtual ticket on his phone and reads his spot — at home, not in the street.',
+        ar: 'يطلع الموكل على ساعات الاستقبال المتاحة عبر رابط مكتبك، ويحجز موعده في ثوانٍ مع تأكيد فوري.',
+        fr: 'Le client consulte vos horaires d’accueil via le lien de votre cabinet et réserve son créneau en quelques secondes, confirmation immédiate.',
+        en: 'Clients see your open reception hours through your office link and book a slot in seconds, with instant confirmation.',
       },
       issueImage: scenarioImg('lawyers', 1, 'issue'),
       fixImage: scenarioImg('lawyers', 1, 'fix'),
     },
     {
       chapter: 2,
-      issueTitle: { ar: '«ارجع غداً» — رحلة بلا ثمرة', fr: '« Revenez demain » — un trajet pour rien', en: '“Come back tomorrow” — a trip for nothing' },
-      issueText: {
-        ar: 'عبر المدينة تحت الشمس الحارقة، الملف تحت الإبط، ليقول له الموظف: «وثيقة ناقصة… ارجع غداً». يوم كامل ذهب في الطريق لا في القضية.',
-        fr: 'Traverser la ville sous le soleil, dossier sous le bras, pour entendre : « il manque une pièce… revenez demain ». Une journée perdue en trajet, pas en dossier.',
-        en: 'Crossing town under the burning sun, folder under the arm, only to hear: “a document is missing… come back tomorrow.” A whole day spent commuting, not case-working.',
+      issueTitle: {
+        ar: 'تأخر الجلسة يربك كل مواعيد المساء',
+        fr: 'Une audience qui décale tous les rendez-vous du soir',
+        en: 'A late hearing wrecks the whole evening’s schedule',
       },
-      fixTitle: { ar: 'الإشعار يوفّر الرحلة', fr: 'La notification évite le trajet', en: 'The notification saves the trip' },
+      issueText: {
+        ar: 'تطول جلسة المحكمة ساعة إضافية، فيتكدس أربعة موكلين متوترين في ممر المكتب الضيق ويضيع وقتهم.',
+        fr: 'L’audience dure une heure de plus : quatre clients anxieux s’entassent dans le couloir étroit du cabinet et perdent leur temps.',
+        en: 'The hearing runs an extra hour — four anxious clients pile into the narrow office corridor, wasting their day.',
+      },
+      fixTitle: {
+        ar: 'تأجيل جماعي من هاتفك بنقرة واحدة',
+        fr: 'Un report collectif depuis votre téléphone, en un clic',
+        en: 'One-tap group rescheduling from your phone',
+      },
       fixText: {
-        ar: 'حين تجهز الوثيقة أو يحين دوره، يصله إشعار واضح: «ملفك جاهز — غداً 10:30». لا رحلة بلا سبب، ولا شمس فوق الرأس بلا داعٍ.',
-        fr: 'Quand la pièce est prête ou que son tour approche, une notification claire arrive : « votre dossier est prêt — demain 10 h 30 ». Zéro trajet inutile.',
-        en: 'When the document is ready or his turn nears, a clear notification arrives: “your file is ready — tomorrow 10:30.” Zero wasted trips, zero sun for nothing.',
+        ar: 'بمجرد خروجك من المحكمة، تؤخر الجدول 30 دقيقة فيتلقى كل موكل إشعاراً فورياً بالموعد الجديد قبل مغادرة بيته.',
+        fr: 'Dès que vous sortez du tribunal, décalez le planning de 30 minutes : chaque client reçoit une notification immédiate avec le nouveau créneau avant même de quitter chez lui.',
+        en: 'The moment you leave court, push the schedule 30 minutes — every client gets an instant notification with the new slot before even leaving home.',
       },
       issueImage: scenarioImg('lawyers', 2, 'issue'),
       fixImage: scenarioImg('lawyers', 2, 'fix'),
     },
     {
       chapter: 3,
-      issueTitle: { ar: 'مكتب مغطى بالملاحظات اللاصقة', fr: 'Un bureau enseveli sous les post-it', en: 'A desk buried in sticky notes' },
-      issueText: {
-        ar: 'ورقة لاصقة على كل زاوية، تقويم ورقي مليء بالشطب، وسكرتيرة تسأل كل موكِل: «متى كان موعدك بالضبط؟» — الذاكرة ليست نظاماً.',
-        fr: 'Un post-it à chaque coin, un calendrier papier raturé, et une secrétaire qui demande : « c\u2019était pour quelle heure, déjà ? » — la mémoire n\u2019est pas un système.',
-        en: 'A sticky note on every corner, a paper calendar full of crossings-out, and a secretary asking “what time was it, again?” — memory is not a system.',
+      issueTitle: {
+        ar: 'مقاطعات محرجة أثناء دراسة القضايا',
+        fr: 'Des interruptions gênantes pendant l’étude des dossiers',
+        en: 'Awkward interruptions during case review',
       },
-      fixTitle: { ar: 'تقويم رقمي نظيف وواضح', fr: 'Un calendrier numérique limpide', en: 'A clean digital calendar' },
+      issueText: {
+        ar: 'دخول موكل على موكل آخر أو تكدس أشخاص يسمعون تفاصيل قضايا حساسة في ممر ضيق.',
+        fr: 'Un client entre pendant que vous en recevez un autre, ou des gens s’entassent et entendent des détails sensibles dans un couloir étroit.',
+        en: 'One client walks in on another, or people crowd the narrow corridor overhearing sensitive case details.',
+      },
+      fixTitle: {
+        ar: 'استقبال هادئ يحفظ هيبة المكتب وسريته',
+        fr: 'Un accueil paisible qui préserve le prestige et la discrétion du cabinet',
+        en: 'A calm reception that protects your office’s dignity and privacy',
+      },
       fixText: {
-        ar: 'حجوزات المكتب كلها في شاشة واحدة: الفتحات الفارغة مضاءة بالأخضر، والسكرتيرة تنظر وتستدعي — لا ورقة تسقط من الطاولة بعد اليوم.',
-        fr: 'Toutes les réservations sur un seul écran : les créneaux libres brillent en vert, la secrétaire regarde et appelle — plus aucun papier qui s\u2019envole.',
-        en: 'All reservations on one screen: open slots glow green, the secretary looks and calls — no more papers falling off the desk.',
+        ar: 'يدخل كل موكل في موعده المحدد بملفه جاهزاً، في جو مهني يعزز الثقة من الدقيقة الأولى.',
+        fr: 'Chaque client entre à son créneau, dossier prêt, dans une atmosphère professionnelle qui inspire confiance dès la première minute.',
+        en: 'Each client enters at their appointed time with their file ready, in a professional setting that builds trust from the first minute.',
       },
       issueImage: scenarioImg('lawyers', 3, 'issue'),
       fixImage: scenarioImg('lawyers', 3, 'fix'),
@@ -599,148 +943,244 @@ const BARBERS: CategoryLandingDef = {
   menuHint: { ar: 'احتفظ بالقصة، وفّر الانتظار', fr: 'Gardez la coupe, perdez la file', en: 'Keep the fade, skip the wait' },
   entityName: { ar: 'صالونك', fr: 'Votre salon', en: 'Your shop' },
   accent: {
-    gradient: 'from-rose-500 to-red-600',
-    gradientSoft: 'from-rose-400/20 to-red-500/10',
-    softBg: 'bg-rose-50 dark:bg-rose-950/40',
-    text: 'text-rose-600 dark:text-rose-400',
-    ring: 'ring-rose-500/30',
-    shadow: 'shadow-rose-500/30',
-    border: 'border-rose-200/70 dark:border-rose-800/40',
-    chipBg: 'bg-rose-100 dark:bg-rose-900/40',
+    gradient: 'from-amber-500 to-orange-600',
+    gradientSoft: 'from-amber-400/20 to-orange-500/10',
+    softBg: 'bg-amber-50 dark:bg-amber-950/40',
+    text: 'text-amber-700 dark:text-amber-400',
+    ring: 'ring-amber-500/30',
+    shadow: 'shadow-amber-500/30',
+    border: 'border-amber-200/70 dark:border-amber-800/40',
+    chipBg: 'bg-amber-100 dark:bg-amber-900/40',
   },
   heroTitle: {
-    ar: 'تخطَّ الطابور… واحتفظ بالقصة',
-    fr: 'Sautez la file… gardez la coupe',
-    en: 'Skip the wait… keep the fade',
+    ar: 'كرسيك ديما عامر… ومحلّك بلا زحمة ولا انتظار',
+    fr: 'Votre fauteuil toujours occupé… un salon sans bousculade ni attente',
+    en: 'Your chair always busy… a shop with no crush and no waiting',
   },
   heroSubtitle: {
-    ar: 'الزبون يأخذ تذكرة من البيت، يرى عدد من قبله مباشرة، ويصل قبل دوره بقليل — والصالون يبقى ممتلئاً بالعمل لا بالانتظار.',
-    fr: 'Le client prend un ticket chez lui, voit sa position en direct et arrive juste avant son tour — le salon reste plein de travail, pas d\u2019attente.',
-    en: 'Clients grab a ticket from home, watch their position live, and arrive just before their turn — your shop stays full of work, not waiting.',
+    ar: 'بدل ما يطلّ الزبون من الباب ويمشي كي يشوف الغاشي، يحجز دوره في بلاصتي ويجيك نيشان كي يفرغ الكرسي.',
+    fr: 'Au lieu de jeter un œil à la foule et de filer chez un concurrent, le client réserve son tour sur BLASTI et arrive pile quand le fauteuil se libère.',
+    en: 'Instead of peeking in, seeing the crowd and walking off to another barber, the client books their turn on BLASTI and shows up right as the chair frees up.',
   },
   pains: [
     {
-      title: { ar: 'زحام السبت', fr: 'Le rush du samedi', en: 'The Saturday rush' },
+      title: { ar: 'لا خسارة للزبائن', fr: 'Zéro client perdu', en: 'No more lost customers' },
       text: {
-        ar: 'أكثر يوم في الأسبوع وأكثره فوضى. بلاصتي يوزّع الزبائن على الوقت بدل تكدّسهم عند الباب — والماكينة لا تتوقف.',
-        fr: 'Le jour le plus plein et le plus fou. BLASTI étale les clients dans le temps au lieu de les empiler à la porte — la tondeuse ne s\u2019arrête pas.',
-        en: 'The fullest, craziest day of the week. BLASTI spreads clients across time instead of stacking them at the door — the clippers never stall.',
+        ar: 'الزبون يحجز دوره بدل أن يرحل',
+        fr: 'Le client réserve son tour au lieu de déguer',
+        en: 'Clients book a turn instead of walking away',
       },
     },
     {
-      title: { ar: '«يا أخي، كم باقي؟»', fr: '« Frère, c\u2019est loin ? »', en: '“Bro, how long left?”' },
+      title: { ar: 'تركيز كامل', fr: 'Concentration totale', en: 'Full focus' },
       text: {
-        ar: 'تجيب عن هذا السؤال 30 مرة في اليوم. اترك الجواب للتطبيق: كل زبون يرى ترتيبه بنفسه.',
-        fr: 'Vous répondez 30 fois par jour. Laissez l\u2019appli répondre : chaque client voit sa position lui-même.',
-        en: 'You answer this 30 times a day. Let the app answer: every client sees their own position.',
+        ar: 'توقف عن الرد على «شحال مازال؟»',
+        fr: 'Ne répondez plus sans cesse à « Chhal mazal ? » (encore combien de temps ?)',
+        en: 'Stop answering “how long left?” all day',
       },
     },
     {
-      title: { ar: 'زبون نظر للطابور… وقال سأعود', fr: 'Un client regarde la file… et « je repasserai »', en: 'A client looks at the line… and leaves' },
+      title: { ar: 'كرسي ممتلئ دائماً', fr: 'Un fauteuil toujours occupé', en: 'A chair that never sits empty' },
       text: {
-        ar: 'الطابور الطويل يُخيف أكثر مما يستغرق فعلاً. الطابور الافتراضي يخفي الازدحام ويحتفظ بالزبون — رقمه في الترتيب لا جسده على الكرسي.',
-        fr: 'Une file visible fait plus peur qu\u2019elle n\u2019est longue. La file virtuelle cache l\u2019affluence et garde le client — son numéro avance, pas son corps.',
-        en: 'A visible line scares people more than it should. The virtual queue hides the crowd and keeps the client — their number moves, not their body.',
+        ar: 'تعويض فوري عند اعتذار أي زبون',
+        fr: 'Remplacement immédiat dès qu’un client se désiste',
+        en: 'Instant backfill whenever a client cancels',
       },
     },
   ],
   benefits: [
     {
-      title: { ar: 'تذكرة من البيت', fr: 'Ticket depuis la maison', en: 'Ticket from home' },
-      text: { ar: 'الزبون يحجز دوره وهو على الطاولة أو على الأريكة.', fr: 'Le client réserve son tour depuis le canapé.', en: 'Clients book their turn from the couch.' },
+      title: { ar: 'اختيار الحلاق المفضل', fr: 'Choisir son coiffeur préféré', en: 'Pick your favorite barber' },
+      text: {
+        ar: 'لكل حلاق في الصالون طابوره المستقل حتى يحجز كل زبون عند حلاقه المعتاد.',
+        fr: 'Chaque coiffeur du salon a sa file propre, pour que chaque client réserve chez son habituel.',
+        en: 'Every barber in the shop gets their own queue so each client books with their usual one.',
+      },
     },
     {
-      title: { ar: '«عدد من قبلك» حيّ', fr: '« X devant vous » en direct', en: 'Live “people ahead” counter' },
-      text: { ar: 'يتحدّث مع كل استدعاء — لا مفاجآت ولا وعود كاذبة.', fr: 'Mis à jour à chaque appel — ni surprise ni fausse promesse.', en: 'Updates with every call — no surprises, no broken promises.' },
+      title: { ar: 'حساب المدة حسب الخدمة', fr: 'Une durée calculée selon le service', en: 'Timing per service' },
+      text: {
+        ar: 'حلاقة شعر فقط (20 د) أو شعر + لحية (35 د) لتقدير وقت دقيق لكل زبون.',
+        fr: 'Coupe seule (20 min) ou coupe + barbe (35 min) pour une estimation précise pour chaque client.',
+        en: 'Hair only (20 min) or hair + beard (35 min) for a precise estimate per client.',
+      },
     },
     {
-      title: { ar: 'الزوار عابرو الباب مرحّب بهم', fr: 'Les passants restent les bienvenus', en: 'Walk-ins stay welcome' },
-      text: { ar: 'تذكرة سريعة من الكشك أو منك مباشرة — يندمجون في نفس الطابور.', fr: 'Ticket rapide à la borne ou par vous — ils rejoignent la même file.', en: 'Quick kiosk ticket or you add them in — same queue, zero fuss.' },
+      title: { ar: 'ملصق QR على واجهة المحل', fr: 'Un sticker QR sur la façade du salon', en: 'A QR on the shopfront' },
+      text: {
+        ar: 'حتى الزبون المار بالشارع يمسح الرمز، يأخذ رقمه، ويقضي مشاويره حتى يحين دوره.',
+        fr: 'Même le passant scanne le code, prend son numéro et boucle ses courses jusqu’à ce que son tour arrive.',
+        en: 'Even passers-by scan the code, grab a number and run their errands until their turn comes up.',
+      },
     },
     {
-      title: { ar: 'خدمات متعددة في طابور واحد', fr: 'Plusieurs services, une file', en: 'Multiple services, one queue' },
-      text: { ar: 'حلاقة، لحية، أطفال — الزبون يختار الخدمة والطابور يرتّب.', fr: 'Coupe, barbe, enfants — le client choisit, la file s\u2019organise.', en: 'Cut, beard, kids — clients pick the service, the queue sorts itself.' },
+      title: { ar: 'تنبيه قبل الدور بـ 10 دقائق', fr: 'Une alerte 10 minutes avant le tour', en: 'A 10-minute pre-turn alert' },
+      text: {
+        ar: 'يصل الزبون جاهزاً على الباب بمجرد أن تنهي تنظيف الكرسي.',
+        fr: 'Le client arrive prêt à la porte juste au moment où vous terminez de nettoyer le fauteuil.',
+        en: 'The client shows up at the door just as you finish cleaning the chair.',
+      },
     },
     {
-      title: { ar: 'سجل الزبائن الدائمين', fr: 'Historique des habitués', en: 'Regulars\u2019 history' },
-      text: { ar: 'من يأتي كل أسبوع؟ وما تفضيلاته؟ اقرأ سجل الزبون قبل أن يجلس.', fr: 'Qui vient chaque semaine ? Ses préférences ? Consultez l\u2019historique avant qu\u2019il s\u2019assoie.', en: 'Who comes weekly? Their preferences? Read the history before they sit down.' },
+      title: { ar: 'تنظيم مواسم الذروة والأعياد', fr: 'Maîtrisez les pics et les fêtes', en: 'Peak seasons and holidays, under control' },
+      text: {
+        ar: 'وداعاً للفوضى والسهر العشوائي ليلة العيد؛ تحكّم في عدد التذاكر اليومية بدقة.',
+        fr: 'Fini le chaos et la nuit blanche de la veille de l’Aïd : contrôlez précisément le nombre de tickets par jour.',
+        en: 'Goodbye to Eid-eve chaos and all-nighters; control the daily ticket count precisely.',
+      },
     },
     {
-      title: { ar: 'يومك بالأرقام', fr: 'Votre journée en chiffres', en: 'Your day in numbers' },
-      text: { ar: 'عدد الزبائن، متوسط الخدمة، ساعة الذروة — اعرف متى تضيف كرسيّاً ثانياً.', fr: 'Clients du jour, durée moyenne, heure de pointe — sachez quand ajouter un second fauteuil.', en: 'Daily clients, average service time, peak hour — know when to add a second chair.' },
+      title: { ar: 'إضافة زبائن الحي يدوياً', fr: 'Ajoutez les clients du quartier à la main', en: 'Add walk-ins manually' },
+      text: {
+        ar: 'سجّل أي زبون يدخل بلا هاتف في ثانية واحدة ليحافظ الطابور على عدالته.',
+        fr: 'Inscrivez en une seconde tout client sans smartphone pour garder une file équitable.',
+        en: 'Log any phone-less walk-in in a second to keep the queue fair.',
+      },
     },
   ],
   steps: [
     {
-      title: { ar: 'سجّل صالونك', fr: 'Inscrivez votre salon', en: 'Register your shop' },
-      text: { ar: 'دقيقتان: الاسم، الخدمات، أسعارك إن أردت.', fr: 'Deux minutes : nom, services, prix si vous voulez.', en: 'Two minutes: name, services, prices if you like.' },
+      title: { ar: 'أضف حلاقي الصالون والخدمات', fr: 'Ajoutez vos coiffeurs et vos services', en: 'Add your barbers and services' },
+      text: {
+        ar: 'حدد الكراسي والخدمات والمدة المتوسطة لكل خدمة.',
+        fr: 'Définissez les fauteuils, les services et la durée moyenne de chacun.',
+        en: 'Set chairs, services and the average duration of each.',
+      },
     },
     {
-      title: { ar: 'علّق رمز QR', fr: 'Collez le QR', en: 'Put up your QR' },
-      text: { ar: 'على المرآة أو الباب — كل من يمسحه يدخل الطابور فوراً.', fr: 'Sur le miroir ou la porte — un scan et le client est dans la file.', en: 'On the mirror or the door — one scan and they\u2019re in the queue.' },
+      title: { ar: 'علّق ملصق QR على الباب والمرآة', fr: 'Collez le QR sur la porte et le miroir', en: 'Hang the QR on the door and mirror' },
+      text: {
+        ar: 'وشارك رابط الحجز في حسابك على إنستغرام وتيك توك.',
+        fr: 'Et partagez le lien de réservation sur votre Instagram et TikTok.',
+        en: 'And share the booking link on your Instagram and TikTok.',
+      },
     },
     {
-      title: { ar: 'حلّق بسلام', fr: 'Coupez en paix', en: 'Cut in peace' },
-      text: { ar: 'بلاصتي يستدعي التالي، والزبائن يحضرون في توقيتهم — أنت تبتكر الحلاقة لا الانتظار.', fr: 'BLASTI appelle le suivant ; les clients arrivent à l\u2019heure — vous créez des coupes, pas de l\u2019attente.', en: 'BLASTI calls the next one; clients arrive on time — you craft cuts, not waiting rooms.' },
+      title: { ar: 'احلق براحة بال واملأ كراسيك', fr: 'Coupez l’esprit tranquille et gardez les fauteuils pleins', en: 'Cut in peace and keep chairs full' },
+      text: {
+        ar: 'اضغط «الزبون التالي» ليدخل الزبون القادم في اللحظة المناسبة.',
+        fr: 'Appuyez sur « client suivant » : le prochain entre au moment idéal.',
+        en: 'Tap “next client” — the next one walks in at exactly the right moment.',
+      },
     },
   ],
   funFact: {
-    ar: 'الصالون يخسر في المتوسط 19 زائراً كل سبت لأن الطابور «يبدو» طويلاً. بلاصتي يخفي الطابور، يحتفظ بالزبائن، ويحوّل الزحام إلى جدول.',
-    fr: 'Un salon perd en moyenne 19 clients chaque samedi parce que la file PARAÎT longue. BLASTI la cache, garde les clients et transforme l\u2019affluence en planning.',
-    en: 'A shop loses ~19 walk-ins every Saturday because the line LOOKS long. BLASTI hides the line, keeps the clients, and turns the rush into a schedule.',
+    ar: 'في صالونات الحلاقة الشعبية، يتراجع معظم الزبائن عند رؤية أكثر من 4 أشخاص ينتظرون؛ الحجز عن بُعد يحوّل هؤلاء الزبائن إلى دخل مضمون.',
+    fr: 'Dans les salons populaires, la plupart des clients font demi-tour dès qu’ils voient plus de 4 personnes attendre : la réservation à distance transforme ces clients en revenu garanti.',
+    en: 'In neighborhood barbershops, most customers turn away after spotting more than 4 people waiting; remote booking turns those very customers into guaranteed income.',
   },
   quote: {
-    text: { ar: 'السبت صار يشبه بقية الأسبوع… ومداخيلي تعترف بذلك.', fr: 'Le samedi ressemble enfin aux autres jours… et mon chiffre d\u2019affaires approuve.', en: 'Saturday finally feels like any other day… and my revenue agrees.' },
-    author: { ar: 'حلاق — سطيف', fr: 'Barbier — Sétif', en: 'Barber — Sétif' },
+    text: {
+      ar: 'المحل ولّى منظم وهادئ، والزبائن ولاو يجيو في وقتهم نيشان بلا ما يضيّعو ساعتين فوق الكراسي.',
+      fr: 'Le salon est devenu organisé et calme, les clients arrivent à leur heure pile, sans passer deux heures sur les chaises.',
+      en: 'The shop is now organized and calm; clients come right on time instead of killing two hours on the benches.',
+    },
+    author: { ar: 'صاحب صالون حلاقة رجالي — المسيلة وسط', fr: 'Patron d’un salon de coiffure pour hommes — centre de M’Sila', en: 'Owner, men’s barbershop — downtown M’Sila' },
+  },
+  beforeAfter: {
+    sectionTitle: {
+      ar: 'قصة يوم واحد في الحلاقة والصالونات',
+      fr: 'Une journée au salon de coiffure',
+      en: 'One day at the barbershop',
+    },
+    problemBadge: BA_PROBLEM_BADGE,
+    problemTitle: {
+      ar: 'الزبون يطلّ من الباب الزجاجي ويهرب',
+      fr: 'Le client jette un œil par la vitre et déguerpit',
+      en: 'The client peeks through the glass door and bolts',
+    },
+    problemText: {
+      ar: 'سبعة شباب جالسون ينتظرون بملل، وزبون جديد يفتح الباب ويرى الازدحام فينسحب مباشرة إلى حلاق آخر وتخسر زبوناً جاهزاً.',
+      fr: 'Sept jeunes attendent en s’ennuyant ; un nouveau client ouvre la porte, voit la foule et bascule aussitôt chez un autre coiffeur — un client prêt à payer perdu.',
+      en: 'Seven guys sit around bored; a new client opens the door, sees the crowd and immediately heads to another barber — a ready-to-pay customer lost.',
+    },
+    problemImg: '/landing/dz/barbers-before.jpg',
+    fixBadge: BA_FIX_BADGE,
+    fixTitle: {
+      ar: 'يثبّت دوره من المقهى ويأتيك في وقته',
+      fr: 'Il réserve depuis le café et arrive à son heure',
+      en: 'He locks in his turn from the café and shows up on time',
+    },
+    fixText: {
+      ar: 'يرى الزبون من هاتفه أن أمامه 3 أشخاص فقط، فيحجز دوره ويكمل جلسته مع أصدقائه بدل أن يذهب لمنافسك.',
+      fr: 'Depuis son téléphone, le client voit qu’il n’y a que trois personnes devant lui : il réserve son tour et continue de papoter avec ses amis au lieu d’aller chez votre concurrent.',
+      en: 'From his phone the client sees just 3 people ahead, books his turn and keeps hanging out with his friends instead of going to your competitor.',
+    },
+    fixImg: '/landing/dz/barbers-after.jpg',
+    gif: '/landing/dz/gifs/barbers-story.gif',
   },
   scenario: [
     {
       chapter: 1,
-      issueTitle: { ar: 'زحام الجمعة في حارة المدينة', fr: 'Le rush du vendredi dans la ruelle', en: 'The Friday rush in the medina alley' },
-      issueText: {
-        ar: 'ليلة العيد، الصف أمام الصالون يصل إلى الحانوت المجاور: شباب بأفواه مستعجلة، أمهات يحملن أطفالاً — وساعة كاملة تحت الشمس.',
-        fr: 'La veille de l\u2019Aïd, la file devant le salon touche la boutique d\u2019à côté : jeunes impatients, mamans avec enfants — une heure entière au soleil.',
-        en: 'The night before Eid, the line reaches the next shop: impatient guys, moms holding kids — a full hour in the sun.',
+      issueTitle: {
+        ar: 'الزبون يطلّ من الباب الزجاجي ويهرب',
+        fr: 'Le client jette un œil par la vitre et déguerpit',
+        en: 'The client peeks through the glass door and bolts',
       },
-      fixTitle: { ar: 'حجز من البيت… مع كأس شاي', fr: 'Une réservation depuis la maison… thé inclus', en: 'Booking from home… mint tea included' },
+      issueText: {
+        ar: 'سبعة شباب جالسون ينتظرون بملل، وزبون جديد يفتح الباب ويرى الازدحام فينسحب مباشرة إلى حلاق آخر وتخسر زبوناً جاهزاً.',
+        fr: 'Sept jeunes attendent en s’ennuyant ; un nouveau client ouvre la porte, voit la foule et bascule aussitôt chez un autre coiffeur — un client prêt à payer perdu.',
+        en: 'Seven guys sit around bored; a new client opens the door, sees the crowd and immediately heads to another barber — a ready-to-pay customer lost.',
+      },
+      fixTitle: {
+        ar: 'يثبّت دوره من المقهى ويأتيك في وقته',
+        fr: 'Il réserve depuis le café et arrive à son heure',
+        en: 'He locks in his turn from the café and shows up on time',
+      },
       fixText: {
-        ar: 'كريم يحجز موعده من الأريكة وكأس الشاي في يده: «دورك غداً على الساعة الخامسة». الجمعة صارت للاستجمام لا للاصطفاف.',
-        fr: 'Karim réserve depuis le canapé, un thé à la menthe à la main : « votre créneau demain 17 h ». Le vendredi redevient détente, pas attente.',
-        en: 'Karim books from the couch, mint tea in hand: “your slot, tomorrow 5 PM.” Friday is for relaxing again, not queueing.',
+        ar: 'يرى الزبون من هاتفه أن أمامه 3 أشخاص فقط، فيحجز دوره ويكمل جلسته مع أصدقائه بدل أن يذهب لمنافسك.',
+        fr: 'Depuis son téléphone, le client voit qu’il n’y a que trois personnes devant lui : il réserve son tour et continue de papoter avec ses amis au lieu d’aller chez votre concurrent.',
+        en: 'From his phone the client sees just 3 people ahead, books his turn and keeps hanging out with his friends instead of going to your competitor.',
       },
       issueImage: scenarioImg('barbers', 1, 'issue'),
       fixImage: scenarioImg('barbers', 1, 'fix'),
     },
     {
       chapter: 2,
-      issueTitle: { ar: 'بنش الانتظار: أطفال يبكون', fr: 'Le banc d\u2019attente : enfants en larmes', en: 'The waiting bench: crying kids' },
-      issueText: {
-        ar: 'بنش واحد وثلاثة عشر جالساً؛ طفلٌ ملّ من الانتظار بدأ يبكي، والباب يُفتح كل دقيقة ليزيد الازدحام.',
-        fr: 'Un banc pour treize personnes ; un enfant, ennuyé d\u2019attendre, finit par pleurer, et chaque ouverture de porte apporte encore du monde.',
-        en: 'One bench, thirteen seated; a kid bored of waiting starts crying, and every door swing brings more waiting.',
+      issueTitle: {
+        ar: '«شحال مازال عليا خويا؟» كل ربع ساعة',
+        fr: '« Chhal mazal 3lia khoya ? » (encore combien ?) toutes les quinze minutes',
+        en: '“How long left, bro?” every fifteen minutes',
       },
-      fixTitle: { ar: 'يدخل في توقيته… إلى الكرسي مباشرة', fr: 'Il arrive à l\u2019heure… et file au fauteuil', en: 'He arrives on time… straight to the chair' },
+      issueText: {
+        ar: 'تقطع تركيزك في «الديغرادي» لترد على المنتظرين أو على رسائل الهاتف، والمحل يضيق بالجلوس الطويل.',
+        fr: 'Cela coupe votre concentration pendant le dégradé : vous répondez aux clients ou aux messages, et le salon étouffe sous l’attente prolongée.',
+        en: 'It cuts your focus mid-fade — you keep answering waiting clients and phone messages while the shop suffocates.',
+      },
+      fixTitle: {
+        ar: 'دخول مباشر إلى الكرسي دون انتظار',
+        fr: 'Entrée directe au fauteuil, sans attendre',
+        en: 'Straight to the chair, no waiting',
+      },
       fixText: {
-        ar: 'يوسف يصل في الدقيقة المحددة فيجلس على كرسي الحلاقة مباشرة: لا بنش مزدحم ولا طفل يبكي — الصالون هادئ والماكينة تتكلم.',
-        fr: 'Youssef arrive à la minute choisie et s\u2019installe directement au fauteuil : ni banc bondé ni enfant en larmes — le salon est calme, la tondeuse parle.',
-        en: 'Youssef arrives at his exact minute and goes straight to the chair: no crowded bench, no crying kid — the shop is calm, the clippers do the talking.',
+        ar: 'يختار الزبون حلاقه المفضّل ونوع الخدمة، ويعرف وقته بدقة على هاتفه، فيدخل الصالون ويجلس مباشرة على الكرسي.',
+        fr: 'Le client choisit son coiffeur préféré et le type de service, connaît son heure précise sur son téléphone, puis entre au salon pour s’asseoir directement au fauteuil.',
+        en: 'The client picks their favorite barber and service, sees their exact time on the phone, then walks in and sits straight down in the chair.',
       },
       issueImage: scenarioImg('barbers', 2, 'issue'),
       fixImage: scenarioImg('barbers', 2, 'fix'),
     },
     {
       chapter: 3,
-      issueTitle: { ar: '«التالي!» — والدفتر الممزق', fr: '« Le suivant ! » — et le carnet déchiré', en: '“Next!” — and the torn notebook' },
-      issueText: {
-        ar: 'الحلاق يرفع صوته فوق ضجيج الماكينات: «التالي!» — ثم يقلّب دفتراً ورقياً ممزقاً يبحث عن ترتيب ضاع منذ الصباح.',
-        fr: 'Le barbier crie par-dessus les tondeuses : « Le suivant ! » — puis fouille un carnet déchiré où l\u2019ordre s\u2019est perdu dès le matin.',
-        en: 'The barber shouts over the clippers: “Next!” — then flips through a torn notebook where the order got lost since morning.',
+      issueTitle: {
+        ar: 'صباح فارغ وضغط خانق بعد العصر',
+        fr: 'Un matin vide, une pression étouffante après le déjeuner',
+        en: 'An empty morning, a suffocating crush after noon',
       },
-      fixTitle: { ar: 'ضغطة على التابلت… والاسم يُنادى', fr: 'Un clic sur la tablette… et le nom est appelé', en: 'One tap on the tablet… the name is called' },
+      issueText: {
+        ar: 'ساعات ميتة صباحاً وزحمة لا تُطاق مساءً، مع زبائن يحجزون بالهاتف ثم لا يحضرون.',
+        fr: 'Des heures mortes le matin, une affluence insupportable l’après-midi, et des clients qui réservent par téléphone sans jamais se présenter.',
+        en: 'Dead hours in the morning, unbearable crowds in the afternoon, and phone-bookers who never show up.',
+      },
+      fixTitle: {
+        ar: 'توزيع ذكي وتأكيد تلقائي قبل الدور',
+        fr: 'Répartition intelligente et confirmation automatique avant le tour',
+        en: 'Smart spread and automatic pre-turn confirmation',
+      },
       fixText: {
-        ar: 'على التابلت قائمة مرتبة بالأسماء والأوقات؛ ضغطة واحدة فيصل «دورك يا محمد» إلى هاتف صاحبه — والصالون أخيراً منظّم.',
-        fr: 'Sur la tablette, une liste ordonnée ; un clic et « c\u2019est votre tour, Mohamed » arrive sur le téléphone du client — le salon est enfin organisé.',
-        en: 'On the tablet sits one tidy list; one tap and “your turn, Mohamed” lands on his phone — the shop finally runs organized.',
+        ar: 'يؤكد الزبون حضوره قبل دوره، وإذا اعتذر ينتقل الدور فوراً للزبون التالي فلا يبقى كرسيك فارغاً دقيقة واحدة.',
+        fr: 'Le client confirme sa présence avant son tour ; s’il s’excuse, le tour passe aussitôt au suivant — votre fauteuil ne reste jamais vide une seule minute.',
+        en: 'Clients confirm attendance before their turn; if one bows out, the turn instantly moves to the next — your chair never sits idle for a minute.',
       },
       issueImage: scenarioImg('barbers', 3, 'issue'),
       fixImage: scenarioImg('barbers', 3, 'fix'),
@@ -760,148 +1200,244 @@ const BANKS: CategoryLandingDef = {
   menuHint: { ar: 'آلة الأرقام أصبحت في الجيب', fr: 'Le ticket tient dans la poche', en: 'The ticket machine went mobile' },
   entityName: { ar: 'وكالتك', fr: 'Votre agence', en: 'Your branch' },
   accent: {
-    gradient: 'from-violet-500 to-purple-600',
-    gradientSoft: 'from-violet-400/20 to-purple-500/10',
-    softBg: 'bg-violet-50 dark:bg-violet-950/40',
-    text: 'text-violet-600 dark:text-violet-400',
-    ring: 'ring-violet-500/30',
-    shadow: 'shadow-violet-500/30',
-    border: 'border-violet-200/70 dark:border-violet-800/40',
-    chipBg: 'bg-violet-100 dark:bg-violet-900/40',
+    gradient: 'from-teal-600 to-emerald-700',
+    gradientSoft: 'from-teal-400/20 to-emerald-500/10',
+    softBg: 'bg-teal-50 dark:bg-teal-950/40',
+    text: 'text-teal-700 dark:text-teal-400',
+    ring: 'ring-teal-500/30',
+    shadow: 'shadow-teal-500/30',
+    border: 'border-teal-200/70 dark:border-teal-800/40',
+    chipBg: 'bg-teal-100 dark:bg-teal-900/40',
   },
   heroTitle: {
-    ar: 'آلة الأرقام أصبحت في الجيب',
-    fr: 'Le distributeur de tickets tient désormais dans la poche',
-    en: 'The ticket machine went mobile',
+    ar: 'ماكينة التذاكر انتقلت إلى هاتف الزبون… بلا ورق وبلا وقوف',
+    fr: 'La machine à tickets a déménagé dans le téléphone du client… sans papier et sans attente debout',
+    en: 'The ticket machine moved into the client’s phone… no paper, no standing in line',
   },
   heroSubtitle: {
-    ar: 'الزبون يأخذ رقمه قبل أن يصل الوكالة، يتابع ترتيبه حياً، ويحضر عند الاستدعاء — والصالة تبقى هادئة حتى في وقت الغداء.',
-    fr: 'Le client prend son numéro avant même d\u2019arriver, suit sa position en direct et se présente à l\u2019appel — le hall reste calme même à l\u2019heure du déjeuner.',
-    en: 'Clients take their number before they even arrive, follow it live, and show up when called — the hall stays calm even at lunchtime.',
+    ar: 'قلّص الازدحام داخل الوكالة، أرشد كل مواطن إلى الشباك الصحيح، وقدّم تجربة مصرفية عصرية تليق بعملائك.',
+    fr: 'Réduisez l’affluence dans l’agence, orientez chaque citoyen vers le bon guichet et offrez une expérience bancaire moderne digne de vos clients.',
+    en: 'Cut crowding inside the branch, guide every citizen to the right counter, and deliver a modern banking experience your customers deserve.',
   },
   pains: [
     {
-      title: { ar: 'زحام الغداء على ثلاثة كاونترات', fr: 'Le flot de midi sur trois guichets', en: 'The lunchtime flood on 3 counters' },
+      title: { ar: 'صفر ورق', fr: 'Zéro papier', en: 'Zero paper' },
       text: {
-        ar: 'ساعة الذروة تحوّل الصالة إلى ساحة. بلاصتي يوزّع الزبائن على الكاونترات والخدمات — سحب، تحويل، تمويل — بترتيب ذكي.',
-        fr: 'L\u2019heure de pointe transforme le hall en place publique. BLASTI répartit les clients par guichet et par service — retrait, virement, crédit — intelligemment.',
-        en: 'Rush hour turns the hall into a plaza. BLASTI distributes clients across counters and services — withdrawals, transfers, loans — intelligently.',
+        ar: 'تذاكر رقمية لا تنفد ولا تتعطل',
+        fr: 'Des tickets numériques qui ne s’épuisent ni ne se bloquent',
+        en: 'Digital tickets that never run out or jam',
       },
     },
     {
-      title: { ar: 'أرقام ورقية تنتهي وتُنسى', fr: 'Des numéros papier qui s\u2019épuisent', en: 'Paper numbers that run out and get forgotten' },
+      title: { ar: 'توجيه للشباك', fr: 'Orientation vers le bon guichet', en: 'Routed to the right counter' },
       text: {
-        ar: 'بكرة الأرقام يفرغ في منتصف اليوم، وأرقام تتداول بين الأيدي. بلاصتي رقم واحد لكل زبون، محفوظ ومتحقق ومُتتبَّع.',
-        fr: 'Le rouleau vide à midi et les numéros circulent de main en main. BLASTI : un numéro par client, conservé, vérifié et tracé.',
-        en: 'The roll empties by noon and numbers get traded around. BLASTI: one number per client, stored, verified, traceable.',
+        ar: 'فرز تلقائي حسب نوع المعاملة',
+        fr: 'Tri automatique selon le type d’opération',
+        en: 'Automatic sorting by transaction type',
       },
     },
     {
-      title: { ar: 'أدوار ضائعة ومقاعد فارغة', fr: 'Des tours perdus, des sièges vides', en: 'Lost turns, empty seats' },
+      title: { ar: 'تقارير الإدارة', fr: 'Rapports pour la direction', en: 'Management reports' },
       text: {
-        ar: 'الرقم يُنادى ولا أحد يجيب — هل خرج؟ هل نسي؟ بلاصتي يتتبع الحضور، يعيد الجدولة تلقائياً، والكاونتر لا يتوقف.',
-        fr: 'Un numéro appelé sans réponse — sorti ? oublié ? BLASTI suit la présence, replanifie automatiquement, le guichet ne s\u2019arrête pas.',
-        en: 'A number is called, nobody answers — stepped out? forgot? BLASTI tracks presence, reschedules automatically, and the counter never stalls.',
+        ar: 'مراقبة سرعة الإنجاز في كل شباك',
+        fr: 'Surveillance de la vitesse de traitement à chaque guichet',
+        en: 'Monitor service speed at every counter',
       },
     },
   ],
   benefits: [
     {
-      title: { ar: 'توجيه تلقائي للخدمة الصحيحة', fr: 'Routage automatique vers le bon guichet', en: 'Auto-routing to the right counter' },
-      text: { ar: 'الزبون يختار الخدمة، والطابور المناسب يفتح له — بدون استجواب الاستقبال.', fr: 'Le client choisit le service, la bonne file s\u2019ouvre — sans passer par l\u2019accueil.', en: 'Clients pick the service; the right queue opens — no front-desk interrogation.' },
+      title: { ar: 'فرز تلقائي حسب نوع المعاملة', fr: 'Tri automatique par type d’opération', en: 'Auto-sorting by transaction type' },
+      text: {
+        ar: 'فصل معاملات السحب والإيداع عن فتح الحسابات والقروض والصرف الأجنبي.',
+        fr: 'Séparez retraits et dépôts des ouvertures de compte, crédits et change.',
+        en: 'Separate withdrawals and deposits from account openings, loans and foreign exchange.',
+      },
     },
     {
-      title: { ar: 'شاشة استدعاء للصالة', fr: 'Écran d\u2019appel pour le hall', en: 'Call display for the hall' },
-      text: { ar: 'لوحة TV بالرقم المستدعى والكاونتر — تُرضي الجميع حتى من آخر الصالة.', fr: 'Un écran TV affiche le numéro appelé et le guichet — lisible du fond du hall.', en: 'A TV board shows the called number and counter — readable from the back of the hall.' },
+      title: { ar: 'لا أعطال ولا تكاليف ورق', fr: 'Ni pannes ni coûts de papier', en: 'No breakdowns, no paper costs' },
+      text: {
+        ar: 'بديل رقمي كامل لماكينات التذاكر الورقية مع إمكانية العمل بوضع الكشك (Kiosk).',
+        fr: 'Un remplaçant numérique complet des machines à tickets papier, avec un mode kiosque disponible.',
+        en: 'A full digital replacement for paper ticket machines, with a kiosk mode available.',
+      },
     },
     {
-      title: { ar: 'نوافذ أولوية عند الحاجة', fr: 'Guichets prioritaires au besoin', en: 'Priority windows on demand' },
-      text: { ar: 'كبار السن، أصحاب الإعاقة، العمليات الكبيرة — افتح نوافذ أولوية بضغطة.', fr: 'Seniors, PMR, opérations lourdes — ouvrez un guichet prioritaire en un clic.', en: 'Seniors, accessibility, big operations — open priority windows with one click.' },
+      title: { ar: 'توجيه ذكي بين الشبابيك', fr: 'Une orientation intelligente entre les guichets', en: 'Smart routing between counters' },
+      text: {
+        ar: 'تحويل فوري بين الشبابيك المتاحة لموازنة الضغط تلقائياً.',
+        fr: 'Transfert instantané vers les guichets disponibles pour équilibrer la charge automatiquement.',
+        en: 'Instant transfer across open counters to balance the load automatically.',
+      },
     },
     {
-      title: { ar: 'وضع دخول للموظفين فقط', fr: 'Mode connexion agents uniquement', en: 'Staff-login-only mode' },
-      text: { ar: 'أجهزة الوكالة تُفتح بحساب موظف — لا زبون يلمس الكونسول.', fr: 'Les postes de l\u2019agence s\u2019ouvrent par compte agent — aucun client ne touche la console.', en: 'Branch devices unlock with staff accounts — no client ever touches the console.' },
+      title: { ar: 'شاشة عرض مركزية ونداء صوتي', fr: 'Écran centralisé et appel vocal', en: 'Central display with voice call' },
+      text: {
+        ar: 'عرض واضح لرقم التذكرة ورقم الشباك (مثال: A024 — Guichet 02) بالعربية والفرنسية.',
+        fr: 'Affichage net du numéro de ticket et du guichet (ex. : A024 — Guichet 02), en arabe et en français.',
+        en: 'A clear display of ticket and counter (e.g. A024 — Guichet 02) in Arabic and French.',
+      },
     },
     {
-      title: { ar: 'تقارير لكل وكالة', fr: 'Rapports par agence', en: 'Per-branch reports' },
-      text: { ar: 'انتظار لكل خدمة، ذروة لكل يوم، إنتاجية لكل كاونتر — عارض الإدارة يلخّصها لك.', fr: 'Attente par service, pic par jour, rendement par guichet — le tableau admin synthétise tout.', en: 'Wait per service, peak per day, throughput per counter — the admin dashboard digests it all.' },
+      title: { ar: 'إحصائيات الفروع والشبابيك', fr: 'Statistiques par agence et par guichet', en: 'Branch and counter statistics' },
+      text: {
+        ar: 'قياس متوسط زمن الانتظار ومدة الخدمة لكل عون ولكل نوع معاملة.',
+        fr: 'Mesurez l’attente moyenne et la durée de service par agent et par type d’opération.',
+        en: 'Measure average wait and service time per agent and per transaction type.',
+      },
     },
     {
-      title: { ar: 'متوافق مع الحجز عبر الإنترنت', fr: 'Compatible réservation en ligne', en: 'Works with online booking' },
-      text: { ar: 'الزبون يحجز موعداً للأعمال الكبيرة ويصل كضيف — لا كرقم في عاصفة.', fr: 'Le client réserve un créneau pour une opération lourde et arrive comme un invité.', en: 'Clients book a slot for big operations and arrive like guests, not numbers in a storm.' },
+      title: { ar: 'أولوية كبار السن وذوي الهمم', fr: 'Priorité aux seniors et aux personnes à besoins spécifiques', en: 'Priority for seniors and people with special needs' },
+      text: {
+        ar: 'مسار مخصص يضمن خدمة سريعة ومحترمة للحالات ذات الأولوية.',
+        fr: 'Un parcours dédié garantit un service rapide et respectueux pour les cas prioritaires.',
+        en: 'A dedicated track guarantees fast, respectful service for priority cases.',
+      },
     },
   ],
   steps: [
     {
-      title: { ar: 'عرّف الخدمات والكاونترات', fr: 'Définissez services et guichets', en: 'Define services and counters' },
-      text: { ar: 'سحب، تحويل، تمويل، عملاء الشركات — كل خدمة بطابورها.', fr: 'Retrait, virement, crédit, entreprises — chaque service avec sa file.', en: 'Withdrawals, transfers, loans, corporate — each service with its queue.' },
+      title: { ar: 'اضبط الخدمات والشبابيك', fr: 'Configurez services et guichets', en: 'Set up services and counters' },
+      text: {
+        ar: 'عرّف أنواع المعاملات واربط كل شباك بخدماته المختصة.',
+        fr: 'Définissez les types d’opérations et liez chaque guichet à ses services.',
+        en: 'Define transaction types and bind each counter to its services.',
+      },
     },
     {
-      title: { ar: 'انشر النقاط في الصالة', fr: 'Déployez les points dans le hall', en: 'Deploy across the hall' },
-      text: { ar: 'كشك، رمز QR، شاشة عرض — التثبيت يكتمل في يوم واحد.', fr: 'Borne, QR, écran d\u2019affichage — l\u2019installation se fait en une journée.', en: 'Kiosk, QR, display board — deployed in a single day.' },
+      title: { ar: 'ثبّت شاشة العرض وملصق QR', fr: 'Installez l’écran d’affichage et le QR', en: 'Install the display screen and QR' },
+      text: {
+        ar: 'امنح الزوار خيار الحجز من الهاتف أو من جهاز لوحي عند المدخل.',
+        fr: 'Offrez aux visiteurs le choix : réserver depuis leur téléphone ou depuis une tablette à l’entrée.',
+        en: 'Give visitors the choice: book from their phone or from a tablet at the entrance.',
+      },
     },
     {
-      title: { ar: 'راقب واحكم بالأرقام', fr: 'Pilotez avec les chiffres', en: 'Steer with the numbers' },
-      text: { ar: 'فتح كاونتر إضافي في الذروة أصبح قرار بيانات لا قرار حظ.', fr: 'Ouvrir un guichet de plus au pic devient une décision de données, pas de chance.', en: 'Opening an extra counter at peak becomes a data decision, not a guess.' },
+      title: { ar: 'راقب الأداء وحسّن الخدمة', fr: 'Suivez les performances et améliorez le service', en: 'Monitor performance, improve service' },
+      text: {
+        ar: 'تابع انسيابية القاعة ومؤشرات كل شباك في الوقت الحقيقي.',
+        fr: 'Suivez la fluidité de la salle et les indicateurs de chaque guichet en temps réel.',
+        en: 'Track hall flow and per-counter indicators in real time.',
+      },
     },
   ],
   funFact: {
-    ar: 'أول آلة أرقام وُضعت في بنك عام 1921 — وحتى اليوم، بعد قرن كامل، ما زال الزبون ينتظر واقفاً. بلاصتي قرر أن ينقل القرن إلى هاتفه.',
-    fr: 'La première machine à tickets bancaires date de 1921 — un siècle plus tard, le client attend toujours debout. BLASTI a décidé de faire passer le siècle au téléphone.',
-    en: 'The first bank ticket machine dates to 1921 — a century later, clients still stand around waiting. BLASTI decided to move the century into their phones.',
+    ar: 'التحول نحو التذاكر الرقمية يلغي تكدس القاعات في أيام صب الأجور والمعاشات ويوفّر تكاليف صيانة أجهزة التذاكر الورقية.',
+    fr: 'Passer aux tickets numériques supprime l’entassement des salles les jours de paie et de pensions, et économise les coûts de maintenance des machines à tickets papier.',
+    en: 'Going digital with tickets eliminates hall crowding on pay and pension days and saves the maintenance costs of paper ticket machines.',
   },
   quote: {
-    text: { ar: 'الصالة صارت تُشبه المكتبة أكثر من سوق يوم الأحد.', fr: 'Le hall ressemble enfin à une bibliothèque plutôt qu\u2019au souk du dimanche.', en: 'The hall finally resembles a library instead of a Sunday market.' },
-    author: { ar: 'مدير وكالة بنكية — البليدة', fr: 'Directeur d\u2019agence bancaire — Blida', en: 'Branch manager — Blida' },
+    text: {
+      ar: 'تراجع التوتر داخل قاعة الاستقبال بشكل ملحوظ في أيام الذروة، وأصبح كل زبون يتجه مباشرة إلى الشباك الصحيح.',
+      fr: 'La tension dans la salle d’accueil a nettement reculé les jours de pointe, et chaque client se dirige désormais directement vers le bon guichet.',
+      en: 'Tension in the reception hall has dropped noticeably on peak days, and every client now heads straight to the right counter.',
+    },
+    author: { ar: 'مدير وكالة مالية — الجزائر', fr: 'Directeur d’agence financière — Alger', en: 'Financial agency manager — Algiers' },
+  },
+  beforeAfter: {
+    sectionTitle: {
+      ar: 'قصة يوم واحد في البنوك والمالية',
+      fr: 'Une journée à la banque',
+      en: 'One day at the bank',
+    },
+    problemBadge: BA_PROBLEM_BADGE,
+    problemTitle: {
+      ar: 'ماكينة تذاكر معطلة وورق مبعثر على الأرض',
+      fr: 'Machine à tickets en panne et papiers éparpillés au sol',
+      en: 'A broken ticket machine and paper scattered on the floor',
+    },
+    problemText: {
+      ar: 'ينفد ورق التذاكر في أيام الذروة، ويقف عشرات المواطنين في صف طويل لا يدرون أي شباك يخدم معاملتهم.',
+      fr: 'Le papier des tickets manque les jours de pointe, et des dizaines de citoyens font la queue sans savoir quel guichet traite leur opération.',
+      en: 'Ticket paper runs out on peak days while dozens of citizens stand in a long line with no idea which counter handles their transaction.',
+    },
+    problemImg: '/landing/dz/banks-before.jpg',
+    fixBadge: BA_FIX_BADGE,
+    fixTitle: {
+      ar: 'تذكرة رقمية فورية موجّهة للشباك المختص',
+      fr: 'Un ticket numérique instantané, orienté vers le guichet compétent',
+      en: 'An instant digital ticket routed to the right counter',
+    },
+    fixText: {
+      ar: 'يختار المواطن نوع المعاملة من هاتفه أو عبر مسح QR عند المدخل (سحب، إيداع، فتح حساب، صرف) ويحصل على رقمه فوراً.',
+      fr: 'Le citoyen choisit le type d’opération depuis son téléphone ou via le QR à l’entrée — retrait, dépôt, ouverture de compte, change — et obtient son numéro aussitôt.',
+      en: 'The citizen picks the transaction type from their phone or via the entry QR (withdrawal, deposit, account opening, exchange) and gets their number instantly.',
+    },
+    fixImg: '/landing/dz/banks-after.jpg',
+    gif: '/landing/dz/gifs/banks-story.gif',
   },
   scenario: [
     {
       chapter: 1,
-      issueTitle: { ar: 'قبل رفع الستارة', fr: 'Avant le lever du rideau', en: 'Before the shutters open' },
-      issueText: {
-        ar: 'الفجر، والصف أمام البنك يطول: كبار السن بحقائبهم، وموظفون يوازنون بين البطاقة والوقت — والجميع يراقب الستارة المعدنية التي لا تتحرك.',
-        fr: 'À l\u2019aube, la file s\u2019allonge devant la banque : seniors avec leurs sacs, employés qui négocient avec leur montre — tous fixent le rideau métallique immobile.',
-        en: 'At dawn, the line grows in front of the bank: seniors with their bags, employees racing the clock — all staring at the motionless metal shutter.',
+      issueTitle: {
+        ar: 'ماكينة تذاكر معطلة وورق مبعثر على الأرض',
+        fr: 'Machine à tickets en panne et papiers éparpillés au sol',
+        en: 'A broken ticket machine and paper scattered on the floor',
       },
-      fixTitle: { ar: 'رقمك من طاولة الفطور', fr: 'Votre numéro depuis la table du petit-déjeuner', en: 'Your number from the breakfast table' },
+      issueText: {
+        ar: 'ينفد ورق التذاكر في أيام الذروة، ويقف عشرات المواطنين في صف طويل لا يدرون أي شباك يخدم معاملتهم.',
+        fr: 'Le papier des tickets manque les jours de pointe, et des dizaines de citoyens font la queue sans savoir quel guichet traite leur opération.',
+        en: 'Ticket paper runs out on peak days while dozens of citizens stand in a long line with no idea which counter handles their transaction.',
+      },
+      fixTitle: {
+        ar: 'تذكرة رقمية فورية موجّهة للشباك المختص',
+        fr: 'Un ticket numérique instantané, orienté vers le guichet compétent',
+        en: 'An instant digital ticket routed to the right counter',
+      },
       fixText: {
-        ar: 'السيدة أمينة تأخذ رقمها من التطبيق وهي على الطاولة: «أنت رقم 12، ثلاثة من قبلك». تخرج من البيت بعد الفطور بهدوء تام.',
-        fr: 'Mme Amina prend son numéro depuis l\u2019appli, à table : « vous êtes n° 12, trois devant vous ». Elle sort de chez elle l\u2019esprit tranquille.',
-        en: 'Mrs. Amina takes her number from the app at the table: “you\u2019re #12, three ahead of you.” She leaves home after breakfast, completely at ease.',
+        ar: 'يختار المواطن نوع المعاملة من هاتفه أو عبر مسح QR عند المدخل (سحب، إيداع، فتح حساب، صرف) ويحصل على رقمه فوراً.',
+        fr: 'Le citoyen choisit le type d’opération depuis son téléphone ou via le QR à l’entrée — retrait, dépôt, ouverture de compte, change — et obtient son numéro aussitôt.',
+        en: 'The citizen picks the transaction type from their phone or via the entry QR (withdrawal, deposit, account opening, exchange) and gets their number instantly.',
       },
       issueImage: scenarioImg('banks', 1, 'issue'),
       fixImage: scenarioImg('banks', 1, 'fix'),
     },
     {
       chapter: 2,
-      issueTitle: { ar: 'ورقة صغيرة… وذوبان في الصالة', fr: 'Un minuscule ticket… et la panique au hall', en: 'A tiny ticket… and hallway panic' },
-      issueText: {
-        ar: 'تذكرة الرقم اختلطت بفاتورة الغاز في الجيب. ينادون الرقم 31 — لا أحد يجيب. يفتش الجيوب بيد سريعة والرقم يُنادى للمرة الثالثة.',
-        fr: 'Le ticket s\u2019est mêlé à la facture de gaz dans la poche. On appelle le n° 31 — personne. Les mains fouillent, et l\u2019appel se répète pour la troisième fois.',
-        en: 'The ticket got mixed with the gas bill in his pocket. They call #31 — no answer. Hands dig as the number is called a third time.',
+      issueTitle: {
+        ar: 'قاعة متوترة وضغط عصبي على الأعوان',
+        fr: 'Une salle tendue et une pression nerveuse sur les agents',
+        en: 'A tense hall and stressed-out staff',
       },
-      fixTitle: { ar: 'اهتزاز الهاتف يقودك إلى الكاونتر', fr: 'La vibration du téléphone guide jusqu\u2019au guichet', en: 'The phone buzz leads to the counter' },
+      issueText: {
+        ar: 'الوقوف الطويل والضجيج يرفعان توتر المواطنين، فينعكس ذلك عصبية أمام الشباك وإرهاقاً للموظفين.',
+        fr: 'L’attente debout et le vacarme montent le stress des citoyens, ce qui se traduit par de l’irritation au guichet et de la fatigue pour les employés.',
+        en: 'Long standing and noise raise citizens’ tension — it shows as irritation at the counter and exhaustion for employees.',
+      },
+      fixTitle: {
+        ar: 'وصول هادئ إلى الشباك في اللحظة المناسبة',
+        fr: 'Une arrivée sereine au guichet, au bon moment',
+        en: 'A calm arrival at the counter, at just the right moment',
+      },
       fixText: {
-        ar: 'الهاتف يهتز برسالة واضحة: «رقمك — الكاونتر 4». ينهض بهدوء، يبتسم، ويصل إلى الكاونتر الصحيح من أول مرة.',
-        fr: 'Le téléphone vibre avec un message clair : « votre tour — guichet 4 ». Il se lève tranquillement, sourit, et atteint le bon guichet du premier coup.',
-        en: 'The phone buzzes with a clear message: “your turn — counter 4.” He rises calmly, smiles, and reaches the right counter on the first try.',
+        ar: 'يقضي الزبون مشاويره القريبة ولا يدخل القاعة إلا عند اقتراب رقمه، فيتقدم إلى الشباك (Guichet 02) مرتاحاً ومستعداً بوثائقه.',
+        fr: 'Le client boucle ses courses à proximité et n’entre dans la salle qu’à l’approche de son numéro : il se présente au guichet 02 détendu, documents en main.',
+        en: 'The client runs nearby errands and only enters the hall as their number nears — they step up to Guichet 02 relaxed, documents in hand.',
       },
       issueImage: scenarioImg('banks', 2, 'issue'),
       fixImage: scenarioImg('banks', 2, 'fix'),
     },
     {
       chapter: 3,
-      issueTitle: { ar: 'صالة تشبه المتاهة', fr: 'Un hall digne d\u2019un labyrinthe', en: 'A hall like a maze' },
-      issueText: {
-        ar: 'ثلاثة صفوف تتشابك وإشارات متضاربة: «هنا؟ لا، هناك!» — زبون يقف في طابور التحويلات وهو يحتاج التمويل، فيعود إلى النهاية.',
-        fr: 'Trois files entremêlées, des indications contradictoires : « ici ? non, là-bas ! » — un client s\u2019est planté de file pour un crédit : retour à la fin.',
-        en: 'Three tangled lines, conflicting directions: “here? no, over there!” — a client joins transfers while needing a loan: back to the end he goes.',
+      issueTitle: {
+        ar: 'شباك مكتظ وشباك آخر شبه فارغ',
+        fr: 'Un guichet bondé, un autre quasi vide',
+        en: 'One counter jammed, another half empty',
       },
-      fixTitle: { ar: 'الشاشة والهاتف يتفقان: هذا كاونترك', fr: 'L\u2019écran et le téléphone d\u2019accord : voici votre guichet', en: 'Screen and phone agree: this is your counter' },
+      issueText: {
+        ar: 'توزيع غير متوازن للعملاء بين الشبابيك وغياب مؤشرات دقيقة حول مدة معالجة كل خدمة.',
+        fr: 'Répartition déséquilibrée des clients entre les guichets et absence d’indicateurs précis sur la durée de traitement de chaque service.',
+        en: 'Unbalanced client distribution across counters, with no precise metrics on how long each service takes.',
+      },
+      fixTitle: {
+        ar: 'توزيع تلقائي ومؤشرات أداء حية',
+        fr: 'Répartition automatique et indicateurs de performance en direct',
+        en: 'Automatic distribution and live performance metrics',
+      },
       fixText: {
-        ar: 'شاشة الصالة وهاتفه يقولان الشيء نفسه: الرقم والكاونتر بوضوح تام. الصفوف تختصر نفسها، والصالة تتنفس أخيراً.',
-        fr: 'L\u2019écran du hall et son téléphone disent la même chose : numéro et guichet, limpides. Les files se raccourcissent, le hall respire enfin.',
-        en: 'The hall screen and his phone say the same thing: number and counter, crystal clear. Lines shorten themselves; the hall finally breathes.',
+        ar: 'يوجّه بلاصتي العميل التالي تلقائياً إلى أول شباك متاح مع لوحة تقارير يومية للإدارة حول كل شباك وفرع.',
+        fr: 'BLASTI envoie automatiquement le client suivant vers le premier guichet libre, avec un tableau de rapports quotidien pour la direction sur chaque guichet et chaque agence.',
+        en: 'BLASTI auto-sends the next client to the first free counter, with daily report dashboards for management covering every counter and branch.',
       },
       issueImage: scenarioImg('banks', 3, 'issue'),
       fixImage: scenarioImg('banks', 3, 'fix'),

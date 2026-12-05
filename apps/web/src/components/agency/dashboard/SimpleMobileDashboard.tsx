@@ -10,7 +10,7 @@ import { SlideToConfirm } from '@/components/shared/slide-to-confirm';
 import {
   PhoneCall, Users, Clock, CheckCircle2, Pause, Play,
   UserX, Volume2, VolumeX, Wifi, WifiOff,
-  RefreshCw, Loader2, Lock, LogIn
+  RefreshCw, Loader2, Lock, LogIn, ImagePlus
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '@/lib/api-fetch';
@@ -18,6 +18,8 @@ import { isApiUnreachable, isBothUnreachable } from '@/lib/api-client';
 import { logQueue } from '@/lib/remote-logger';
 import { isSubscriptionActive } from '@/hooks/use-subscription';
 import { CreateAgencyForm } from '@/components/agency/create-agency-form';
+// 0.6.157 — AI Poster Service studio dialog (prominent Create Poster CTA).
+import { PosterStudioDialog } from '@/components/agency/poster-studio';
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 
@@ -86,6 +88,8 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
   const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
   const [refreshing, setRefreshing] = useState(false);
   const [pollErrorShown, setPollErrorShown] = useState(false);
+  // 0.6.157 — AI Poster Service studio dialog.
+  const [posterStudioOpen, setPosterStudioOpen] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const keepAwakeSupportedRef = useRef(false);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
@@ -972,6 +976,25 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
           </motion.div>
         )}
 
+        {/* Create Poster — 0.6.157 AI Poster Service (always available; the
+            server still enforces the per-plan AI quota, dormant accounts get a
+            402 toast from the studio) */}
+        <motion.button
+          onClick={() => setPosterStudioOpen(true)}
+          whileTap={{ scale: 0.96 }}
+          className="
+            w-full min-h-[48px] rounded-2xl font-semibold text-sm
+            flex items-center justify-center gap-2
+            bg-gradient-to-r from-emerald-600/20 via-teal-500/20 to-cyan-500/20
+            text-emerald-300 border border-emerald-500/30
+            active:from-emerald-600/30 active:via-teal-500/30 active:to-cyan-500/30
+            transition-all duration-150
+          "
+        >
+          <ImagePlus className="h-4 w-4" />
+          <span>{t('createPoster') || 'Create Poster'}</span>
+        </motion.button>
+
         {/* Pause / Resume */}
         <motion.button
           onClick={togglePause}
@@ -1009,6 +1032,9 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
           {t('lastUpdated') || 'Last updated'}: {lastUpdated.toLocaleTimeString()}
         </p>
       </div>
+
+      {/* 0.6.157 — Poster Studio dialog (AI Poster Service) */}
+      <PosterStudioDialog open={posterStudioOpen} onOpenChange={setPosterStudioOpen} />
 
       {/* ─── Inline CSS for gradient animation ───────────────────────── */}
       <style jsx>{`

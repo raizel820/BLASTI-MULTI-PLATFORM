@@ -63,6 +63,8 @@ import {
   Crown,
   Footprints,
   Globe,
+  Image as ImageIcon,
+  ImagePlus,
   Infinity as InfinityIcon,
   Loader2,
   MessageSquare,
@@ -111,6 +113,9 @@ interface SubscriptionPlan {
   monthlyTicketsCap: number;
   maxKiosks: number;
   maxPrinters: number;
+  // 0.6.157 — AI poster service (template posters are always unlimited)
+  aiPostersPerMonth: number;
+  posterImageUploads: boolean;
   // Features
   kioskModeEnabled: boolean;
   analyticsEnabled: boolean;
@@ -145,7 +150,9 @@ type NumericLimitKey =
   | 'maxActiveReservations'
   | 'maxSmsPerMonth'
   | 'maxKiosks'
-  | 'maxPrinters';
+  | 'maxPrinters'
+  // 0.6.157 — AI poster service monthly quota (-1 = unlimited, 0 = blocked).
+  | 'aiPostersPerMonth';
 
 interface PlanFormData {
   name: string;
@@ -168,7 +175,10 @@ interface PlanFormData {
   maxSmsPerMonth: number;
   maxKiosks: number;
   maxPrinters: number;
+  // 0.6.157 — AI poster service limits.
+  aiPostersPerMonth: number;
   kioskModeEnabled: boolean;
+  posterImageUploads: boolean;
   analyticsEnabled: boolean;
   analyticsLevel: AnalyticsLevel;
   onlineReservation: boolean;
@@ -210,7 +220,10 @@ const defaultFormData: PlanFormData = {
   maxSmsPerMonth: 50,
   maxKiosks: 0,
   maxPrinters: 0,
+  // 0.6.157 — AI poster service defaults (10 AI posters/month, uploads off).
+  aiPostersPerMonth: 10,
   kioskModeEnabled: false,
+  posterImageUploads: false,
   analyticsEnabled: false,
   analyticsLevel: 'NONE',
   onlineReservation: false,
@@ -233,6 +246,9 @@ const NUMERIC_LIMIT_FIELDS: {
   key: NumericLimitKey;
   labelKey: string;
   icon: typeof Building2;
+  // 0.6.157 — optional muted hint line under the field (e.g. the AI posters
+  // quota explains the -1/0 semantics + the unlimited-template rule).
+  hintKey?: string;
 }[] = [
   { key: 'maxBranches', labelKey: 'maxBranches', icon: Building2 },
   { key: 'maxCountersPerBranch', labelKey: 'adminSubMaxCountersPerBranch', icon: Rows3 },
@@ -244,11 +260,13 @@ const NUMERIC_LIMIT_FIELDS: {
   { key: 'maxSmsPerMonth', labelKey: 'maxSmsPerMonth', icon: MessageSquare },
   { key: 'maxKiosks', labelKey: 'adminSubMaxKiosks', icon: Monitor },
   { key: 'maxPrinters', labelKey: 'adminSubMaxPrinters', icon: Printer },
+  { key: 'aiPostersPerMonth', labelKey: 'adminSubAiPostersPerMonth', icon: ImageIcon, hintKey: 'adminSubAiPostersHint' },
 ];
 
 const TOGGLE_FIELDS: {
   key: keyof PlanFormData;
   labelKey: string;
+  hintKey?: string;
 }[] = [
   { key: 'onlineReservation', labelKey: 'adminSubOnlineReservation' },
   { key: 'walkInReservation', labelKey: 'adminSubWalkInReservation' },
@@ -256,6 +274,7 @@ const TOGGLE_FIELDS: {
   { key: 'customBranding', labelKey: 'customBranding' },
   { key: 'apiAccess', labelKey: 'apiAccess' },
   { key: 'kioskModeEnabled', labelKey: 'kioskModeEnabled' },
+  { key: 'posterImageUploads', labelKey: 'adminSubPosterUploads', hintKey: 'adminSubPosterUploadsHint' },
   { key: 'analyticsEnabled', labelKey: 'analyticsEnabled' },
   { key: 'dormantLoginAllowed', labelKey: 'adminSubDormantLoginAllowed' },
 ];
@@ -334,15 +353,21 @@ function ToggleRow({
   label,
   checked,
   onChange,
+  hint,
 }: {
   label: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
+  /** 0.6.157 — optional muted hint line under the switch row. */
+  hint?: string;
 }) {
   return (
-    <div className="flex items-center justify-between gap-3 rounded-xl border border-border/60 bg-muted/20 px-3 py-2.5 min-h-[44px]">
-      <span className="text-xs font-medium text-foreground leading-tight">{label}</span>
-      <Switch checked={checked} onCheckedChange={onChange} aria-label={label} />
+    <div className="space-y-1">
+      <div className="flex items-center justify-between gap-3 rounded-xl border border-border/60 bg-muted/20 px-3 py-2.5 min-h-[44px]">
+        <span className="text-xs font-medium text-foreground leading-tight">{label}</span>
+        <Switch checked={checked} onCheckedChange={onChange} aria-label={label} />
+      </div>
+      {hint && <p className="px-1 text-[10px] text-muted-foreground leading-tight">{hint}</p>}
     </div>
   );
 }
@@ -353,12 +378,15 @@ function LimitField({
   onChange,
   unlimitedLabel,
   blockedLabel,
+  hint,
 }: {
   label: string;
   value: number;
   onChange: (value: number) => void;
   unlimitedLabel: string;
   blockedLabel: string;
+  /** 0.6.157 — optional muted hint line under the input row. */
+  hint?: string;
 }) {
   return (
     <div className="space-y-1.5">
@@ -395,6 +423,7 @@ function LimitField({
           <Ban className="h-4 w-4" />
         </Button>
       </div>
+      {hint && <p className="text-[10px] text-muted-foreground leading-tight">{hint}</p>}
     </div>
   );
 }
@@ -490,7 +519,10 @@ export function AdminSubscriptionPlans() {
       maxSmsPerMonth: Number(plan.maxSmsPerMonth ?? 0),
       maxKiosks: Number(plan.maxKiosks ?? 0),
       maxPrinters: Number(plan.maxPrinters ?? 0),
+      // 0.6.157 — AI poster service limits (schema default 10 / false).
+      aiPostersPerMonth: Number(plan.aiPostersPerMonth ?? 10),
       kioskModeEnabled: !!plan.kioskModeEnabled,
+      posterImageUploads: !!plan.posterImageUploads,
       analyticsEnabled: !!plan.analyticsEnabled,
       analyticsLevel: (plan.analyticsLevel as AnalyticsLevel) || 'NONE',
       onlineReservation: !!plan.onlineReservation,
@@ -807,6 +839,10 @@ export function AdminSubscriptionPlans() {
                         { icon: Footprints, label: t('adminSubWalkInShort' as TranslationKeys), value: plan.walkInReservation ? t('active') : blockedLabel },
                         { icon: Monitor, label: t('adminSubKiosksShort' as TranslationKeys), value: formatLimit(plan.maxKiosks, unlimitedLabel, blockedLabel) },
                         { icon: Printer, label: t('adminSubPrintersShort' as TranslationKeys), value: formatLimit(plan.maxPrinters, unlimitedLabel, blockedLabel) },
+                        // 0.6.157 — AI poster service: monthly AI quota (templates
+                        // are always unlimited) + custom image upload gate.
+                        { icon: ImageIcon, label: t('adminSubPostersShort' as TranslationKeys), value: formatLimit(plan.aiPostersPerMonth, unlimitedLabel, blockedLabel) },
+                        { icon: ImagePlus, label: t('adminSubPosterUploadsShort' as TranslationKeys), value: plan.posterImageUploads ? t('active') : blockedLabel },
                         { icon: Star, label: t('adminSubPriorityShort' as TranslationKeys), value: plan.priorityListing ? t('active') : blockedLabel },
                       ].map((row) => (
                         <div key={row.label} className="flex items-center gap-1.5 min-w-0">
@@ -1034,6 +1070,7 @@ export function AdminSubscriptionPlans() {
                     onChange={(v) => setFormData((f) => ({ ...f, [field.key]: v }))}
                     unlimitedLabel={unlimitedLabel}
                     blockedLabel={blockedLabel}
+                    hint={field.hintKey ? t(field.hintKey as TranslationKeys) : undefined}
                   />
                 ))}
               </div>
@@ -1044,6 +1081,7 @@ export function AdminSubscriptionPlans() {
                     label={t(field.labelKey as TranslationKeys)}
                     checked={!!formData[field.key]}
                     onChange={(v) => setFormData((f) => ({ ...f, [field.key]: v }))}
+                    hint={field.hintKey ? t(field.hintKey as TranslationKeys) : undefined}
                   />
                 ))}
               </div>

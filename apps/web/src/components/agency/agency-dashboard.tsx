@@ -56,6 +56,7 @@ import {
   Building2,
   Maximize,
   CalendarClock,
+  ImagePlus,
 } from 'lucide-react';
 import { motion, useInView, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
@@ -80,6 +81,8 @@ import { logQueue } from '@/lib/remote-logger';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 // Task 5-b — per-category terminology scope (owner side).
 import { useCategoryTermScope } from '@/hooks/use-category-terms';
+// 0.6.157 — AI Poster Service studio dialog (opened from the quick-actions row).
+import { PosterStudioDialog } from './poster-studio';
 
 interface QueueEntry {
   id: string;
@@ -268,6 +271,8 @@ export function AgencyDashboard() {
   const [showQrModal, setShowQrModal] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
   const [walkInOpen, setWalkInOpen] = useState(false);
+  // 0.6.157 — AI Poster Service studio dialog (quick-actions row).
+  const [posterStudioOpen, setPosterStudioOpen] = useState(false);
   const [walkInName, setWalkInName] = useState('');
   const [walkInServiceId, setWalkInServiceId] = useState('');
   const [walkInLoading, setWalkInLoading] = useState(false);
@@ -1357,7 +1362,7 @@ export function AgencyDashboard() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.05 }}
         >
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
             {/* Call Next */}
             <Tooltip>
               <TooltipTrigger asChild>
@@ -1437,6 +1442,23 @@ export function AgencyDashboard() {
                 <span className="text-sm">{t('viewQrCode')}</span>
               </Button>
             </motion.div>
+
+            {/* 0.6.157 — Create Poster (AI Poster Service studio) */}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }}>
+                  <Button
+                    onClick={() => setPosterStudioOpen(true)}
+                    variant="outline"
+                    className="w-full h-14 rounded-2xl font-semibold gap-2 border-2 border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-900/30 transition-all duration-200"
+                  >
+                    <ImagePlus className="h-5 w-5" />
+                    <span className="text-sm">{t('createPoster')}</span>
+                  </Button>
+                </motion.div>
+              </TooltipTrigger>
+              <TooltipContent>{t('createPosterTooltip')}</TooltipContent>
+            </Tooltip>
           </div>
         </motion.div>
       </section>
@@ -1937,6 +1959,9 @@ export function AgencyDashboard() {
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* 0.6.157 — Poster Studio dialog (AI Poster Service) */}
+      <PosterStudioDialog open={posterStudioOpen} onOpenChange={setPosterStudioOpen} />
 
       {/* Ticket Confirmation (was imported but never rendered) */}
       <TicketConfirmation

@@ -52,6 +52,11 @@ export interface AgencyPlan {
   maxKiosks: number
   maxPrinters: number
   priorityListing: boolean
+  // 0.6.157 — AI poster service
+  /** Prompt-based AI poster generations per month. -1 = unlimited. */
+  aiPostersPerMonth: number
+  /** Custom image uploads for poster backgrounds (paid-tier flag). */
+  posterImageUploads: boolean
 }
 
 export interface ResolvedAgencyPlan {
@@ -69,6 +74,8 @@ export type PlanBenefitKind =
   | 'kiosks'
   | 'printers'
   | 'analytics'
+  | 'aiPosters'
+  | 'posterImageUploads'
 
 export type PlanBenefitResult =
   | { ok: true; benefit: PlanBenefitKind }
@@ -130,6 +137,8 @@ const PLAN_SELECT = {
   maxKiosks: true,
   maxPrinters: true,
   priorityListing: true,
+  aiPostersPerMonth: true,
+  posterImageUploads: true,
 } satisfies Prisma.SubscriptionPlanSelect
 
 /**
@@ -415,6 +424,41 @@ export async function checkPlanBenefit(
       }
     }
 
+    // ── 0.6.157 — AI poster service ────────────────────────────────────
+    // 'aiPosters' counts AI_PROMPT poster rows created THIS calendar month
+    // (Template posters are unlimited on every tier and never checked).
+    case 'aiPosters': {
+      const limit = plan.aiPostersPerMonth
+      if (limit === -1) return { ok: true, benefit }
+      const monthStart = new Date()
+      monthStart.setUTCDate(1)
+      monthStart.setUTCHours(0, 0, 0, 0)
+      const monthEnd = new Date(monthStart)
+      monthEnd.setUTCMonth(monthEnd.getUTCMonth() + 1)
+      const current = await db.poster.count({
+        where: { agencyId, kind: 'AI_PROMPT', createdAt: { gte: monthStart, lt: monthEnd } },
+      })
+      if (current >= limit) {
+        return {
+          ok: false, benefit, code: 'PLAN_LIMIT', status: 402,
+          limit, current,
+          message: limitMessage(plan, limit, 'AI-generated posters per month'),
+        }
+      }
+      return { ok: true, benefit }
+    }
+
+    // Boolean flag: uploading custom poster backgrounds is a paid-tier
+    // feature the admin dials per plan.
+    case 'posterImageUploads': {
+      if (plan.posterImageUploads) return { ok: true, benefit }
+      return {
+        ok: false, benefit, code: 'PLAN_LIMIT', status: 402,
+        limit: 0, current: 1,
+        message: `Your ${plan.displayName} plan does not include custom poster image uploads. Upgrade your subscription to use your own photos.`,
+      }
+    }
+
     default:
       // Unknown benefit kind — fail-open, never block on engine gaps.
       return { ok: true, benefit: benefit as PlanBenefitKind }
@@ -476,14 +520,20 @@ const SCHEMA_DEFAULT_BENEFITS = {
   maxKiosks: 0,
   maxPrinters: 0,
   triennialDiscount: 0,
+  // 0.6.157 — raw schema defaults for the AI-poster columns (10/month,
+  // uploads off) — every pre-0.6.157 plan row sits exactly here.
+  aiPostersPerMonth: 10,
+  posterImageUploads: false,
 } as const
 
-const TIER_BENEFIT_BACKFILL: Record<string, Partial<Record<keyof typeof SCHEMA_DEFAULT_BENEFITS, number | string>>> = {
+const TIER_BENEFIT_BACKFILL: Record<string, Partial<Record<keyof typeof SCHEMA_DEFAULT_BENEFITS, number | string | boolean>>> = {
   FREE: {
     maxCountersPerBranch: 1,
     maxActiveQueuesPerBranch: 2,
     monthlyTicketsCap: 100,
     analyticsLevel: 'NONE',
+    aiPostersPerMonth: 10,
+    posterImageUploads: false,
   },
   BASIC: {
     maxCountersPerBranch: 3,
@@ -492,6 +542,8 @@ const TIER_BENEFIT_BACKFILL: Record<string, Partial<Record<keyof typeof SCHEMA_D
     analyticsLevel: 'BASIC',
     maxKiosks: 1,
     maxPrinters: 1,
+    aiPostersPerMonth: 50,
+    posterImageUploads: true,
   },
   PREMIUM: {
     maxCountersPerBranch: -1,
@@ -501,6 +553,8 @@ const TIER_BENEFIT_BACKFILL: Record<string, Partial<Record<keyof typeof SCHEMA_D
     maxKiosks: -1,
     maxPrinters: -1,
     triennialDiscount: 5,
+    aiPostersPerMonth: -1,
+    posterImageUploads: true,
   },
 }
 
@@ -524,8 +578,12 @@ export async function ensureSeededPlanBenefits(): Promise<void> {
           maxKiosks: SCHEMA_DEFAULT_BENEFITS.maxKiosks,
           maxPrinters: SCHEMA_DEFAULT_BENEFITS.maxPrinters,
           triennialDiscount: SCHEMA_DEFAULT_BENEFITS.triennialDiscount,
+          // 0.6.157 — poster-limit backfill guard: only rows still on the raw
+          // schema defaults (10/month, uploads off) get tier-tuned.
+          aiPostersPerMonth: SCHEMA_DEFAULT_BENEFITS.aiPostersPerMonth,
+          posterImageUploads: SCHEMA_DEFAULT_BENEFITS.posterImageUploads,
         },
-        data: benefits as Record<string, number | string>,
+        data: benefits as Record<string, number | string | boolean>,
       })
     }
   } catch (err) {

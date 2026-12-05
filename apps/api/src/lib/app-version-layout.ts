@@ -172,18 +172,36 @@ export interface BucketFileClass {
   version: string
   /** delta only: the version the patch updates TO. */
   versionTo?: string
+  /** 0.6.157 — 'google-play' marks the CI universal APK built FROM the Play
+   *  AAB (payment-test sideload build). Only set when it differs from
+   *  'standard'. */
+  variant?: 'google-play'
+}
+
+/**
+ * The Google-Play universal APK marker — CI names it
+ * "android-<v>-<ts>-google-play.apk" (registerGooglePlayArtifact) and the
+ * raw GitHub artifact is "BLASTI-v<v>-google-play.apk". Surfaced in the
+ * Installers tab and the Storage Manager so the admin can tell the
+ * Play-edition test build apart from the direct release APK.
+ */
+export function isGooglePlayArtifactName(baseName: string): boolean {
+  return /-google-play\.apk$/i.test(baseName)
 }
 
 export function classifyBucketFile(baseName: string): BucketFileClass | null {
+  const googlePlay = isGooglePlayArtifactName(baseName)
+  const attach = (cls: BucketFileClass | null): BucketFileClass | null =>
+    cls && googlePlay ? { ...cls, variant: 'google-play' as const } : cls
   for (const platform of PLATFORMS_DESC) {
     const md = new RegExp(`^delta-${platform}-(\\d+\\.\\d+\\.\\d+)-to-(\\d+\\.\\d+\\.\\d+)-\\d+\\.patch$`).exec(baseName)
-    if (md) return { kind: 'delta', platform, version: md[1], versionTo: md[2] }
+    if (md) return attach({ kind: 'delta', platform, version: md[1], versionTo: md[2] })
     const mr = new RegExp(`^(?:asar|outref)-${platform}-(\\d+\\.\\d+\\.\\d+)-\\d+-.+`).exec(baseName)
-    if (mr) return { kind: 'ref', platform, version: mr[1] }
+    if (mr) return attach({ kind: 'ref', platform, version: mr[1] })
     const mi = new RegExp(`^${platform}-(\\d+\\.\\d+\\.\\d+)-\\d+-.+$`).exec(baseName)
-    if (mi) return { kind: 'installer', platform, version: mi[1] }
+    if (mi) return attach({ kind: 'installer', platform, version: mi[1] })
   }
-  return classifyLooseBucketFile(baseName)
+  return attach(classifyLooseBucketFile(baseName))
 }
 
 // ─── Tolerant fallback (raw / pre-convention artifacts) ─────────────────────

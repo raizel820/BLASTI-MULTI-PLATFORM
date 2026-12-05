@@ -433,6 +433,7 @@ model Agency {
   enterpriseRequests    EnterpriseContractRequest[]
   ownedEnterprisePlans  SubscriptionPlan[] @relation("EnterprisePlanOwner")
   counterControlRequests CounterControlRequest[]
+  posters               Poster[]
 
   // Task 84 — public listing performance: the customer home endpoint filters
   // WHERE isActive = true and sorts isSponsored DESC → createdAt DESC.
@@ -513,6 +514,13 @@ model SubscriptionPlan {
   /// The agency this enterprise plan was created for. Null for regular public
   /// plans. When set, only this agency can see/subscribe/cancel/upgrade it.
   ownerAgencyId     String?
+  // ─── 0.6.157 — AI POSTER SERVICE limits ─────────────────────────────────
+  /// Prompt-based AI poster generations per month. -1 = unlimited.
+  /// Preset-template posters are ALWAYS unlimited on every tier.
+  aiPostersPerMonth Int      @default(10)
+  /// Allow uploading custom images (agency photos / owner portraits) to use
+  /// as poster backgrounds. A paid-tier feature flag.
+  posterImageUploads Boolean @default(false)
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
@@ -2621,4 +2629,112 @@ model EnvChangeAudit {
 
   @@index([createdAt])
   @@index([actorId])
+}
+
+// ─── AI Poster Service (0.6.157) ────────────────────────────────────────────
+// Agencies generate printable front-door / front-desk posters carrying QR
+// codes (website download page, Google Play, scan-to-join-queue) plus the
+// agency's name, logo and contact block. Two creation paths:
+//   TEMPLATE  — pick an admin-curated template (UNLIMITED on every tier)
+//   AI_PROMPT — describe the poster, AI art is generated server-side
+//               (monthly quota per subscription plan)
+// Composition happens ON THE SERVER: the AI art (or template art) is stamped
+// with the QR codes and the selected agency info via an SVG→PNG raster pass.
+
+/// Admin-curated poster background per agency category. The base art is an
+/// uploaded image (usually AI-generated art curated by the super admin); the
+/// engine stamps QRs + agency info over it at render time.
+model PosterTemplate {
+  id          String   @id @default(cuid())
+  name        String
+  nameAr      String?
+  nameFr      String?
+  /// Agency category slug ('doctors' | 'clinics' | 'lawyers' | 'barbers' |
+  /// 'banks' | 'general'). 'general' shows for every agency.
+  category    String   @default("general")
+  /// Template background art (relative upload URL /api/upload/file/posters/…)
+  imageUrl    String?
+  /// Storage-relative path (posters/yyyy/mm/name) — the canonical read path.
+  imageStoragePath String?
+  /// Layout hints JSON (band height, qr row placement) — reserved for the
+  /// engine; null = engine defaults.
+  layout      String?
+  /// Optional trilingual headline JSON ({ar,fr,en}) stamped above the info band.
+  headline    String?
+  isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  posters     Poster[]
+}
+
+/// Admin-curated prompt presets per category shown as one-tap chips in the
+/// agency poster studio ("AI prompt" path).
+model PosterPresetPrompt {
+  id         String  @id @default(cuid())
+  category   String  @default("general")
+  /// The prompt text (trilingual display handled by the client label; this is
+  /// the prompt SENT to the image model).
+  prompt     String
+  /// Optional label JSON ({ar,fr,en}) shown on the chip. Null = prompt text.
+  label      String?
+  /// Optional style hints appended to the prompt at generation time.
+  styleHints String?
+  isActive   Boolean @default(true)
+  sortOrder  Int     @default(0)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+/// One generated poster per agency row. Template posters are unlimited on
+/// every tier; AI_PROMPT rows count against the plan's monthly quota.
+model Poster {
+  id          String   @id @default(cuid())
+  agencyId    String
+  /// 'TEMPLATE' | 'AI_PROMPT'
+  kind        String
+  templateId  String?
+  template    PosterTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  agency      Agency   @relation(fields: [agencyId], references: [id], onDelete: Cascade)
+  /// For AI_PROMPT generations: the prompt that produced the art.
+  prompt      String?
+  presetId    String?
+  /// 'PENDING' | 'GENERATING' | 'READY' | 'FAILED'
+  status      String   @default("PENDING")
+  statusText  String?
+  /// 'PAPER_PORTRAIT' (864×1152) | 'PAPER_LANDSCAPE' (1152×864) | 'SQUARE' (1024×1024)
+  size        String   @default("PAPER_PORTRAIT")
+  /// Selected info elements JSON: {name,logo,address,phone,email,website,
+  /// qrDownload,qrPlay,qrJoin, assetIds[]}
+  elements    String?
+  /// Composed final poster (relative upload URL)
+  imageUrl    String?
+  /// Storage-relative path of the composed poster.
+  imageStoragePath String?
+  /// AI background art only (pre-composition), kept for re-composition.
+  artStoragePath String?
+  error       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([agencyId, createdAt])
+  @@index([status])
+}
+
+/// Optional custom images uploaded by PAID-tier agencies to use as poster
+/// backgrounds (agency photos, owner portraits). Gated by the plan feature
+/// posterImageUploads.
+model PosterAsset {
+  id          String   @id @default(cuid())
+  agencyId    String
+  /// 'image' | 'logo'
+  kind        String   @default("image")
+  name        String?
+  /// Relative upload URL (/api/upload/file/posters/…)
+  url         String
+  storagePath String
+  createdAt   DateTime @default(now())
+
+  @@index([agencyId, createdAt])
 }

@@ -1412,6 +1412,9 @@ app.get('/storage-files', async (c) => {
         return {
           ...f,
           kind,
+          // 0.6.157 — 'google-play' marks the CI universal APK built from the
+          // Play AAB (payment-test sideload build) so both admin UIs badge it.
+          ...(cls?.variant ? { variant: cls.variant } : {}),
           ...(cls?.kind === 'delta' && cls.versionTo ? { versionTo: cls.versionTo } : {}),
           parsed: cls
             ? { platform: cls.platform, version: cls.version }

@@ -128,6 +128,10 @@ import aiManagerRoutes, { ensureAiServicesSeeded } from './routes/ai-manager'
 // 0.6.156 — Environment Manager (SUPER_ADMIN): secure .env configuration
 // service (masked values, password confirmation, backups, audit, restarts).
 import envManagerRoutes from './routes/env-manager'
+// 0.6.157 — AI Poster Service: agency QR posters (templates + AI prompt),
+// server-side composition via lib/poster-engine.ts.
+import posterRoutes from './routes/posters'
+import { ensurePosterCatalogSeeded } from './lib/poster-catalog-seed'
 import { startBackupScheduler, stopBackupScheduler } from './workers/backup-scheduler'
 import { ensureCategoryDictionary } from './lib/ensure-category-dictionary'
 // UID-0.6.14 — boot-time backfill: every account without a UID gets one
@@ -865,6 +869,7 @@ app.route('/api/logs-server', serverLogRoutes)
 app.route('/api/translation-agent', translationAgentRoutes)
 app.route('/api/admin/ai-manager', aiManagerRoutes)
 app.route('/api/admin/env-manager', envManagerRoutes)
+app.route('/api/posters', posterRoutes)
 // Task C — Services Management: per-agency-type service policies
 app.route('/api/admin/service-policies', adminServicePolicyRoutes)
 // P0-5: public kiosk walk-in surface (device tokens handled inside)
@@ -1998,6 +2003,11 @@ httpServer.listen(PORT, HOST, async () => {
   // failures only log — the GET endpoints re-ensure lazily.
   ensureAiServicesSeeded().catch((e) => {
     console.error('[AI-MANAGER] service registry seeding failed:', e instanceof Error ? e.message : e)
+  })
+  // 0.6.157 — AI Poster Service: seed the default template catalog + preset
+  // prompts (EMPTY-tables only — admin-created content is never touched).
+  ensurePosterCatalogSeeded().catch((e) => {
+    console.error('[POSTER-SEED] catalog seeding failed:', e instanceof Error ? e.message : e)
   })
   // Task 5-a (0.6.120) — Legal & Agreements: seed the four default documents
   // (or refresh still-system-default v1 rows to the current audited master
