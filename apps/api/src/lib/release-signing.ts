@@ -6,17 +6,14 @@
  * POST /api/app-builds Gradle pipeline) maxed the CPU of the small ARM box —
  * the serving processes starved and a maxed build could even corrupt a
  * running deploy. The BUILD therefore moved to GitHub Actions
- * (build-installers.yml → job `mobile-release`, built UNSIGNED with
- * BLASTI_ALLOW_UNSIGNED_RELEASE=1, including the bundletool conversion of the
- * Play AAB into a universal "Google Play APK" test build). The VPS now only
- * SIGNS.
+ * (build-installers.yml, built UNSIGNED with BLASTI_ALLOW_UNSIGNED_RELEASE=1).
+ * The VPS now only SIGNS.
  *
  * THE FLOW:
  *
  *   GitHub Actions (ubuntu runner)
  *     ├─ bundleRelease  → BLASTI-v<version>-release.aab      (PLAY edition, unsigned)
- *     ├─ assembleRelease→ BLASTI-v<version>-release.apk      (FULL edition, unsigned)
- *     └─ bundletool     → BLASTI-v<version>-google-play.apk  (universal APK from the AAB)
+ *     └─ assembleRelease→ BLASTI-v<version>-release.apk      (FULL edition, unsigned)
  *            │
  *            │  scripts/publish-installer.mjs --ci-artifact <kind>
  *            ▼
@@ -29,14 +26,10 @@
  *   core, nice 19, ionice idle — it can no longer starve the serving box):
  *     ├─ release-apk     → apksigner sign → mobile/release/apk/android-<v>-…-…apk
  *     │                                     + draft AppVersion (platform 'android')
- *     ├─ release-aab     → jarsigner      → mobile/play-store/aab/android-bundle-…-…aab
- *     │                                     + draft AppVersion (platform 'android-bundle')
- *     └─ google-play-apk → apksigner sign → mobile/release/apk/android-<v>-…-google-play.apk
- *                                           (TEST artifact — NO version row, same
- *                                            policy as the AAB→APK converter: it is
- *                                            the Play-edition build, so activating it
- *                                            over the FULL-edition release APK stays an
- *                                            explicit admin action via activate-file)
+ *     └─ release-aab     → jarsigner      → mobile/play-store/aab/android-bundle-…-…aab
+ *                                           + draft AppVersion (platform 'android-bundle')
+ *     (0.6.157 — the former third leg, the bundletool-converted "google-play
+ *      APK" TEST build, was REMOVED along with the CI conversion job)
  *     → every signed artifact passes the SAME signature gate the upload route
  *       applies (verifyAndroidArtifactSignature) before it is registered
  *     → success deletes the inbox file; failure KEEPS it (retry via
@@ -67,20 +60,18 @@ import { limitResources } from './resource-limits'
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
-export type CiArtifactKind = 'release-apk' | 'release-aab' | 'google-play-apk'
+export type CiArtifactKind = 'release-apk' | 'release-aab'
 
-export const CI_ARTIFACT_KINDS: readonly CiArtifactKind[] = ['release-apk', 'release-aab', 'google-play-apk']
+export const CI_ARTIFACT_KINDS: readonly CiArtifactKind[] = ['release-apk', 'release-aab']
 
 export const KIND_EXTENSION: Record<CiArtifactKind, '.apk' | '.aab'> = {
   'release-apk': '.apk',
   'release-aab': '.aab',
-  'google-play-apk': '.apk',
 }
 
 export const KIND_LABEL: Record<CiArtifactKind, string> = {
   'release-apk': 'release APK (FULL edition — payments enabled, for sideloading)',
   'release-aab': 'Play bundle (PLAY edition — payments stripped, for Google Play)',
-  'google-play-apk': 'Google Play APK version (universal sideload APK built FROM the Play bundle — payment TEST build)',
 }
 
 type SignJobStatus = 'queued' | 'running' | 'success' | 'failed' | 'cancelled'
@@ -92,8 +83,7 @@ export interface SignedArtifactResult {
   storageKey: string
   sizeBytes: number
   sha256: string
-  /** null for the Google Play test APK (never auto-linked to a version row). */
-  appVersionId: string | null
+  appVersionId: string
   signature: { ok: boolean; status: string; reason?: string; tool?: string }
 }
 
@@ -267,7 +257,7 @@ export function signingPrechecks(): SigningPrechecks {
   }
 }
 
-// ─── Child-process plumbing (mirrors lib/aab-convert.ts runCommand) ─────────
+// ─── Child-process plumbing (runCommand) ───────────────────────────────────────
 
 interface RunResult {
   code: number
@@ -454,23 +444,6 @@ async function registerDraftVersion(
   return { storageKey, fileName: originalName, sizeBytes: buffer.length, sha256: hash, appVersionId: row.id }
 }
 
-/** Google-Play test APK: bucket artifact ONLY — deliberately no version row. */
-function registerGooglePlayArtifact(
-  signedPath: string,
-  version: string,
-): { storageKey: string; fileName: string; sizeBytes: number; sha256: string } {
-  const buffer = fs.readFileSync(signedPath)
-  const hash = crypto.createHash('sha256').update(buffer).digest('hex')
-  const baseName = `android-${version}-${Date.now()}-google-play.apk`
-  const storageKey =
-    artifactStorageKey('android', 'installer', baseName) ??
-    `mobile/release/apk/${baseName}`
-  const targetPath = path.join(APP_BUCKET_DIR, storageKey)
-  fs.mkdirSync(path.dirname(targetPath), { recursive: true })
-  fs.writeFileSync(targetPath, buffer)
-  return { storageKey, fileName: baseName, sizeBytes: buffer.length, sha256: hash }
-}
-
 // ─── The signing job ────────────────────────────────────────────────────────
 
 async function runSignJob(job: SignJob): Promise<void> {
@@ -560,25 +533,14 @@ async function runSignJob(job: SignJob): Promise<void> {
 
     // ── 4. Register ──
     job.step = 'register'
-    if (job.kind === 'google-play-apk') {
-      const saved = registerGooglePlayArtifact(signedPath, job.version)
-      job.result = {
-        kind: job.kind,
-        ...saved,
-        appVersionId: null,
-        signature: { ok: signature.ok, status: signature.status, reason: signature.reason, tool: signature.tool },
-      }
-      pushLog(job, `[register] saved → ${saved.storageKey} (${(saved.sizeBytes / (1024 * 1024)).toFixed(1)} MB) — TEST artifact, NOT linked to a version row (activate it from the Installers tab if you ever want to distribute it)`)
-    } else {
-      const platform = job.kind === 'release-aab' ? 'android-bundle' as const : 'android' as const
-      const saved = await registerDraftVersion(job, signedPath, platform, job.version)
-      job.result = {
-        kind: job.kind,
-        ...saved,
-        signature: { ok: signature.ok, status: signature.status, reason: signature.reason, tool: signature.tool },
-      }
-      pushLog(job, `[register] draft version ${platform} v${job.version} → ${saved.storageKey} (${(saved.sizeBytes / (1024 * 1024)).toFixed(1)} MB)`)
+    const platform = job.kind === 'release-aab' ? 'android-bundle' as const : 'android' as const
+    const saved = await registerDraftVersion(job, signedPath, platform, job.version)
+    job.result = {
+      kind: job.kind,
+      ...saved,
+      signature: { ok: signature.ok, status: signature.status, reason: signature.reason, tool: signature.tool },
     }
+    pushLog(job, `[register] draft version ${platform} v${job.version} → ${saved.storageKey} (${(saved.sizeBytes / (1024 * 1024)).toFixed(1)} MB)`)
 
     // ── 5. Done — the signed artifacts exist, the unsigned inbox file is garbage ──
     try { fs.unlinkSync(inboxPath) } catch { /* best-effort */ }
@@ -665,6 +627,7 @@ export function enqueueSigningJob(kind: CiArtifactKind, inboxKey: string, versio
     result: null,
   }
   signQueue.push(job)
+  attemptedInboxKeys.add(inboxKey)
   pushLog(job, `[queued] ${KIND_LABEL[kind]} — inbox ${inboxKey} (position ${signQueue.length})`)
   pumpQueue()
   return job
@@ -691,13 +654,27 @@ export function cancelSigningJob(id: string): boolean {
   return false
 }
 
-/** Scan the inbox and enqueue every parseable file (retry after a restart/failure). */
-export function processInbox(): { enqueued: number; skipped: string[] } {
+/**
+ * Scan the inbox and enqueue every parseable file (retry after a restart/failure).
+ *
+ * 0.6.158 — `force` (the admin "Process inbox" button / CI deploy-token call)
+ * re-attempts EVERYTHING, including files that already failed this process
+ * lifetime. Without force (the automatic paths) files already attempted since
+ * boot are skipped — a permanently failing file (missing toolchain/key) must
+ * not be re-run every watcher tick; it waits for a fix + an explicit retry.
+ */
+export function processInbox(force = false): { enqueued: number; skipped: string[] } {
   const enqueued: string[] = []
   const skipped: string[] = []
+  if (force) attemptedInboxKeys.clear()
+  const pending = new Set([...signQueue.map((j) => j.inboxKey), ...(activeSignJob ? [activeSignJob.inboxKey] : [])])
   for (const name of inboxFiles()) {
     const parsed = parseInboxFileName(name)
     if (!parsed) {
+      skipped.push(name)
+      continue
+    }
+    if (!force && (attemptedInboxKeys.has(name) || pending.has(name))) {
       skipped.push(name)
       continue
     }
@@ -705,6 +682,52 @@ export function processInbox(): { enqueued: number; skipped: string[] } {
     enqueued.push(name)
   }
   return { enqueued: enqueued.length, skipped }
+}
+
+// ─── Automatic inbox processing (0.6.158 — signing without manual clicks) ────
+
+/**
+ * Files auto-attempted during this process lifetime. The queue is in-memory
+ * BY DESIGN — the inbox directory is the durable state. On every boot the
+ * watcher force-processes the whole inbox once, which is exactly the rescue
+ * path for artifacts stranded by a restart (the deploy-trigger restarts the
+ * API right after the CI upload; without this the artifacts sat unsigned
+ * until an admin clicked "Process inbox").
+ */
+const attemptedInboxKeys = new Set<string>()
+
+const INBOX_WATCH_INTERVAL_MS = 45_000
+let inboxWatcherStarted = false
+
+/**
+ * Boot hook: force-process the inbox once (rescues stranded CI artifacts),
+ * then keep watching — any NEW inbox file that was not attempted this boot is
+ * enqueued automatically within one interval, so a CI upload is signed even
+ * if the enqueue-on-arrival pump was interrupted mid-boot.
+ */
+export function startSigningInboxWatcher(): void {
+  if (inboxWatcherStarted) return
+  inboxWatcherStarted = true
+  // One full rescue pass shortly after boot (DB pool + storage are warm).
+  setTimeout(() => {
+    try {
+      const res = processInbox(true)
+      if (res.enqueued > 0) {
+        console.log(`[release-signing] boot inbox sweep: enqueued ${res.enqueued} artifact(s)${res.skipped.length ? `, skipped ${res.skipped.length}` : ''}`)
+      }
+    } catch (err) {
+      console.warn('[release-signing] boot inbox sweep failed:', err instanceof Error ? err.message : err)
+    }
+  }, 5_000).unref?.()
+  // Steady-state watcher: pick up NEW uploads whose enqueue-on-arrival pump
+  // never ran (restart race, mid-boot upload). Only unattempted files.
+  const timer = setInterval(() => {
+    try {
+      if (activeSignJob || signQueue.length > 0) return // busy — next tick
+      processInbox(false)
+    } catch { /* fs hiccup — next tick */ }
+  }, INBOX_WATCH_INTERVAL_MS)
+  timer.unref?.()
 }
 
 /** Sanitized payload for GET /api/app-builds/signing-status (admin UI). */

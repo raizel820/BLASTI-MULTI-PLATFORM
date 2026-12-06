@@ -351,14 +351,6 @@ export function isGooglePlayArtifact(file: Pick<InstallerDiskFile, 'name' | 'var
   return file.variant === 'google-play' || /-google-play\.apk$/i.test(file.name);
 }
 
-/** True when this disk file is a Play-upload bundle the admin can convert. */
-export function isConvertibleBundle(file: InstallerDiskFile): boolean {
-  if (file.kind && file.kind !== 'installer') return false;
-  const platform = file.platform || file.parsed?.platform || '';
-  if (platform === 'android-bundle') return file.name.toLowerCase().endsWith('.aab');
-  return platform === '' && file.name.toLowerCase().endsWith('.aab');
-}
-
 /** The artifact's own version (server-parsed or the linked AppVersion row). */
 export function fileVersionOf(file: InstallerDiskFile): string {
   return file.parsed?.version || file.version?.version || '';

@@ -195,13 +195,6 @@ export type TranslationKeys = ArTranslationKeys
   | 'publicAppDownloadBtn' | 'publicAppDownloadDone' | 'publicAppDownloadFailed'
   | 'publicAppDownloadSelected' | 'publicAppDownloadBatchDone'
   | 'publicAppDownloadBatchFailed' | 'publicAppClearSelection'
-  | 'publicAppConvertAction' | 'publicAppConvertTitle' | 'publicAppConvertDesc'
-  | 'publicAppConvertNote' | 'publicAppConvertRunning'
-  | 'publicAppConvertStep_queued' | 'publicAppConvertStep_resolve'
-  | 'publicAppConvertStep_bundletool' | 'publicAppConvertStep_extract'
-  | 'publicAppConvertStep_register'
-  | 'publicAppConvertSuccess' | 'publicAppConvertFailed' | 'publicAppConvertCancel'
-  | 'publicAppConvertDownload' | 'publicAppConvertActivate' | 'publicAppConvertSignature'
   | 'storageDownloadBatch' | 'storageDownloadBatchStarted'
   | 'storageDownloadBatchFailed' | 'storageDownloadBatchNoFiles'
   // 0.6.148 — category landing pages + header category dropdown
@@ -267,8 +260,7 @@ export type TranslationKeys = ArTranslationKeys
   | 'ciSignStepResolve' | 'ciSignStepSign' | 'ciSignStepVerify'
   | 'ciSignStepRegister' | 'ciSignStepDone'
   | 'ciPrecheckApksigner' | 'ciPrecheckJarsigner' | 'ciPrecheckKeytool'
-  | 'ciKindReleaseApk' | 'ciKindReleaseAab' | 'ciKindGooglePlayApk'
-  | 'ciGooglePlayNote' | 'ciFlowNote'
+  | 'ciKindReleaseApk' | 'ciKindReleaseAab' | 'ciFlowNote'
   // 0.6.156 — AI manager: provider-specific credential fields + model
   // specialty filters (LLM / image / embedding / audio / video chips).
   | 'aiManagerCredentialAccountId'

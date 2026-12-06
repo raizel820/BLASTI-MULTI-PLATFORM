@@ -76,12 +76,91 @@ const ASSET_MIME_BY_EXT: Record<string, string> = {
 }
 const ASSET_EXTENSIONS = new Set(Object.keys(ASSET_MIME_BY_EXT))
 
-/** Categories allowed on templates/prompts (must mirror the landing slugs). */
-const POSTER_CATEGORIES = new Set(['doctors', 'clinics', 'lawyers', 'barbers', 'banks', 'general'])
+/**
+ * 0.6.158 — poster categories come from the AGENCY CATEGORIES MANAGER
+ * (AgencyCategory dictionary), not a hardcoded list. Templates/prompts store
+ * the dictionary SLUG (e.g. 'DOCTOR', or a custom row's slug) or the special
+ * 'general' bucket (visible to every agency). Legacy rows seeded by 0.6.157
+ * used lowercase landing slugs — the resolver below canonicalizes them and
+ * backfillPosterCategories() rewrites stored rows at boot.
+ */
 
-function safeCategory(value: unknown, fallback = 'general'): string {
-  const v = typeof value === 'string' ? value.trim().toLowerCase() : ''
-  return POSTER_CATEGORIES.has(v) ? v : fallback
+/** 0.6.157 seed slugs → built-in dictionary slugs. */
+const LEGACY_POSTER_CATEGORY_MAP: Record<string, string> = {
+  doctors: 'DOCTOR',
+  clinics: 'CLINIC',
+  lawyers: 'LAW_FIRM',
+  barbers: 'BARBER',
+  banks: 'BANK',
+}
+
+let posterCategoryCache: { slugs: Array<{ slug: string; name: string }>; at: number } | null = null
+const POSTER_CATEGORY_CACHE_MS = 30_000
+
+async function activePosterCategories(): Promise<Array<{ slug: string; name: string }>> {
+  if (posterCategoryCache && Date.now() - posterCategoryCache.at < POSTER_CATEGORY_CACHE_MS) {
+    return posterCategoryCache.slugs
+  }
+  const rows = await db.agencyCategory.findMany({
+    where: { isActive: true },
+    select: { slug: true, name: true },
+    orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+  })
+  posterCategoryCache = { slugs: rows, at: Date.now() }
+  return rows
+}
+
+/** Invalidate the cache (category CRUD keeps the resolver fresh). */
+export function invalidatePosterCategoryCache(): void {
+  posterCategoryCache = null
+}
+
+/**
+ * Resolve ANY incoming category value (dictionary slug, custom name, or a
+ * 0.6.157 legacy seed slug) to the canonical ACTIVE dictionary slug, or the
+ * `fallback` ('general' on create, the stored value on patch).
+ */
+async function safeCategory(value: unknown, fallback = 'general'): Promise<string> {
+  const raw = typeof value === 'string' ? value.trim() : ''
+  if (!raw || raw.toLowerCase() === 'general') return 'general'
+  const lower = raw.toLowerCase()
+  const cats = await activePosterCategories()
+  // Exact/case-insensitive dictionary slug or name match (the dictionary is
+  // the single source of truth).
+  const hit = cats.find((r) => r.slug.toLowerCase() === lower || r.name.toLowerCase() === lower)
+  if (hit) return hit.slug
+  // Legacy seed slug (0.6.157) → built-in dictionary slug, only if alive.
+  const legacy = LEGACY_POSTER_CATEGORY_MAP[lower]
+  if (legacy && cats.some((r) => r.slug.toLowerCase() === legacy.toLowerCase())) return legacy
+  return fallback
+}
+
+/**
+ * Boot-time backfill: canonicalize every stored PosterTemplate / preset
+ * prompt / poster category value onto the live dictionary. Idempotent —
+ * runs once per boot, touches only rows whose value actually resolves
+ * differently (0.6.157 lowercase seed rows → dictionary slugs; unknown
+ * values → 'general').
+ */
+export async function backfillPosterCategories(): Promise<void> {
+  try {
+    for (const table of ['posterTemplate', 'posterPresetPrompt'] as const) {
+      const rows = await (db[table] as typeof db.posterTemplate).findMany({
+        select: { id: true, category: true },
+      })
+      for (const row of rows) {
+        const canonical = await safeCategory(row.category, 'general')
+        if (canonical !== row.category) {
+          await (db[table] as typeof db.posterTemplate).update({
+            where: { id: row.id },
+            data: { category: canonical },
+          })
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[POSTERS] category backfill skipped:', err instanceof Error ? err.message : err)
+  }
 }
 
 function str(value: unknown, max: number): string | null {
@@ -622,7 +701,7 @@ app.post('/admin/templates', async (c) => {
     const form = await c.req.formData()
     const name = str(form.get('name') as string | null, 80)
     if (!name) return c.json({ success: false, error: 'Template name is required' }, 400)
-    const category = safeCategory(form.get('category') as string | null)
+    const category = await safeCategory(form.get('category') as string | null)
 
     let imageUrl: string | null = null
     let imageStoragePath: string | null = null
@@ -693,7 +772,7 @@ app.patch('/admin/templates/:id', async (c) => {
       const nameFr = str(form.get('nameFr') as string | null, 80)
       if (nameFr !== null) data.nameFr = nameFr
       const categoryRaw = form.get('category') as string | null
-      if (categoryRaw) data.category = safeCategory(categoryRaw, existing.category)
+      if (categoryRaw) data.category = await safeCategory(categoryRaw, existing.category)
       const layout = str(form.get('layout') as string | null, 2000)
       if (layout !== null) {
         try { JSON.parse(layout) } catch { return c.json({ success: false, error: 'layout must be valid JSON' }, 400) }
@@ -730,7 +809,7 @@ app.patch('/admin/templates/:id', async (c) => {
       if (typeof b.name === 'string' && b.name.trim()) data.name = b.name.trim().slice(0, 80)
       if (typeof b.nameAr === 'string' || b.nameAr === null) data.nameAr = b.nameAr ? String(b.nameAr).slice(0, 80) : null
       if (typeof b.nameFr === 'string' || b.nameFr === null) data.nameFr = b.nameFr ? String(b.nameFr).slice(0, 80) : null
-      if (typeof b.category === 'string') data.category = safeCategory(b.category, existing.category)
+      if (typeof b.category === 'string') data.category = await safeCategory(b.category, existing.category)
       if (typeof b.layout === 'string' || b.layout === null) {
         if (b.layout) { try { JSON.parse(b.layout) } catch { return c.json({ success: false, error: 'layout must be valid JSON' }, 400) } }
         data.layout = b.layout ?? null
@@ -793,7 +872,7 @@ app.post('/admin/prompts', async (c) => {
     const label = typeof b.label === 'object' && b.label !== null ? JSON.stringify(b.label).slice(0, 400) : null
     const preset = await db.posterPresetPrompt.create({
       data: {
-        category: safeCategory(b.category),
+        category: await safeCategory(b.category),
         prompt,
         label,
         styleHints: str(b.styleHints, 300),
@@ -817,7 +896,7 @@ app.patch('/admin/prompts/:id', async (c) => {
     const b = (body ?? {}) as Record<string, unknown>
     const data: Record<string, unknown> = {}
     if (typeof b.prompt === 'string' && b.prompt.trim().length >= 3) data.prompt = b.prompt.trim().slice(0, 600)
-    if (typeof b.category === 'string') data.category = safeCategory(b.category, existing.category)
+    if (typeof b.category === 'string') data.category = await safeCategory(b.category, existing.category)
     if (typeof b.label === 'object' && b.label !== null) data.label = JSON.stringify(b.label).slice(0, 400)
     if (b.label === null) data.label = null
     if (typeof b.styleHints === 'string' || b.styleHints === null) data.styleHints = b.styleHints ? String(b.styleHints).slice(0, 300) : null

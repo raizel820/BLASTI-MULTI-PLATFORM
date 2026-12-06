@@ -233,6 +233,9 @@ interface ServiceRow {
   serviceKey: string;
   name: { en: string; fr: string; ar: string };
   description: { en: string; fr: string; ar: string };
+  /** 0.6.158 — execution kind (chat | image); image services (poster
+   *  generation) probe through the managed IMAGE chain. */
+  kind?: 'chat' | 'image';
   enabled: boolean;
   defaultKeyId: string | null;
   defaultModel: string | null;
@@ -806,6 +809,11 @@ export function AdminAiServicesManager() {
                         <div className="flex items-center gap-2">
                           <Bot className="h-4 w-4 shrink-0 text-primary" />
                           <h3 className="truncate text-sm font-semibold">{localized(service.name)}</h3>
+                          {service.kind === 'image' && (
+                            <Badge variant="outline" className="text-[10px] border-violet-300 dark:border-violet-700 text-violet-600 dark:text-violet-300">
+                              {lang === 'ar' ? 'صور' : lang === 'fr' ? 'Images' : 'Image'}
+                            </Badge>
+                          )}
                           <Badge variant={service.enabled ? 'default' : 'secondary'} className="text-[10px]">
                             {service.enabled ? t('aiServiceEnabled') : t('aiServiceDisabled')}
                           </Badge>

@@ -37,6 +37,9 @@ import { BUILT_IN_AGENCY_CATEGORY_KEYS } from '../lib/enums'
 import { enforceRateLimit, GENERAL_RATE_LIMIT, isRateLimitError, rateLimitErrorResponse, recordSuccessfulRequest, recordFailedRequest } from '../lib/rate-limit'
 // Performance Round — eager invalidation of cached public GETs.
 import { invalidateResponseCacheTag } from '../lib/response-cache'
+// 0.6.158 — poster templates/prompts validate categories against THIS
+// dictionary (30s resolver cache); keep it fresh on every mutation.
+import { invalidatePosterCategoryCache } from './posters'
 
 const app = new Hono()
 
@@ -264,6 +267,7 @@ app.post('/', async (c) => {
 
     // Performance Round — the dictionary feeds the customer filter bar.
     invalidateResponseCacheTag('categories')
+    invalidatePosterCategoryCache()
 
     // 0.6.76 — queue the agent's SPECIALIZED terminology generation for the
     // new category ("Patient" vs "Customer" vs "Client"...). Direct creation
@@ -364,6 +368,7 @@ app.patch('/:id', async (c) => {
 
     if (clientIp) recordSuccessfulRequest(clientIp)
     invalidateResponseCacheTag('categories')
+    invalidatePosterCategoryCache()
 
     return c.json({ success: true, data: updated })
   } catch (error: unknown) {
@@ -408,6 +413,7 @@ app.delete('/:id', async (c) => {
 
     if (clientIp) recordSuccessfulRequest(clientIp)
     invalidateResponseCacheTag('categories')
+    invalidatePosterCategoryCache()
 
     return c.json({ success: true })
   } catch (error: unknown) {
@@ -465,6 +471,7 @@ app.post('/:id/specialties', async (c) => {
       })
       if (clientIp) recordSuccessfulRequest(clientIp)
       invalidateResponseCacheTag('categories')
+      invalidatePosterCategoryCache()
       return c.json({ success: true, data: specialty }, 201)
     } catch (createErr) {
       if (createErr instanceof Prisma.PrismaClientKnownRequestError && createErr.code === 'P2002') {
@@ -526,6 +533,7 @@ app.patch('/specialties/:specId', async (c) => {
 
     if (clientIp) recordSuccessfulRequest(clientIp)
     invalidateResponseCacheTag('categories')
+    invalidatePosterCategoryCache()
     return c.json({ success: true, data: specialty })
   } catch (error: unknown) {
     if (isRateLimitError(error)) {
@@ -575,6 +583,7 @@ app.delete('/specialties/:specId', async (c) => {
 
     if (clientIp) recordSuccessfulRequest(clientIp)
     invalidateResponseCacheTag('categories')
+    invalidatePosterCategoryCache()
     return c.json({ success: true })
   } catch (error: unknown) {
     if (isRateLimitError(error)) {
@@ -622,6 +631,7 @@ app.post('/:id/terms', async (c) => {
       })
       if (clientIp) recordSuccessfulRequest(clientIp)
       invalidateResponseCacheTag('categories')
+      invalidatePosterCategoryCache()
       return c.json({ success: true, data: term }, 201)
     } catch (createErr) {
       if (createErr instanceof Prisma.PrismaClientKnownRequestError && createErr.code === 'P2002') {
@@ -674,6 +684,7 @@ app.patch('/terms/:termId', async (c) => {
 
     if (clientIp) recordSuccessfulRequest(clientIp)
     invalidateResponseCacheTag('categories')
+    invalidatePosterCategoryCache()
     return c.json({ success: true, data: term })
   } catch (error: unknown) {
     if (isRateLimitError(error)) {
@@ -705,6 +716,7 @@ app.delete('/terms/:termId', async (c) => {
 
     if (clientIp) recordSuccessfulRequest(clientIp)
     invalidateResponseCacheTag('categories')
+    invalidatePosterCategoryCache()
     return c.json({ success: true })
   } catch (error: unknown) {
     if (isRateLimitError(error)) {

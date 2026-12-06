@@ -41,6 +41,7 @@ import {
   makeFilename,
   storagePathFromUrl,
 } from './storage'
+import { aiImageForService } from './ai-manager'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -85,8 +86,21 @@ export function normalizeSizeKey(size: unknown): PosterSizeKey {
   return size === 'PAPER_LANDSCAPE' || size === 'SQUARE' ? size : 'PAPER_PORTRAIT'
 }
 
-/** Category accent palette — mirrors the landing pages' color language. */
+/**
+ * Category accent palette — mirrors the landing pages' color language.
+ * 0.6.158 — keys cover BOTH the dictionary slugs (AgencyCategory manager —
+ * the canonical values on templates since the 0.6.158 backfill) AND the
+ * 0.6.157 legacy lowercase slugs; anything else gets a stable hash-picked
+ * palette entry so custom categories never fall through to one color.
+ */
 const ACCENTS: Record<string, string> = {
+  // dictionary slugs
+  DOCTOR: '#047857',
+  CLINIC: '#0369a1',
+  LAW_FIRM: '#1e3a5f',
+  BARBER: '#b45309',
+  BANK: '#0f766e',
+  // 0.6.157 legacy seed slugs (pre-backfill rows still on disk)
   doctors: '#047857',
   clinics: '#0369a1',
   lawyers: '#1e3a5f',
@@ -95,12 +109,31 @@ const ACCENTS: Record<string, string> = {
   general: '#059669',
 }
 
+/** Deterministic fallback palette for custom dictionary categories. */
+const FALLBACK_ACCENTS = ['#059669', '#0f766e', '#7c3aed', '#b45309', '#be123c', '#0e7490', '#4d7c0f']
+
+function hashString(v: string): number {
+  let h = 0
+  for (let i = 0; i < v.length; i++) h = (h * 31 + v.charCodeAt(i)) >>> 0
+  return h
+}
+
 export function accentForCategory(category: string | null | undefined): string {
-  return (category && ACCENTS[category]) || ACCENTS.general
+  if (!category) return ACCENTS.general
+  const direct = ACCENTS[category]
+  if (direct) return direct
+  return FALLBACK_ACCENTS[hashString(category) % FALLBACK_ACCENTS.length]
 }
 
 /** English activity label injected into AI prompts for better subject matter. */
 const CATEGORY_SUBJECTS: Record<string, string> = {
+  // dictionary slugs
+  DOCTOR: "a doctor's private clinic",
+  CLINIC: 'a multi-department medical clinic',
+  LAW_FIRM: 'a law office',
+  BARBER: 'a barbershop / hair salon',
+  BANK: 'a bank branch',
+  // 0.6.157 legacy seed slugs
   doctors: "a doctor's private clinic",
   clinics: 'a multi-department medical clinic',
   lawyers: 'a law office',
@@ -351,10 +384,36 @@ export function buildArtPrompt(userPrompt: string, category: string | null | und
   ].filter(Boolean).join(' ')
 }
 
+/**
+ * 0.6.158 — image generation is a MANAGED AI service: when the
+ * 'poster-generation' service is bound in the AI Services Manager (default /
+ * fallback key+model), the art comes through that chain and its health is
+ * recorded on the service row. Only when the service is NOT configured does
+ * this fall back to the bundled z-ai-web-dev-sdk platform credential
+ * (sandbox / pre-registration behavior).
+ */
 async function generateArtBuffer(prompt: string, sizeKey: PosterSizeKey): Promise<Buffer> {
+  const size = POSTER_SIZES[sizeKey].aiSize
+
+  // 1) Managed path — AI Services Manager binding owns the key + model.
+  // aiImageForService returns errors instead of throwing; the belt-and-braces
+  // catch only guards against unexpected runtime faults (treat as unmanaged).
+  const managed = await aiImageForService('poster-generation', { prompt, size }).catch(() => null)
+  if (managed?.configured) {
+    if (managed.ok && managed.b64) {
+      const buf = Buffer.from(managed.b64, 'base64')
+      if (buf.length < 1000) throw new Error('AI_IMAGE_TOO_SMALL')
+      return buf
+    }
+    // A configured-but-failed managed call is a REAL failure — do NOT
+    // silently bypass the manager with the platform credential.
+    throw new Error(managed.error || 'AI_IMAGE_MANAGED_FAILED')
+  }
+
+  // 2) Legacy platform-SDK path (poster-generation service NOT configured
+  //    in the AI Services Manager).
   const { default: ZAI } = await import('z-ai-web-dev-sdk')
   const zai = await ZAI.create()
-  const size = POSTER_SIZES[sizeKey].aiSize
   const response = await zai.images.generations.create({ prompt, size })
   const base64 = response?.data?.[0]?.base64
   if (!base64) throw new Error('AI_IMAGE_EMPTY')

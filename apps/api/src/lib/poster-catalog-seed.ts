@@ -16,8 +16,37 @@ import path from 'path'
 import { fileURLToPath } from 'url'
 import { db } from '@blasti/db'
 import { saveUpload, makeFilename } from './storage'
+import { ensureCategoryDictionary } from './ensure-category-dictionary'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
+
+/**
+ * 0.6.158 — categories are DICTIONARY slugs (AgencyCategory manager), not
+ * the 0.6.157 lowercase landing slugs. The seed resolves each legacy slug
+ * against the live dictionary (self-healed first) and falls back to the
+ * special 'general' bucket when the category does not exist yet.
+ */
+const SEED_LEGACY_MAP: Record<string, string> = {
+  doctors: 'DOCTOR',
+  clinics: 'CLINIC',
+  lawyers: 'LAW_FIRM',
+  barbers: 'BARBER',
+  banks: 'BANK',
+}
+
+async function resolveSeedCategory(legacy: string): Promise<string> {
+  if (legacy === 'general') return 'general'
+  try {
+    await ensureCategoryDictionary()
+    const rows = await db.agencyCategory.findMany({ where: { isActive: true }, select: { slug: true, name: true } })
+    const lower = legacy.toLowerCase()
+    const hit = rows.find((r) => r.slug.toLowerCase() === lower || r.name.toLowerCase() === lower)
+    if (hit) return hit.slug
+    const mapped = SEED_LEGACY_MAP[lower]
+    if (mapped && rows.some((r) => r.slug.toLowerCase() === mapped.toLowerCase())) return mapped
+  } catch { /* dictionary unavailable — fall through to general */ }
+  return 'general'
+}
 
 interface SeedTemplate {
   slug: string
@@ -137,7 +166,7 @@ export async function ensurePosterCatalogSeeded(): Promise<void> {
               name: tpl.name,
               nameAr: tpl.nameAr,
               nameFr: tpl.nameFr,
-              category: tpl.category,
+              category: await resolveSeedCategory(tpl.category),
               imageUrl: `/api/upload/file/${saved.storagePath}`,
               imageStoragePath: saved.storagePath,
               headline: tpl.headline,
@@ -159,7 +188,7 @@ export async function ensurePosterCatalogSeeded(): Promise<void> {
         try {
           await db.posterPresetPrompt.create({
             data: {
-              category: p.category,
+              category: await resolveSeedCategory(p.category),
               prompt: p.prompt,
               label: JSON.stringify(p.label),
               styleHints: p.styleHints ?? null,

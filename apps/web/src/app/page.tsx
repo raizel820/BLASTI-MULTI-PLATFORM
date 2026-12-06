@@ -35,7 +35,12 @@ import { applyAccountLanguage } from '@/lib/account-language';
 import { startBootStallReporter } from '@/lib/boot-stall-reporter';
 
 // Auth Views — lazy loaded to reduce initial compilation footprint
-const LandingPage = lazyNamed(() => import('@/components/auth/landing-page'), 'LandingPage');
+// 0.6.159 — the HOME page (#/, view 'landing') is the CLASSIC homepage again.
+// LandingNew is the modern design showcase page (#/landing-new) and is
+// reached ONLY through the home header's Explore dropdown — never merged
+// with the home page, and the home page itself never references it.
+const LandingNew = lazyNamed(() => import('@/components/landing/landing-new'), 'LandingNew');
+const LandingClassic = lazyNamed(() => import('@/components/landing/landing-classic'), 'LandingClassic');
 // 0.6.148 — public per-category marketing landing pages (#/category/<slug>)
 const CategoryLanding = lazyNamed(() => import('@/components/landing/category-landing'), 'CategoryLanding');
 // 0.6.48 — ONE unified login for every platform and account type (no role
@@ -325,7 +330,16 @@ const ViewRouter = memo(function ViewRouter() {
         {(() => {
           switch (currentView) {
             case 'landing':
-              return <LandingPage />;
+              // 0.6.159 — the home page IS the classic homepage.
+              return <LandingClassic />;
+            case 'landing-new':
+              // The modern design showcase — reached only via the home
+              // header's Explore dropdown (home-header.tsx).
+              return <LandingNew />;
+            case 'landing-classic':
+              // Legacy alias — old #/landing-classic bookmarks render the
+              // same classic home component.
+              return <LandingClassic />;
             case 'login':
               // 0.6.48 — ONE unified login for every platform and account
               // type. The component picks its layout from the REAL app shell
@@ -538,7 +552,7 @@ const ViewRouter = memo(function ViewRouter() {
             case 'category-landing':
               return <CategoryLanding />;
             default:
-              return <LandingPage />;
+              return <LandingNew />;
           }
         })()}
       </Suspense>
@@ -1117,7 +1131,12 @@ export default function Home() {
     || currentView === 'invoice-verify'
     // 0.6.148 — public category landing pages render full-screen without the
     // authed shell, for anonymous visitors AND logged-in users alike.
-    || currentView === 'category-landing';
+    || currentView === 'category-landing'
+    // 0.6.159 — the modern design showcase page is equally public (reached
+    // only via the home header's Explore dropdown).
+    || currentView === 'landing-new'
+    // Legacy alias of the classic home page.
+    || currentView === 'landing-classic';
 
   // Agency fullscreen mode bypasses sidebar + header
   if (currentView === 'agency-fullscreen' || currentView === 'agency-fullscreen-history') {
@@ -1159,7 +1178,7 @@ export default function Home() {
                 — including a phone browser — falls back to the landing page */}
             {fallbackView === 'login' ? (
               <UnifiedLoginForm />
-            ) : <LandingPage />}
+            ) : <LandingNew />}
           </motion.div>
         </AnimatePresence>
         <Toaster richColors position="top-center" />

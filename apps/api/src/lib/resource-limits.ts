@@ -6,7 +6,7 @@
  * WHY: generating release APK/AAB on the VPS used to max the CPU and the
  * serving processes (web + API + socket.io) starved while Gradle ran. The
  * build itself moved to GitHub Actions (0.6.154) — but the VPS still runs
- * SIGNING (apksigner/jarsigner) and the manual AAB→APK bundletool conversion,
+ * SIGNING (apksigner/jarsigner) — the heavy, CPU-bound server-side work;
  * and any such Java process is capable of saturating a small box for minutes.
  *
  * WHAT "reasonable limits" means here (every layer degrades gracefully):

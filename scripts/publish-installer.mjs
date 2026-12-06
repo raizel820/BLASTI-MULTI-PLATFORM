@@ -75,9 +75,11 @@ const sourceRun = String(args['run-number'] ?? process.env.BLASTI_SOURCE_RUN ?? 
 // Kinds:
 //   release-apk      — FULL-edition release APK  (signed → platform 'android')
 //   release-aab      — PLAY-edition AAB          (signed → platform 'android-bundle')
-//   google-play-apk  — universal APK built from the AAB (signed as the
-//                      "Google Play APK version" — payment TEST artifact)
-const CI_KINDS = ['release-apk', 'release-aab', 'google-play-apk'];
+//   0.6.157 — the old third kind 'google-play-apk' (bundletool AAB → universal
+//   APK conversion) is GONE: the conversion was removed from CI after it
+//   failed three releases in a row; the FULL-edition release APK covers
+//   sideload/payment testing.
+const CI_KINDS = ['release-apk', 'release-aab'];
 const ciArtifact = String(args['ci-artifact'] ?? '').trim();
 
 const fail = (msg) => {

@@ -38,25 +38,6 @@ const I18N_ADDITIONS_06147 = {
   publicAppDownloadBatchDone: 'تم تنزيل الملفات المحددة|Sélection téléchargée|Selected files downloaded',
   publicAppDownloadBatchFailed: 'فشل تنزيل الملفات المحددة|Échec du téléchargement de la sélection|Batch download failed',
   publicAppClearSelection: 'مسح التحديد|Effacer la sélection|Clear selection',
-
-  // ─── AAB → universal sideload APK conversion ──
-  publicAppConvertAction: 'AAB ← APK|AAB → APK|AAB → APK',
-  publicAppConvertTitle: 'تحويل AAB إلى APK للتثبيت الجانبي|Convertir l\u2019AAB en APK à installer directement|Convert AAB to sideload APK',
-  publicAppConvertDesc: 'تحويل حزمة Play إلى APK شامل موقّع قابل للتثبيت المباشر|Convertir le bundle Play en un APK universel signé et installable|Convert the Play bundle into a signed, installable universal APK',
-  publicAppConvertNote: 'يستخدم هذه العملية أداة Google bundletool لدمج الحزمة في APK واحد موقّع بمفتاح الإصدار نفسه — النتيجة ملف اختبار غير مرتبط بسجل إصدار: ثبّته جانبياً للتأكد مما إذا كانت ميزة (مثل الدفع داخل التطبيق) ما زالت موجودة في نسخة Play، أو فعّله صراحةً لتوزيعه.|Cet outil utilise bundletool (Google) pour fusionner le bundle en un APK signé avec la même clé de publication — le résultat est un artefact de test non lié à une version : installez-le en sideload pour vérifier si une fonctionnalité (ex. les paiements in-app) existe toujours dans l\u2019édition Play, ou activez-le explicitement pour le distribuer.|This runs Google\u2019s bundletool to merge the bundle into one APK signed with the same release key — the result is a TEST artifact not linked to a version row: sideload it to check whether a feature (e.g. in-app payments) is still present in the Play edition, or activate it explicitly to distribute it.',
-  publicAppConvertRunning: 'جارٍ التحويل…|Conversion en cours…|Converting…',
-  publicAppConvertStep_queued: 'في قائمة الانتظار|En attente|Queued',
-  publicAppConvertStep_resolve: 'التحقق من الأدوات ومفتاح التوقيع|Résolution des outils et de la clé|Resolving tools & signing key',
-  publicAppConvertStep_bundletool: 'بناء APK الشامل عبر bundletool|Construction de l\u2019APK universel (bundletool)|Building universal APK (bundletool)',
-  publicAppConvertStep_extract: 'استخراج APK من الأرشيف|Extraction de l\u2019APK de l\u2019archive|Extracting APK from archive',
-  publicAppConvertStep_register: 'حفظ الملف في مستودع التطبيقات|Enregistrement dans le magasin d\u2019artefacts|Registering into the artifact store',
-  publicAppConvertSuccess: 'اكتمل التحويل — APK جاهز للتنزيل|Conversion terminée — APK prêt à télécharger|Conversion finished — APK ready to download',
-  publicAppConvertFailed: 'فشل التحويل|Échec de la conversion|Conversion failed',
-  publicAppConvertCancel: 'إلغاء|Annuler|Cancel',
-  publicAppConvertDownload: 'تنزيل APK|Télécharger l\u2019APK|Download APK',
-  publicAppConvertActivate: 'تفعيل هذا الملف|Activer ce fichier|Activate this file',
-  publicAppConvertSignature: 'فحص التوقيع|Vérification de la signature|Signature check',
-
   // ─── Storage Manager — batch ZIP download ──
   storageDownloadBatch: 'تنزيل المحدد (ZIP)|Télécharger la sélection (ZIP)|Download selected (ZIP)',
   storageDownloadBatchStarted: 'جارٍ تنزيل {count} ملفاً كأرشيف ZIP|Téléchargement de {count} fichier(s) en ZIP|Downloading {count} file(s) as a ZIP archive',

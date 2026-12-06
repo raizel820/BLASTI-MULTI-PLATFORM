@@ -32,7 +32,6 @@ import {
   CheckCircle2,
   XCircle,
   Download,
-  Repeat,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -87,7 +86,6 @@ import {
 import { NotesInput, type NotesValue } from './notes-input';
 import { INSTALLER_PLATFORMS, isValidSemver, type InstallerPlatform } from '@/lib/admin-upload';
 import { VersionCleanerDialog } from './version-cleaner-dialog';
-import { ConvertDialog, type ConvertSource } from './convert-dialog';
 import { downloadAdminStorageFile } from '@/lib/admin-download';
 
 interface VersionForm {
@@ -206,7 +204,6 @@ export function VersionsTab() {
   const [busyId, setBusyId] = useState<string | null>(null);
   // 0.6.147 — per-row binary download + AAB → sideload APK conversion
   const [downloadId, setDownloadId] = useState<string | null>(null);
-  const [convertSource, setConvertSource] = useState<ConvertSource | null>(null);
 
   // 0.6.58 — delta self-heal state (admin repair of the hop patches)
   const [regenBusyId, setRegenBusyId] = useState<string | null>(null);
@@ -720,20 +717,6 @@ export function VersionsTab() {
                                 ) : (
                                   <Download className="h-3.5 w-3.5" />
                                 )}
-                              </Button>
-                            )}
-                            {/* 0.6.147 — AAB → sideload APK conversion (Play bundles with a binary) */}
-                            {v.platform === 'android-bundle' && v.fileStorageKey && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                className="h-8 w-8 p-0"
-                                aria-label={t('publicAppConvertAction')}
-                                title={t('publicAppConvertAction')}
-                                disabled={busy || !!busyId}
-                                onClick={() => setConvertSource({ storageKey: v.fileStorageKey as string, name: v.fileName || v.version, version: v.version })}
-                              >
-                                <Repeat className="h-3.5 w-3.5" />
                               </Button>
                             )}
                             <Button
@@ -1254,13 +1237,6 @@ export function VersionsTab() {
         }}
       />
 
-      {/* ─── 0.6.147 — AAB → universal sideload APK conversion ─── */}
-      <ConvertDialog
-        source={convertSource}
-        open={!!convertSource}
-        onOpenChange={(open) => { if (!open) setConvertSource(null); }}
-        onConverted={() => fetchAll(true)}
-      />
     </div>
   );
 }

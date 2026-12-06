@@ -128,6 +128,13 @@ export type ViewName =
   // Public + role-agnostic like invoice-verify: SEO links and shared URLs
   // must open for anonymous visitors.
   | 'category-landing'
+  // 0.6.159 — the modern design showcase page. The home page is the CLASSIC
+  // homepage ('landing' renders it); this page is reached ONLY through the
+  // home header's Explore dropdown. Public like 'landing'.
+  | 'landing-new'
+  // Legacy alias of the classic home page (old bookmarks of
+  // #/landing-classic keep working — it renders the same component).
+  | 'landing-classic'
   | 'agency-dashboard'
   | 'agency-settings'
   | 'agency-employees'
@@ -389,6 +396,10 @@ const viewHashMap: Record<ViewName, string> = {
   // #/invoice/verify/<token>. parseHashToView prefix-matches; the
   // updateHashForView guard below keeps the slug across setView calls.
   'category-landing': '#/category',
+  // 0.6.159 — modern design showcase page (exact hash, no tail to preserve).
+  'landing-new': '#/landing-new',
+  // Legacy alias — same component as 'landing'.
+  'landing-classic': '#/landing-classic',
   'agency-dashboard': '#/agency',
   'agency-settings': '#/agency/settings',
   'agency-employees': '#/agency/employees',
@@ -611,6 +622,10 @@ const VALID_VIEW_NAMES: Set<string> = new Set<string>([
   // 0.6.148 — public category landing pages (same rationale: must survive
   // persisted-state sanitization instead of bouncing anonymous visitors).
   'category-landing',
+  // 0.6.159 — modern design showcase page (same public-view rationale).
+  'landing-new',
+  // Legacy alias of the classic home page (same public-view rationale).
+  'landing-classic',
   'agency-dashboard', 'agency-settings', 'agency-employees', 'agency-profile',
   'agency-reviews', 'agency-subscription', 'agency-branches', 'agency-devices',
   'agency-analytics',

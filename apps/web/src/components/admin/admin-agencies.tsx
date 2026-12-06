@@ -3,6 +3,9 @@ import { apiFetch } from '@/lib/api-fetch';;
 
 import { useState, useEffect } from 'react';
 import { useLanguage } from '@/hooks/use-language';
+// 0.6.158 — categories come from the AGENCY CATEGORIES MANAGER dictionary
+// (live rows), never a hardcoded inline array.
+import { useAgencyCategories } from '@/hooks/use-agency-categories';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -114,17 +117,22 @@ const statusOptions = [
   { value: 'SUSPENDED', key: 'inactive' as TranslationKeys },
 ];
 
-// Task A (R-6) — the 4 product agency types (single source kept inline to
-// avoid pulling the hook store into the admin bundle).
-const categoryOptions: { value: string; key: TranslationKeys }[] = [
-  { value: 'DOCTOR', key: 'catDoctor' },
-  { value: 'CLINIC', key: 'catClinic' },
-  { value: 'LAW_FIRM', key: 'catLawFirm' },
-  { value: 'BARBER', key: 'catBarber' },
-];
+// 0.6.158 — the category list is the LIVE dictionary from the categories
+// manager (built-ins + customs, sortOrder order). Built below in the
+// component via useAgencyCategories(); labels are localized per row.
 
 export function AdminAgencies() {
   const { t, lang } = useLanguage();
+  // 0.6.158 — live agency categories (dictionary manager = single source).
+  const { categories: agencyCategoryRows } = useAgencyCategories();
+  const localizedCategoryLabel = (row: { slug: string; name: string; nameAr?: string | null; nameFr?: string | null; icon?: string | null }) => {
+    const base = lang === 'ar' ? (row.nameAr || row.name) : lang === 'fr' ? (row.nameFr || row.name) : row.name;
+    return row.icon ? `${row.icon} ${base}` : base;
+  };
+  const categoryOptions: { value: string; label: string }[] = agencyCategoryRows.map((row) => ({
+    value: row.slug,
+    label: localizedCategoryLabel(row),
+  }));
   const [agencies, setAgencies] = useState<Agency[]>([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -558,7 +566,7 @@ export function AdminAgencies() {
                     : 'bg-gray-100 dark:bg-gray-800 text-muted-foreground hover:bg-gray-200 dark:hover:bg-gray-700'
                 }`}
               >
-                {t(opt.key)}
+                {opt.label}
               </button>
             ))}
           </div>
@@ -836,7 +844,7 @@ export function AdminAgencies() {
                 <SelectContent>
                   {categoryOptions.map((opt) => (
                     <SelectItem key={opt.value} value={opt.value}>
-                      {t(opt.key)}
+                      {opt.label}
                     </SelectItem>
                   ))}
                 </SelectContent>

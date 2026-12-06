@@ -20,6 +20,7 @@ import {
   parseKeyExtra,
   validateProviderCredentials,
   isAiProviderId,
+  aiImageForService,
   type AiProviderId,
 } from '../lib/ai-manager'
 
@@ -452,6 +453,9 @@ app.get('/services', async (c) => {
         serviceKey: meta.serviceKey,
         name: meta.name,
         description: meta.description,
+        // 0.6.158 — execution kind (chat | image); the UI badges image
+        // services and the test probe branches on it.
+        kind: meta.kind ?? 'chat',
         enabled: row?.enabled ?? true,
         defaultKeyId: row?.defaultKeyId ?? null,
         defaultModel: row?.defaultModel ?? null,
@@ -539,8 +543,24 @@ app.patch('/services/:serviceKey', async (c) => {
 app.post('/services/:serviceKey/test', async (c) => {
   try {
     const serviceKey = c.req.param('serviceKey')
-    if (!KNOWN_AI_SERVICES.some((s) => s.serviceKey === serviceKey)) {
+    const meta = KNOWN_AI_SERVICES.find((s) => s.serviceKey === serviceKey)
+    if (!meta) {
       return c.json({ success: false, error: 'unknown service' }, 404)
+    }
+    // 0.6.158 — image services probe through the IMAGE chain (a chat probe
+    // against an image key would always fail).
+    if (meta.kind === 'image') {
+      const result = await aiImageForService(serviceKey, {
+        prompt: 'simple flat vector illustration of a green circle on white background, minimal, no text',
+        size: '1024x1024',
+        timeoutMs: 120_000,
+      })
+      if (!result.configured) {
+        return c.json({ success: false, error: 'service has no configured key — bind a default key first' }, 400)
+      }
+      // Don't ship the b64 payload back — the outcome + metadata are enough.
+      const { b64: _b64, ...resultMeta } = result
+      return c.json({ success: true, data: resultMeta })
     }
     const result = await aiChatForService(
       serviceKey,

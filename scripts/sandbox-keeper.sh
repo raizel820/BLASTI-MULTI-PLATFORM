@@ -34,9 +34,6 @@ KEEP_MAX_MINUTES="${KEEP_MAX_MINUTES:-0}"
 WEB_RSS_RESTART_MB="${WEB_RSS_RESTART_MB:-2700}"
 API_RSS_RESTART_MB="${API_RSS_RESTART_MB:-1100}"
 LOCK=/home/z/my-project/.sandbox-keeper.lock
-# 0.6.150 — bundletool moved out of the repo (31MB payload diet). Point the
-# API at the machine-local copy; aab-convert.ts auto-downloads when missing.
-BLASTI_BUNDLETOOL_JAR="${BLASTI_BUNDLETOOL_JAR:-/home/z/blasti-tools/bundletool-all-1.17.0.jar}"
 
 klog() { echo "$(date +%T) [keeper] $*" >> "$KLOG"; }
 
@@ -94,7 +91,7 @@ ensure_api() {
   ss -ltn 2>/dev/null | grep -q ':3003 ' && return 0
   klog "restarting api"
   pkill -f "bun --hot src/index.ts" 2>/dev/null; sleep 1
-  ( cd /home/z/my-project/apps/api && DATABASE_URL="postgresql://blasti:blasti@127.0.0.1:5432/blasti?schema=public" BLASTI_BUNDLETOOL_JAR="$BLASTI_BUNDLETOOL_JAR" nohup bun --hot src/index.ts >> $LOG 2>&1 & )
+  ( cd /home/z/my-project/apps/api && DATABASE_URL="postgresql://blasti:blasti@127.0.0.1:5432/blasti?schema=public" nohup bun --hot src/index.ts >> $LOG 2>&1 & )
   return 0
 }
 
@@ -145,7 +142,7 @@ rss_guard_api() {
   [ "$rss_mb" -ge "$API_RSS_RESTART_MB" ] || return 0
   klog "api RSS ${rss_mb}MB ≥ ${API_RSS_RESTART_MB}MB — restarting (bun --hot memory accumulation)"
   pkill -f "bun --hot src/index.ts" 2>/dev/null; sleep 1
-  ( cd /home/z/my-project/apps/api && DATABASE_URL="postgresql://blasti:blasti@127.0.0.1:5432/blasti?schema=public" BLASTI_BUNDLETOOL_JAR="$BLASTI_BUNDLETOOL_JAR" nohup bun --hot src/index.ts >> $LOG 2>&1 & )
+  ( cd /home/z/my-project/apps/api && DATABASE_URL="postgresql://blasti:blasti@127.0.0.1:5432/blasti?schema=public" nohup bun --hot src/index.ts >> $LOG 2>&1 & )
   return 0
 }
 

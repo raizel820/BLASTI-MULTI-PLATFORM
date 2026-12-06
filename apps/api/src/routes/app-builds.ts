@@ -39,15 +39,17 @@ import {
  *
  * WHERE THE ARTIFACTS ARE BUILT (the admin's question, answered in code):
  *
- *   0.6.154 — the RELEASE pair (AAB + release APK) and the converted
- *   "Google Play APK version" are built by GITHUB ACTIONS (workflow
- *   build-installers.yml → job mobile-release): web export → cap sync →
- *   gradle bundleRelease + assembleRelease + bundletool universal-APK
- *   conversion, all UNSIGNED (BLASTI_ALLOW_UNSIGNED_RELEASE=1). The change
- *   was forced by the small VPS: Gradle maxed the CPU there, the serving
- *   processes starved and a maxed build could damage a concurrent deploy.
+ *   0.6.154 — the RELEASE pair (AAB + release APK) is built by GITHUB
+ *   ACTIONS (workflow build-installers.yml): web export → cap sync →
+ *   gradle bundleRelease + assembleRelease, all UNSIGNED
+ *   (BLASTI_ALLOW_UNSIGNED_RELEASE=1). The change was forced by the small
+ *   VPS: Gradle maxed the CPU there, the serving processes starved and a
+ *   maxed build could damage a concurrent deploy.
+ *   0.6.157 — the former bundletool "Google Play APK version" conversion
+ *   was REMOVED from CI entirely (three consecutive failures); the
+ *   FULL-edition release APK covers sideload/payment testing.
  *
- *   CI uploads the three UNSIGNED binaries to POST /api/app-builds/
+ *   CI uploads the two UNSIGNED binaries to POST /api/app-builds/
  *   ci-artifacts (x-deploy-token) → they land in the SIGNING INBOX and a
  *   signing job (lib/release-signing.ts) signs them SEQUENTIALLY with the
  *   configured release key under STRICT resource limits (one pinned core,
@@ -55,8 +57,6 @@ import {
  *
  *     release-apk     → draft AppVersion platform 'android'        (FULL edition)
  *     release-aab     → draft AppVersion platform 'android-bundle' (PLAY edition)
- *     google-play-apk → bucket artifact ONLY (the payment TEST build of the
- *                       Play bundle — never auto-linked to a version row)
  *
  *   The key NEVER leaves this server — GitHub receives unsigned binaries
  *   only, and every signed artifact must pass the same signature gate the
@@ -955,12 +955,17 @@ app.post('/signing-cancel', async (c: Context) => {
  * POST /signing-process-inbox — scan the signing inbox and enqueue every
  * parseable file. Covers artifacts left behind by an API restart (the queue
  * is in-memory) or a failed signing attempt (the file is kept for retry).
- * Admin only.
+ *
+ * 0.6.158 — accepts the CI deploy token TOO (same auth tier as the artifact
+ * upload): the workflow force-processes the inbox after its uploads, so
+ * signing stays fully automatic even if the boot watcher missed a file.
+ * FORCE retry — every inbox file is re-attempted regardless of earlier
+ * failures in this process lifetime.
  */
 app.post('/signing-process-inbox', async (c: Context) => {
   try {
-    await requireAdmin(c)
-    const result = processInbox()
+    await requireAdminOrDeployToken(c)
+    const result = processInbox(true)
     return c.json({
       success: true,
       enqueued: result.enqueued,

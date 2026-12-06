@@ -174,11 +174,18 @@ export interface KnownAiService {
   serviceKey: string
   name: { en: string; fr: string; ar: string }
   description: { en: string; fr: string; ar: string }
+  /**
+   * 0.6.158 — execution kind. 'chat' services run through aiChatForService;
+   * 'image' services run through aiImageForService (image-capable providers
+   * only). The manager's "Test now" probe branches on this.
+   */
+  kind?: 'chat' | 'image'
 }
 
 export const KNOWN_AI_SERVICES: KnownAiService[] = [
   {
     serviceKey: 'translation-agent',
+    kind: 'chat',
     name: { en: 'AI Translation Agent', fr: 'Agent de traduction IA', ar: 'وكيل الترجمة الذكي' },
     description: {
       en: 'Batched translation windows + local dictionary (agency names, descriptions, services, terminology, specialty catalogs).',
@@ -188,11 +195,25 @@ export const KNOWN_AI_SERVICES: KnownAiService[] = [
   },
   {
     serviceKey: 'category-creation',
+    kind: 'chat',
     name: { en: 'Category Creation Agent', fr: 'Agent de création de catégories', ar: 'وكيل إنشاء الفئات' },
     description: {
       en: 'Creates new categories: trilingual names, emoji icon, specialized terminology and the domain specialty catalog.',
       fr: 'Crée de nouvelles catégories : noms trilingues, icône emoji, terminologie spécialisée et catalogue de spécialités.',
       ar: 'ينشئ الفئات الجديدة: الأسماء الثلاثية، أيقونة الإيموجي، المصطلحات المتخصصة وقائمة تخصصات المجال.',
+    },
+  },
+  {
+    // 0.6.158 — the AI Poster Service joins the manager (STRICT RULE: every
+    // AI service is registered here with its default/fallback key+model
+    // managed from the AI Services Manager UI).
+    serviceKey: 'poster-generation',
+    kind: 'image',
+    name: { en: 'AI Poster Generation', fr: 'Génération d’affiches IA', ar: 'توليد الملصقات بالذكاء الاصطناعي' },
+    description: {
+      en: 'Generates poster background art for the AI Poster Service (agency QR posters). Bind an image-capable key (Z.ai cogview / OpenAI images).',
+      fr: 'Génère le fond artistique des affiches du service affiches IA (affiches QR des agences). Liez une clé compatible images (Z.ai cogview / OpenAI images).',
+      ar: 'يولّد الخلفيات الفنية لملصقات الوكالات (خدمة الملصقات). اربط مفتاحاً يدعم توليد الصور (Z.ai cogview / OpenAI images).',
     },
   },
 ]
@@ -974,6 +995,150 @@ export async function aiChatForService(
         configured: true,
         ok: true,
         content: attempt.content,
+        used,
+        provider: link.provider,
+        model: link.model,
+        attempts,
+      }
+    }
+    lastError = `${used} (${link.provider} · ${link.model}): ${attempt.error}`
+  }
+
+  void recordServiceCall(serviceKey, false, lastError.slice(0, 400))
+  return { configured: true, ok: false, error: lastError, attempts }
+}
+
+// ─── IMAGE services (0.6.158 — poster generation) ─────────────────────────────
+
+export interface AiImageServiceResult {
+  configured: boolean
+  ok: boolean
+  /** Base64 PNG/JPEG payload (no data: prefix). */
+  b64?: string
+  mime?: string
+  used?: 'default' | 'fallback'
+  provider?: string
+  model?: string
+  error?: string
+  attempts?: Array<{ used: 'default' | 'fallback'; provider: string; model: string; ok: boolean; error?: string }>
+}
+
+/**
+ * Managed IMAGE call for a registered service (default → fallback), same
+ * contract as aiChatForService. Image-capable wire paths:
+ *   • ZAI          → POST {base}/images/generations  {model, prompt, size}
+ *   • OPENAI       → POST {base}/images/generations  {model, prompt, size, n:1, response_format:'b64_json'}
+ *   • others       → explicit "provider does not support image generation"
+ *                     error so the chain walks to the fallback key.
+ */
+async function aiImageAttempt(input: {
+  provider: AiProviderId
+  apiKey: string
+  extra: Record<string, string>
+  baseUrl: string
+  model: string
+  prompt: string
+  size?: string
+  timeoutMs?: number
+}): Promise<{ ok: boolean; b64?: string; mime?: string; error?: string }> {
+  const { provider, apiKey, extra, baseUrl, model, prompt } = input
+  const size = input.size || '1024x1024'
+  // 0.6.158 — the service binding may carry a TEXT model id (linkOf falls
+  // back to the provider's first static chat model). Normalize onto the
+  // provider's IMAGE model family so a chat-model binding still generates.
+  const IMAGE_MODEL_RE = /cogview|image|dall|flux|stable-?diffusion|sd3/i
+  const effectiveModel = IMAGE_MODEL_RE.test(model)
+    ? model
+    : provider === 'ZAI'
+      ? 'cogview-3-flash'
+      : provider === 'OPENAI'
+        ? 'gpt-image-1'
+        : model
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), input.timeoutMs ?? 180_000)
+  try {
+    if (provider === 'ZAI') {
+      const res = await fetch(`${baseUrl}/images/generations`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({ model: effectiveModel, prompt, size }),
+        signal: controller.signal,
+      })
+      const body = (await res.json().catch(() => null)) as { data?: Array<{ b64_json?: string; base64?: string; url?: string }>; error?: { message?: string } | string } | null
+      if (!res.ok || !body) {
+        const msg = typeof body?.error === 'string' ? body.error : (body?.error as { message?: string })?.message || `HTTP ${res.status}`
+        return { ok: false, error: msg }
+      }
+      const item = body.data?.[0]
+      if (item?.b64_json || item?.base64) return { ok: true, b64: (item.b64_json || item.base64) as string, mime: 'image/png' }
+      if (item?.url) {
+        const imgRes = await fetch(item.url, { signal: controller.signal })
+        if (!imgRes.ok) return { ok: false, error: `artifact download failed (HTTP ${imgRes.status})` }
+        const buf = Buffer.from(await imgRes.arrayBuffer())
+        return { ok: true, b64: buf.toString('base64'), mime: imgRes.headers.get('content-type') || 'image/png' }
+      }
+      return { ok: false, error: 'image response contained no data' }
+    }
+    if (provider === 'OPENAI') {
+      const res = await fetch(`${baseUrl}/images/generations`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({ model: effectiveModel, prompt, size, n: 1, response_format: 'b64_json' }),
+        signal: controller.signal,
+      })
+      const body = (await res.json().catch(() => null)) as { data?: Array<{ b64_json?: string }>; error?: { message?: string } } | null
+      if (!res.ok || !body) return { ok: false, error: body?.error?.message || `HTTP ${res.status}` }
+      const b64 = body.data?.[0]?.b64_json
+      return b64 ? { ok: true, b64, mime: 'image/png' } : { ok: false, error: 'image response contained no data' }
+    }
+    return { ok: false, error: `${provider} does not support image generation — bind a ZAI or OPENAI image key` }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    return { ok: false, error: /abort/i.test(msg) ? 'image generation timed out' : msg }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * ONE managed image call for a registered image service (poster-generation):
+ * default (key+model) first, on ANY failure the fallback. Writes the outcome
+ * back onto the service row for the manager's health line.
+ */
+export async function aiImageForService(
+  serviceKey: string,
+  opts: { prompt: string; size?: string; timeoutMs?: number },
+): Promise<AiImageServiceResult> {
+  const runtime = await getAiServiceRuntime(serviceKey)
+  if (!runtime.configured) {
+    return { configured: false, ok: false, error: 'service not configured' }
+  }
+
+  const attempts: NonNullable<AiImageServiceResult['attempts']> = []
+  const links: Array<{ used: 'default' | 'fallback'; link: AiServiceChainLink }> = []
+  if (runtime.default) links.push({ used: 'default', link: runtime.default })
+  if (runtime.fallback) links.push({ used: 'fallback', link: runtime.fallback })
+
+  let lastError = 'no usable key'
+  for (const { used, link } of links) {
+    const attempt = await aiImageAttempt({
+      provider: link.provider,
+      apiKey: link.apiKey,
+      extra: link.extra,
+      baseUrl: link.baseUrl,
+      model: link.model,
+      prompt: opts.prompt,
+      size: opts.size,
+      timeoutMs: opts.timeoutMs,
+    })
+    attempts.push({ used, provider: link.provider, model: link.model, ok: attempt.ok, error: attempt.error })
+    if (attempt.ok) {
+      void recordServiceCall(serviceKey, true, `ok via ${used} (${link.provider} · ${link.model})`)
+      return {
+        configured: true,
+        ok: true,
+        b64: attempt.b64,
+        mime: attempt.mime,
         used,
         provider: link.provider,
         model: link.model,

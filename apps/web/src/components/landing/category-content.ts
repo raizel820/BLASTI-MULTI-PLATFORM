@@ -19,7 +19,7 @@
  *   - `beforeAfter` renders the zip's scene-1 comparison: a rose-tinted
  *     "problem / before" card with its photo, an emerald-tinted "fix / after"
  *     card with its photo, and the per-category animated GIF story, all
- *     served from public/landing/dz/ (images) and public/landing/dz/gifs/.
+ *     served from public/landing/dz/ (images) and public/landing/dz/gifs/ (MP4).
  *
  * Slugs map onto the AgencyCategory dictionary:
  *   doctors → DOCTOR    clinics → CLINIC    lawyers → LAW_FIRM
@@ -79,7 +79,7 @@ export interface CategoryScenarioChapter {
  * Design-package refresh — the zip's "one day, before vs after" story block
  * (scene 1 comparison): a rose-tinted problem card with its photo, an
  * emerald-tinted solution card with its photo, and the per-category animated
- * GIF story. Assets live under public/landing/dz/ and public/landing/dz/gifs/
+ * story VIDEO (MP4). Assets live under public/landing/dz/ and public/landing/dz/gifs/
  * (copied verbatim from the design package, unrenamed).
  */
 export interface CategoryBeforeAfter {
@@ -97,8 +97,9 @@ export interface CategoryBeforeAfter {
   fixText: L;
   /** /landing/dz/<slug>-after.jpg */
   fixImg: string;
-  /** /landing/dz/gifs/<slug>-story.gif */
-  gif: string;
+  /** /landing/dz/gifs/<slug>-story.mp4 (0.6.157 — the 2.4MB GIFs were
+   * recompressed to ~250KB H.264 MP4s to keep the repo download under 40MB) */
+  storyVideo: string;
 }
 
 export interface CategoryLandingDef {
@@ -336,7 +337,7 @@ const DOCTORS: CategoryLandingDef = {
       en: 'Booking opens automatically at the time you set: the patient takes their number from the couch and your clinic welcomes its first patient in a calm, organized flow.',
     },
     fixImg: '/landing/dz/doctors-after.jpg',
-    gif: '/landing/dz/gifs/doctors-story.gif',
+    storyVideo: '/landing/dz/gifs/doctors-story.mp4',
   },
   scenario: [
     {
@@ -593,7 +594,7 @@ const CLINICS: CategoryLandingDef = {
       en: 'The patient scans the QR at the door or books ahead, picks their service (lab / imaging / consultation) and gets a ticket instantly.',
     },
     fixImg: '/landing/dz/clinics-after.jpg',
-    gif: '/landing/dz/gifs/clinics-story.gif',
+    storyVideo: '/landing/dz/gifs/clinics-story.mp4',
   },
   scenario: [
     {
@@ -850,7 +851,7 @@ const LAWYERS: CategoryLandingDef = {
       en: 'Clients see your open reception hours through your office link and book a slot in seconds, with instant confirmation.',
     },
     fixImg: '/landing/dz/lawyers-after.jpg',
-    gif: '/landing/dz/gifs/lawyers-story.gif',
+    storyVideo: '/landing/dz/gifs/lawyers-story.mp4',
   },
   scenario: [
     {
@@ -1107,7 +1108,7 @@ const BARBERS: CategoryLandingDef = {
       en: 'From his phone the client sees just 3 people ahead, books his turn and keeps hanging out with his friends instead of going to your competitor.',
     },
     fixImg: '/landing/dz/barbers-after.jpg',
-    gif: '/landing/dz/gifs/barbers-story.gif',
+    storyVideo: '/landing/dz/gifs/barbers-story.mp4',
   },
   scenario: [
     {
@@ -1364,7 +1365,7 @@ const BANKS: CategoryLandingDef = {
       en: 'The citizen picks the transaction type from their phone or via the entry QR (withdrawal, deposit, account opening, exchange) and gets their number instantly.',
     },
     fixImg: '/landing/dz/banks-after.jpg',
-    gif: '/landing/dz/gifs/banks-story.gif',
+    storyVideo: '/landing/dz/gifs/banks-story.mp4',
   },
   scenario: [
     {

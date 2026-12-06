@@ -31,6 +31,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { resolveJavaHome, resolveKeytool, resolveAndroidSdk } from './android-env'
+import { readSigningConfig } from './signing-config'
 
 export interface SignatureCheckResult {
   ok: boolean
@@ -91,10 +92,35 @@ interface KeystoreInfo {
 /**
  * WHICH keystore signs release builds? Mirrors apps/mobile/android/app/
  * build.gradle precedence EXACTLY: uploaded key → CI env key → stable key.
+ *
+ * 0.6.159 — the UPLOADED key now resolves through the hardened v2 config
+ * (readSigningConfig — AES-256-GCM passwords in ~/.blasti/signing), the SAME
+ * chain the release-signing pipeline signs with. Previously this function
+ * could only read the LEGACY plaintext config, so when the uploaded key was
+ * stored hardened it silently fell through to the committed stable p12 — the
+ * verify gate then rejected every CI artifact signed with the uploaded key as
+ * "SIGNED WITH THE WRONG KEY" (the 0.6.157/0.6.158 release-apk/aab signing
+ * failures). The signer and the gate now ALWAYS evaluate the same key.
  */
 export function activeKeystoreInfo(repoRoot?: string): KeystoreInfo | null {
   const androidDir = path.join(repoRoot || process.cwd(), 'apps', 'mobile', 'android')
   const envPass = String(process.env.BLASTI_KEYSTORE_PASSWORD || '')
+
+  // 0) Uploaded app-signing key via the hardened v2 config (absolute path
+  //    OUTSIDE the repo, encrypted passwords) — precedence matches
+  //    resolveSigningMaterial() in lib/release-signing.ts.
+  try {
+    const hardened = readSigningConfig()
+    if (hardened && fs.existsSync(hardened.keystorePath) && hardened.secrets.storePassword) {
+      return {
+        file: hardened.keystorePath,
+        pass: hardened.secrets.storePassword,
+        alias: hardened.config.keyAlias || 'blasti',
+        storeType: hardened.config.storeType || 'PKCS12',
+        source: 'uploaded app-signing key (hardened config)',
+      }
+    }
+  } catch { /* fall through to the legacy chains */ }
 
   // 1) CI/env keystore
   const envPath = String(process.env.BLASTI_KEYSTORE_PATH || '').trim()
@@ -110,10 +136,14 @@ export function activeKeystoreInfo(repoRoot?: string): KeystoreInfo | null {
       }
     }
   }
-  // 2) Uploaded keystore (blasti-release-signing.json)
+  // 2) Uploaded keystore (LEGACY plaintext blasti-release-signing.json — the
+  //    v2/hardened config was already consumed by branch 0 above; a hardened
+  //    config reaching this branch means its secrets could NOT be decrypted,
+  //    and using its ciphertext as a password would only confuse keytool).
   try {
     const cfg = JSON.parse(fs.readFileSync(path.join(androidDir, 'blasti-release-signing.json'), 'utf8'))
-    if (cfg && cfg.storeFile) {
+    const isHardened = typeof cfg?.storePasswordEnc === 'string'
+    if (cfg && cfg.storeFile && !isHardened) {
       const abs = path.resolve(androidDir, String(cfg.storeFile))
       if (fs.existsSync(abs)) {
         const pass = String(cfg.storePassword || '').trim() || envPass

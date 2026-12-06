@@ -35,14 +35,6 @@ import {
   type BucketFile,
 } from '../lib/app-version-layout'
 import { migrateAppVersionsLayout } from '../lib/app-version-storage-migrate'
-// 0.6.147 — AAB → universal sideload APK conversion (bundletool jobs)
-import {
-  activeConvertJob,
-  cancelBundleConversion,
-  convertJobPayload,
-  getConvertJob,
-  startBundleConversion,
-} from '../lib/aab-convert'
 // 0.6.59 — the running API's version for the delta-health report
 const API_VERSION = (
   JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf-8')) as { version?: string }
@@ -2198,81 +2190,6 @@ app.post('/migrate-layout', async (c) => {
 })
 
 // ─── AAB → universal sideload APK conversion (0.6.147) ──────────────────────
-//
-// The Play-upload bundle (.aab, platform 'android-bundle') is NOT installable
-// outside Google Play. To TEST whether a Play build still carries a feature
-// (e.g. the in-app payment module that PLAY edition strips), the admin can
-// merge the bundle into ONE signed universal APK with Google's bundletool
-// (see lib/aab-convert.ts) and sideload it:
-//
-//   POST /convert-bundle { storageKey }   → starts the job (ONE at a time)
-//   GET  /convert-status                  → active/last job + running flag
-//   GET  /convert-jobs/:id                → poll a job (status/step/log)
-//   POST /convert-jobs/:id/cancel         → kill a running conversion
-//
-// The result lands in mobile/release/apk/ as android-<version>-<ts>-universal-
-// sideload.apk — a TEST artifact deliberately NOT linked to an AppVersion row
-// (publishing it over the real release APK stays an explicit activate action).
-
-app.post('/convert-bundle', async (c) => {
-  try {
-    const caller = await requireAdmin(c)
-    const body = await c.req.json().catch(() => ({}))
-    const storageKey = typeof body?.storageKey === 'string' ? body.storageKey.trim() : ''
-    const started = startBundleConversion(storageKey, caller.id)
-    if (!started.ok) {
-      return c.json({ success: false, error: started.error }, started.status as any)
-    }
-    const job = getConvertJob(started.jobId)
-    return c.json({ success: true, jobId: started.jobId, job: job ? convertJobPayload(job) : null })
-  } catch (error: unknown) {
-    const err = authErrorResponse(error)
-    return c.json({ success: err.success, error: err.error }, err.status as any)
-  }
-})
-
-app.get('/convert-status', async (c) => {
-  try {
-    await requireAdmin(c)
-    const job = activeConvertJob()
-    return c.json({
-      success: true,
-      running: !!job && job.status === 'running',
-      job: job ? convertJobPayload(job) : null,
-    })
-  } catch (error: unknown) {
-    const err = authErrorResponse(error)
-    return c.json({ success: err.success, error: err.error }, err.status as any)
-  }
-})
-
-app.get('/convert-jobs/:id', async (c) => {
-  try {
-    await requireAdmin(c)
-    const job = getConvertJob(c.req.param('id'))
-    if (!job) {
-      return c.json({ success: false, error: 'Conversion job not found (jobs live only for the current server process)' }, 404)
-    }
-    return c.json({ success: true, job: convertJobPayload(job) })
-  } catch (error: unknown) {
-    const err = authErrorResponse(error)
-    return c.json({ success: err.success, error: err.error }, err.status as any)
-  }
-})
-
-app.post('/convert-jobs/:id/cancel', async (c) => {
-  try {
-    await requireAdmin(c)
-    const cancelled = cancelBundleConversion(c.req.param('id'))
-    if (!cancelled) {
-      return c.json({ success: false, error: 'No running conversion with this id' }, 404)
-    }
-    return c.json({ success: true })
-  } catch (error: unknown) {
-    const err = authErrorResponse(error)
-    return c.json({ success: err.success, error: err.error }, err.status as any)
-  }
-})
 
 // ─── POST /app-versions/check-update — Public endpoint for apps to check for updates
 

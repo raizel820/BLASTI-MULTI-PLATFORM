@@ -6,9 +6,9 @@ import type { TranslationKeys } from './ar';
  *
  * User request: "generating release apk and aab files on the vps server put a
  * big load on the server and might damage the build when cpu usage is maxed".
- * The release APK + Play AAB + the converted "Google Play APK version" are
- * now built UNSIGNED by CI (build-installers.yml → job mobile-release) and
- * the server only SIGNS the incoming artifacts (lib/release-signing.ts) under
+ * The release APK + Play AAB are now built UNSIGNED by CI
+ * (build-installers.yml) and the server only SIGNS the incoming artifacts
+ * (lib/release-signing.ts) under
  * strict CPU/IO limits. The old "Build on server" card in App Signing became
  * the CI-build + signing-queue panel below.
  *
@@ -41,8 +41,6 @@ const I18N_ADDITIONS_06154 = {
   ciPrecheckKeytool: 'أداة keytool (JDK)|Outil keytool (JDK)|keytool tool (JDK)',
   ciKindReleaseApk: 'APK release (النسخة الكاملة)|APK release (édition complète)|Release APK (full edition)',
   ciKindReleaseAab: 'حزمة Play (AAB)|Bundle Play (AAB)|Play bundle (AAB)',
-  ciKindGooglePlayApk: 'نسخة Google Play APK|Version Google Play APK|Google Play APK version',
-  ciGooglePlayNote: 'نسخة Google Play APK مبنية من حزمة Play نفسها (الدفع داخل التطبيق مُستبعد حسب سياسة Google Play) — ملف اختبار غير مرتبط بسجل إصدار: ثبّته جانبياً لاختبار ميزة الدفع، أو فعّله صراحةً من تبويب المثبّتات إذا أردت توزيعه.|APK « Google Play » construit depuis le bundle Play lui-même (paiements in-app exclus par la politique Google Play) — artefact de test non lié à une version : installez-le en sideload pour tester les paiements, ou activez-le explicitement depuis l\u2019onglet Installateurs.|The Google Play APK version is built FROM the Play bundle itself (in-app payments excluded per Google Play policy) — a TEST artifact not linked to a version row: sideload it to test payments, or activate it explicitly from the Installers tab.',
   ciFlowNote: 'المسار: GitHub Actions يبني → يرفع الملفات غير الموقّعة إلى الخادم → الخادم يوقّعها بالترتيب وحدود موارد → تظهر المسودات في تبويب المثبّتات للتنشيط.|Flux : GitHub Actions construit → téléverse les fichiers non signés → le serveur les signe en file avec limites de ressources → les brouillons apparaissent dans l\u2019onglet Installateurs pour activation.|Flow: GitHub Actions builds → uploads unsigned → the server signs them sequentially under resource limits → drafts appear in the Installers tab for activation.',
 } as const;
 

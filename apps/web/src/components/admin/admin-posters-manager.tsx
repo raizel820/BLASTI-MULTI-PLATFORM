@@ -33,6 +33,9 @@
 import { useState, useEffect, useCallback } from 'react';
 import { apiFetch } from '@/lib/api-fetch';
 import { useLanguage } from '@/hooks/use-language';
+// 0.6.158 — categories are imported from the AGENCY CATEGORIES MANAGER
+// (live dictionary), never hardcoded.
+import { useAgencyCategories, type AgencyCategoryRow } from '@/hooks/use-agency-categories';
 import type { TranslationKeys } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -91,13 +94,32 @@ import { getProxiedUrl } from '@/lib/utils';
 
 // ─── Types (mirror apps/api routes/posters.ts admin payloads) ────────────────
 
-type PosterCategory = 'doctors' | 'clinics' | 'lawyers' | 'barbers' | 'banks' | 'general';
+/**
+ * 0.6.158 — poster categories are DICTIONARY slugs from the agency
+ * categories manager (e.g. 'DOCTOR' or a custom row's slug) plus the
+ * special 'general' bucket. The pickers below render the LIVE dictionary
+ * (useAgencyCategories) — no hardcoded category arrays anywhere.
+ */
 
-const POSTER_CATEGORIES: PosterCategory[] = ['doctors', 'clinics', 'lawyers', 'barbers', 'banks', 'general'];
-
-/** Plain Latin labels for the landing slugs + the trilingual catGeneral. */
-function categoryLabel(cat: string, t: (key: TranslationKeys) => string): string {
+/**
+ * Localized label for a stored category value:
+ * 'general' → the trilingual catGeneral key; a dictionary slug/name → the
+ * row's localized name (+ emoji icon); anything else (legacy seed slugs on
+ * not-yet-backfilled rows) → prettified as-is.
+ */
+function categoryLabel(
+  cat: string,
+  t: (key: TranslationKeys) => string,
+  categories: AgencyCategoryRow[],
+  lang: string,
+): string {
   if (cat === 'general') return t('catGeneral');
+  const lower = cat.toLowerCase();
+  const row = categories.find((r) => r.slug.toLowerCase() === lower || r.name.toLowerCase() === lower);
+  if (row) {
+    const localized = lang === 'ar' ? (row.nameAr || row.name) : lang === 'fr' ? (row.nameFr || row.name) : row.name;
+    return row.icon ? `${row.icon} ${localized}` : localized;
+  }
   return cat.charAt(0).toUpperCase() + cat.slice(1);
 }
 
@@ -251,6 +273,8 @@ function PosterStatCard({ icon: Icon, label, value, tone }: {
 
 export function AdminPostersManager() {
   const { t, lang } = useLanguage();
+  // 0.6.158 — the LIVE agency-categories dictionary drives both pickers.
+  const { categories: agencyCategories } = useAgencyCategories();
 
   // ── Catalog data ──
   const [templates, setTemplates] = useState<PosterTemplate[]>([]);
@@ -274,7 +298,7 @@ export function AdminPostersManager() {
   const [tplName, setTplName] = useState('');
   const [tplNameAr, setTplNameAr] = useState('');
   const [tplNameFr, setTplNameFr] = useState('');
-  const [tplCategory, setTplCategory] = useState<PosterCategory>('general');
+  const [tplCategory, setTplCategory] = useState<string>('general');
   const [tplHeadline, setTplHeadline] = useState('');
   const [tplSortOrder, setTplSortOrder] = useState('0');
   const [tplIsActive, setTplIsActive] = useState(true);
@@ -290,7 +314,7 @@ export function AdminPostersManager() {
   const [promptLabelEn, setPromptLabelEn] = useState('');
   const [promptText, setPromptText] = useState('');
   const [promptStyleHints, setPromptStyleHints] = useState('');
-  const [promptCategory, setPromptCategory] = useState<PosterCategory>('general');
+  const [promptCategory, setPromptCategory] = useState<string>('general');
   const [promptSortOrder, setPromptSortOrder] = useState('0');
   const [promptIsActive, setPromptIsActive] = useState(true);
   const [promptSaving, setPromptSaving] = useState(false);
@@ -392,7 +416,9 @@ export function AdminPostersManager() {
     setTplName(tpl.name);
     setTplNameAr(tpl.nameAr || '');
     setTplNameFr(tpl.nameFr || '');
-    setTplCategory((POSTER_CATEGORIES.includes(tpl.category as PosterCategory) ? tpl.category : 'general') as PosterCategory);
+    // Stored values are canonical dictionary slugs since the 0.6.158 backfill;
+    // keep whatever the row holds (the API resolver re-validates on save).
+    setTplCategory(tpl.category || 'general');
     setTplHeadline(tpl.headline || '');
     setTplSortOrder(String(tpl.sortOrder ?? 0));
     setTplIsActive(tpl.isActive);
@@ -506,7 +532,7 @@ export function AdminPostersManager() {
     setPromptLabelEn(label?.en || '');
     setPromptText(row.prompt);
     setPromptStyleHints(row.styleHints || '');
-    setPromptCategory((POSTER_CATEGORIES.includes(row.category as PosterCategory) ? row.category : 'general') as PosterCategory);
+    setPromptCategory(row.category || 'general');
     setPromptSortOrder(String(row.sortOrder ?? 0));
     setPromptIsActive(row.isActive);
     setPromptDialogOpen(true);
@@ -773,7 +799,7 @@ export function AdminPostersManager() {
                       )}
                       <div className="absolute inset-x-0 top-0 flex items-start justify-between gap-1 p-2">
                         <Badge variant="outline" className="border-white/40 bg-black/45 text-white text-[10px] backdrop-blur-sm">
-                          {categoryLabel(tpl.category, t)}
+                          {categoryLabel(tpl.category, t, agencyCategories, lang)}
                         </Badge>
                         <Badge
                           className={`text-[10px] ${tpl.isActive ? 'bg-emerald-600/90 text-white' : 'bg-black/45 text-gray-200 backdrop-blur-sm'}`}
@@ -882,7 +908,7 @@ export function AdminPostersManager() {
                       {row.prompt}
                     </p>
                     <Badge variant="outline" className="text-[10px] text-muted-foreground">
-                      {categoryLabel(row.category, t)}
+                      {categoryLabel(row.category, t, agencyCategories, lang)}
                     </Badge>
                     <Switch
                       checked={row.isActive}
@@ -1123,13 +1149,18 @@ export function AdminPostersManager() {
             </div>
             <div>
               <Label htmlFor="poster-tpl-cat">{t('posterAdminCategory')}</Label>
-              <Select value={tplCategory} onValueChange={(v) => setTplCategory(v as PosterCategory)}>
+              <Select value={tplCategory} onValueChange={(v) => setTplCategory(v)}>
                 <SelectTrigger id="poster-tpl-cat" className="h-11 min-h-[44px] w-full rounded-xl">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent>
-                  {POSTER_CATEGORIES.map((cat) => (
-                    <SelectItem key={cat} value={cat}>{categoryLabel(cat, t)}</SelectItem>
+                <SelectContent className="max-h-72">
+                  {/* 0.6.158 — the LIVE agency-categories dictionary (manager =
+                      single source of truth) + the poster-only 'general' bucket. */}
+                  <SelectItem value="general">{t('catGeneral')}</SelectItem>
+                  {agencyCategories.map((row) => (
+                    <SelectItem key={row.id} value={row.slug}>
+                      {categoryLabel(row.slug, t, agencyCategories, lang)}
+                    </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
@@ -1285,13 +1316,17 @@ export function AdminPostersManager() {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <Label htmlFor="poster-prm-cat">{t('posterAdminCategory')}</Label>
-                <Select value={promptCategory} onValueChange={(v) => setPromptCategory(v as PosterCategory)}>
+                <Select value={promptCategory} onValueChange={(v) => setPromptCategory(v)}>
                   <SelectTrigger id="poster-prm-cat" className="h-11 min-h-[44px] w-full rounded-xl">
                     <SelectValue />
                   </SelectTrigger>
-                  <SelectContent>
-                    {POSTER_CATEGORIES.map((cat) => (
-                      <SelectItem key={cat} value={cat}>{categoryLabel(cat, t)}</SelectItem>
+                  <SelectContent className="max-h-72">
+                    {/* 0.6.158 — the LIVE agency-categories dictionary. */}
+                    <SelectItem value="general">{t('catGeneral')}</SelectItem>
+                    {agencyCategories.map((row) => (
+                      <SelectItem key={row.id} value={row.slug}>
+                        {categoryLabel(row.slug, t, agencyCategories, lang)}
+                      </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>

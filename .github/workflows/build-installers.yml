@@ -19,22 +19,24 @@ name: Build Installers
 #     next build → service restarts). No waiting for the periodic
 #     blasti-watcher.timer — that timer stays armed as a fallback only.
 #
-# 0.6.154 — THE MOBILE RELEASE TRIO MOVED OFF THE VPS (jobs mobile-release-aab,
-#   mobile-release-apk, mobile-google-play-apk — three DEDICATED jobs, same
-#   pattern as desktop-exe / mobile-apk, so each stage is isolated and pinpointed
-#   in the Actions UI; the AAB and the APK build in PARALLEL):
+# 0.6.154 — THE MOBILE RELEASE PAIR MOVED OFF THE VPS (jobs mobile-release-aab,
+#   mobile-release-apk — two DEDICATED jobs, same pattern as desktop-exe /
+#   mobile-apk, so each stage is isolated and pinpointed in the Actions UI;
+#   the AAB and the APK build in PARALLEL):
 #   generating the release APK + AAB on the VPS maxed its CPU and could
 #   damage a concurrent deploy. GitHub Actions now builds, UNSIGNED:
 #     • BLASTI-v<version>-release.aab      PLAY edition (in-app payments
 #       stripped per Google Play policy) — gradle bundleRelease
 #     • BLASTI-v<version>-release.apk      FULL edition (payments enabled) —
 #       gradle assembleRelease
-#     • BLASTI-v<version>-google-play.apk  the "Google Play APK version":
-#       bundletool --mode=universal converts the Play AAB into one installable
-#       APK so the stripped payment module can be TESTED on a device
-#   The committed stable keystore is HIDDEN in that job (no Gradle signing
+#   0.6.157 — the third member of the old trio, the bundletool AAB →
+#   universal "Google Play APK" conversion, was REMOVED entirely: it failed
+#   three releases in a row (0.6.154 Maven-Central 404, 0.6.155/0.6.156
+#   "no main manifest attribute" from the Google Maven thin library jar) and
+#   the FULL-edition release APK already covers sideload/payment testing.
+#   The committed stable keystore is HIDDEN in those jobs (no Gradle signing
 #   source → unsigned artifacts; gradle.js allows it via
-#   BLASTI_ALLOW_UNSIGNED_RELEASE=1). The VPS signs all three afterwards:
+#   BLASTI_ALLOW_UNSIGNED_RELEASE=1). The VPS signs both afterwards:
 #   publish-to-vps pushes them to POST /api/app-builds/ci-artifacts → the
 #   signing inbox → a resource-limited signing job (lib/release-signing.ts)
 #   signs with the configured release key (taskset to one core, nice 19,
@@ -467,99 +469,14 @@ jobs:
           path: installer/mobile-release/apk/*.apk
           retention-days: 30
           if-no-files-found: error
-
-  # ─────────────────────────────────────────────────────────────────────────
-  # 0.6.154 — JOB 3/3: the "GOOGLE PLAY APK VERSION". bundletool merges the
-  # unsigned Play AAB into ONE installable universal APK so the admin can
-  # sideload it and TEST whether the payment module is gone from the Play
-  # edition (it is, by design). Its own job: a bundletool/URL failure can
-  # never take the AAB/APK builds down with it.
-  mobile-google-play-apk:
-    name: Google-Play universal APK (Play AAB → bundletool, unsigned)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    # Needs the Play AAB artifact — skipped when that build failed or a
-    # desktop-only manual run was requested.
-    needs: [mobile-release-aab]
-    if: (github.event_name == 'push' || inputs.targets != 'desktop-only') && needs.mobile-release-aab.result == 'success'
-    steps:
-      - uses: actions/checkout@v5
-
-      # bundletool is a Java tool — JDK 21 (same runtime family as the builds).
-      - name: Setup JDK 21
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Download the unsigned Play AAB
-        uses: actions/download-artifact@v4
-        with:
-          name: mobile-release-aab
-          path: installer/mobile-release/aab
-
-      # The RUNNABLE bundletool ("bundletool-all-*.jar", 31MB fat jar with a
-      # Main-Class) is only published on GitHub Releases. Google Maven /
-      # repo1.maven.org host the thin LIBRARY jar under the same coordinates —
-      # it downloads fine but `java -jar` dies with "no main manifest
-      # attribute" (that exact failure burned the 0.6.155/0.6.156 runs).
-      # The step fails fast if the manifest check below catches a thin jar.
-      # No --ks is passed: bundletool signs with an ephemeral debug key — the
-      # VPS RE-SIGNS this APK with the release key (apksigner replaces the
-      # signature), so the artifact stays a CI-local throwaway signature only.
-      - name: Convert the Play AAB → universal Google-Play APK (bundletool)
-        run: |
-          set -e
-          VERSION="$(node -p "require('./apps/mobile/package.json').version.split('-')[0]")"
-          echo "RELEASE_VERSION=${VERSION}" >> "$GITHUB_ENV"
-          AAB="BLASTI-v${VERSION}-release.aab"
-          if [ ! -f "installer/mobile-release/aab/$AAB" ]; then
-            echo "::error::$AAB not found in the mobile-release-aab artifact — the AAB build job did not produce it."
-            ls -la installer/mobile-release/aab || true
-            exit 1
-          fi
-          BUNDLETOOL_URL="https://github.com/google/bundletool/releases/download/1.17.0/bundletool-all-1.17.0.jar"
-          curl -fsSL --retry 3 -o bundletool.jar "$BUNDLETOOL_URL"
-          # Sanity gate: the runnable fat jar declares a Main-Class. A thin
-          # library jar (Google Maven / Maven Central) does not — abort here
-          # with a loud, actionable message instead of the cryptic
-          # "no main manifest attribute" from java -jar.
-          if ! unzip -p bundletool.jar META-INF/MANIFEST.MF | tr -d '\r' | grep -q 'Main-Class:'; then
-            echo "::error::Downloaded bundletool.jar has no Main-Class — got the thin library jar instead of the executable bundletool-all jar. Expected: $BUNDLETOOL_URL"
-            exit 1
-          fi
-          ls -lh bundletool.jar
-          java -jar bundletool.jar build-apks \
-            --bundle="installer/mobile-release/aab/$AAB" \
-            --output=play-universal.apks \
-            --mode=universal \
-            --overwrite
-          unzip -o -j play-universal.apks universal.apk -d .
-          mv universal.apk "BLASTI-v${VERSION}-google-play.apk"
-          ls -lh "BLASTI-v${VERSION}-google-play.apk"
-
-      - name: Collect the Google-Play universal APK
-        run: |
-          mkdir -p installer/mobile-release/google-play
-          cp -f BLASTI-v*-google-play.apk installer/mobile-release/google-play/
-          ls -lh installer/mobile-release/google-play
-
-      - name: Upload Google-Play APK artifact (universal, unsigned)
-        uses: actions/upload-artifact@v4
-        with:
-          name: mobile-google-play-apk
-          path: installer/mobile-release/google-play/*.apk
-          retention-days: 30
-          if-no-files-found: error
-
   # ─────────────────────────────────────────────────────────────────────────
   publish-to-vps:
     name: Publish installers → BLASTI VPS
     runs-on: ubuntu-latest
-    needs: [desktop-exe, mobile-apk, mobile-release-aab, mobile-release-apk, mobile-google-play-apk]
+    needs: [desktop-exe, mobile-apk, mobile-release-aab, mobile-release-apk]
     # Partial-publish mode: run even when one build failed, upload whichever
     # artifact exists, and never touch the other platform's stored version.
-    if: always() && (needs.desktop-exe.result == 'success' || needs.mobile-apk.result == 'success' || needs.mobile-release-aab.result == 'success' || needs.mobile-release-apk.result == 'success' || needs.mobile-google-play-apk.result == 'success')
+    if: always() && (needs.desktop-exe.result == 'success' || needs.mobile-apk.result == 'success' || needs.mobile-release-aab.result == 'success' || needs.mobile-release-apk.result == 'success')
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
@@ -586,7 +503,7 @@ jobs:
           name: mobile-apk
           path: installer/mobile
 
-      # 0.6.154 — the UNSIGNED mobile release trio; the VPS signs them. Each
+      # 0.6.154 — the UNSIGNED mobile release pair; the VPS signs them. Each
       # download is gated on its OWN build job (three dedicated jobs).
       - name: Download Play bundle (unsigned)
         if: needs.mobile-release-aab.result == 'success'
@@ -601,13 +518,6 @@ jobs:
         with:
           name: mobile-release-apk
           path: installer/mobile-release/apk
-
-      - name: Download Google-Play APK (unsigned)
-        if: needs.mobile-google-play-apk.result == 'success'
-        uses: actions/download-artifact@v4
-        with:
-          name: mobile-google-play-apk
-          path: installer/mobile-release/google-play
 
       # scripts/publish-installer.mjs POSTs multipart to /api/app-versions/upload?create=1
       # with the x-deploy-token header. The API stores the binary under
@@ -706,7 +616,7 @@ jobs:
             fi
           done
 
-          # 0.6.154 — the UNSIGNED mobile release trio → VPS SIGNING INBOX.
+          # 0.6.154 — the UNSIGNED mobile release pair → VPS SIGNING INBOX.
           # These are NOT version uploads: each goes to
           # POST /api/app-builds/ci-artifacts (publish-installer.mjs
           # --ci-artifact) and the server QUEUES a resource-limited signing
@@ -719,7 +629,6 @@ jobs:
             [ -f "$f" ] || continue
             base="$(basename "$f")"
             case "$base" in
-              *-google-play.apk) kind="google-play-apk" ;;
               *-release.aab)     kind="release-aab" ;;
               *-release.apk)     kind="release-apk" ;;
               *) echo "::warning::unrecognized mobile release artifact $base — skipped"; continue ;;
@@ -736,6 +645,78 @@ jobs:
           done
           if [ "$rel_uploaded" = "true" ]; then uploaded=true; fi
           echo "uploaded=$uploaded" >> "$GITHUB_OUTPUT"
+
+      # ── 0.6.158 — AUTOMATIC SIGNING GATE ────────────────────────────────────
+      # The uploads above queue server-side signing jobs (release-apk /
+      # release-aab). The VPS rebuild step below RESTARTS the API, which would
+      # drop the in-memory signing queue — so WAIT here until the signing
+      # chain drains (inbox empty + nothing busy) before triggering the
+      # rebuild. Safety net: if the queue is stuck (missing toolchain/key on
+      # the VPS), force-process the inbox once (deploy-token endpoint) and
+      # keep waiting; the run never hard-fails on signing (the artifacts stay
+      # in the inbox and the boot watcher + admin button remain the fallback).
+      - name: Wait for server-side signing to drain
+        if: always() && steps.upload.outputs.uploaded == 'true'
+        env:
+          BLASTI_API_URL: ${{ secrets.BLASTI_API_URL }}
+          BLASTI_DEPLOY_TOKEN: ${{ secrets.BLASTI_DEPLOY_TOKEN }}
+        run: |
+          api="${BLASTI_API_URL%/}"
+          [ -z "$api" ] && { echo "::warning::BLASTI_API_URL not set — skipping the signing wait."; exit 0; }
+          # Force-process once so nothing waits on a missed enqueue.
+          curl -fsS -m 60 -X POST "$api/api/app-builds/signing-process-inbox" \
+            -H "x-deploy-token: $BLASTI_DEPLOY_TOKEN" >/dev/null 2>&1 || true
+          deadline=$(( $(date +%s) + 780 ))   # 13 minutes (≤ 2 signing jobs + retries)
+          while [ "$(date +%s)" -lt "$deadline" ]; do
+            status_json="$(curl -fsS -m 30 "$api/api/app-builds/signing-status" -H "x-deploy-token: $BLASTI_DEPLOY_TOKEN" 2>/dev/null || echo '')"
+            read -r busy inbox < <(node -e '
+              try {
+                const j = JSON.parse(process.argv[1] || "{}");
+                // 0.6.159 FIX — the payload nests the queue under `signing`
+                // ({ success, signing: { active, queue, busy, inboxCount } }).
+                // The old code read j.inboxCount / j.busy at the TOP level,
+                // which are always undefined → the gate reported "idle/0"
+                // instantly and the deploy-trigger restarted the API in the
+                // MIDDLE of signing (killing the in-memory queue every run).
+                const s = (j && typeof j === "object" && j.signing) ? j.signing : (j || {});
+                const inboxCount = Number(s.inboxCount ?? 0);
+                const busy = Boolean(s.busy) || (Array.isArray(s.queue) && s.queue.length > 0) || Boolean(s.active);
+                console.log(busy ? "busy" : "idle", String(inboxCount));
+              } catch { console.log("unknown", "?"); }
+            ' "$status_json" 2>/dev/null || echo "unknown ?")
+            case "$busy/$inbox" in
+              idle/0)
+                echo "Signing chain drained (inbox empty, nothing busy)."
+                {
+                  echo "### ✍️ Server-side signing"
+                  echo ""
+                  echo "Release APK/AAB signed and registered automatically before the VPS rebuild."
+                } >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+                ;;
+              idle/*)
+                # Queue drained but files remain → signing FAILED (missing
+                # toolchain/key on the VPS). Stop waiting — the boot watcher
+                # rescues on the next restart and the admin Signing tab can
+                # force-retry after a fix.
+                echo "::warning::Signing attempts finished but $inbox artifact(s) remain unsigned in the inbox (check the admin Signing tab / prechecks). Continuing with the rebuild."
+                {
+                  echo "### ✍️ Server-side signing"
+                  echo ""
+                  echo "⚠️ $inbox artifact(s) remain in the signing inbox — see the admin Signing tab for the exact error."
+                } >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+                ;;
+              unknown/?)
+                echo "signing-status unreachable (API restarting?) — retrying…"
+                ;;
+              *)
+                echo "signing in progress (busy=$busy inbox=$inbox) — waiting…"
+                ;;
+            esac
+            sleep 15
+          done
+          echo "::warning::Signing did not fully drain within 13 minutes — the inbox watcher on the VPS and the admin Signing tab (Process inbox) remain the fallback. Continuing with the rebuild."
 
       # ── 0.6.58 — DELTA SELF-HEAL ────────────────────────────────────────────
       # The delta patches for the JUST-UPLOADED desktop version were already
@@ -844,7 +825,6 @@ jobs:
             echo "| mobile debug APK | ${{ needs.mobile-apk.result }} |"
             echo "| mobile Play AAB (unsigned → VPS signs) | ${{ needs.mobile-release-aab.result }} |"
             echo "| mobile release APK (unsigned → VPS signs) | ${{ needs.mobile-release-apk.result }} |"
-            echo "| Google-Play universal APK (unsigned) | ${{ needs.mobile-google-play-apk.result }} |"
             echo ""
             if [ -n "$API_URL" ]; then
               echo "**Delivered to:** ${API_URL%/} → Admin → Public Apps Settings (activate as published installer)"

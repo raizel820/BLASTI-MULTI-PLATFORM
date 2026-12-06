@@ -36,6 +36,9 @@ export interface BuiltInCategoryOption {
 /** Row shape of GET/POST /api/agency-categories (synced AgencyCategory). */
 export interface AgencyCategoryRow {
   id: string;
+  /** Stable identity — built-ins ('DOCTOR'…) or the custom row's name.
+   * 0.6.158: exposed to consumers (posters manager stores dictionary slugs). */
+  slug: string;
   name: string;
   nameFr?: string | null;
   nameAr?: string | null;
@@ -103,6 +106,7 @@ function normalizeRow(raw: unknown): AgencyCategoryRow | null {
   if (typeof r.name !== 'string' || !r.name.trim()) return null;
   return {
     id: typeof r.id === 'string' ? r.id : String(r.id ?? r.name),
+    slug: typeof r.slug === 'string' && r.slug ? r.slug : r.name,
     name: r.name,
     nameFr: typeof r.nameFr === 'string' ? r.nameFr : null,
     nameAr: typeof r.nameAr === 'string' ? r.nameAr : null,
@@ -166,6 +170,13 @@ export function fetchAgencyCategoriesOnce(force = false): Promise<AgencyCategory
 export interface UseAgencyCategoriesResult {
   /** Custom (user-created) categories; empty array until fetched. */
   customCategories: AgencyCategoryRow[];
+  /**
+   * 0.6.158 — EVERY active dictionary row (built-ins + customs), straight
+   * from the GET /api/agency-categories store. Surfaces like the posters
+   * manager render pickers from this list — the manager is the single
+   * source of truth, no hardcoded category arrays anywhere.
+   */
+  categories: AgencyCategoryRow[];
   /** True while the (first) fetch is in flight and nothing is cached yet. */
   loading: boolean;
   /** 'FETCH_FAILED' when the initial fetch failed (offline, 401, …). */
@@ -269,6 +280,8 @@ export function useAgencyCategories(): UseAgencyCategoriesResult {
     // belong in customCategories. The built-in rows stay available to the
     // specialty rails (use-category-terms), which consume the store directly.
     customCategories: (snapshot.rows ?? []).filter((r) => r.isCustom),
+    // 0.6.158 — the full active dictionary for picker surfaces.
+    categories: snapshot.rows ?? [],
     loading: snapshot.loading && snapshot.rows === null,
     error: snapshot.error,
     createCategory,

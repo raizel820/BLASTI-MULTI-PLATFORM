@@ -130,7 +130,8 @@ import aiManagerRoutes, { ensureAiServicesSeeded } from './routes/ai-manager'
 import envManagerRoutes from './routes/env-manager'
 // 0.6.157 — AI Poster Service: agency QR posters (templates + AI prompt),
 // server-side composition via lib/poster-engine.ts.
-import posterRoutes from './routes/posters'
+import posterRoutes, { backfillPosterCategories } from './routes/posters'
+import { startSigningInboxWatcher } from './lib/release-signing'
 import { ensurePosterCatalogSeeded } from './lib/poster-catalog-seed'
 import { startBackupScheduler, stopBackupScheduler } from './workers/backup-scheduler'
 import { ensureCategoryDictionary } from './lib/ensure-category-dictionary'
@@ -2009,6 +2010,12 @@ httpServer.listen(PORT, HOST, async () => {
   ensurePosterCatalogSeeded().catch((e) => {
     console.error('[POSTER-SEED] catalog seeding failed:', e instanceof Error ? e.message : e)
   })
+  // 0.6.158 — poster categories live in the AGENCY CATEGORIES MANAGER
+  // dictionary: canonicalize stored template/prompt categories onto the live
+  // dictionary slugs (0.6.157 seeded lowercase landing slugs). Fire-and-forget.
+  backfillPosterCategories().catch((e) => {
+    console.error('[POSTERS] category backfill failed:', e instanceof Error ? e.message : e)
+  })
   // Task 5-a (0.6.120) — Legal & Agreements: seed the four default documents
   // (or refresh still-system-default v1 rows to the current audited master
   // text). Fire-and-forget: every read path re-ensures as a fallback.
@@ -2023,6 +2030,11 @@ httpServer.listen(PORT, HOST, async () => {
   // This is the evidence trail for the recurring "stuck on the loading screen
   // until the server restarts" incident.
   startRuntimeWatchdog()
+  // 0.6.158 — AUTOMATIC RELEASE SIGNING: rescue any CI artifacts stranded in
+  // the signing inbox (the deploy-trigger restarts this API right after the
+  // workflow's uploads — the in-memory queue dies, the inbox survives) and
+  // keep watching so every arriving APK/AAB signs without a manual click.
+  startSigningInboxWatcher()
   console.log(`🚀 @blasti/api server running on port ${PORT} (bootId: ${BOOT_ID.substring(0, 8)}…)`)
   console.log(`   API:    http://localhost:${PORT}/ (bound to ${HOST})`)
   console.log(`   Health: http://localhost:${PORT}/health`)

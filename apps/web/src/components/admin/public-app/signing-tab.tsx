@@ -106,7 +106,7 @@ interface SigningStatus {
 }
 
 /** 0.6.154 — the CI artifact kinds the server signs (lib/release-signing.ts). */
-type CiArtifactKind = 'release-apk' | 'release-aab' | 'google-play-apk';
+type CiArtifactKind = 'release-apk' | 'release-aab';
 
 interface SignedArtifactInfo {
   kind: CiArtifactKind;
@@ -114,8 +114,7 @@ interface SignedArtifactInfo {
   storageKey: string;
   sizeBytes: number;
   sha256: string;
-  /** null for the Google-Play test APK (never auto-linked to a version row). */
-  appVersionId: string | null;
+  appVersionId: string;
   signature: { ok: boolean; status: string; reason?: string; tool?: string } | null;
 }
 
@@ -416,7 +415,6 @@ export function SigningTab() {
     switch (kind) {
       case 'release-apk': return t('ciKindReleaseApk');
       case 'release-aab': return t('ciKindReleaseAab');
-      case 'google-play-apk': return t('ciKindGooglePlayApk');
       default: return kind;
     }
   };
@@ -988,9 +986,7 @@ export function SigningTab() {
                             <Info className="h-3 w-3 shrink-0 mt-0.5" />
                             {activeJob.result.kind === 'release-aab'
                               ? t('buildAabNote')
-                              : activeJob.result.kind === 'google-play-apk'
-                                ? t('ciGooglePlayNote')
-                                : t('buildApkNote')}
+                              : t('buildApkNote')}
                           </p>
                         </div>
                         <div className="flex items-center gap-2 rounded-lg bg-emerald-500/10 p-2.5 text-xs">

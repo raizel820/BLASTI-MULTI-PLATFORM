@@ -1,6 +1,18 @@
 'use client'
+/**
+ * LandingClassic (0.6.159) — THE home page (#/, view 'landing'). This is the
+ * original animated homepage (hero + phone mockup + features + live stats +
+ * how-it-works + testimonials + downloads), restored as the one and only
+ * homepage generation, with its flicker hardening intact.
+ * 0.6.159 — the header is the unified HomeHeader component (bar + dropdown
+ * lists as ONE piece, same art style); the only door to the modern design
+ * showcase page (#/landing-new) is its Explore dropdown — nothing else on
+ * this page links there.
+ */
 import { apiFetch } from '@/lib/api-fetch';;
 import { APP_VERSION } from '@/lib/version';
+// 0.6.159 — the unified home header (bar + dropdown lists as one component).
+import { HomeHeader } from './home-header';
 
 import { useRef, useState, useEffect, useCallback } from 'react';
 import { useAppStore } from '@/store/use-app-store';
@@ -8,25 +20,17 @@ import { useLanguage } from '@/hooks/use-language'
 import { type TranslationKeys } from '@/i18n';;
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { LanguageSwitcher } from '@/components/shared/language-switcher';
-import { ThemeToggle } from '@/components/shared/theme-toggle';
 import { DownloadSection } from '@/components/platform/download-section';
 // Download CTA with the REAL published installers (OS picker dropdown)
 import { DownloadAppButton } from '@/components/platform/download-app-button';
 import { motion, useInView, AnimatePresence, MotionConfig } from 'framer-motion';
-// 0.6.148 — header "Categories" dropdown → per-category landing pages
-// 0.6.157 — restyled as a themed mega-menu panel (accent gradients per
-// category, art-style header, CTA footer) to match the app's visual language.
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { CATEGORY_LANDINGS, pick, type LandingLanguage } from '@/components/landing/category-content';
+import { type LandingLanguage } from '@/components/landing/category-content';
 import {
   Clock,
   Wifi,
   Bell,
   Smartphone,
-  ArrowLeft,
   ArrowRight,
-  Sparkles,
   Search,
   TicketCheck,
   BellRing,
@@ -39,17 +43,12 @@ import {
   Scissors,
   Star,
   Quote,
-  ArrowUp,
   ChevronUp,
-  ChevronDown,
   Heart,
   Share2,
   Shield,
   Globe,
-  Menu,
-  X,
   Activity,
-  Server,
 } from 'lucide-react';
 
 /* ─── Animated Counter with smooth eased bounce ──────────── */
@@ -359,7 +358,7 @@ function HeroParticles({ compact = false }: { compact?: boolean }) {
   );
 }
 
-export function LandingPage() {
+export function LandingClassic() {
   const { setView } = useAppStore();
   const { t, lang: uiLang } = useLanguage();
   const lang: LandingLanguage = (uiLang === 'en' || uiLang === 'fr') ? uiLang : 'ar';
@@ -369,23 +368,26 @@ export function LandingPage() {
   const containerRef = useRef<HTMLDivElement>(null);
   const [showBackToTop, setShowBackToTop] = useState(false);
   const [activeTestimonial, setActiveTestimonial] = useState(0);
-  const [scrolled, setScrolled] = useState(false);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   // Mobile animation budget — see the useCompactScreen doc block above.
   const compact = useCompactScreen();
 
   const scrollToSection = useCallback((id: string) => {
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
-    setMobileMenuOpen(false);
   }, []);
 
   // 0.6.148 — open a per-category landing page (#/category/<slug>). Hash
   // FIRST so the slug survives setView's updateHashForView guard, then the
   // view switch renders CategoryLanding, which reads the slug from the hash.
   const openCategoryLanding = useCallback((slug: string) => {
-    setMobileMenuOpen(false);
     window.location.hash = `#/category/${slug}`;
     setView('category-landing');
+  }, [setView]);
+
+  // 0.6.159 — the ONLY door to the modern design showcase page: the unified
+  // header's Explore dropdown (home-header.tsx).
+  const openNewDesign = useCallback(() => {
+    window.location.hash = '#/landing-new';
+    setView('landing-new');
   }, [setView]);
 
   const features = [
@@ -455,7 +457,6 @@ export function LandingPage() {
     const handleScroll = () => {
       const y = window.scrollY;
       setShowBackToTop((prev) => (y > 440 ? true : y < 360 ? false : prev));
-      setScrolled((prev) => (y > 64 ? true : y < 40 ? false : prev));
     };
     window.addEventListener('scroll', handleScroll, { passive: true });
     return () => window.removeEventListener('scroll', handleScroll);
@@ -587,203 +588,15 @@ export function LandingPage() {
         </div>
       )}
 
-      {/* ─── Top Bar (Sticky with scroll-based background) ─────── */}
-      <header
-        className={`w-full px-4 py-3 flex items-center justify-between sticky top-0 z-50 transition-all duration-300 ${
-          scrolled
-            ? 'bg-white/80 dark:bg-gray-950/80 backdrop-blur-xl shadow-sm'
-            : 'bg-transparent'
-        }`}
-      >
-        <div className="flex items-center gap-2">
-          <motion.div
-            initial={{ scale: 0 }}
-            animate={{ scale: 1, rotate: [0, 10, -10, 0] }}
-            transition={{ duration: 0.6, delay: 0.1 , ease: 'easeInOut' }}
-            className="h-10 w-10 rounded-2xl overflow-hidden shadow-lg shadow-emerald-500/25"
-          >
-            <img src="/logo.png" alt="BLASTI" width={48} height={48} className="h-full w-full object-contain" />
-          </motion.div>
-          <span className="font-bold text-lg bg-gradient-to-r from-emerald-700 to-teal-600 dark:from-emerald-400 dark:to-teal-300 bg-clip-text text-transparent">
-            BLASTI
-          </span>
-        </div>
-
-        {/* Desktop Navigation Links */}
-        <nav className="hidden md:flex items-center gap-6">
-          <button
-            onClick={() => scrollToSection('features')}
-            className="text-sm text-muted-foreground hover:text-emerald-600 transition-colors"
-          >
-            {t('learnMore')}
-          </button>
-          {/* 0.6.157 — Categories mega-menu → dedicated per-category landing
-              pages. Themed panel: gradient header, per-category accent chips
-              (emoji on the category's own gradient), hint + CTA footer. */}
-          <Popover>
-            <PopoverTrigger asChild>
-              <button
-                className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-emerald-600 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded-md px-1 py-1"
-                aria-label={t('categoriesNav')}
-              >
-                {t('categoriesNav')}
-                <ChevronDown className="h-3.5 w-3.5" aria-hidden />
-              </button>
-            </PopoverTrigger>
-            <PopoverContent
-              align="center"
-              sideOffset={10}
-              className="w-[380px] sm:w-[420px] p-0 rounded-3xl border-border/60 shadow-2xl overflow-hidden"
-            >
-              {/* Gradient header band */}
-              <div className="relative bg-gradient-to-br from-emerald-600 via-emerald-500 to-teal-500 px-4 pt-4 pb-5 text-white overflow-hidden">
-                <div className="absolute -top-6 -end-6 h-24 w-24 rounded-full bg-white/10" aria-hidden />
-                <div className="absolute -bottom-8 -start-4 h-20 w-20 rounded-full bg-teal-300/20" aria-hidden />
-                <div className="relative flex items-center gap-2">
-                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-white/20 backdrop-blur" aria-hidden>
-                    <Sparkles className="h-4 w-4" />
-                  </span>
-                  <div>
-                    <p className="text-sm font-bold leading-tight">{t('categoriesNav')}</p>
-                    <p className="text-[11px] text-emerald-50/90 leading-tight">{t('categoriesMenuHint')}</p>
-                  </div>
-                </div>
-              </div>
-              {/* Category rows — accent gradient chip per category */}
-              <div className="p-2.5 space-y-1">
-                {CATEGORY_LANDINGS.map((cat) => (
-                  <button
-                    key={cat.slug}
-                    onClick={() => openCategoryLanding(cat.slug)}
-                    className={`group flex w-full items-center gap-3 rounded-2xl border border-transparent p-2.5 text-start transition-all duration-200 hover:bg-muted/70 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 ${cat.accent.ring}`}
-                  >
-                    <span
-                      className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br ${cat.accent.gradient} text-lg shadow-md ${cat.accent.shadow} transition-transform duration-200 group-hover:scale-105`}
-                      aria-hidden
-                    >
-                      {cat.emoji}
-                    </span>
-                    <span className="flex flex-col min-w-0 flex-1">
-                      <span className="text-sm font-bold leading-tight">{pick(cat.name, lang)}</span>
-                      <span className="text-[11px] text-muted-foreground leading-tight truncate">{pick(cat.menuHint, lang)}</span>
-                    </span>
-                    <span className={`shrink-0 ${cat.accent.text} opacity-60 transition-opacity duration-200 group-hover:opacity-100`} aria-hidden>
-                      {lang === 'ar' ? <ArrowLeft className="h-4 w-4" /> : <ArrowRight className="h-4 w-4" />}
-                    </span>
-                  </button>
-                ))}
-              </div>
-              {/* Footer CTA strip */}
-              <div className="border-t border-border/60 bg-muted/40 px-4 py-2.5 flex items-center justify-between">
-                <span className="text-[11px] font-semibold text-muted-foreground">{t('categoriesMenuCta')}</span>
-                <span className="text-[10px] font-bold uppercase tracking-widest bg-gradient-to-r from-emerald-600 to-teal-500 bg-clip-text text-transparent">
-                  BLASTI
-                </span>
-              </div>
-            </PopoverContent>
-          </Popover>
-          <button
-            onClick={() => scrollToSection('how-it-works')}
-            className="text-sm text-muted-foreground hover:text-emerald-600 transition-colors"
-          >
-            {t('howItWorks')}
-          </button>
-          <button
-            onClick={() => scrollToSection('testimonials')}
-            className="text-sm text-muted-foreground hover:text-emerald-600 transition-colors"
-          >
-            {t('testimonialsTitle')}
-          </button>
-        </nav>
-
-        <div className="flex items-center gap-1">
-          <LanguageSwitcher />
-          <ThemeToggle />
-          {/* Login + Download pair on md+ — the download button opens the
-              real-installer OS picker (windows/mac/linux + android release/
-              debug + ios). Icon-only variant on phones. */}
-          <div className="hidden md:flex items-center gap-1.5 ms-1">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-9 px-3 text-sm font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
-              onClick={() => setView('login')}
-            >
-              {t('login')}
-            </Button>
-            <DownloadAppButton tone="solid" size="sm" />
-          </div>
-          {/* Phones: icon-only download in the header (login stays in the hero) */}
-          <div className="md:hidden ms-1">
-            <DownloadAppButton tone="solid" size="sm" iconOnly />
-          </div>
-          {/* Mobile hamburger menu button */}
-          <button
-            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="md:hidden ms-1 p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
-            aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
-          >
-            {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-          </button>
-        </div>
-      </header>
-
-      {/* Mobile Navigation Dropdown */}
-      <AnimatePresence>
-        {mobileMenuOpen && (
-          <motion.div
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -10 }}
-            transition={{ duration: 0.2 }}
-            className="fixed top-[56px] start-0 end-0 z-40 bg-white/95 dark:bg-gray-950/95 backdrop-blur-xl shadow-md md:hidden"
-          >
-            <nav className="flex flex-col p-4 gap-3">
-              <button
-                onClick={() => scrollToSection('features')}
-                className="text-sm text-muted-foreground hover:text-emerald-600 transition-colors text-start py-2"
-              >
-                {t('learnMore')}
-              </button>
-              {/* 0.6.148 — Categories group in the mobile menu */}
-              <div className="py-1">
-                <p className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground/70 mb-2">
-                  {t('exploreCategories')}
-                </p>
-                <div className="grid grid-cols-2 gap-2">
-                  {CATEGORY_LANDINGS.map((cat) => (
-                    <button
-                      key={cat.slug}
-                      onClick={() => openCategoryLanding(cat.slug)}
-                      className={`inline-flex min-h-11 items-center gap-2 rounded-xl border border-border/60 px-3 text-start text-sm font-semibold transition-all hover:bg-muted hover:shadow-sm`}
-                    >
-                      <span
-                        aria-hidden
-                        className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br ${cat.accent.gradient} text-sm shadow-sm`}
-                      >
-                        {cat.emoji}
-                      </span>
-                      <span className="truncate">{pick(cat.name, lang)}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <button
-                onClick={() => scrollToSection('how-it-works')}
-                className="text-sm text-muted-foreground hover:text-emerald-600 transition-colors text-start py-2"
-              >
-                {t('howItWorks')}
-              </button>
-              <button
-                onClick={() => scrollToSection('testimonials')}
-                className="text-sm text-muted-foreground hover:text-emerald-600 transition-colors text-start py-2"
-              >
-                {t('testimonialsTitle')}
-              </button>
-            </nav>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {/* ─── Top Bar — the unified header component (0.6.159): the bar and
+           its dropdown lists are ONE component with the same art style.
+           The Explore dropdown is the ONLY door to the modern design page. */}
+      <HomeHeader
+        lang={lang}
+        onPickCategory={openCategoryLanding}
+        onOpenNewDesign={openNewDesign}
+        onLogin={() => setView('login')}
+      />
 
       {/* ─── Hero Section ──────────────────────────── */}
       <section id="hero" className="flex-1 flex flex-col items-center justify-center px-4 py-20 md:py-24 relative z-10 overflow-hidden">

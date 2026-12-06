@@ -27,7 +27,6 @@ import { motion } from 'framer-motion';
 import {
   ArrowRight,
   ArrowDown,
-  ChevronDown,
   CloudRain,
   Clock,
   BellRing,
@@ -44,17 +43,11 @@ import { Button } from '@/components/ui/button';
 import { LanguageSwitcher } from '@/components/shared/language-switcher';
 import { ThemeToggle } from '@/components/shared/theme-toggle';
 import { DownloadAppButton } from '@/components/platform/download-app-button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { useAppStore } from '@/store/use-app-store';
 import { useLanguage } from '@/hooks/use-language';
 import { parseCategorySlugFromHash } from '@/store/use-app-store';
 import { CATEGORY_LANDINGS, getCategoryLanding, pick, type CategoryLandingDef, type LandingLanguage } from './category-content';
+import { CategoryMenuDropdown } from './category-menu';
 
 const viewportOnce = { once: true, margin: '-60px' } as const;
 
@@ -245,35 +238,16 @@ export function CategoryLanding() {
         </button>
 
         <div className="flex items-center gap-1.5">
-          {/* Category switcher */}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                className={`inline-flex min-h-9 items-center gap-1.5 rounded-xl px-3 text-sm font-semibold ${a.chipBg} ${a.text} transition-transform hover:scale-[1.03] focus-visible:outline-none focus-visible:ring-2 ${a.ring}`}
-                aria-label={t('categoriesNav')}
-              >
-                <span aria-hidden>{cat.emoji}</span>
-                <span className="hidden sm:inline">{pick(cat.name, lang)}</span>
-                <ChevronDown className="h-4 w-4" aria-hidden />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-64">
-              <DropdownMenuLabel className="text-xs text-muted-foreground">{t('exploreCategories')}</DropdownMenuLabel>
-              {CATEGORY_LANDINGS.map((c) => (
-                <DropdownMenuItem
-                  key={c.slug}
-                  onClick={() => switchCategory(c.slug)}
-                  className={`gap-3 cursor-pointer ${c.slug === slug ? `${c.accent.chipBg} ${c.accent.text}` : ''}`}
-                >
-                  <span className="text-base" aria-hidden>{c.emoji}</span>
-                  <span className="flex flex-col">
-                    <span className="text-sm font-semibold leading-tight">{pick(c.name, lang)}</span>
-                    <span className="text-[11px] text-muted-foreground leading-tight">{pick(c.menuHint, lang)}</span>
-                  </span>
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          {/* Category switcher — 0.6.158: the shared COMPACT art-styled menu
+              (one implementation across all landing surfaces). */}
+          <CategoryMenuDropdown
+            lang={lang}
+            label={pick(cat.name, lang)}
+            hint={t('exploreCategories') as string}
+            onPick={switchCategory}
+            activeSlug={slug}
+            triggerClassName={`${a.chipBg} ${a.text} rounded-full`}
+          />
           <LanguageSwitcher />
           <ThemeToggle />
           <div className="hidden md:flex items-center gap-1.5 ms-1">
@@ -530,17 +504,21 @@ export function CategoryLanding() {
                 </Reveal>
               </div>
 
-              {/* Animated GIF story card — plain <img> so the browser loops it */}
+              {/* Animated story card — muted looping MP4 (93% smaller than the old GIF) */}
               <Reveal delay={0.15} className="mt-4">
                 <div className="rounded-2xl border border-border/60 bg-card p-4">
                   <span className={`inline-flex items-center gap-1.5 rounded-full ${a.chipBg} ${a.text} px-3 py-1 text-[11px] font-bold`}>
                     <Sparkles className="h-3 w-3" aria-hidden />
                     {pick(ba.sectionTitle, lang)}
                   </span>
-                  <img
-                    src={ba.gif}
-                    alt={pick(ba.sectionTitle, lang)}
-                    loading="lazy"
+                  <video
+                    src={ba.storyVideo}
+                    autoPlay
+                    loop
+                    muted
+                    playsInline
+                    preload="metadata"
+                    aria-label={pick(ba.sectionTitle, lang)}
                     className="mt-3 w-full rounded-xl"
                   />
                 </div>

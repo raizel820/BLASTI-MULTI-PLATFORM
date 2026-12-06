@@ -61,6 +61,11 @@ export const viewToUrl: Record<ViewName, string> = {
   // 0.6.148 — public category landing pages (hash-only view, no filesystem
   // route): the slug rides the hash tail (#/category/lawyers).
   'category-landing': '/category',
+  // 0.6.159 — modern design showcase page (hash-only view, reached ONLY
+  // through the home header's Explore dropdown).
+  'landing-new': '/landing-new',
+  // Legacy alias of the classic home page (old bookmarks keep working).
+  'landing-classic': '/landing-classic',
   // Task 5-a: Agencies Management group. The role guard for all three is
   // inherited from the `admin-` prefix branch in getAllowedRolesForView
   // (SUPER_ADMIN only), same as every other admin view.
@@ -161,7 +166,11 @@ export function getViewForUrl(pathname: string): ViewName {
 export function getAllowedRolesForView(view: ViewName): Array<'CUSTOMER' | 'AGENCY_STAFF' | 'AGENCY_OWNER' | 'SUPER_ADMIN'> {
   if (view === 'landing' || view === 'login' || view === 'register'
     // 0.6.148 — public category landings are anonymous-first, like invoice-verify.
-    || view === 'category-landing') {
+    || view === 'category-landing'
+    // 0.6.159 — modern design showcase page (public, like the home page).
+    || view === 'landing-new'
+    // Legacy alias of the classic home page.
+    || view === 'landing-classic') {
     return []; // No auth required
   }
   if (view.startsWith('customer-')) {

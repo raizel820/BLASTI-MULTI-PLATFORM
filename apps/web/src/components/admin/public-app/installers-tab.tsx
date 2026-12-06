@@ -46,7 +46,6 @@ import {
   Smartphone,
   Monitor,
   Download,
-  Repeat,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -101,7 +100,6 @@ import {
   ARTIFACT_CATEGORIES,
   compareDiskFiles,
   storageSubpathOf,
-  isConvertibleBundle,
   isGooglePlayArtifact,
   type ArtifactCategory,
   type InstallerDiskFile,
@@ -109,7 +107,6 @@ import {
   type InstallerSortDir,
 } from './shared';
 import { NotesInput, type NotesValue } from './notes-input';
-import { ConvertDialog, type ConvertSource } from './convert-dialog';
 import { downloadAdminStorageFile, downloadAdminStorageBatch } from '@/lib/admin-download';
 
 const AUTO_REFRESH_MS = 30_000;
@@ -223,7 +220,6 @@ export function InstallersTab() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [batchDownloading, setBatchDownloading] = useState(false);
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
-  const [convertSource, setConvertSource] = useState<ConvertSource | null>(null);
 
   // ── Upload dialog state ──
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -880,7 +876,6 @@ export function InstallersTab() {
                           // the file (release/apk, play-store/aab, installer, patch…)
                           // — empty for pre-reorg legacy keys.
                           const subpath = storageSubpathOf(file);
-                          const convertible = isConvertibleBundle(file);
 
                           return (
                             <TableRow key={file.storageKey} className={active ? 'bg-emerald-500/5' : undefined}>
@@ -960,19 +955,6 @@ export function InstallersTab() {
                               </TableCell>
                               <TableCell className="text-end">
                                 <div className="flex items-center justify-end gap-1">
-                                  {/* 0.6.147 — AAB → sideload APK conversion (Play bundles) */}
-                                  {convertible && (
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      className="h-8 text-xs"
-                                      disabled={!!activatingKey || downloading}
-                                      onClick={() => setConvertSource({ storageKey: file.storageKey, name: file.name, version: file.parsed?.version ?? file.version?.version ?? null })}
-                                    >
-                                      <Repeat className="h-3.5 w-3.5" />
-                                      {t('publicAppConvertAction')}
-                                    </Button>
-                                  )}
                                   {/* 0.6.147 — per-file download (single-file, browser save) */}
                                   <Button
                                     variant="ghost"
@@ -1227,13 +1209,6 @@ export function InstallersTab() {
         </DialogContent>
       </Dialog>
 
-      {/* ─── 0.6.147 — AAB → universal sideload APK conversion ─── */}
-      <ConvertDialog
-        source={convertSource}
-        open={!!convertSource}
-        onOpenChange={(open) => { if (!open) setConvertSource(null); }}
-        onConverted={() => fetchFiles(true)}
-      />
     </div>
   );
 }

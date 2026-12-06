@@ -2649,8 +2649,11 @@ model PosterTemplate {
   name        String
   nameAr      String?
   nameFr      String?
-  /// Agency category slug ('doctors' | 'clinics' | 'lawyers' | 'barbers' |
-  /// 'banks' | 'general'). 'general' shows for every agency.
+  /// Agency category — 0.6.158: the slug of an ACTIVE AgencyCategory
+  /// dictionary row (the agency categories manager is the single source of
+  /// truth, e.g. 'DOCTOR', 'CLINIC', custom row slugs) or the special
+  /// 'general' bucket that shows for every agency. 0.6.157 legacy lowercase
+  /// landing slugs are canonicalized onto dictionary slugs at boot.
   category    String   @default("general")
   /// Template background art (relative upload URL /api/upload/file/posters/…)
   imageUrl    String?
