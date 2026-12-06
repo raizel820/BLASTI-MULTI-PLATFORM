@@ -570,7 +570,7 @@ async function runSignJob(job: SignJob): Promise<void> {
         '--ks', signing.keystorePath,
         '--ks-key-alias', signing.keyAlias,
         '--ks-pass', `pass:${signing.storePassword}`,
-        '--ks-key-pass', `pass:${signing.keyPassword}`,
+        '--key-pass', `pass:${signing.keyPassword}`,
         '--out', signedPath,
         inputCopy,
       ]
