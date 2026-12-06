@@ -6,6 +6,9 @@ ext {
 buildscript {
     repositories {
         google()
+        // 0.6.161 — Maven Central mirror before mavenCentral() (root
+        // build.gradle for the rationale: GitHub-runner 429 rate limits).
+        maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
         mavenCentral()
     }
     dependencies {
@@ -35,6 +38,8 @@ android {
 
 repositories {
     google()
+    // 0.6.161 — Maven Central mirror before mavenCentral() (see root build.gradle).
+    maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
     mavenCentral()
     flatDir{
         dirs 'src/main/libs', 'libs'

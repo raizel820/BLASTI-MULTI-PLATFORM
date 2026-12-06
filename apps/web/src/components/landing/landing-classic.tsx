@@ -21,6 +21,10 @@ import { type TranslationKeys } from '@/i18n';;
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { DownloadSection } from '@/components/platform/download-section';
+// 0.6.161 — public Privacy Policy & User Agreements section (fed by the
+// public /api/legal-documents endpoint) + footer legal links that open the
+// same document viewer via the blasti:open-legal-doc event.
+import { PublicLegalSection, OPEN_LEGAL_DOC_EVENT } from '@/components/legal/public-legal-section';
 // Download CTA with the REAL published installers (OS picker dropdown)
 import { DownloadAppButton } from '@/components/platform/download-app-button';
 import { motion, useInView, AnimatePresence, MotionConfig } from 'framer-motion';
@@ -1509,6 +1513,9 @@ export function LandingClassic() {
           </div>
         </div>
       </motion.section>
+      {/* ─── Public legal: Privacy Policy & User Agreements (0.6.161) ─── */}
+      <PublicLegalSection />
+
 
       {/* ─── Wave decoration + Footer ──────────────── */}
       <div className="relative z-10 mt-auto">
@@ -1569,7 +1576,7 @@ export function LandingClassic() {
             </div>
 
             {/* Footer middle: Links */}
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-6 mb-8 text-center">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-6 mb-8 text-center">
               <div>
                 <h4 className="text-xs font-semibold text-foreground mb-3 uppercase tracking-wider">{t('home')}</h4>
                 <div className="space-y-2">
@@ -1589,6 +1596,24 @@ export function LandingClassic() {
                 <div className="space-y-2">
                   <p className="text-xs text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer transition-colors">{t('appearance')}</p>
                   <p className="text-xs text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer transition-colors">{t('language')}</p>
+                </div>
+              </div>
+              {/* 0.6.161 — Legal column: opens the public document viewer */}
+              <div className="col-span-2 md:col-span-1">
+                <h4 className="text-xs font-semibold text-foreground mb-3 uppercase tracking-wider">{t('publicLegalSectionLabel')}</h4>
+                <div className="space-y-2">
+                  <p
+                    onClick={() => window.dispatchEvent(new CustomEvent(OPEN_LEGAL_DOC_EVENT, { detail: { docType: 'PRIVACY_POLICY' } }))}
+                    className="text-xs text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer transition-colors"
+                  >
+                    {t('privacyPolicy')}
+                  </p>
+                  <p
+                    onClick={() => window.dispatchEvent(new CustomEvent(OPEN_LEGAL_DOC_EVENT, { detail: { docType: 'AGREEMENT_CUSTOMER' } }))}
+                    className="text-xs text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer transition-colors"
+                  >
+                    {t('legalUserAgreement')}
+                  </p>
                 </div>
               </div>
             </div>

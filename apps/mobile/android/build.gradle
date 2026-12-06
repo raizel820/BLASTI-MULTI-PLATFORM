@@ -4,6 +4,13 @@ buildscript {
     
     repositories {
         google()
+        // 0.6.161 — Google's full mirror of Maven Central, consulted BEFORE
+        // mavenCentral(). GitHub-hosted runners keep tripping
+        // repo.maven.apache.org HTTP 429 rate limits (every
+        // buildscript-classpath artifact failed with 429 in one run), which
+        // killed the CI release builds. The mirror serves the identical
+        // artifact set from Google infra and is not subject to those limits.
+        maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
         mavenCentral()
     }
     dependencies {
@@ -23,6 +30,11 @@ apply from: "variables.gradle"
 allprojects {
     repositories {
         google()
+        // 0.6.161 — same Maven Central mirror as buildscript (see above):
+        // shields ALL module/dependency resolution from repo.maven.apache.org
+        // 429 rate limits on GitHub runners. mavenCentral() stays as the
+        // final fallback; 404s on the mirror fall through automatically.
+        maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
         mavenCentral()
     }
 }

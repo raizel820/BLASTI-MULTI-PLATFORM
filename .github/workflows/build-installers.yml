@@ -187,7 +187,8 @@ jobs:
   mobile-apk:
     name: Mobile debug APK (Android)
     runs-on: ubuntu-latest
-    # Headroom for the 3× retry loop below (transient GitHub CDN 504s).
+    # Headroom for the 5× retry loop below (0.6.161 — Maven Central mirror
+    # shields Gradle resolution; the loop rides out residual throttling).
     timeout-minutes: 60
     # Selective builds: a manual run with targets=desktop-only skips this job.
     if: github.event_name == 'push' || inputs.targets != 'desktop-only'
@@ -256,25 +257,31 @@ jobs:
             -storepass blasti-mobile -storetype PKCS12 > /dev/null
           echo "Stable keystore OK — alias 'blasti' readable by this JDK."
 
-      # Retry up to 3×: the Gradle wrapper / Maven downloads sit behind
-      # GitHub-hosted CDNs that occasionally reply 504. A single transient
-      # burst must not fail the run — the wrapper dist is cached above, so
-      # only the first-ever successful attempt pays the full download.
-      - name: Build debug APK (3× retry)
+      # 0.6.161 — Retry up to 5× with exponential backoff (30s→240s): Maven
+      # Central rate-limits GitHub runner IPs with HTTP 429 (one run lost
+      # every buildscript-classpath download to it); android/build.gradle now
+      # resolves via Google's Maven Central mirror, and this loop rides out
+      # any residual throttling. Lingering Gradle daemons are killed between
+      # attempts — after a failure they can hold project locks/memory and
+      # make the next attempt die instantly with no output.
+      - name: Build debug APK (5× retry)
         run: |
-          for i in 1 2 3; do
-            echo "::group::APK build — attempt $i/3"
+          delay=30
+          for i in 1 2 3 4 5; do
+            echo "::group::APK build — attempt $i/5"
             if bun run --filter @blasti/mobile build:android:debug; then
               echo "::endgroup::"
               exit 0
             fi
             echo "::endgroup::"
-            if [ "$i" -lt 3 ]; then
-              echo "::warning::APK build failed (attempt $i/3) — likely a transient GitHub 504; retrying in 20s."
-              sleep 20
+            if [ "$i" -lt 5 ]; then
+              echo "::warning::APK build failed (attempt $i/5) — transient Maven/GitHub failure; stopping Gradle daemons, retrying in ${delay}s."
+              pkill -f GradleDaemon || true
+              sleep "$delay"
+              delay=$((delay * 2))
             fi
           done
-          echo "::error::APK build failed after 3 attempts."
+          echo "::error::APK build failed after 5 attempts."
           exit 1
         env:
           NEXT_TELEMETRY_DISABLED: '1'
@@ -306,8 +313,8 @@ jobs:
   mobile-release-aab:
     name: Mobile Play AAB (unsigned → VPS signs)
     runs-on: ubuntu-latest
-    # One Gradle pass + headroom for the 3× retry loop below.
-    timeout-minutes: 45
+    # One Gradle pass + headroom for the 5× retry loop below (0.6.161).
+    timeout-minutes: 60
     # Selective builds: a manual run with targets=desktop-only skips this job.
     if: github.event_name == 'push' || inputs.targets != 'desktop-only'
     steps:
@@ -354,21 +361,26 @@ jobs:
 
       # PLAY edition (BLASTI_EDITION=play baked into the export): every
       # payment-starting surface is stripped per Google Play policy.
-      - name: Build Play-edition AAB — unsigned (3× retry)
+      # 0.6.161 — 5× exponential-backoff retries + Gradle daemon cleanup
+      # between attempts (see the debug-APK job for the rationale).
+      - name: Build Play-edition AAB — unsigned (5× retry)
         run: |
-          for i in 1 2 3; do
-            echo "::group::AAB build (PLAY edition, unsigned) — attempt $i/3"
+          delay=30
+          for i in 1 2 3 4 5; do
+            echo "::group::AAB build (PLAY edition, unsigned) — attempt $i/5"
             if bun run --filter @blasti/mobile build:android:aab; then
               echo "::endgroup::"
               exit 0
             fi
             echo "::endgroup::"
-            if [ "$i" -lt 3 ]; then
-              echo "::warning::AAB build failed (attempt $i/3) — likely a transient GitHub 504; retrying in 20s."
-              sleep 20
+            if [ "$i" -lt 5 ]; then
+              echo "::warning::AAB build failed (attempt $i/5) — transient Maven/GitHub failure; stopping Gradle daemons, retrying in ${delay}s."
+              pkill -f GradleDaemon || true
+              sleep "$delay"
+              delay=$((delay * 2))
             fi
           done
-          echo "::error::AAB build failed after 3 attempts."
+          echo "::error::AAB build failed after 5 attempts."
           exit 1
         env:
           NEXT_TELEMETRY_DISABLED: '1'
@@ -395,8 +407,8 @@ jobs:
   mobile-release-apk:
     name: Mobile release APK (unsigned → VPS signs)
     runs-on: ubuntu-latest
-    # One Gradle pass + headroom for the 3× retry loop below.
-    timeout-minutes: 45
+    # One Gradle pass + headroom for the 5× retry loop below (0.6.161).
+    timeout-minutes: 60
     # Selective builds: a manual run with targets=desktop-only skips this job.
     if: github.event_name == 'push' || inputs.targets != 'desktop-only'
     steps:
@@ -436,21 +448,26 @@ jobs:
           echo "Stable keystore hidden — assembleRelease now emits an UNSIGNED APK."
 
       # DIRECT/FULL edition (BLASTI_EDITION=direct): payments fully enabled.
-      - name: Build direct-edition release APK — unsigned (3× retry)
+      # 0.6.161 — 5× exponential-backoff retries + Gradle daemon cleanup
+      # between attempts (see the debug-APK job for the rationale).
+      - name: Build direct-edition release APK — unsigned (5× retry)
         run: |
-          for i in 1 2 3; do
-            echo "::group::APK build (DIRECT edition, unsigned) — attempt $i/3"
+          delay=30
+          for i in 1 2 3 4 5; do
+            echo "::group::APK build (DIRECT edition, unsigned) — attempt $i/5"
             if bun run --filter @blasti/mobile build:android:release; then
               echo "::endgroup::"
               exit 0
             fi
             echo "::endgroup::"
-            if [ "$i" -lt 3 ]; then
-              echo "::warning::APK build failed (attempt $i/3) — likely a transient GitHub 504; retrying in 20s."
-              sleep 20
+            if [ "$i" -lt 5 ]; then
+              echo "::warning::APK build failed (attempt $i/5) — transient Maven/GitHub failure; stopping Gradle daemons, retrying in ${delay}s."
+              pkill -f GradleDaemon || true
+              sleep "$delay"
+              delay=$((delay * 2))
             fi
           done
-          echo "::error::APK build failed after 3 attempts."
+          echo "::error::APK build failed after 5 attempts."
           exit 1
         env:
           NEXT_TELEMETRY_DISABLED: '1'
