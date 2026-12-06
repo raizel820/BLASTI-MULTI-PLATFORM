@@ -43,6 +43,15 @@ export interface AppVersion {
   minAppVersion?: string | null;
   publishedAt?: string | null;
   downloadCount: number;
+  // ── 0.6.160 — release-signing provenance (installer labels) ────────────
+  /** 'signed' | 'mismatch' | 'unsigned' | 'unverified' | null (pre-0.6.160) */
+  signStatus?: string | null;
+  signingKeyAlias?: string | null;
+  /** SHA-256 certificate fingerprint of the signer (hex, no separators) */
+  signingKeySha256?: string | null;
+  signingKeySource?: string | null;
+  signingTool?: string | null;
+  signedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -76,6 +85,13 @@ export interface InstallerDiskFile {
     isPublished: boolean;
     fileName: string | null;
     fileSize: number | null;
+    // 0.6.160 — signing provenance (label + verify button)
+    signStatus?: string | null;
+    signingKeyAlias?: string | null;
+    signingKeySha256?: string | null;
+    signingKeySource?: string | null;
+    signingTool?: string | null;
+    signedAt?: string | null;
   } | null;
 }
 
@@ -312,6 +328,49 @@ export function isActiveInstaller(file: InstallerDiskFile): boolean {
   if (!v || !v.isPublished) return false;
   if (v.fileSize != null && file.size != null && v.fileSize !== file.size) return false;
   return true;
+}
+
+// ─── 0.6.160 — installer signing label helpers ─────────────────────────────
+
+export type SignBadgeTone = 'green' | 'amber' | 'red' | 'gray';
+
+export interface SignBadgeInfo {
+  tone: SignBadgeTone;
+  /** short label text (EN — callers translate) */
+  label: string;
+  /** the key that signed it: alias + short fingerprint, e.g. "blasti · a1b2c3…" */
+  keyLabel: string;
+}
+
+/**
+ * Badge metadata for an installer row from the AppVersion signing provenance.
+ * null = no provenance at all (pre-0.6.160 row that was never verified).
+ */
+export function signingBadgeOf(
+  version:
+    | Pick<AppVersion, 'signStatus' | 'signingKeyAlias' | 'signingKeySha256'>
+    | null
+    | undefined,
+): SignBadgeInfo | null {
+  if (!version) return null;
+  const fp = version.signingKeySha256
+    ? `${version.signingKeySha256.slice(0, 8)}…`
+    : null;
+  const keyLabel = version.signingKeyAlias
+    ? `${version.signingKeyAlias}${fp ? ` · ${fp}` : ''}`
+    : fp || '';
+  switch (version.signStatus) {
+    case 'signed':
+      return { tone: 'green', label: 'signed', keyLabel };
+    case 'mismatch':
+      return { tone: 'red', label: 'wrong key', keyLabel };
+    case 'unsigned':
+      return { tone: 'amber', label: 'unsigned', keyLabel };
+    case 'unverified':
+      return { tone: 'gray', label: 'unverified', keyLabel };
+    default:
+      return null;
+  }
 }
 
 // ─── 0.6.50 — Installers-tab view helpers (delta filter + sorting) ─────────

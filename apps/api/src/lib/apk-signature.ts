@@ -30,7 +30,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { execFileSync } from 'node:child_process'
-import { resolveJavaHome, resolveKeytool, resolveAndroidSdk } from './android-env'
+import { resolveJavaHome, resolveKeytool, resolveApksignerArgv } from './android-env'
 import { readSigningConfig } from './signing-config'
 
 export interface SignatureCheckResult {
@@ -55,30 +55,6 @@ function run(tool: string, args: string[], timeoutMs = 120000): { status: number
 
 function normalizeFp(hex: string | null | undefined): string {
   return String(hex || '').replace(/[^0-9a-fA-F]/g, '').toLowerCase()
-}
-
-/** Newest <sdk>/build-tools/<ver>/apksigner (highest version first). */
-function resolveApksigner(sdkDir: string | null): string | null {
-  if (!sdkDir) return null
-  const btDir = path.join(sdkDir, 'build-tools')
-  try {
-    const versions = fs.readdirSync(btDir)
-      .filter((d) => /^\d+(\.\d+)*[-.a-zA-Z]*$/.test(d))
-      .sort((a, b) => {
-        const pa = a.split(/[.\-]/).map((n) => parseInt(n, 10) || 0)
-        const pb = b.split(/[.\-]/).map((n) => parseInt(n, 10) || 0)
-        for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-          if ((pa[i] || 0) > (pb[i] || 0)) return -1
-          if ((pa[i] || 0) < (pb[i] || 0)) return 1
-        }
-        return 0
-      })
-    for (const v of versions) {
-      const bin = path.join(btDir, v, process.platform === 'win32' ? 'apksigner.bat' : 'apksigner')
-      if (fs.existsSync(bin)) return bin
-    }
-  } catch { /* no build-tools */ }
-  return null
 }
 
 interface KeystoreInfo {
@@ -205,16 +181,19 @@ export function verifyAndroidArtifactSignature(
     return { ok: true, status: 'skipped', reason: 'no JDK/keytool on this machine — signature not evaluated' }
   }
   const javaHome = resolveJavaHome(repoRoot)
-  const apksigner = resolveApksigner(resolveAndroidSdk(path.join(repoRoot || process.cwd(), 'apps', 'mobile', 'android'), repoRoot))
-  if (kind === 'apk' && !apksigner && !keytool) {
+  // 0.6.160 — argv resolution: SDK build-tools binary OR the repo-vendored
+  // apksigner.jar (java -jar), so the gate keeps working on a signing-only
+  // VPS that no longer keeps an Android SDK.
+  const apksignerArgv = resolveApksignerArgv(path.join(repoRoot || process.cwd(), 'apps', 'mobile', 'android'), repoRoot)
+  if (kind === 'apk' && !apksignerArgv && !keytool) {
     return { ok: true, status: 'skipped', reason: 'no Android build-tools (apksigner) and no JDK (keytool) on this machine — signature not evaluated' }
   }
 
   // ── Signed gate ───────────────────────────────────────────────────────────
   let signerSha: string | null = null
   let tool = ''
-  if (kind === 'apk' && apksigner) {
-    const r = run(apksigner, ['verify', '--print-certs', filePath], 180000)
+  if (kind === 'apk' && apksignerArgv) {
+    const r = run(apksignerArgv[0], [...apksignerArgv.slice(1), 'verify', '--print-certs', filePath], 180000)
     tool = 'apksigner verify'
     if (r.status !== 0) {
       const detail = ((r.stderr || '') + (r.stdout || '')).trim().split('\n').slice(0, 2).join(' — ')
@@ -228,7 +207,7 @@ export function verifyAndroidArtifactSignature(
     const r = run(keytool, ['-printcert', '-jarfile', filePath], 120000)
     tool = 'keytool -printcert -jarfile'
     if (r.status !== 0) {
-      if (kind === 'apk' && !apksigner) {
+      if (kind === 'apk' && !apksignerArgv) {
         return { ok: true, status: 'skipped', reason: 'APK carries no v1 JAR signature and no apksigner exists to check v2/v3 — signature not evaluated', tool }
       }
       const detail = ((r.stderr || '') + (r.stdout || '')).trim().split('\n').slice(0, 2).join(' — ')

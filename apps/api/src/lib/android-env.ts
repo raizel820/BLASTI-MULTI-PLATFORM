@@ -215,6 +215,99 @@ export function resolveKeytool(repoRootDir?: string): string | null {
   return null
 }
 
+/**
+ * Look a bare executable name up on PATH without spawning a shell — the
+ * API process may run under systemd with a trimmed environment, but PATH is
+ * still where a distro JDK/SDK puts its tools when no JAVA_HOME exists.
+ */
+export function whichBin(name: string): string | null {
+  const isWin = process.platform === 'win32'
+  const exts = isWin ? ['.exe', '.bat', '.cmd', ''] : ['']
+  const dirs = String(process.env.PATH || '').split(path.delimiter).filter(Boolean)
+  for (const dir of dirs) {
+    for (const ext of exts) {
+      const bin = path.join(dir, name + ext)
+      try {
+        fs.accessSync(bin, fs.constants.X_OK)
+        return bin
+      } catch { /* next candidate */ }
+    }
+  }
+  return null
+}
+
+/**
+ * 0.6.160 — VENDORED apksigner (apps/api/assets/apksigner/apksigner.jar).
+ * The BUILD moved to GitHub Actions, so a signing-only VPS no longer needs a
+ * full Android SDK — yet the old resolution REQUIRED <sdk>/build-tools for
+ * apksigner, and without it every release-APK signing job died with
+ * "apksigner not found". The vendored jar is apksig 0.9 taken straight from
+ * Google's build-tools 34 distribution (checked into the repo, ~1 MB) and
+ * runs on any JDK via `java -jar`. Result: APK signing + the upload verify
+ * gate work with JUST a JDK — the setup script stays the upgrade path, no
+ * longer a hard prerequisite.
+ */
+export function resolveVendoredApksignerJar(repoRootDir?: string): string | null {
+  const root = repoRootDir || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..')
+  const jar = path.join(root, 'apps', 'api', 'assets', 'apksigner', 'apksigner.jar')
+  try { return fs.existsSync(jar) ? jar : null } catch { return null }
+}
+
+/** java executable for `java -jar` invocations (JDK resolution, then PATH). */
+export function resolveJavaBin(repoRootDir?: string): string | null {
+  const isWin = process.platform === 'win32'
+  const javaHome = resolveJavaHome(repoRootDir)
+  if (javaHome) {
+    const candidate = path.join(javaHome, 'bin', isWin ? 'java.exe' : 'java')
+    if (fs.existsSync(candidate)) return candidate
+  }
+  return whichBin('java')
+}
+
+/** Newest <sdk>/build-tools/<ver>/apksigner binary (highest version first). */
+function newestBuildToolsApksigner(sdkDir: string | null): string | null {
+  if (!sdkDir) return null
+  const btDir = path.join(sdkDir, 'build-tools')
+  try {
+    const versions = fs.readdirSync(btDir)
+      .filter((d) => /^\d+(\.\d+)*[-.a-zA-Z]*$/.test(d))
+      .sort((a, b) => {
+        const pa = a.split(/[.\-]/).map((n) => parseInt(n, 10) || 0)
+        const pb = b.split(/[.\-]/).map((n) => parseInt(n, 10) || 0)
+        for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+          if ((pa[i] || 0) > (pb[i] || 0)) return -1
+          if ((pa[i] || 0) < (pb[i] || 0)) return 1
+        }
+        return 0
+      })
+    const isWin = process.platform === 'win32'
+    for (const v of versions) {
+      const bin = path.join(btDir, v, isWin ? 'apksigner.bat' : 'apksigner')
+      if (fs.existsSync(bin)) return bin
+    }
+  } catch { /* no build-tools */ }
+  return null
+}
+
+/**
+ * Resolve the apksigner CLI as a full ARGV PREFIX (not a single path): either
+ * the native build-tools binary, or ['<java>', '-jar', '<vendored jar>'].
+ * Callers spread it in front of the apksigner sub-command — every existing
+ * call site keeps its arguments unchanged.
+ */
+export function resolveApksignerArgv(androidProjectDir?: string, repoRootDir?: string): string[] | null {
+  const native = newestBuildToolsApksigner(resolveAndroidSdk(androidProjectDir, repoRootDir))
+  if (native) return [native]
+  const jar = resolveVendoredApksignerJar(repoRootDir)
+  if (jar) {
+    const java = resolveJavaBin(repoRootDir)
+    if (java) return [java, '-jar', jar]
+  }
+  const pathBin = whichBin(process.platform === 'win32' ? 'apksigner.bat' : 'apksigner')
+  if (pathBin) return [pathBin]
+  return null
+}
+
 /** The exact command an admin runs to fix a missing toolchain, prefilled with the repo path. */
 export function setupEnvCommand(repoRootDir?: string): string {
   const root = repoRootDir || '<repo>'

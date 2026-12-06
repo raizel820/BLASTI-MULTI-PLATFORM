@@ -44,6 +44,8 @@ import {
   X,
   PackageCheck,
   MonitorSmartphone,
+  History,
+  FileClock,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -68,8 +70,24 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import {
   formatFileSize,
   formatDateTime,
+  relativeTime,
 } from './shared';
 
 interface SigningStatus {
@@ -154,7 +172,36 @@ interface SignStatusPayload {
     /** Human-readable resource-limit summary (lib/resource-limits.ts). */
     limits: string;
     inboxCount: number;
+    /** 0.6.160 — PERSISTENT signing-operations record (AppSignOperation rows). */
+    history?: SignOperationRow[];
   };
+}
+
+/** 0.6.160 — one durable signing-operation row (survives API restarts). */
+interface SignOperationRow {
+  id: string;
+  jobId: string;
+  kind: CiArtifactKind;
+  version: string;
+  platform: string | null;
+  status: 'queued' | 'running' | 'success' | 'failed' | 'cancelled';
+  step: string;
+  error: string | null;
+  signingKeySource: string | null;
+  signingKeyAlias: string | null;
+  signingKeySha256: string | null;
+  sourceCommit: string;
+  sourceRun: string;
+  artifactFileName: string | null;
+  artifactSizeBytes: number | null;
+  artifactSha256: string | null;
+  appVersionId: string | null;
+  signatureStatus: string | null;
+  signatureReason: string | null;
+  inboxKey: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  createdAt: string;
 }
 
 /** Ordered step labels — the current step lights up while running. */
@@ -358,6 +405,70 @@ export function SigningTab() {
   useEffect(() => {
     if (logBoxRef.current) logBoxRef.current.scrollTop = logBoxRef.current.scrollHeight;
   }, [signStatus?.signing?.active?.logTail.length]);
+
+  // ── 0.6.160 — signing-operations RECORD (persistent AppSignOperation rows) ──
+  const [logOperation, setLogOperation] = useState<SignOperationRow | null>(null);
+  const [logLines, setLogLines] = useState<string[]>([]);
+  const [logLoading, setLogLoading] = useState(false);
+
+  const openOperationLog = useCallback(async (op: SignOperationRow) => {
+    setLogOperation(op);
+    setLogLines([]);
+    setLogLoading(true);
+    try {
+      const res = await apiFetch(`/api/app-builds/signing-operations/${op.id}`);
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success && data.operation) {
+        setLogLines(Array.isArray(data.operation.logLines) ? data.operation.logLines : []);
+      } else {
+        setLogLines([`[error] ${data?.error ?? `HTTP ${res.status}`}`]);
+      }
+    } catch (err) {
+      setLogLines([`[error] ${err instanceof Error ? err.message : err}`]);
+    } finally {
+      setLogLoading(false);
+    }
+  }, []);
+
+  /** Status chip for one operation row. */
+  const operationStatusChip = useCallback(
+    (op: SignOperationRow) => {
+      if (op.status === 'success') {
+        return (
+          <Badge className="gap-1 bg-emerald-600 hover:bg-emerald-600 text-[10px] h-5 px-1.5">
+            <CheckCircle2 className="h-3 w-3" />
+            {t('signOpsSuccess')}
+          </Badge>
+        );
+      }
+      if (op.status === 'failed') {
+        return (
+          <Badge variant="destructive" className="gap-1 text-[10px] h-5 px-1.5">
+            <XCircle className="h-3 w-3" />
+            {t('signOpsFailed')}
+          </Badge>
+        );
+      }
+      if (op.status === 'cancelled') {
+        return (
+          <Badge variant="outline" className="text-[10px] h-5 px-1.5">
+            {t('signOpsCancelled')}
+          </Badge>
+        );
+      }
+      // queued / running
+      return (
+        <Badge variant="secondary" className="gap-1 text-[10px] h-5 px-1.5">
+          <Loader2 className="h-3 w-3 animate-spin" />
+          {op.status === 'running' ? t('signOpsRunning') : t('signOpsQueued')}
+        </Badge>
+      );
+    },
+    [t],
+  );
+
+  const signHistory = signStatus?.signing?.history ?? [];
+  const visibleHistory = signHistory.slice(0, 12);
 
   const [cancellingSign, setCancellingSign] = useState(false);
   const cancelSignJob = useCallback(async () => {
@@ -1080,6 +1191,175 @@ export function SigningTab() {
           </div>
         </CardContent>
       </Card>
+
+      {/* ─── 0.6.160 — Signing OPERATIONS record (persistent, DB-backed) ─── */}
+      <Card>
+        <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+          <div className="space-y-1.5">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <History className="h-4 w-4 text-primary" />
+              {t('signOpsTitle')}
+              {signHistory.length > 0 && (
+                <Badge variant="secondary" className="h-4 px-1.5 text-[10px] rounded-full">
+                  {signHistory.length}
+                </Badge>
+              )}
+            </CardTitle>
+            <CardDescription className="text-xs leading-relaxed">{t('signOpsDesc')}</CardDescription>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8 shrink-0 text-xs"
+            onClick={fetchSignStatus}
+            aria-label={t('publicAppRefresh')}
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            {t('publicAppRefresh')}
+          </Button>
+        </CardHeader>
+        <CardContent>
+          {signHistory.length === 0 ? (
+            <div className="flex flex-col items-center gap-2 py-8 text-center">
+              <div className="h-10 w-10 rounded-full bg-muted flex items-center justify-center">
+                <FileClock className="h-5 w-5 text-muted-foreground" />
+              </div>
+              <p className="text-sm font-medium">{t('signOpsEmpty')}</p>
+            </div>
+          ) : (
+            <div className="max-h-96 overflow-y-auto custom-scrollbar rounded-lg border">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="text-xs">{t('signOpsColArtifact')}</TableHead>
+                    <TableHead className="text-xs">{t('signOpsColVersion')}</TableHead>
+                    <TableHead className="text-xs">{t('signOpsColStatus')}</TableHead>
+                    <TableHead className="text-xs hidden md:table-cell">{t('signOpsColKeyUsed')}</TableHead>
+                    <TableHead className="text-xs hidden lg:table-cell">{t('signOpsColCiRun')}</TableHead>
+                    <TableHead className="text-xs hidden sm:table-cell">{t('signOpsColWhen')}</TableHead>
+                    <TableHead className="text-xs text-end">{t('signOpsViewLog')}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {visibleHistory.map((op) => {
+                    const fp = op.signingKeySha256 ? op.signingKeySha256.slice(0, 10) : null;
+                    const keyLabel = op.signingKeyAlias
+                      ? `${op.signingKeyAlias}${fp ? ` · ${fp}` : ''}`
+                      : fp;
+                    return (
+                      <TableRow key={op.id} className={op.status === 'failed' ? 'bg-red-500/5' : undefined}>
+                        <TableCell className="max-w-[180px]">
+                          <div className="space-y-0.5 min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <FileArchive className="h-3 w-3 shrink-0 text-muted-foreground" />
+                              <Badge variant="secondary" className="text-[10px] h-4 px-1.5 font-mono" dir="ltr">
+                                {op.kind === 'release-aab' ? 'AAB' : 'APK'}
+                              </Badge>
+                              <span className="font-mono text-xs" dir="ltr">v{op.version}</span>
+                            </div>
+                            {op.artifactFileName && (
+                              <p className="font-mono text-[10px] text-muted-foreground truncate" dir="ltr" title={op.artifactFileName}>
+                                {op.artifactFileName}
+                              </p>
+                            )}
+                          </div>
+                        </TableCell>
+                        <TableCell className="font-mono text-xs" dir="ltr">
+                          {op.version}
+                        </TableCell>
+                        <TableCell>
+                          <div className="space-y-1">
+                            {operationStatusChip(op)}
+                            {op.status === 'failed' && op.error && (
+                              <p className="max-w-[260px] truncate text-[10px] text-red-600 dark:text-red-400" title={op.error}>
+                                {op.error}
+                              </p>
+                            )}
+                            {op.status === 'success' && op.signatureStatus && (
+                              <p className="text-[10px] text-muted-foreground">
+                                {op.appVersionId ? t('signOpsDraftRegistered') : op.signatureStatus}
+                              </p>
+                            )}
+                          </div>
+                        </TableCell>
+                        <TableCell className="hidden md:table-cell">
+                          {keyLabel ? (
+                            <span className="font-mono text-xs" dir="ltr" title={op.signingKeySource ?? ''}>
+                              {keyLabel}
+                            </span>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">—</span>
+                          )}
+                        </TableCell>
+                        <TableCell className="hidden lg:table-cell">
+                          {op.sourceRun ? (
+                            <span className="font-mono text-xs" dir="ltr">
+                              #{op.sourceRun}
+                              {op.sourceCommit ? ` · ${op.sourceCommit.slice(0, 7)}` : ''}
+                            </span>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">—</span>
+                          )}
+                        </TableCell>
+                        <TableCell className="hidden sm:table-cell text-xs whitespace-nowrap">
+                          {formatDateTime(op.createdAt, lang)}
+                        </TableCell>
+                        <TableCell className="text-end">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-8 w-8 p-0"
+                            aria-label={t('signOpsViewLog')}
+                            title={t('signOpsViewLog')}
+                            onClick={() => void openOperationLog(op)}
+                          >
+                            <ScrollText className="h-3.5 w-3.5" />
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+          {signHistory.some((op) => op.status === 'failed') && (
+            <div className="flex items-start gap-2 rounded-lg bg-muted/50 p-2.5 text-xs mt-3">
+              <Info className="h-3.5 w-3.5 shrink-0 text-muted-foreground mt-0.5" />
+              <span className="text-muted-foreground">{t('signOpsStillInInbox')}</span>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* ─── Operation log dialog ─── */}
+      <Dialog open={!!logOperation} onOpenChange={(open) => !open && setLogOperation(null)}>
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <ScrollText className="h-4 w-4 text-primary" />
+              {t('signOpsLogTitle')}
+            </DialogTitle>
+            <DialogDescription>
+              {logOperation && (
+                <span className="font-mono" dir="ltr">
+                  {logOperation.kind === 'release-aab' ? 'AAB' : 'APK'} · v{logOperation.version}
+                  {logOperation.sourceRun ? ` · run #${logOperation.sourceRun}` : ''}
+                  {logOperation.signingKeyAlias ? ` · key ${logOperation.signingKeyAlias}` : ''}
+                </span>
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          {logOperation && operationStatusChip(logOperation)}
+          <pre
+            className="max-h-72 overflow-y-auto rounded-lg bg-muted/60 p-3 font-mono text-[10px] leading-relaxed whitespace-pre-wrap break-all custom-scrollbar"
+            dir="ltr"
+            aria-label={t('signOpsLogTitle')}
+          >
+            {logLoading ? '…' : logLines.join('\n') || '—'}
+          </pre>
+        </DialogContent>
+      </Dialog>
 
       {/* ─── How-to + warning ─── */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">

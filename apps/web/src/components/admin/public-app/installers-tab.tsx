@@ -46,6 +46,7 @@ import {
   Smartphone,
   Monitor,
   Download,
+  ShieldCheck,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -101,6 +102,7 @@ import {
   compareDiskFiles,
   storageSubpathOf,
   isGooglePlayArtifact,
+  signingBadgeOf,
   type ArtifactCategory,
   type InstallerDiskFile,
   type InstallerSortKey,
@@ -221,6 +223,9 @@ export function InstallersTab() {
   const [batchDownloading, setBatchDownloading] = useState(false);
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
 
+  // ── 0.6.160 — per-installer signature verification ──
+  const [verifyingVersionId, setVerifyingVersionId] = useState<string | null>(null);
+
   // ── Upload dialog state ──
   const [uploadOpen, setUploadOpen] = useState(false);
   const [dragOver, setDragOver] = useState(false);
@@ -264,6 +269,35 @@ export function InstallersTab() {
     const interval = setInterval(() => fetchFiles(true), AUTO_REFRESH_MS);
     return () => clearInterval(interval);
   }, [fetchFiles]);
+
+  // 0.6.160 — verify ONE installer's signature with the server-side gate and
+  // stamp the result (signStatus + key) onto its row — the Installers-tab
+  // "Verify" button. Declared after fetchFiles (same useCallback ordering).
+  const verifyInstallerSignature = useCallback(async (file: InstallerDiskFile) => {
+    const versionId = file.version?.id;
+    if (!versionId || verifyingVersionId) return;
+    setVerifyingVersionId(versionId);
+    try {
+      const res = await apiFetch('/api/app-builds/verify-installer-signature', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ appVersionId: versionId }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
+        const status = String(data.status ?? '');
+        if (status === 'signed') toast.success(t('signVerifyOk'));
+        else toast.info(t('signVerifyDone'));
+        await fetchFiles(true);
+      } else {
+        toast.error(`${t('signVerifyFailed')}: ${data?.error ?? res.status}`);
+      }
+    } catch (err) {
+      toast.error(`${t('signVerifyFailed')}: ${err instanceof Error ? err.message : err}`);
+    } finally {
+      setVerifyingVersionId(null);
+    }
+  }, [verifyingVersionId, fetchFiles, t]);
 
   // ── 0.6.59 — category filter applied FIRST: picking a delta/ref category
   // deliberately OVERRIDES the "hide delta files" checkbox (the admin asked
@@ -918,6 +952,39 @@ export function InstallersTab() {
                                         {t('googlePlayArtifactBadge')}
                                       </Badge>
                                     )}
+                                    {/* 0.6.160 — SIGNING LABEL: status + the key
+                                        that signed this binary (hover shows the
+                                        full hint; the verify button lives in
+                                        the actions column). */}
+                                    {(() => {
+                                      const sign = signingBadgeOf(file.version);
+                                      if (!sign) return null;
+                                      const tone = {
+                                        green: 'bg-emerald-100 text-emerald-800 hover:bg-emerald-100 dark:bg-emerald-900/40 dark:text-emerald-300',
+                                        amber: 'bg-amber-100 text-amber-800 hover:bg-amber-100 dark:bg-amber-900/40 dark:text-amber-300',
+                                        red: 'bg-red-100 text-red-800 hover:bg-red-100 dark:bg-red-900/40 dark:text-red-300',
+                                        gray: 'bg-muted text-muted-foreground hover:bg-muted',
+                                      }[sign.tone];
+                                      const label = {
+                                        green: t('signStatusSigned'),
+                                        red: t('signStatusWrongKey'),
+                                        amber: t('signStatusUnsigned'),
+                                        gray: t('signStatusUnverified'),
+                                      }[sign.tone];
+                                      const hint = sign.keyLabel
+                                        ? t('signKeyOfHint').replace('{key}', sign.keyLabel)
+                                        : t('signKeyNotOnFile');
+                                      return (
+                                        <Badge
+                                          className={`text-[9px] h-4 px-1.5 rounded-full shrink-0 ${tone}`}
+                                          title={hint}
+                                        >
+                                          <ShieldCheck className="h-2.5 w-2.5 me-1" />
+                                          {label}
+                                          {sign.keyLabel ? <span className="font-mono ms-1" dir="ltr">{sign.keyLabel}</span> : null}
+                                        </Badge>
+                                      );
+                                    })()}
                                   </div>
                                 </div>
                               </TableCell>
@@ -955,6 +1022,30 @@ export function InstallersTab() {
                               </TableCell>
                               <TableCell className="text-end">
                                 <div className="flex items-center justify-end gap-1">
+                                  {/* 0.6.160 — verify the binary's signature with
+                                      the same gate the server applies on upload;
+                                      stamps the signing label on the row. */}
+                                  {file.kind === 'installer' &&
+                                    (file.platform === 'android' ||
+                                      file.platform === 'android-bundle' ||
+                                      file.platform === 'android-debug') &&
+                                    file.version?.id && (
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      className="h-8 w-8 p-0"
+                                      aria-label={t('signVerifyAction')}
+                                      title={t('signVerifyAction')}
+                                      disabled={verifyingVersionId === file.version.id}
+                                      onClick={() => void verifyInstallerSignature(file)}
+                                    >
+                                      {verifyingVersionId === file.version.id ? (
+                                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                      ) : (
+                                        <ShieldCheck className="h-3.5 w-3.5" />
+                                      )}
+                                    </Button>
+                                  )}
                                   {/* 0.6.147 — per-file download (single-file, browser save) */}
                                   <Button
                                     variant="ghost"

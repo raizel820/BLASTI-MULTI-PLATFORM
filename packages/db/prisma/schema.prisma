@@ -1933,6 +1933,22 @@ model AppVersion {
   publishedAt     DateTime?
   /// Number of times this version has been downloaded
   downloadCount   Int       @default(0)
+  // ── Release-signing provenance (0.6.160) ─────────────────────────────────
+  /// How this installer binary is signed: 'signed' (verified against the
+  /// configured release key), 'mismatch' (signed with the WRONG key),
+  /// 'unsigned' (proven unsigned — devices cannot install it over a signed
+  /// build), 'unverified' (not evaluated yet); null = pre-0.6.160 row.
+  signStatus      String?
+  /// Alias of the signing key that signed this binary
+  signingKeyAlias String?
+  /// SHA-256 certificate fingerprint of the signer (hex, no separators)
+  signingKeySha256 String?
+  /// WHERE the key came from (e.g. "uploaded app-signing key (hardened config)")
+  signingKeySource String?
+  /// Tool that verified the signature (e.g. "apksigner verify")
+  signingTool     String?
+  /// When the signature was verified/stamped
+  signedAt        DateTime?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
@@ -1952,6 +1968,58 @@ model AppVersion {
 ///   • or is the newest release SERVER-ONLY (apps keep running, no update)?
 /// One row per feature; seeded from the release history, managed by admins
 /// (Public Apps Settings → Compatibility).
+/// RELEASE SIGNING OPERATIONS LEDGER (0.6.160) — persistent record of every
+/// CI-artifact signing attempt (Public Apps Settings → Signing). The signing
+/// queue itself is in-memory BY DESIGN; this table is its durable shadow, so
+/// the admin can always see WHAT was attempted, WHICH key signed (or would
+/// have signed) each artifact, and WHY an attempt failed — even after the
+/// API restarts or the queue drains. One row per job (jobId unique).
+model AppSignOperation {
+  id          String   @id @default(cuid())
+  /// Signing-queue job id (e.g. "sign-1733…-ab12cd") — one row per job
+  jobId       String   @unique
+  /// 'release-apk' | 'release-aab'
+  kind        String
+  version     String
+  /// Draft platform registered on success: 'android' | 'android-bundle'
+  platform    String?
+  /// queued | running | success | failed | cancelled
+  status      String   @default("queued")
+  /// Pipeline step: queued | resolve | sign | verify | register | done
+  step        String   @default("queued")
+  /// Failure reason (success/cancel rows: null)
+  error       String?
+  /// Signing key that was used (or attempted): alias + certificate
+  /// fingerprint + which chain resolved it
+  signingKeySource  String?
+  signingKeyAlias   String?
+  signingKeySha256  String?
+  /// CI provenance (GitHub Actions run)
+  sourceCommit  String @default("")
+  sourceRun     String @default("")
+  /// Result artifact (success rows): storage key + identity of the signed
+  /// binary and the draft AppVersion it registered
+  artifactStorageKey String?
+  artifactFileName   String?
+  artifactSizeBytes  Int?
+  artifactSha256     String?
+  appVersionId       String?
+  signatureStatus    String?
+  signatureReason    String?
+  /// Masked rolling log tail (last ~200 lines) — the admin UI shows WHY an
+  /// attempt failed without shell access
+  logTail     String   @default("")
+  /// Signing-inbox file this job processed
+  inboxKey    String?
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([status])
+  @@index([createdAt])
+}
+
 model ApiFeatureGate {
   id            String   @id @default(cuid())
   /// Stable feature key, e.g. "delta-updates", "counter-control-live-holder"

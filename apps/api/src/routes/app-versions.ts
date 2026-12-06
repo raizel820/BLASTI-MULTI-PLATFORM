@@ -727,6 +727,17 @@ app.post('/upload', async (c) => {
       return c.json({ success: false, error: 'App version record not found. Create the version first, then upload the file.' }, 404)
     }
 
+    // 0.6.160 — installer signing LABEL from the gate result (every Android
+    // installer row shows its signing status + key in the Installers tab).
+    // The upload route REJECTS when the gate fails, so reaching this point
+    // means ok=true; the status may still be 'skipped' on a bare machine.
+    const signStamp: Record<string, unknown> = {}
+    if (signatureCheck) {
+      signStamp.signStatus = signatureCheck.status === 'verified' ? 'signed' : 'unverified'
+      signStamp.signingKeySha256 = signatureCheck.signerSha256 ?? null
+      signStamp.signingTool = signatureCheck.tool ?? null
+      signStamp.signedAt = new Date()
+    }
     const updated = await db.appVersion.update({
       where: { id: appVersion.id },
       data: {
@@ -736,6 +747,7 @@ app.post('/upload', async (c) => {
         fileSize: file.size,
         fileHash: hash,
         downloadUrl: `/api/app-versions/${appVersion.id}/download`,
+        ...signStamp,
         // Re-stamping on re-upload keeps the compat map honest (idempotent CI).
         ...(formData.get('apiLevel') ? { apiLevel: parseInt(String(formData.get('apiLevel')), 10) || null } : {}),
         ...(String(formData.get('serverOnly') ?? '') === '1' || String(formData.get('serverOnly') ?? '') === 'true' ? { serverOnly: true } : {}),
@@ -1371,7 +1383,13 @@ app.get('/storage-files', async (c) => {
     const rows = keys.length
       ? await db.appVersion.findMany({
           where: { fileStorageKey: { in: keys } },
-          select: { id: true, platform: true, version: true, isPublished: true, fileName: true, fileStorageKey: true, fileSize: true },
+          select: {
+            id: true, platform: true, version: true, isPublished: true,
+            fileName: true, fileStorageKey: true, fileSize: true,
+            // 0.6.160 — signing provenance for the per-installer label
+            signStatus: true, signingKeyAlias: true, signingKeySha256: true,
+            signingKeySource: true, signingTool: true, signedAt: true,
+          },
         })
       : []
     const byKey = new Map(rows.map((r) => [r.fileStorageKey as string, r]))
@@ -1415,7 +1433,13 @@ app.get('/storage-files', async (c) => {
               : null,
           platform,
           version: row
-            ? { id: row.id, platform: row.platform, version: row.version, isPublished: row.isPublished, fileName: row.fileName, fileSize: row.fileSize }
+            ? {
+                id: row.id, platform: row.platform, version: row.version,
+                isPublished: row.isPublished, fileName: row.fileName, fileSize: row.fileSize,
+                signStatus: row.signStatus, signingKeyAlias: row.signingKeyAlias,
+                signingKeySha256: row.signingKeySha256, signingKeySource: row.signingKeySource,
+                signingTool: row.signingTool, signedAt: row.signedAt,
+              }
             : null,
         }
       })

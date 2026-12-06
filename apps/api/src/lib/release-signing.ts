@@ -52,7 +52,7 @@ import { db } from '@blasti/db'
 import { auditLog } from './audit'
 import { STORAGE_ROOT } from './storage'
 import { APP_BUCKET_DIR, artifactStorageKey } from './app-version-layout'
-import { resolveJavaHome, resolveAndroidSdk, resolveKeytool } from './android-env'
+import { resolveJavaHome, resolveAndroidSdk, resolveApksignerArgv, resolveKeytool, whichBin } from './android-env'
 import { readSigningConfig, type SigningResolution } from './signing-config'
 import { activeKeystoreInfo, verifyAndroidArtifactSignature } from './apk-signature'
 import { applyUpdateMessageNotes } from './update-messages'
@@ -205,34 +205,17 @@ function resolveSigningMaterial(root: string): SigningMaterial | null {
   return null
 }
 
-/** Newest <sdk>/build-tools/<ver>/apksigner (highest version first). */
-function resolveApksigner(sdkDir: string | null): string | null {
-  if (!sdkDir) return null
-  const btDir = path.join(sdkDir, 'build-tools')
-  try {
-    const versions = fs.readdirSync(btDir)
-      .filter((d) => /^\d+(\.\d+)*[-.a-zA-Z]*$/.test(d))
-      .sort((a, b) => {
-        const pa = a.split(/[.\-]/).map((n) => parseInt(n, 10) || 0)
-        const pb = b.split(/[.\-]/).map((n) => parseInt(n, 10) || 0)
-        for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-          if ((pa[i] || 0) > (pb[i] || 0)) return -1
-          if ((pa[i] || 0) < (pb[i] || 0)) return 1
-        }
-        return 0
-      })
-    for (const v of versions) {
-      const bin = path.join(btDir, v, process.platform === 'win32' ? 'apksigner.bat' : 'apksigner')
-      if (fs.existsSync(bin)) return bin
-    }
-  } catch { /* no build-tools */ }
-  return null
-}
-
+/**
+ * jarsigner — from the resolved JDK, or (bare-VPS fallback) straight off PATH.
+ * jarsigner ships INSIDE every JDK 17+, so "not found" simply means no JDK.
+ */
 function resolveJarsigner(javaHome: string | null): string | null {
-  if (!javaHome) return null
-  const bin = path.join(javaHome, 'bin', process.platform === 'win32' ? 'jarsigner.exe' : 'jarsigner')
-  return fs.existsSync(bin) ? bin : null
+  const isWin = process.platform === 'win32'
+  if (javaHome) {
+    const bin = path.join(javaHome, 'bin', isWin ? 'jarsigner.exe' : 'jarsigner')
+    if (fs.existsSync(bin)) return bin
+  }
+  return whichBin(isWin ? 'jarsigner.exe' : 'jarsigner')
 }
 
 export interface SigningPrechecks {
@@ -246,13 +229,15 @@ export interface SigningPrechecks {
 export function signingPrechecks(): SigningPrechecks {
   const root = repoRoot()
   const javaHome = resolveJavaHome(root)
-  const sdk = resolveAndroidSdk(androidProjectDir(), root)
   const material = resolveSigningMaterial(root)
   return {
     signingSource: material?.source ?? 'none',
     javaAvailable: !!javaHome,
+    // 0.6.160 — keytool resolution kept; the keytool import moved to the
+    // shared android-env module (also used by the vendored apksigner path).
     keytoolAvailable: !!resolveKeytool(root),
-    apksignerAvailable: !!resolveApksigner(sdk),
+    // argv prefix = build-tools binary OR vendored apksigner.jar (java -jar)
+    apksignerAvailable: !!resolveApksignerArgv(androidProjectDir(), root),
     jarsignerAvailable: !!resolveJarsigner(javaHome),
   }
 }
@@ -377,11 +362,20 @@ export function parseInboxFileName(name: string): { kind: CiArtifactKind; versio
 
 // ─── Registration (mirrors routes/app-builds.ts registerArtifact) ───────────
 
+/** Signing-key provenance stamped onto the registered AppVersion row. */
+interface SignProvenance {
+  alias: string
+  source: string
+  certSha256: string | null
+  tool: string | null
+}
+
 async function registerDraftVersion(
   job: SignJob,
   signedPath: string,
   platform: 'android' | 'android-bundle',
   version: string,
+  provenance: SignProvenance,
 ): Promise<{ storageKey: string; fileName: string; sizeBytes: number; sha256: string; appVersionId: string }> {
   const buffer = fs.readFileSync(signedPath)
   const hash = crypto.createHash('sha256').update(buffer).digest('hex')
@@ -410,6 +404,8 @@ async function registerDraftVersion(
     where: { platform_version: { platform, version } },
   })
 
+  // 0.6.160 — installer LABEL data: every installer row now carries HOW it
+  // was signed and with WHICH key (Public Apps Settings → Installers).
   const data = {
     fileStorageKey: storageKey,
     fileStorageProvider: 'local' as const,
@@ -417,6 +413,12 @@ async function registerDraftVersion(
     fileSize: buffer.length,
     fileHash: hash,
     downloadUrl: '',
+    signStatus: 'signed',
+    signingKeyAlias: provenance.alias,
+    signingKeySha256: provenance.certSha256,
+    signingKeySource: provenance.source,
+    signingTool: provenance.tool,
+    signedAt: new Date(),
   }
 
   let row
@@ -446,12 +448,59 @@ async function registerDraftVersion(
 
 // ─── The signing job ────────────────────────────────────────────────────────
 
+/**
+ * 0.6.160 — DURABLE SHADOW of the in-memory queue: every job is mirrored into
+ * the AppSignOperation table (created on enqueue, updated at each phase and
+ * on completion). This is what makes the admin "signing operations" record
+ * survive restarts — the queue itself stays in memory BY DESIGN.
+ * Best-effort: a DB hiccup must never break an actual signing run.
+ */
+async function persistOperation(job: SignJob, patch: Record<string, unknown>): Promise<void> {
+  const logTail = job.logTail.join('\n').slice(-16_000)
+  const base = {
+    kind: job.kind,
+    version: job.version,
+    status: job.status,
+    step: job.step,
+    error: job.error,
+    inboxKey: job.inboxKey,
+    sourceCommit: job.sourceCommit,
+    sourceRun: job.sourceRun,
+    startedAt: job.startedAt ? new Date(job.startedAt) : null,
+    finishedAt: job.finishedAt ? new Date(job.finishedAt) : null,
+    logTail,
+  }
+  try {
+    await db.appSignOperation.upsert({
+      where: { jobId: job.id },
+      create: { jobId: job.id, ...base, ...patch },
+      update: { ...base, ...patch },
+    })
+  } catch (err) {
+    console.warn('[release-signing] sign-operation persistence failed:', err instanceof Error ? err.message : err)
+  }
+}
+
+/** Flushes the rolling log tail into the DB row while a job runs (live tail). */
+function startLogFlusher(job: SignJob): () => void {
+  const timer = setInterval(() => {
+    if (job.status !== 'running' && job.status !== 'queued') return
+    void persistOperation(job, {})
+  }, 15_000)
+  timer.unref?.()
+  return () => clearInterval(timer)
+}
+
 async function runSignJob(job: SignJob): Promise<void> {
   const root = repoRoot()
   let workDir: string | null = null
+  // Live-tail flusher — stopped in `finally` (fresh job rows poll in the UI).
+  const stopLogFlush = startLogFlusher(job)
   try {
     // ── 1. Resolve inbox file + signing material + tools ──
     job.step = 'resolve'
+    job.status = 'running'
+    await persistOperation(job, { status: 'running' })
     const inboxPath = path.join(SIGNING_INBOX_DIR, job.inboxKey)
     if (!fs.existsSync(inboxPath)) {
       throw new Error('Inbox file vanished before the job started (server restart / manual cleanup)')
@@ -463,20 +512,30 @@ async function runSignJob(job: SignJob): Promise<void> {
       )
     }
     const javaHome = resolveJavaHome(root)
-    const apksigner = resolveApksigner(resolveAndroidSdk(androidProjectDir(), root))
+    // 0.6.160 — argv prefix (SDK build-tools binary OR the repo-vendored
+    // apksigner.jar run via `java -jar`). A signing-only VPS no longer needs
+    // an Android SDK — this was the recurring "apksigner not found" signing
+    // failure after the BUILD moved to GitHub Actions.
+    const apksignerArgv = resolveApksignerArgv(androidProjectDir(), root)
     const jarsigner = resolveJarsigner(javaHome)
-    if (job.kind !== 'release-aab' && !apksigner) {
-      throw new Error('apksigner not found — install the Android SDK build-tools (scripts/setup-android-build-env.sh)')
+    if (job.kind !== 'release-aab' && !apksignerArgv) {
+      throw new Error('apksigner not found — no Android SDK build-tools AND no vendored apksigner.jar/JRE on this server (scripts/setup-android-build-env.sh)')
     }
     if (job.kind === 'release-aab' && !jarsigner) {
       throw new Error('jarsigner not found — install a JDK 17+ (it ships jarsigner)')
     }
+    // narrowed argv prefix for the APK leg (guaranteed above, TS can't see it)
+    const apkSignArgv: string[] = job.kind === 'release-aab' ? [] : (apksignerArgv ?? [])
     const limits = limitResources()
     pushLog(job, `[limits] ${limits.description}`)
     pushLog(
       job,
       `[resolve] ${KIND_LABEL[job.kind]} · version ${job.version} · signing: ${signing.source}`,
     )
+    await persistOperation(job, {
+      signingKeySource: signing.source,
+      signingKeyAlias: signing.keyAlias,
+    })
 
     // ── 2. Sign (resource-limited) ──
     job.step = 'sign'
@@ -506,7 +565,7 @@ async function runSignJob(job: SignJob): Promise<void> {
       signedPath = path.join(workDir, 'signed.apk')
       const cmd = [
         ...limits.commandPrefix,
-        apksigner as string,
+        ...apkSignArgv,
         'sign',
         '--ks', signing.keystorePath,
         '--ks-key-alias', signing.keyAlias,
@@ -527,6 +586,14 @@ async function runSignJob(job: SignJob): Promise<void> {
     job.step = 'verify'
     const signature = verifyAndroidArtifactSignature(job.kind === 'release-aab' ? 'aab' : 'apk', signedPath, root)
     pushLog(job, `[verify] ${signature.ok ? signature.status : 'REJECTED'} — ${signature.reason ?? ''}`)
+    await persistOperation(job, {
+      step: 'verify',
+      signatureStatus: signature.ok ? signature.status : `rejected: ${signature.status}`,
+      signatureReason: signature.reason ?? null,
+      // certificate fingerprint of the signer (when the tool printed one) —
+      // this is THE "which key signed it" label shown on the installer
+      signingKeySha256: signature.signerSha256 ?? null,
+    })
     if (!signature.ok) {
       throw new Error(`Signed artifact failed the signature gate (${signature.status}: ${signature.reason}) — NOT registered`)
     }
@@ -534,7 +601,13 @@ async function runSignJob(job: SignJob): Promise<void> {
     // ── 4. Register ──
     job.step = 'register'
     const platform = job.kind === 'release-aab' ? 'android-bundle' as const : 'android' as const
-    const saved = await registerDraftVersion(job, signedPath, platform, job.version)
+    const saved = await registerDraftVersion(job, signedPath, platform, job.version, {
+      alias: signing.keyAlias,
+      source: signing.source,
+      certSha256: signature.signerSha256 ?? null,
+      tool: signature.tool ?? null,
+    })
+    await persistOperation(job, { step: 'register', platform })
     job.result = {
       kind: job.kind,
       ...saved,
@@ -563,6 +636,14 @@ async function runSignJob(job: SignJob): Promise<void> {
         result: job.result ? { storageKey: job.result.storageKey, appVersionId: job.result.appVersionId } : null,
       },
     }).catch(() => { /* audit best-effort */ })
+    await persistOperation(job, {
+      platform,
+      artifactStorageKey: job.result?.storageKey ?? null,
+      artifactFileName: job.result?.fileName ?? null,
+      artifactSizeBytes: job.result?.sizeBytes ?? null,
+      artifactSha256: job.result?.sha256 ?? null,
+      appVersionId: job.result?.appVersionId ?? null,
+    })
   } catch (err) {
     job.status = 'failed'
     job.error = String((err as Error).message || err).slice(0, 400)
@@ -576,6 +657,7 @@ async function runSignJob(job: SignJob): Promise<void> {
       details: { action: 'ci-artifact-signing-failed', jobId: job.id, kind: job.kind, version: job.version, error: job.error },
     }).catch(() => { /* audit best-effort */ })
   } finally {
+    stopLogFlush()
     job.finishedAt = new Date().toISOString()
     if (workDir) {
       try { fs.rmSync(workDir, { recursive: true, force: true }) } catch { /* best-effort */ }
@@ -588,6 +670,8 @@ async function runSignJob(job: SignJob): Promise<void> {
     // Keep the finished job visible in the status payload and free the slot.
     lastFinishedJob = job
     if (activeSignJob === job) activeSignJob = null
+    // Final durable write — now WITH finishedAt + the complete log tail.
+    await persistOperation(job, {})
     pumpQueue()
   }
 }
@@ -627,7 +711,12 @@ export function enqueueSigningJob(kind: CiArtifactKind, inboxKey: string, versio
     result: null,
   }
   signQueue.push(job)
-  attemptedInboxKeys.add(inboxKey)
+  // attempt bookkeeping for the bounded auto-retry (see processInbox)
+  const att = inboxAttempts.get(inboxKey) ?? { count: 0, lastAt: 0 }
+  att.count += 1
+  att.lastAt = Date.now()
+  inboxAttempts.set(inboxKey, att)
+  void persistOperation(job, {})
   pushLog(job, `[queued] ${KIND_LABEL[kind]} — inbox ${inboxKey} (position ${signQueue.length})`)
   pumpQueue()
   return job
@@ -641,6 +730,7 @@ export function cancelSigningJob(id: string): boolean {
     job.error = 'Cancelled by an admin'
     job.finishedAt = new Date().toISOString()
     pushLog(job, '[cancelled] cancelled while queued')
+    void persistOperation(job, {})
     return true
   }
   if (activeSignJob && activeSignJob.id === id && activeSignJob.status === 'running') {
@@ -649,7 +739,7 @@ export function cancelSigningJob(id: string): boolean {
     activeSignJob.error = 'Cancelled by an admin'
     activeSignJob.finishedAt = new Date().toISOString()
     pushLog(activeSignJob, '[cancelled] cancelled by an admin')
-    return true
+    return true // the finally-block in runSignJob persists the row
   }
   return false
 }
@@ -662,11 +752,14 @@ export function cancelSigningJob(id: string): boolean {
  * lifetime. Without force (the automatic paths) files already attempted since
  * boot are skipped — a permanently failing file (missing toolchain/key) must
  * not be re-run every watcher tick; it waits for a fix + an explicit retry.
+ * 0.6.160 — failed attempts DO auto-retry after a 3-minute cooldown, up to
+ * 3 attempts per boot (bounded self-healing for transient failures).
  */
-export function processInbox(force = false): { enqueued: number; skipped: string[] } {
+export function processInbox(force = false): { enqueued: number; retried: number; skipped: string[] } {
   const enqueued: string[] = []
+  const retried: string[] = []
   const skipped: string[] = []
-  if (force) attemptedInboxKeys.clear()
+  if (force) inboxAttempts.clear()
   const pending = new Set([...signQueue.map((j) => j.inboxKey), ...(activeSignJob ? [activeSignJob.inboxKey] : [])])
   for (const name of inboxFiles()) {
     const parsed = parseInboxFileName(name)
@@ -674,14 +767,29 @@ export function processInbox(force = false): { enqueued: number; skipped: string
       skipped.push(name)
       continue
     }
-    if (!force && (attemptedInboxKeys.has(name) || pending.has(name))) {
+    if (pending.has(name)) {
       skipped.push(name)
       continue
     }
-    enqueueSigningJob(parsed.kind, name, parsed.version)
-    enqueued.push(name)
+    const att = inboxAttempts.get(name)
+    if (!att) {
+      enqueueSigningJob(parsed.kind, name, parsed.version)
+      enqueued.push(name)
+      continue
+    }
+    // 0.6.160 — bounded self-healing: a FAILED attempt is re-run after a
+    // cooldown (max 3 tries per boot) without an admin clicking "Process
+    // inbox" — covers transient causes (DB hiccup, busy CPU, tool race).
+    // A permanently failing file still stops retrying after 3 attempts and
+    // waits for a fix + the force path (button / CI / restart sweep).
+    if (att.count < MAX_INBOX_ATTEMPTS_PER_BOOT && Date.now() - att.lastAt > RETRY_COOLDOWN_MS) {
+      enqueueSigningJob(parsed.kind, name, parsed.version)
+      retried.push(name)
+      continue
+    }
+    skipped.push(name)
   }
-  return { enqueued: enqueued.length, skipped }
+  return { enqueued: enqueued.length, retried: retried.length, skipped }
 }
 
 // ─── Automatic inbox processing (0.6.158 — signing without manual clicks) ────
@@ -694,7 +802,10 @@ export function processInbox(force = false): { enqueued: number; skipped: string
  * API right after the CI upload; without this the artifacts sat unsigned
  * until an admin clicked "Process inbox").
  */
-const attemptedInboxKeys = new Set<string>()
+/** Attempt bookkeeping per inbox file this boot (bounded auto-retry). */
+const inboxAttempts = new Map<string, { count: number; lastAt: number }>()
+const MAX_INBOX_ATTEMPTS_PER_BOOT = 3
+const RETRY_COOLDOWN_MS = 3 * 60_000
 
 const INBOX_WATCH_INTERVAL_MS = 45_000
 let inboxWatcherStarted = false
@@ -728,6 +839,65 @@ export function startSigningInboxWatcher(): void {
     } catch { /* fs hiccup — next tick */ }
   }, INBOX_WATCH_INTERVAL_MS)
   timer.unref?.()
+}
+
+/**
+ * 0.6.160 — PERSISTENT signing-operations record (the admin history table).
+ * Rows live in AppSignOperation (created on enqueue, updated through the
+ * pipeline) — unlike the in-memory queue they survive restarts, so the admin
+ * can always audit WHAT was signed, WHICH key signed it, and WHY attempts
+ * failed. Trimmed columns only; the full log tail comes from signOperationDetail.
+ */
+export async function signOperationsHistory(limit = 40) {
+  try {
+    const rows = await db.appSignOperation.findMany({ orderBy: { createdAt: 'desc' }, take: limit })
+    return rows.map((r) => ({
+      id: r.id,
+      jobId: r.jobId,
+      kind: r.kind,
+      version: r.version,
+      platform: r.platform,
+      status: r.status,
+      step: r.step,
+      error: r.error,
+      signingKeySource: r.signingKeySource,
+      signingKeyAlias: r.signingKeyAlias,
+      signingKeySha256: r.signingKeySha256,
+      sourceCommit: r.sourceCommit,
+      sourceRun: r.sourceRun,
+      artifactFileName: r.artifactFileName,
+      artifactSizeBytes: r.artifactSizeBytes,
+      artifactSha256: r.artifactSha256,
+      appVersionId: r.appVersionId,
+      signatureStatus: r.signatureStatus,
+      signatureReason: r.signatureReason,
+      inboxKey: r.inboxKey,
+      startedAt: r.startedAt ? r.startedAt.toISOString() : null,
+      finishedAt: r.finishedAt ? r.finishedAt.toISOString() : null,
+      createdAt: r.createdAt.toISOString(),
+    }))
+  } catch (err) {
+    console.warn('[release-signing] history query failed:', err instanceof Error ? err.message : err)
+    return []
+  }
+}
+
+/** One signing operation with its full masked log tail (admin UI detail view). */
+export async function signOperationDetail(id: string) {
+  try {
+    const r = await db.appSignOperation.findUnique({ where: { id } })
+    if (!r) return null
+    return {
+      ...r,
+      startedAt: r.startedAt ? r.startedAt.toISOString() : null,
+      finishedAt: r.finishedAt ? r.finishedAt.toISOString() : null,
+      createdAt: r.createdAt.toISOString(),
+      updatedAt: r.updatedAt.toISOString(),
+      logLines: r.logTail ? r.logTail.split('\n') : [],
+    }
+  } catch {
+    return null
+  }
 }
 
 /** Sanitized payload for GET /api/app-builds/signing-status (admin UI). */

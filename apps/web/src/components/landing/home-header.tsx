@@ -15,11 +15,14 @@
  *   • ONE "Explore" dropdown designed INTO the header — the trigger is a
  *     plain nav-row text button (identical styling to the neighboring nav
  *     links, no pill/chrome of its own) and the panel continues the same
- *     visual language: rounded-2xl, thin border, blurred surface, soft
- *     emerald shadow, compact accent-tile rows;
- *   • the panel's footer row is the ONLY door to the modern design showcase
- *     page (#/landing-new) — nothing else on the home page links there;
- *   • the mobile menu mirrors the exact same content and styling.
+ *     visual language. 0.6.160 — the panel is a CARD-GRID mega-menu (user's
+ *     mockup): a header row (pulsing dot + activity label + featured badge),
+ *     ONE highlighted featured card and a 2-column grid of category cards
+ *     (gradient icon tile + bold title + hint) — rounded-3xl glass surface,
+ *     thin borders, emerald→teal accents, soft emerald shadow;
+ *   • the featured card is the ONLY door to the modern design showcase page
+ *     (#/landing-new) — nothing else on the home page links there;
+ *   • the mobile menu mirrors the EXACT same card grid via shared builders.
  *
  * Self-contained: scroll tracking (hysteresis-guarded, like the home page),
  * mobile menu state, section scrolling and the t() labels all live here —
@@ -40,7 +43,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -95,6 +97,10 @@ export function HomeHeader({
   const testimonials = t('testimonialsTitle' as TranslationKeys) as string;
   const login = t('login' as TranslationKeys) as string;
   const categoriesNav = t('categoriesNav' as TranslationKeys) as string;
+  // 0.6.160 — card-grid mega-menu chrome (panel header label + featured badge)
+  const explorePanelLabel = t('explorePanelLabel' as TranslationKeys) as string;
+  const explorePanelBadge = t('explorePanelBadge' as TranslationKeys) as string;
+  const exploreNewDesignHint = t('exploreNewDesignHint' as TranslationKeys) as string;
 
   // Sticky style flip with the same hysteresis the home page uses (the mobile
   // URL bar collapses/expands while scrolling — a single threshold flickers).
@@ -127,6 +133,75 @@ export function HomeHeader({
   const dirArrow = lang === 'ar'
     ? <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
     : <ArrowRight className="h-3.5 w-3.5" aria-hidden />;
+
+  // ── 0.6.160 — CARD-GRID mega-menu pieces (design reference: the user's
+  //    mockup) ── a wide panel with a header row (dot + label, featured
+  //    badge), one HIGHLIGHTED featured card and a 2-column grid of category
+  //    cards: gradient icon tile + bold title + one-line hint. The desktop
+  //    panel and the mobile sheet render the SAME builders → one art style.
+
+  /** The featured card — the ONLY door to the modern design showcase page. */
+  const featuredCard = (
+    <div className="group relative flex cursor-pointer items-center gap-3 rounded-2xl border border-emerald-400/70 dark:border-emerald-600/60 bg-gradient-to-r from-emerald-50 to-teal-50 dark:from-emerald-950/50 dark:to-teal-950/30 p-3 transition-all duration-200 hover:shadow-md hover:shadow-emerald-500/10 hover:border-emerald-500 dark:hover:border-emerald-500/70">
+      <span
+        aria-hidden
+        className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-md shadow-emerald-500/30 transition-transform duration-200 group-hover:scale-105"
+      >
+        <Sparkles className="h-[18px] w-[18px]" />
+      </span>
+      <span className="flex min-w-0 flex-col">
+        <span className="truncate text-[13px] font-bold leading-tight text-emerald-700 dark:text-emerald-300">
+          {pick(COPY.newDesign, lang)}
+        </span>
+        <span className="line-clamp-1 text-[11px] text-muted-foreground leading-snug">
+          {exploreNewDesignHint || pick(COPY.newDesignHint, lang)}
+        </span>
+      </span>
+      <span className="ms-auto shrink-0 text-emerald-600 dark:text-emerald-400 transition-transform duration-200 group-hover:translate-x-0.5 rtl:group-hover:-translate-x-0.5" aria-hidden>
+        {dirArrow}
+      </span>
+    </div>
+  );
+
+  /** One category card of the grid (icon tile + title + hint + hover arrow). */
+  const categoryCard = (cat: (typeof CATEGORY_LANDINGS)[number]) => (
+    <div className="group flex cursor-pointer items-center gap-3 rounded-2xl border border-border/60 bg-card/60 p-3 transition-all duration-200 hover:bg-muted/40 hover:border-emerald-300/70 dark:hover:border-emerald-700/60 hover:shadow-sm">
+      <span
+        aria-hidden
+        className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br ${cat.accent.gradient} text-white shadow-md ${cat.accent.shadow} transition-transform duration-200 group-hover:scale-105`}
+      >
+        <cat.icon className="h-[18px] w-[18px]" />
+      </span>
+      <span className="flex min-w-0 flex-col">
+        <span className="truncate text-[13px] font-bold leading-tight">{pick(cat.name, lang)}</span>
+        <span className="line-clamp-2 text-[11px] text-muted-foreground leading-snug">
+          {pick(cat.menuHint, lang)}
+        </span>
+      </span>
+      <span className="ms-auto shrink-0 text-muted-foreground opacity-0 transition-opacity duration-200 group-hover:opacity-100" aria-hidden>
+        {dirArrow}
+      </span>
+    </div>
+  );
+
+  /** Panel header row: dot + activity label (start) · featured badge (end). */
+  const panelHeader = (
+    <div className="flex items-center justify-between gap-3 px-1 pb-2">
+      <span className="flex items-center gap-2 text-[13px] font-bold">
+        <span className="relative flex h-2 w-2" aria-hidden>
+          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-60" />
+          <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+        </span>
+        {explorePanelLabel}
+      </span>
+      <span
+        className="rounded-full border border-emerald-300/70 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-bold text-emerald-600 dark:border-emerald-700/60 dark:text-emerald-400"
+        aria-hidden
+      >
+        {explorePanelBadge}
+      </span>
+    </div>
+  );
 
   return (
     <>
@@ -176,58 +251,37 @@ export function HomeHeader({
             <DropdownMenuContent
               align="center"
               sideOffset={10}
-              className="w-72 min-w-72 rounded-2xl border-border/60 bg-popover/95 backdrop-blur-xl p-1.5 shadow-xl shadow-emerald-900/5"
+              className="w-[540px] max-w-[calc(100vw-2rem)] rounded-3xl border-border/60 bg-popover/95 backdrop-blur-xl p-3 shadow-2xl shadow-emerald-900/10"
             >
-              <DropdownMenuLabel className="px-2 py-1.5 text-[11px] font-bold uppercase tracking-widest text-muted-foreground/70">
-                {pick(COPY.explore, lang)}
-              </DropdownMenuLabel>
-              <DropdownMenuSeparator className="my-1" />
-              {CATEGORY_LANDINGS.map((cat) => (
-                <DropdownMenuItem
-                  key={cat.slug}
-                  onClick={() => pickCategory(cat.slug)}
-                  className="group flex cursor-pointer items-center gap-2.5 rounded-xl px-2 py-1.5 focus-visible:outline-none hover:bg-muted/60"
-                >
-                  <span
-                    className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br ${cat.accent.gradient} text-[13px] shadow-sm ${cat.accent.shadow} transition-transform duration-200 group-hover:scale-105`}
-                    aria-hidden
-                  >
-                    {cat.emoji}
-                  </span>
-                  <span className="flex min-w-0 flex-col">
-                    <span className="truncate text-[13px] font-bold leading-tight">{pick(cat.name, lang)}</span>
-                    <span className="truncate text-[10px] text-muted-foreground leading-tight">{pick(cat.menuHint, lang)}</span>
-                  </span>
-                  <span className="ms-auto shrink-0 text-muted-foreground opacity-0 transition-opacity duration-200 group-hover:opacity-100" aria-hidden>
-                    {dirArrow}
-                  </span>
-                </DropdownMenuItem>
-              ))}
-
-              {/* ── The ONLY door to the modern design showcase page ── */}
-              <DropdownMenuSeparator className="my-1" />
+              {/*
+                0.6.160 — CARD-GRID mega-menu (user mockup): header row with the
+                pulsing activity label + featured badge, the HIGHLIGHTED
+                featured card first (the ONLY door to the modern design
+                showcase page), then the category cards in a 2-column grid.
+                Same art style as the bar: rounded-3xl glass surface, thin
+                borders, emerald→teal accent tiles, soft emerald shadow.
+              */}
+              {panelHeader}
+              <DropdownMenuSeparator className="mb-2.5" />
               <DropdownMenuItem
                 onClick={openNewDesign}
-                className="group flex cursor-pointer items-center gap-2.5 rounded-xl border border-emerald-200/60 dark:border-emerald-800/40 bg-gradient-to-r from-emerald-50 to-teal-50 dark:from-emerald-950/40 dark:to-teal-950/30 px-2 py-2 focus-visible:outline-none hover:from-emerald-100 hover:to-teal-100 dark:hover:from-emerald-950/60 dark:hover:to-teal-950/50"
+                className="cursor-pointer rounded-none bg-transparent p-0 focus-visible:outline-none focus-visible:bg-transparent"
+                asChild
               >
-                <span
-                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-sm shadow-emerald-500/30 transition-transform duration-200 group-hover:scale-105"
-                  aria-hidden
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                </span>
-                <span className="flex min-w-0 flex-col">
-                  <span className="truncate text-[13px] font-bold leading-tight text-emerald-700 dark:text-emerald-300">
-                    {pick(COPY.newDesign, lang)}
-                  </span>
-                  <span className="truncate text-[10px] text-muted-foreground leading-tight">
-                    {pick(COPY.newDesignHint, lang)}
-                  </span>
-                </span>
-                <span className="ms-auto shrink-0 text-emerald-600 dark:text-emerald-400 opacity-0 transition-opacity duration-200 group-hover:opacity-100" aria-hidden>
-                  {dirArrow}
-                </span>
+                {featuredCard}
               </DropdownMenuItem>
+              <div className="mt-2.5 grid grid-cols-2 gap-2.5">
+                {CATEGORY_LANDINGS.map((cat) => (
+                  <DropdownMenuItem
+                    key={cat.slug}
+                    onClick={() => pickCategory(cat.slug)}
+                    className="cursor-pointer rounded-none bg-transparent p-0 focus-visible:outline-none focus-visible:bg-transparent"
+                    asChild
+                  >
+                    {categoryCard(cat)}
+                  </DropdownMenuItem>
+                ))}
+              </div>
             </DropdownMenuContent>
           </DropdownMenu>
 
@@ -282,53 +336,30 @@ export function HomeHeader({
             <nav className="flex flex-col p-4 gap-3" aria-label="Home mobile">
               <MobileRow onClick={() => scrollToSection('features')}>{learnMore}</MobileRow>
 
-              {/* Categories group — same compact accent-tile rows */}
+              {/* 0.6.160 — categories mega-menu (same card-grid design as the
+                  desktop panel: header row, featured card, 2-col cards) */}
               <div className="py-1">
-                <p className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground/70 mb-2">
-                  {pick(COPY.explore, lang)}
-                </p>
-                <div className="grid grid-cols-2 gap-2">
+                {panelHeader}
+                <button
+                  onClick={openNewDesign}
+                  className="block w-full text-start"
+                  aria-label={pick(COPY.newDesign, lang)}
+                >
+                  {featuredCard}
+                </button>
+                <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {CATEGORY_LANDINGS.map((cat) => (
                     <button
                       key={cat.slug}
                       onClick={() => pickCategory(cat.slug)}
-                      className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-border/60 px-3 text-start text-sm font-semibold transition-all hover:bg-muted hover:shadow-sm"
+                      className="block w-full text-start"
+                      aria-label={pick(cat.name, lang)}
                     >
-                      <span
-                        aria-hidden
-                        className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br ${cat.accent.gradient} text-sm shadow-sm`}
-                      >
-                        {cat.emoji}
-                      </span>
-                      <span className="truncate">{pick(cat.name, lang)}</span>
+                      {categoryCard(cat)}
                     </button>
                   ))}
                 </div>
               </div>
-
-              {/* The ONLY door to the modern design showcase page */}
-              <button
-                onClick={openNewDesign}
-                className="flex min-h-11 items-center gap-2.5 rounded-xl border border-emerald-200/60 dark:border-emerald-800/40 bg-gradient-to-r from-emerald-50 to-teal-50 dark:from-emerald-950/40 dark:to-teal-950/30 px-3 text-start transition-all hover:from-emerald-100 hover:to-teal-100 dark:hover:from-emerald-950/60 dark:hover:to-teal-950/50"
-              >
-                <span
-                  aria-hidden
-                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-sm shadow-emerald-500/30"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                </span>
-                <span className="flex min-w-0 flex-col">
-                  <span className="truncate text-sm font-bold leading-tight text-emerald-700 dark:text-emerald-300">
-                    {pick(COPY.newDesign, lang)}
-                  </span>
-                  <span className="truncate text-[11px] text-muted-foreground leading-tight">
-                    {pick(COPY.newDesignHint, lang)}
-                  </span>
-                </span>
-                <span className="ms-auto shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden>
-                  {dirArrow}
-                </span>
-              </button>
 
               <MobileRow onClick={() => scrollToSection('how-it-works')}>{howItWorks}</MobileRow>
               <MobileRow onClick={() => scrollToSection('testimonials')}>{testimonials}</MobileRow>

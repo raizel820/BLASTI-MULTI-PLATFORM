@@ -17,6 +17,7 @@ import { splitAdditions06153ByLanguage } from './06153-additions';
 import { splitAdditions06154ByLanguage } from './06154-additions';
 import { splitAdditions06156ByLanguage } from './06156-additions';
 import { splitAdditions06157ByLanguage } from './06157-additions';
+import { splitAdditions06160ByLanguage } from './06160-additions';
 
 // 0.6.128 — the reservation-redesign/language-controls release ships its 16
 // new strings as a standalone additions module (see 06128-additions.ts —
@@ -54,10 +55,11 @@ const ADDITIONS_06153 = splitAdditions06153ByLanguage();
 const ADDITIONS_06154 = splitAdditions06154ByLanguage();
 const ADDITIONS_06156 = splitAdditions06156ByLanguage();
 const ADDITIONS_06157 = splitAdditions06157ByLanguage();
+const ADDITIONS_06160 = splitAdditions06160ByLanguage();
 const ADDITIONS = {
-  ar: { ...ADDITIONS_06128.ar, ...ADDITIONS_06129.ar, ...ADDITIONS_06133.ar, ...ADDITIONS_06134.ar, ...ADDITIONS_06136.ar, ...ADDITIONS_06137.ar, ...ADDITIONS_06142.ar, ...ADDITIONS_06143.ar, ...ADDITIONS_06144.ar, ...ADDITIONS_06147.ar, ...ADDITIONS_06148.ar, ...ADDITIONS_06149.ar, ...ADDITIONS_06152.ar, ...ADDITIONS_06153.ar, ...ADDITIONS_06154.ar, ...ADDITIONS_06156.ar, ...ADDITIONS_06157.ar },
-  fr: { ...ADDITIONS_06128.fr, ...ADDITIONS_06129.fr, ...ADDITIONS_06133.fr, ...ADDITIONS_06134.fr, ...ADDITIONS_06136.fr, ...ADDITIONS_06137.fr, ...ADDITIONS_06142.fr, ...ADDITIONS_06143.fr, ...ADDITIONS_06144.fr, ...ADDITIONS_06147.fr, ...ADDITIONS_06148.fr, ...ADDITIONS_06149.fr, ...ADDITIONS_06152.fr, ...ADDITIONS_06153.fr, ...ADDITIONS_06154.fr, ...ADDITIONS_06156.fr, ...ADDITIONS_06157.fr },
-  en: { ...ADDITIONS_06128.en, ...ADDITIONS_06129.en, ...ADDITIONS_06133.en, ...ADDITIONS_06134.en, ...ADDITIONS_06136.en, ...ADDITIONS_06137.en, ...ADDITIONS_06142.en, ...ADDITIONS_06143.en, ...ADDITIONS_06144.en, ...ADDITIONS_06147.en, ...ADDITIONS_06148.en, ...ADDITIONS_06149.en, ...ADDITIONS_06152.en, ...ADDITIONS_06153.en, ...ADDITIONS_06154.en, ...ADDITIONS_06156.en, ...ADDITIONS_06157.en },
+  ar: { ...ADDITIONS_06128.ar, ...ADDITIONS_06129.ar, ...ADDITIONS_06133.ar, ...ADDITIONS_06134.ar, ...ADDITIONS_06136.ar, ...ADDITIONS_06137.ar, ...ADDITIONS_06142.ar, ...ADDITIONS_06143.ar, ...ADDITIONS_06144.ar, ...ADDITIONS_06147.ar, ...ADDITIONS_06148.ar, ...ADDITIONS_06149.ar, ...ADDITIONS_06152.ar, ...ADDITIONS_06153.ar, ...ADDITIONS_06154.ar, ...ADDITIONS_06156.ar, ...ADDITIONS_06157.ar, ...ADDITIONS_06160.ar },
+  fr: { ...ADDITIONS_06128.fr, ...ADDITIONS_06129.fr, ...ADDITIONS_06133.fr, ...ADDITIONS_06134.fr, ...ADDITIONS_06136.fr, ...ADDITIONS_06137.fr, ...ADDITIONS_06142.fr, ...ADDITIONS_06143.fr, ...ADDITIONS_06144.fr, ...ADDITIONS_06147.fr, ...ADDITIONS_06148.fr, ...ADDITIONS_06149.fr, ...ADDITIONS_06152.fr, ...ADDITIONS_06153.fr, ...ADDITIONS_06154.fr, ...ADDITIONS_06156.fr, ...ADDITIONS_06157.fr, ...ADDITIONS_06160.fr },
+  en: { ...ADDITIONS_06128.en, ...ADDITIONS_06129.en, ...ADDITIONS_06133.en, ...ADDITIONS_06134.en, ...ADDITIONS_06136.en, ...ADDITIONS_06137.en, ...ADDITIONS_06142.en, ...ADDITIONS_06143.en, ...ADDITIONS_06144.en, ...ADDITIONS_06147.en, ...ADDITIONS_06148.en, ...ADDITIONS_06149.en, ...ADDITIONS_06152.en, ...ADDITIONS_06153.en, ...ADDITIONS_06154.en, ...ADDITIONS_06156.en, ...ADDITIONS_06157.en, ...ADDITIONS_06160.en },
 };
 
 export type TranslationKeys = ArTranslationKeys
@@ -329,7 +331,17 @@ export type TranslationKeys = ArTranslationKeys
   // 0.6.157 — homepage categories dropdown restyle (themed mega-menu).
   | 'categoriesMenuHint' | 'categoriesMenuOpen' | 'categoriesMenuCta'
   // 0.6.157 — Google-Play universal APK badge (Installers tab + Storage Manager).
-  | 'googlePlayArtifactBadge' | 'googlePlayArtifactHint';
+  | 'googlePlayArtifactBadge' | 'googlePlayArtifactHint'
+  // 0.6.160 — signing-operations record + installer signing labels + dropdown.
+  | 'signOpsTitle' | 'signOpsDesc' | 'signOpsEmpty'
+  | 'signOpsColArtifact' | 'signOpsColVersion' | 'signOpsColStatus' | 'signOpsColKeyUsed'
+  | 'signOpsColCiRun' | 'signOpsColWhen' | 'signOpsViewLog' | 'signOpsLogTitle'
+  | 'signOpsDraftRegistered' | 'signOpsQueued' | 'signOpsRunning' | 'signOpsSuccess'
+  | 'signOpsFailed' | 'signOpsCancelled' | 'signOpsStillInInbox'
+  | 'signStatusSigned' | 'signStatusWrongKey' | 'signStatusUnsigned' | 'signStatusUnverified'
+  | 'signVerifyAction' | 'signVerifyOk' | 'signVerifyDone' | 'signVerifyFailed'
+  | 'signKeyOfHint' | 'signKeyNotOnFile'
+  | 'explorePanelLabel' | 'explorePanelBadge' | 'exploreNewDesignHint';
 
 export type Language = 'ar' | 'fr' | 'en';
 

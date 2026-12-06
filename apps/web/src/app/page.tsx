@@ -1175,10 +1175,14 @@ export default function Home() {
             transition={{ duration: 0.2 }}
           >
             {/* 0.6.48 — the unified login covers every shell; any browser
-                — including a phone browser — falls back to the landing page */}
+                — including a phone browser — falls back to the landing page.
+                0.6.160 — the fallback is the CLASSIC home page (the ViewRouter
+                maps 'landing' → LandingClassic; the pre-0.6.159 LandingNew
+                reference here bypassed the ViewRouter and rendered the
+                modern showcase for an unauthenticated 'landing' route). */}
             {fallbackView === 'login' ? (
               <UnifiedLoginForm />
-            ) : <LandingNew />}
+            ) : <LandingClassic />}
           </motion.div>
         </AnimatePresence>
         <Toaster richColors position="top-center" />

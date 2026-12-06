@@ -20,7 +20,9 @@ import {
 } from '../lib/signing-config'
 import { applyUpdateMessageNotes } from '../lib/update-messages'
 // 0.6.147 — canonical type-aware storage keys (mobile/release/apk, mobile/play-store/aab)
-import { artifactStorageKey } from '../lib/app-version-layout'
+import { artifactStorageKey, APP_BUCKET_DIR } from '../lib/app-version-layout'
+// 0.6.160 — per-installer signature verification (re-run the same gate)
+import { verifyAndroidArtifactSignature } from '../lib/apk-signature'
 // 0.6.154 — CI artifacts → signing inbox → resource-limited server signing
 import {
   CI_ARTIFACT_KINDS,
@@ -30,6 +32,8 @@ import {
   processInbox,
   saveToInbox,
   signingStatusPayload,
+  signOperationsHistory,
+  signOperationDetail,
   type CiArtifactKind,
 } from '../lib/release-signing'
 
@@ -920,11 +924,34 @@ app.post('/ci-artifacts', async (c: Context) => {
   }
 })
 
-/** GET /signing-status — signing queue + readiness (admin or deploy token). */
+/**
+ * GET /signing-status — signing queue + readiness (admin or deploy token).
+ * 0.6.160 — also carries `history`: the PERSISTENT signing-operations record
+ * (AppSignOperation rows) so the admin UI can show every past signing attempt
+ * with its success/failure status and the key used — surviving restarts,
+ * unlike the in-memory queue state.
+ */
 app.get('/signing-status', async (c: Context) => {
   try {
     await requireAdminOrDeployToken(c)
-    return c.json({ success: true, signing: signingStatusPayload() })
+    const history = await signOperationsHistory(40)
+    return c.json({ success: true, signing: { ...signingStatusPayload(), history } })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as never)
+  }
+})
+
+/**
+ * GET /signing-operations/:id — one signing operation WITH its full masked
+ * log tail (Public Apps Settings → Signing → "view log"). Admin only.
+ */
+app.get('/signing-operations/:id', async (c: Context) => {
+  try {
+    await requireAdmin(c)
+    const detail = await signOperationDetail(String(c.req.param('id') ?? ''))
+    if (!detail) return c.json({ success: false, error: 'Signing operation not found.' }, 404)
+    return c.json({ success: true, operation: detail })
   } catch (error: unknown) {
     const err = authErrorResponse(error)
     return c.json({ success: err.success, error: err.error }, err.status as never)
@@ -973,6 +1000,79 @@ app.post('/signing-process-inbox', async (c: Context) => {
       message: `Enqueued ${result.enqueued} inbox file(s) for signing${result.skipped.length > 0 ? ` — ${result.skipped.length} unparseable file(s) skipped` : ''}.`,
       signing: signingStatusPayload(),
     })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as never)
+  }
+})
+
+/**
+ * POST /verify-installer-signature { appVersionId } — re-run the signature
+ * gate on a REGISTERED installer and stamp the result onto its row
+ * (Public Apps Settings → Installers → per-installer "Verify" button).
+ * 0.6.160 — the admin can finally answer "is THIS installer signed, and with
+ * which key?" for every row, including pre-0.6.160 artifacts and manual
+ * uploads: status becomes 'signed' / 'unsigned' / 'mismatch' / 'unverified'.
+ */
+app.post('/verify-installer-signature', async (c: Context) => {
+  try {
+    await requireAdmin(c)
+    const body = await c.req.json().catch(() => ({}) as Record<string, unknown>)
+    const id = String((body as { appVersionId?: unknown }).appVersionId ?? '').trim()
+    if (!id) return c.json({ success: false, error: 'appVersionId is required' }, 400)
+
+    const version = await db.appVersion.findUnique({ where: { id } })
+    if (!version) return c.json({ success: false, error: 'Installer not found.' }, 404)
+    if (version.platform !== 'android' && version.platform !== 'android-bundle') {
+      return c.json({ success: false, error: `Signature verification applies to Android installers only (this row is ${version.platform}).` }, 400)
+    }
+    if (!version.fileStorageKey) {
+      return c.json({ success: false, error: 'This installer has no binary on file.' }, 400)
+    }
+    const filePath = path.join(APP_BUCKET_DIR, version.fileStorageKey)
+    if (!fs.existsSync(filePath)) {
+      return c.json({ success: false, error: 'Binary file missing from storage — cannot verify.' }, 404)
+    }
+
+    const kind = version.platform === 'android' ? 'apk' as const : 'aab' as const
+    const result = verifyAndroidArtifactSignature(kind, filePath, repoRoot())
+    const signedAt = new Date()
+    // Honest stamping: 'signed' = ok (and matched when comparable);
+    // 'mismatch' = wrong key; 'unsigned' = proven unsigned; 'unverified' =
+    // the toolchain could not evaluate (skipped) — NOT a clean bill.
+    const status = !result.ok
+      ? (result.reason.includes('WRONG KEY') ? 'mismatch' : 'unsigned')
+      : (result.status === 'verified' ? 'signed' : 'unverified')
+    const updated = await db.appVersion.update({
+      where: { id: version.id },
+      data: {
+        signStatus: status,
+        signingKeyAlias: version.signingKeyAlias,
+        signingKeySha256: result.signerSha256 ?? version.signingKeySha256,
+        signingKeySource: status === 'signed' ? resolveSigningSource() : version.signingKeySource,
+        signingTool: result.tool ?? version.signingTool,
+        signedAt,
+      },
+    })
+
+    try {
+      await auditLog.userAction({
+        userId: '',
+        action: 'SETTINGS_UPDATE',
+        entityType: 'QUEUE_SETTINGS',
+        entityId: 'release-signing',
+        details: {
+          action: 'installer-signature-verified',
+          appVersionId: version.id,
+          platform: version.platform,
+          installerVersion: version.version,
+          resultStatus: status,
+          reason: result.reason,
+        },
+      }).catch(() => { /* audit best-effort */ })
+    } catch { /* best-effort */ }
+
+    return c.json({ success: true, status, result, version: updated })
   } catch (error: unknown) {
     const err = authErrorResponse(error)
     return c.json({ success: err.success, error: err.error }, err.status as never)
