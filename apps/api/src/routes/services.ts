@@ -41,6 +41,34 @@ app.post('/', async (c) => {
     const agency = await db.agency.findUnique({ where: { id: agencyId } })
     if (!agency) return c.json({ success: false, error: 'Agency not found' }, 404)
 
+    // 0.6.163 — PLAN LIMIT (legacy-route bypass closure): this route created
+    // services with NO plan check while the canonical agency.ts
+    // POST /api/agency/services enforces maxServices — an agency could grow
+    // its catalog without limits through the old endpoint. Same contract as
+    // checkPlanLimit: linked plan row → FREE catalog fallback → fail-open;
+    // -1/null = unlimited.
+    {
+      let planRow = agency.subscriptionPlanId
+        ? await db.subscriptionPlan.findUnique({ where: { id: agency.subscriptionPlanId } })
+        : null
+      if (!planRow) planRow = await db.subscriptionPlan.findFirst({ where: { name: 'FREE' } })
+      if (planRow && planRow.maxServices !== null && planRow.maxServices !== undefined && planRow.maxServices !== -1) {
+        const current = await db.service.count({ where: { agencyId, isActive: true } })
+        if (current >= planRow.maxServices) {
+          return c.json(
+            {
+              success: false,
+              error: `Your ${planRow.displayName} plan allows up to ${planRow.maxServices} services. Upgrade your subscription to add more.`,
+              code: 'PLAN_LIMIT_REACHED',
+              limit: planRow.maxServices,
+              current,
+            },
+            403,
+          )
+        }
+      }
+    }
+
     const service = await db.service.create({
       data: {
         agencyId,

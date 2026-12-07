@@ -702,7 +702,20 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
     // `safe-area-inset` utility class (never defined in globals.css) is
     // dropped; safe areas are handled by PlatformFrame (top) and the shell's
     // main padding (bottom).
-    <div className="min-h-dvh bg-gradient-to-b from-gray-950 via-gray-900 to-gray-950 flex flex-col">
+    //
+    // 0.6.163 mobile fix — min-h-dvh alone is STILL wrong here: this component
+    // renders INSIDE the app shell, i.e. BELOW the sticky AppHeader (h-14 =
+    // 3.5rem, app-header.tsx) and ABOVE the shell's fixed MobileBottomActionBar
+    // (h-14 = 3.5rem, adaptive-sidebar.tsx) with the shell's bottom padding
+    // (page.tsx pb-[calc(3.5rem+env(safe-area-inset-bottom))]) reserving the
+    // bar's space. A 100dvh column therefore overflowed the viewport by
+    // ~112px: at scroll 0 the bottom bar COVERED the Pause/Resume + "Last
+    // updated" controls (the "agency home is broken on mobile" report —
+    // identical in the Capacitor app and mobile browsers). Subtract BOTH
+    // chrome strips so the whole dashboard fits the visible area at scroll 0;
+    // the shell's bottom padding then exactly fills the bar's band. Content
+    // taller than the minimum still grows and scrolls normally.
+    <div className="min-h-[calc(100dvh_-_3.5rem_-_3.5rem_-_env(safe-area-inset-bottom,0px))] bg-gradient-to-b from-gray-950 via-gray-900 to-gray-950 flex flex-col">
       {/* ─── Top Bar ─────────────────────────────────────────────────── */}
       <div className="flex items-center justify-between px-4 pt-4 pb-2">
         {/* Connection Status */}
@@ -756,7 +769,11 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
       </div>
 
       {/* ─── Currently Serving — HERO SECTION ────────────────────────── */}
-      <div className="flex-1 flex flex-col items-center justify-center px-4 -mt-4">
+      {/* 0.6.163: dropped -mt-4 (pulled the hero under the dashboard's own top
+          bar once the two chrome strips above were accounted for) and added
+          overflow-hidden — the blur-3xl scale-150 glow bled past px-4 and
+          caused a slight horizontal wiggle on narrow phones. */}
+      <div className="flex-1 flex flex-col items-center justify-center px-4 overflow-hidden">
         <p className="text-emerald-400/60 text-xs font-semibold uppercase tracking-widest mb-2">
           {t('currentlyServing') || 'Currently Serving'}
         </p>

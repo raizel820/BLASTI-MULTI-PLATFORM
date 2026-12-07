@@ -60,7 +60,7 @@ import { attachSpecialties, categorySlugError, getActiveSpecialtyMap, parseSpeci
 import { computeAnalyticsDashboard, DASHBOARD_PERIODS, round1, type DashboardPeriod } from '../lib/analytics-dashboard'
 // 0.6.142 — subscription BENEFITS ENGINE: plan-limit + dormant gates (lib
 // encodes the limits; these routes are its HTTP enforcement surface).
-import { assertOperational, checkPlanBenefit, planLimitResponse, type AnalyticsLevel } from '../lib/plan-benefits'
+import { assertOperational, checkPlanBenefit, planLimitResponse, resolveAgencyPlan, type AnalyticsLevel } from '../lib/plan-benefits'
 import {
   aggregateReservations,
   aggregateRatings,
@@ -4426,16 +4426,17 @@ app.post('/queue/walk-in', async (c) => {
       return c.json({ success: false, error: 'Agency not found' }, 404)
     }
 
-    // Task 31 bug 5: paid/queue feature gate — same 403 contract as call-next.
-    if (!hasActiveSubscription(agency.subscriptionStatus)) {
-      return c.json(
-        { success: false, error: 'An active subscription is required to use queue features' },
-        403
-      )
-    }
-
     // 0.6.142 benefits engine — dormant gate (402) + walk-in ticket benefits.
-    const walkInOp = assertOperational(agency)
+    // 0.6.163 — FREE-TIER TICKETING ALLOWANCE: the raw hasActiveSubscription
+    // 403 (Task 31 bug 5) that used to sit here made ticket issuance
+    // impossible for a never-paid FREE agency. Walk-in issuance is a
+    // TICKET-CREATION path, so the dormant gate now runs WITH the resolved
+    // plan row: FREE-tier agencies are admitted (the walkInReservation +
+    // monthlyTickets checks below still cap them), paid tiers keep the
+    // strict dormant 402. call-next / counter control keep their raw 403 —
+    // those are live-queue OPERATIONS, disabled on FREE until paid.
+    const walkInPlanRes = await resolveAgencyPlan(agencyId)
+    const walkInOp = assertOperational(agency, walkInPlanRes?.plan ?? null)
     if (!walkInOp.ok) {
       return planLimitResponse(walkInOp)
     }
@@ -6888,6 +6889,20 @@ app.get('/subscription', async (c) => {
 
     return c.json({
       currentPlan: currentTier,
+      // 0.6.163 — RESOLVED PLAN BENEFITS for frontend gating: the agency's
+      // effective SubscriptionPlan row (linked plan → FREE catalog fallback →
+      // null fail-open). The UI uses this to disable paid-only surfaces
+      // (kiosks, analytics, poster image uploads…) for the FREE tier BEFORE
+      // hitting a 402 — the plan contract is "FREE = monthly-capped tickets,
+      // every other function disabled until a paid plan".
+      benefits: await (async () => {
+        try {
+          const resolvedBenefits = await resolveAgencyPlan(agency.id)
+          return resolvedBenefits?.plan ?? null
+        } catch {
+          return null
+        }
+      })(),
       // Use the (possibly updated) status from the expiry check so the client
       // sees EXPIRED immediately after the date passes — without a refetch.
       status: expiry?.status ?? agency.subscriptionStatus,

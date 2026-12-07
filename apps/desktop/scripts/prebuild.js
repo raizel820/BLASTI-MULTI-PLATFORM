@@ -49,6 +49,38 @@ const errors = [];
   };
 
   if (fs.existsSync(src)) {
+    // ── 0.6.163: EDITION guard (the "Chargily Eddahabia/CIB missing from the
+    // desktop app" fix) ────────────────────────────────────────────────────
+    // apps/web/out is a SHARED export dir: the AAB build scripts
+    // (mobile:aab:*) leave it as the PLAY edition — next.config.ts bakes
+    // NEXT_PUBLIC_BLASTI_EDITION=play into the JS, which compiles
+    // IN_APP_PAYMENTS_ENABLED=false and tree-shakes every payment dialog
+    // (agency-subscription strips the Subscribe CTA; EDAHABIA/CIB cards
+    // never mount). This prebuild copies out/ verbatim and its ONLY guard
+    // was the mtime staleness check — a freshly-built play export passes it,
+    // so packaging the desktop right after an AAB build shipped an installer
+    // with payments silently missing. scripts/gradle.js already verifies the
+    // marker for the mobile builds (verifyExportEdition); the desktop MUST
+    // have the same gate. The desktop app is ALWAYS the 'direct' edition
+    // (payments enabled); Google Play AAB is the ONLY payment-free target.
+    {
+      const markerPath = path.join(src, 'blasti-edition.json');
+      let marker = null;
+      try { marker = JSON.parse(fs.readFileSync(markerPath, 'utf8')); } catch { marker = null; }
+      const edition = marker && typeof marker.edition === 'string' ? marker.edition : null;
+      if (edition !== 'direct') {
+        console.error('[prebuild] WRONG WEB EXPORT EDITION — the packaged desktop app would ship WITHOUT payments.');
+        console.error('[prebuild]   found : ' + (edition ? edition + ' (blasti-edition.json)' : 'no blasti-edition.json marker'));
+        console.error('[prebuild]   wanted: "direct" (desktop = payments enabled; ONLY the Play AAB excludes payments)');
+        console.error('[prebuild]   The play edition bakes IN_APP_PAYMENTS_ENABLED=false and tree-shakes every');
+        console.error('[prebuild]   Chargily (Eddahabia/CIB) payment dialog out of the renderer bundle.');
+        console.error('[prebuild]   Fix: rebuild the web export WITHOUT the play flag —  bun run build:export');
+        console.error('[prebuild]        (then re-run this prebuild). Never set BLASTI_EDITION=play for desktop builds.');
+        errors.push('Web export edition is "' + (edition || 'missing') + '" — desktop requires "direct" (payments)');
+      } else {
+        console.log('[prebuild] Web export edition verified: "direct" (payments enabled) — blasti-edition.json');
+      }
+    }
     const outMtime = newestMtime(src, 0);
     const srcRoot = path.resolve(__dirname, '../../web');
     let srcMtime = newestMtime(path.join(srcRoot, 'src'), 0);

@@ -1,6 +1,6 @@
 {
   "name": "blasti-multiplatform",
-  "version": "0.6.162",
+  "version": "0.6.163",
   "private": true,
   "workspaces": [
     "apps/*",
@@ -49,10 +49,10 @@
     "electron:dev": "bun run db:generate:desktop && cd apps/desktop && bun x electron . --dev",
     "electron:dev:bun": "bun run --filter @blasti/desktop dev",
     "electron:dev:full": "concurrently -n api,web,desktop -c blue,green,yellow \"bun run dev:api\" \"bun run dev:web\" \"bun run db:generate:desktop && cd apps/desktop && bun x electron . --dev\"",
-    "electron:build": "bun run build:export && bun run --filter @blasti/desktop build",
-    "electron:build:win": "bun run build:export && bun run --filter @blasti/desktop build:win",
-    "electron:build:mac": "bun run build:export && bun run --filter @blasti/desktop build:mac",
-    "electron:build:linux": "bun run build:export && bun run --filter @blasti/desktop build:linux"
+    "electron:build": "cross-env BLASTI_EDITION=direct bun run build:export && bun run --filter @blasti/desktop build",
+    "electron:build:win": "cross-env BLASTI_EDITION=direct bun run build:export && bun run --filter @blasti/desktop build:win",
+    "electron:build:mac": "cross-env BLASTI_EDITION=direct bun run build:export && bun run --filter @blasti/desktop build:mac",
+    "electron:build:linux": "cross-env BLASTI_EDITION=direct bun run build:export && bun run --filter @blasti/desktop build:linux"
   },
   "devDependencies": {
     "@types/node": "^22",

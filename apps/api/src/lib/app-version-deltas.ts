@@ -35,7 +35,7 @@ import {
 import { db } from '@blasti/db'
 import { STORAGE_ROOT } from './storage'
 // 0.6.147 — canonical type-aware storage keys (desktop/patch/, mobile/<variant>/patch/)
-import { artifactStorageKey } from './app-version-layout'
+import { artifactStorageKey, resolveArtifactPath } from './app-version-layout'
 
 const DELTA_DIR = path.join(STORAGE_ROOT, 'app-versions')
 
@@ -509,9 +509,35 @@ export async function computeDeltaChain(platform: string, fromVersion: string, t
   const edges = await db.appVersionDelta.findMany({ where: { platform } })
   if (edges.length === 0) return { chain: null, reason: 'no-deltas-published' }
 
-  // BFS from fromVersion → target.version
+  // 0.6.163 — DISK-EXISTENCE GATE (the "UI shows a delta size but the client
+  // downloads the full installer" fix, SERVER half). computeDeltaChain used to
+  // trust the AppVersionDelta ROWS alone: a row whose patch file was wiped
+  // (cleanup race, the legacy os.tmpdir()/blasti-app-uploads dir OS-cleaned,
+  // manual storage surgery) still produced a hop — /check advertised
+  // delta.totalSize, the client's hop download then 404'd ("Delta file missing
+  // on disk") and it silently fell back to the full installer. Mirror the
+  // download route's own gate (resolveArtifactPath + statSync, routes/
+  // app-versions.ts /delta/:id/download) BEFORE offering: rows whose file is
+  // gone are dropped from the graph, and a dropped-edge-induced refusal is
+  // reported as 'delta-file-missing-on-disk' instead of advertising dead hops.
+  const usableEdges: typeof edges = []
+  let missingOnDisk = 0
+  for (const edge of edges) {
+    let exists = false
+    if (edge.fileStorageKey) {
+      const p = resolveArtifactPath(edge.fileStorageKey)
+      if (p) {
+        try { exists = fs.statSync(p).isFile() } catch { exists = false }
+      }
+    }
+    if (exists) usableEdges.push(edge)
+    else missingOnDisk += 1
+  }
+  if (usableEdges.length === 0) return { chain: null, reason: 'delta-file-missing-on-disk' }
+
+  // BFS from fromVersion → target.version (over the DISK-VERIFIED edges only)
   const adjacency = new Map<string, typeof edges>()
-  for (const e of edges) {
+  for (const e of usableEdges) {
     const list = adjacency.get(e.fromVersion) || []
     list.push(e)
     adjacency.set(e.fromVersion, list)
@@ -560,7 +586,10 @@ export async function computeDeltaChain(platform: string, fromVersion: string, t
     }
     frontier = nextFrontier
   }
-  return { chain: null, reason: 'no-verifiable-chain' }
+  // 0.6.163 — distinguish "no chain was ever generated" from "a chain existed
+  // but its patch files are gone" so admins can act (regenerate patches) and
+  // clients log the truthful refusal.
+  return { chain: null, reason: missingOnDisk > 0 ? 'delta-file-missing-on-disk' : 'no-verifiable-chain' }
 }
 
 export { readOutrefHeader, createOutref }

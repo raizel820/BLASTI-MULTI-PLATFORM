@@ -86,7 +86,7 @@ function mapPaymentMethod(chargilyMethod: string | null | undefined): string | u
  *   - period > 1  → now + period months
  *   - else plan's billingCycle: MONTHLY +30d, YEARLY +365d, ONE_TIME null
  */
-function computeSubscriptionExpiry(
+export function computeSubscriptionExpiry(
   planName: string | null | undefined,
   billingCycle: string | null | undefined,
 ): { subscriptionExpiresAt: Date | null } {

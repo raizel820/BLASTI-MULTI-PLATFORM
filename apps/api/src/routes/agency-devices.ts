@@ -84,7 +84,7 @@ import {
 // 0.6.142 — subscription BENEFITS ENGINE: device-slot caps (kiosks/printers),
 // walk-in ticket caps on the kiosk join path, and the dormant gate on device
 // pairing / kiosk sessions.
-import { assertOperational, checkPlanBenefit, planLimitResponse } from '../lib/plan-benefits'
+import { assertOperational, checkPlanBenefit, planLimitResponse, resolveAgencyPlan } from '../lib/plan-benefits'
 
 // 0.6.78 — the printAuth middleware on POST /discovery/print resolves the
 // kiosk device from the X-Device-Token header and hands it to the route
@@ -610,7 +610,11 @@ app.post('/public/join-queue', async (c) => {
     // 0.6.142 benefits engine — kiosk-device dispensing is operational:
     // dormant agencies cannot issue tickets. Kiosk tickets are walk-ins →
     // the plan's walk-in switch + the whole-agency monthly ticket cap apply.
-    const deviceJoinOp = assertOperational(agency)
+    // 0.6.163 — FREE-TIER TICKETING ALLOWANCE (same contract as kiosk.ts):
+    // device dispensing is ticket creation → FREE-tier agencies are admitted
+    // with the walk-in + monthly-cap checks below still enforced.
+    const deviceJoinPlanRes = await resolveAgencyPlan(agencyId)
+    const deviceJoinOp = assertOperational(agency, deviceJoinPlanRes?.plan ?? null)
     if (!deviceJoinOp.ok) {
       return planLimitResponse(deviceJoinOp)
     }

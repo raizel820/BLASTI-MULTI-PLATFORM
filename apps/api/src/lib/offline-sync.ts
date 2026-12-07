@@ -14,6 +14,10 @@
 
 import { db } from '@blasti/db'
 import { todayLocalDateString } from './queue-waiting'
+// 0.6.163 — PLAN ENFORCEMENT: the offline bridge now runs the same plan gates
+// as every online ticket-creation route (it used to create tickets with ZERO
+// subscription checks — a full bypass of the monthly cap).
+import { assertOperational, checkPlanBenefit, resolveAgencyPlan } from './plan-benefits'
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -52,6 +56,8 @@ export const SyncConflict = {
   AGENCY_INACTIVE: 'AGENCY_INACTIVE',
   QUEUE_PAUSED: 'QUEUE_PAUSED',
   DUPLICATE: 'DUPLICATE',
+  /** 0.6.163 — dormant agency or plan monthly-ticket cap reached. */
+  PLAN_LIMIT: 'PLAN_LIMIT',
   QUEUE_FULL: 'QUEUE_FULL',
 } as const
 
@@ -86,6 +92,32 @@ export async function syncOfflineReservation(
 
   if (!service.isActive) {
     return { success: false, conflict: SyncConflict.SERVICE_INACTIVE }
+  }
+
+  // 0.6.163 — PLAN ENFORCEMENT (the offline-sync bypass closure). This path
+  // used to materialize DEFERRED_OFFLINE tickets with NO dormant/plan/cap
+  // checks — a dormant or FREE-tier agency could issue unlimited tickets from
+  // an offline outbox, bypassing the 402 gates every online join applies.
+  // Same contract as reservations.ts: dormant gate WITH the FREE-tier
+  // allowance (never-paid FREE agencies may issue up to the cap; paid tiers
+  // that expired stay blocked), the customer-origin onlineReservation switch,
+  // then the whole-agency monthly ticket cap. Denials surface as a sync
+  // conflict — the client keeps the intent in its outbox and the operator
+  // sees PLAN_LIMIT instead of a silent overage.
+  {
+    const planRes = await resolveAgencyPlan(offlineReservation.agencyId)
+    const planGate = assertOperational(agency, planRes?.plan ?? null)
+    if (!planGate.ok) {
+      return { success: false, conflict: SyncConflict.PLAN_LIMIT }
+    }
+    const onlineAllowed = await checkPlanBenefit(offlineReservation.agencyId, 'onlineReservation')
+    if (!onlineAllowed.ok) {
+      return { success: false, conflict: SyncConflict.PLAN_LIMIT }
+    }
+    const ticketCap = await checkPlanBenefit(offlineReservation.agencyId, 'monthlyTickets')
+    if (!ticketCap.ok) {
+      return { success: false, conflict: SyncConflict.PLAN_LIMIT }
+    }
   }
 
   // 2. Check queue is not paused

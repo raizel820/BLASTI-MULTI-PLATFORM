@@ -720,6 +720,77 @@ async function checkQueueIssuanceGates(agencyId) {
     include: { queueSettings: { take: 1, orderBy: { updatedAt: 'desc' } } },
   }).catch(() => null)
   if (!agency) return null // unknown agency — the route's own 404/403 paths apply
+
+  // ── 0.6.163 — PLAN ENFORCEMENT (offline parity with the cloud walk-in
+  // route, apps/api/src/routes/agency.ts): issuance used to run with NO
+  // subscription checks — a dormant or FREE-tier desktop could issue tickets
+  // forever while offline. Cloud contract, mirrored:
+  //   · dormant gate WITH the FREE-tier allowance — a never-paid agency on
+  //     the FREE catalog plan may still ISSUE tickets (up to the monthly
+  //     cap below); a paid tier that expired stays blocked (402).
+  //   · walk-in switch — plans with walkInReservation=false cannot issue.
+  //   · monthly ticket cap — COUNT(Reservation joinedAt in UTC month) vs
+  //     plan.monthlyTicketsCap (-1 = unlimited).
+  // Fail-open when no plan row exists locally (same convention as the cloud
+  // engine — a missing catalog must never brick a working agency).
+  {
+    const status = String(agency.subscriptionStatus || '').toUpperCase()
+    const operational = status === 'ACTIVE' || status === 'TRIAL'
+    const expiryOk = !agency.subscriptionExpiresAt || new Date(agency.subscriptionExpiresAt).getTime() > Date.now()
+    let planRow = agency.subscriptionPlanId
+      ? await db.subscriptionPlan.findUnique({ where: { id: agency.subscriptionPlanId } }).catch(() => null)
+      : null
+    if (!planRow) {
+      planRow = await db.subscriptionPlan.findFirst({ where: { name: 'FREE' } }).catch(() => null)
+    }
+    const freeAllowance = !!planRow && planRow.name === 'FREE'
+    if (!operational || !expiryOk) {
+      if (!freeAllowance) {
+        return {
+          status: 402,
+          body: {
+            success: false,
+            code: 'SUBSCRIPTION_DORMANT',
+            error: 'Your subscription is inactive, so queue operations are paused. Only agency settings and profile updates are available right now — renew your subscription to resume serving tickets.',
+          },
+        }
+      }
+    }
+    if (planRow) {
+      if (planRow.walkInReservation === false) {
+        return {
+          status: 402,
+          body: {
+            success: false,
+            code: 'PLAN_LIMIT',
+            error: `Your ${planRow.displayName} plan does not include walk-in tickets. Upgrade your subscription to unlock it.`,
+          },
+        }
+      }
+      const cap = Number(planRow.monthlyTicketsCap)
+      if (Number.isFinite(cap) && cap !== -1) {
+        const monthStart = new Date()
+        monthStart.setUTCDate(1)
+        monthStart.setUTCHours(0, 0, 0, 0)
+        const monthEnd = new Date(monthStart)
+        monthEnd.setUTCMonth(monthEnd.getUTCMonth() + 1)
+        const monthlyCount = await db.reservation.count({
+          where: { agencyId, joinedAt: { gte: monthStart, lt: monthEnd } },
+        }).catch(() => 0)
+        if (monthlyCount >= cap) {
+          return {
+            status: 402,
+            body: {
+              success: false,
+              code: 'PLAN_LIMIT',
+              error: `Your ${planRow.displayName} plan allows up to ${cap} tickets per month. Upgrade your subscription to add more.`,
+            },
+          }
+        }
+      }
+    }
+  }
+
   if (!agency.isQueueOpen) {
     return { status: 400, body: { success: false, error: 'Queue is currently closed' } }
   }

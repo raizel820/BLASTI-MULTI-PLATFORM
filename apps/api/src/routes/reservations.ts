@@ -20,7 +20,7 @@ import { invalidateResponseCacheTag } from '../lib/response-cache'
 // PUT /:id/status hole for staff-targeted transitions (CALLED/COMPLETED/SERVING).
 import { enforceQueueStaffAuthority, queueGateErrorBody } from './agency'
 // 0.6.142 — subscription BENEFITS ENGINE gates on the ticket-creation path.
-import { assertOperational, checkPlanBenefit, planLimitResponse } from '../lib/plan-benefits'
+import { assertOperational, checkPlanBenefit, planLimitResponse, resolveAgencyPlan } from '../lib/plan-benefits'
 // Task 4-a — authoritative queue mutations land in the unified queue event
 // stream (appendQueueEvent never throws; additive logging only).
 import { appendQueueEvent } from '../lib/queue-event-log'
@@ -80,13 +80,18 @@ app.post('/', async (c) => {
       return c.json({ success: false, error: 'Agency not found' }, 404)
     }
 
-    if (agency.subscriptionStatus !== 'ACTIVE') {
-      return c.json({ success: false, error: "This agency's queue is currently unavailable. The agency needs an active subscription." }, 403)
-    }
-
     // 0.6.142 benefits engine — dormant gate (also catches ACTIVE past its
     // expiry) + the plan's online-reservation switch + monthly ticket cap.
-    const onlineOp = assertOperational(agency)
+    // 0.6.163 — FREE-TIER TICKETING ALLOWANCE: the raw `status !== 'ACTIVE'`
+    // 403 that used to sit here blocked a never-paid FREE agency from issuing
+    // even ONE ticket. The plan contract is "FREE = tickets up to the monthly
+    // cap, everything else disabled until a paid plan": the dormant gate now
+    // runs WITH the resolved plan row, so a FREE-tier agency is admitted into
+    // ticket creation and the checks below (onlineReservation +
+    // monthlyTickets) still enforce the free limits. Paid tiers stay fully
+    // dormant when inactive/expired — no allowance.
+    const onlinePlanRes = await resolveAgencyPlan(agencyId)
+    const onlineOp = assertOperational(agency, onlinePlanRes?.plan ?? null)
     if (!onlineOp.ok) {
       return planLimitResponse(onlineOp)
     }

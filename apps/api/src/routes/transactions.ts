@@ -5,7 +5,7 @@ import { validateBody } from '../lib/validations'
 import { ensureInvoiceForTransaction } from '../lib/billing-invoices'
 import { z } from 'zod'
 import { getCheckoutStatus, expireCheckout } from '../lib/chargily-service'
-import { fulfillCheckoutFailed, fulfillCheckoutPaid, normalizeChargilyStatus, type FulfillmentCheckout } from '../lib/chargily-fulfill'
+import { fulfillCheckoutFailed, fulfillCheckoutPaid, normalizeChargilyStatus, computeSubscriptionExpiry, type FulfillmentCheckout } from '../lib/chargily-fulfill'
 import { appendTxEvent } from '../lib/tx-log'
 
 const app = new Hono()
@@ -374,7 +374,32 @@ app.put('/:id/review', async (c) => {
     if (status === 'APPROVED') {
       // Use snapshot values (amountPaid / planName) when updating agency tier
       const effectivePlan = existingTransaction.planName || existingTransaction.plan
-      await db.agency.update({ where: { id: existingTransaction.agencyId }, data: { subscriptionStatus: 'ACTIVE', subscriptionTier: existingTransaction.plan } })
+      // 0.6.163 — FULL ACTIVATION PARITY WITH CHARGILY FULFILLMENT. Manual
+      // approval used to set ONLY status+tier: no subscriptionPlanId, no
+      // startsAt, no expiry — admin-approved subscriptions NEVER expired and
+      // the benefits engine resolved the agency's plan through the FREE
+      // fallback (resolveAgencyPlan), silently serving FREE limits to paying
+      // agencies. Mirror chargily-fulfill.ts: link the plan row from the
+      // transaction's plan snapshot ("BASIC (3m)" → "BASIC") and stamp
+      // startsAt + expiry from the (Nm) period / billingCycle.
+      const approvedPlanName = existingTransaction.planName || existingTransaction.plan
+      const approvedPlanRow = approvedPlanName
+        ? await db.subscriptionPlan.findFirst({ where: { name: approvedPlanName.split(' (')[0].trim() } })
+        : null
+      const { subscriptionExpiresAt: approvedExpiry } = computeSubscriptionExpiry(
+        existingTransaction.planName || null,
+        approvedPlanRow?.billingCycle ?? null,
+      )
+      await db.agency.update({
+        where: { id: existingTransaction.agencyId },
+        data: {
+          subscriptionStatus: 'ACTIVE',
+          subscriptionTier: existingTransaction.plan,
+          subscriptionPlanId: approvedPlanRow?.id ?? null,
+          subscriptionStartsAt: new Date(),
+          subscriptionExpiresAt: approvedExpiry,
+        },
+      })
 
       // If amountPaid wasn't set at creation (legacy rows), backfill it now
       if (existingTransaction.amountPaid === null || existingTransaction.amountPaid === undefined) {

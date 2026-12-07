@@ -22,7 +22,7 @@ import { appendQueueEvent } from '../lib/queue-event-log'
 // be verified by any import endpoint, so those ticket QRs were dead weight.
 import { generateImportToken } from '../lib/qr-token-service'
 // 0.6.142 — subscription BENEFITS ENGINE gates on the kiosk dispensing path.
-import { assertOperational, checkPlanBenefit, planLimitResponse } from '../lib/plan-benefits'
+import { assertOperational, checkPlanBenefit, planLimitResponse, resolveAgencyPlan } from '../lib/plan-benefits'
 
 const app = new Hono()
 
@@ -57,7 +57,12 @@ app.post('/join', async (c) => {
     // 0.6.142 benefits engine — a kiosk session is operational: dormant
     // agencies cannot dispense. Kiosk tickets are walk-ins → the plan's
     // walk-in switch + the whole-agency monthly ticket cap apply.
-    const kioskOp = assertOperational(agency)
+    // 0.6.163 — FREE-TIER TICKETING ALLOWANCE: kiosk dispensing is ticket
+    // creation → the dormant gate admits a never-paid FREE agency (the
+    // walk-in + monthly-cap checks below still apply). Paid tiers stay
+    // dormant-gated as before.
+    const kioskPlanRes = await resolveAgencyPlan(agencyId)
+    const kioskOp = assertOperational(agency, kioskPlanRes?.plan ?? null)
     if (!kioskOp.ok) {
       return planLimitResponse(kioskOp)
     }

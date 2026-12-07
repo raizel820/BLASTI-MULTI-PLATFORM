@@ -423,7 +423,7 @@ export function PhonePairingAgent() {
     <div
       role="alertdialog"
       aria-label={getLocalizedString('طلب ربط جهاز', 'Demande d\u2019appairage', 'Device pairing request', lang)}
-      className="fixed inset-x-3 bottom-3 z-[90] mx-auto max-w-md rounded-2xl border border-emerald-300/60 bg-background/95 p-4 shadow-xl backdrop-blur dark:border-emerald-900/50"
+      className="fixed inset-x-3 bottom-[calc(4.25rem_+_env(safe-area-inset-bottom,0px))] z-[90] mx-auto max-w-md rounded-2xl border border-emerald-300/60 bg-background/95 p-4 shadow-xl backdrop-blur dark:border-emerald-900/50"
     >
       <div className="flex items-start gap-3">
         <div className="rounded-xl bg-emerald-100 p-2.5 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400">

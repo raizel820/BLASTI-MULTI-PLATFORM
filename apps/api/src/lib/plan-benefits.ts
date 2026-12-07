@@ -91,7 +91,7 @@ export type PlanBenefitResult =
     }
 
 export type OperationalResult =
-  | { ok: true }
+  | { ok: true; /** 0.6.163 — true when admitted via the FREE-tier ticketing allowance (status INACTIVE, plan 'FREE'). */ freeTierTicketing?: boolean }
   | {
       ok: false
       code: 'SUBSCRIPTION_DORMANT'
@@ -202,15 +202,47 @@ export function isSubscriptionOperational(
 }
 
 /**
+ * 0.6.163 — FREE-TIER TICKETING ALLOWANCE.
+ *
+ * Plan contract (user directive): the FREE plan allows ticket ISSUANCE up to
+ * its monthlyTicketsCap, but EVERY other function stays disabled until a
+ * paid plan is subscribed. Historically a never-paid (FREE + INACTIVE)
+ * agency was fully dormant — it could not issue even ONE ticket, and the
+ * only way to activate ticketing was paying (even a 0-DA transaction).
+ *
+ * The allowance applies ONLY when the agency's effective plan is the FREE
+ * catalog tier. Call sites that pass the plan row admit a dormant FREE
+ * agency into the TICKET-CREATION paths (online join, staff walk-in, kiosk
+ * dispensing, kiosk-device dispensing, QR check-in) — the benefit checks
+ * that immediately follow the dormant gate (onlineReservation /
+ * walkInReservation / monthlyTickets) still enforce the free limits, so a
+ * FREE agency gets up to monthlyTicketsCap tickets/month and nothing more.
+ * Paid tiers (BASIC/PREMIUM/custom) that go dormant get NO allowance —
+ * exactly the pre-0.6.163 behavior.
+ */
+export function isFreeTicketingAllowance(
+  plan: Pick<AgencyPlan, 'name'> | null | undefined,
+): boolean {
+  return !!plan && plan.name === 'FREE'
+}
+
+/**
  * Dormant gate for operational endpoints (queue join/call, ticket creation,
  * counter control, device pairing, kiosk session, analytics). Non-throwing:
  * routes do `const op = assertOperational(agency); if (!op.ok) return
  * planLimitResponse(op)`.
+ *
+ * 0.6.163 — pass the agency's RESOLVED plan row (resolveAgencyPlan) to opt
+ * the call site into the FREE-tier ticketing allowance above. Ticket-creation
+ * routes pass it; every other operational endpoint calls it WITHOUT the plan
+ * and keeps the strict dormant semantics.
  */
 export function assertOperational(
   agency: Pick<AgencySubscriptionSnapshot, 'subscriptionStatus' | 'subscriptionExpiresAt'> | null | undefined,
+  plan?: Pick<AgencyPlan, 'name'> | null,
 ): OperationalResult {
   if (isSubscriptionOperational(agency)) return { ok: true }
+  if (isFreeTicketingAllowance(plan)) return { ok: true, freeTierTicketing: true }
   const expired = !!(agency?.subscriptionExpiresAt && agency.subscriptionExpiresAt.getTime() <= Date.now())
   return {
     ok: false,

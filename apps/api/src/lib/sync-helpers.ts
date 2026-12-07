@@ -28,6 +28,11 @@ import {
   type SyncModelConfig,
 } from '@blasti/core/sync-registry'
 import { noteSyncChange, getSyncContext } from './sync-notify'
+// 0.6.163 — PLAN ENFORCEMENT: Reservation pushes now run the same plan gates
+// as the REST routes (they used to apply creates AND live-queue updates with
+// zero subscription checks — the desktop offline-first path could operate a
+// dormant/free agency indefinitely).
+import { assertOperational, checkPlanBenefit, resolveAgencyPlan } from './plan-benefits'
 import {
   capturePreApplySnapshot,
   emitPushSideEffects,
@@ -1059,6 +1064,39 @@ export async function processPushMutation(
     return {
       status: 'conflict',
       conflict: { reason: 'Model is append-only — updates and deletes not allowed', localVersion: expectedVersion ?? 0, cloudVersion: 0 },
+    }
+  }
+
+  // ── 0.6.163 — PLAN ENFORCEMENT (the push-bypass closure) ────────────────
+  // Reservation is canCreateOffline in the sync registry, so a desktop or
+  // mobile outbox could push ticket CREATES and live-queue UPDATES (call /
+  // complete / no-show) straight into the cloud with no subscription check —
+  // a dormant or FREE-tier agency could serve a full queue day from the
+  // desktop app alone. Contract mirrors the REST routes exactly:
+  //   create → dormant gate WITH the FREE-tier allowance + monthly-ticket cap
+  //            (ticket creation: FREE agencies may issue up to the cap)
+  //   update → strict dormant gate, NO allowance (call-next / complete /
+  //            no-show are live-queue OPERATIONS — disabled until paid)
+  //   delete → untouched (housekeeping; never advances a queue)
+  // Denials return a deterministic PLAN_LIMIT conflict so the client's outbox
+  // surfaces the refusal instead of silently overrunning the plan.
+  if (model === 'Reservation' && (operation === 'create' || operation === 'update')) {
+    const planRes = await resolveAgencyPlan(agencyId)
+    const gate = assertOperational(planRes?.agency ?? null, operation === 'create' ? (planRes?.plan ?? null) : null)
+    if (!gate.ok) {
+      return {
+        status: 'conflict',
+        conflict: { reason: 'PLAN_LIMIT: subscription inactive — renew to process queue operations', localVersion: expectedVersion ?? 0, cloudVersion: 0 },
+      }
+    }
+    if (operation === 'create') {
+      const cap = await checkPlanBenefit(agencyId, 'monthlyTickets')
+      if (!cap.ok) {
+        return {
+          status: 'conflict',
+          conflict: { reason: `PLAN_LIMIT: ${cap.message}`, localVersion: expectedVersion ?? 0, cloudVersion: 0 },
+        }
+      }
     }
   }
 

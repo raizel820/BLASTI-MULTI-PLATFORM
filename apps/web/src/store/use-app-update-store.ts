@@ -736,6 +736,21 @@ function createAppUpdateStore() {
             ulog('delta', 'delta chain FAILED — falling back to full installer', { error: result?.error || 'unknown', hops: info.delta.hops.length });
             ulogFail('delta', 'delta chain FAILED — falling back to full installer', { error: result?.error || 'unknown', hops: info.delta.hops.length });
             console.warn('[update] delta chain failed — falling back to full installer:', result?.error);
+            // 0.6.163 — HONEST FALLBACK (the "update dialog shows the delta size
+            // but a FULL installer downloads" fix). The dialog's size line and
+            // message template read info.delta.totalSize while the actual
+            // download below streams info.fileSize — the advertised size never
+            // matched what was delivered, and the failure itself was invisible.
+            // Drop the dead delta from the info snapshot so the UI switches to
+            // the full-installer size + plain update wording IMMEDIATELY, and
+            // carry the server-style refusal word for the log/diag trail.
+            set({
+              info: {
+                ...info,
+                delta: null,
+                deltaUnavailableReason: `delta-failed:${result?.error || 'unknown'}`,
+              },
+            });
           }
           await electronAPI()?.downloadUpdate?.({ url: info.downloadUrl, version: info.version, fileHash: info.fileHash, fileSize: info.fileSize });
           // Progress arrives via onUpdateProgress → applyProgress.
@@ -775,6 +790,16 @@ function createAppUpdateStore() {
             console.warn('[update] android delta chain failed — falling back to full APK:', result?.error);
             ulog('delta', 'android delta chain FAILED — falling back to full APK', { error: result?.error || 'unknown' });
             ulogFail('delta', 'android delta chain FAILED — falling back to full APK', { error: result?.error || 'unknown' });
+            // 0.6.163 — HONEST FALLBACK (same as the Electron path): drop the
+            // dead delta from the info snapshot so the size line and wording
+            // reflect the FULL APK that is actually about to download.
+            set({
+              info: {
+                ...info,
+                delta: null,
+                deltaUnavailableReason: `delta-failed:${result?.error || 'unknown'}`,
+              },
+            });
           }
           const res = await plugin()?.downloadUpdate?.({ url: info.absoluteDownloadUrl || info.downloadUrl, version: info.version });
           if (res?.downloadId) {

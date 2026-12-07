@@ -13,7 +13,7 @@ import { generateImportToken, verifyQRToken } from '../lib/qr-token-service'
 import { emitQueueEvent, emitReservationEvent, emitKioskEvent } from '../lib/realtime-emit'
 import { recordSyncChangeNow } from '../lib/sync-helpers'
 import { enforceRateLimit, KIOSK_RATE_LIMIT, GENERAL_RATE_LIMIT, isRateLimitError, rateLimitErrorResponse, recordSuccessfulRequest, recordFailedRequest } from '../lib/rate-limit'
-import { assertOperational, checkPlanBenefit, planLimitResponse } from '../lib/plan-benefits'
+import { assertOperational, checkPlanBenefit, planLimitResponse, resolveAgencyPlan } from '../lib/plan-benefits'
 
 const app = new Hono()
 
@@ -193,7 +193,12 @@ app.post('/claim', async (c) => {
     // the same month. Plan-limit denials return the standard 402 envelope and
     // are NOT recorded as rate-limit failures (a dormant/limited agency must
     // never trip the abuse lockout by scanning its own valid QR passes).
-    const claimOp = assertOperational(reservation.agency)
+    // 0.6.163 — FREE-TIER TICKETING ALLOWANCE: a never-paid FREE agency can
+    // issue tickets, so its customers must also be able to CHECK IN the
+    // tickets they hold — the dormant gate runs with the resolved plan row.
+    // The materializing-cap check below (DEFERRED_OFFLINE) still applies.
+    const claimPlanRes = await resolveAgencyPlan(reservation.agencyId)
+    const claimOp = assertOperational(reservation.agency, claimPlanRes?.plan ?? null)
     if (!claimOp.ok) {
       return planLimitResponse(claimOp)
     }
