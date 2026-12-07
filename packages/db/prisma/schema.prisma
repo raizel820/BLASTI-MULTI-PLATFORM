@@ -124,6 +124,62 @@ model PlatformSetting {
   updatedAt DateTime @updatedAt
 }
 
+/// 0.6.164 — FRAUD GUARD: Persistent Phone Hash Registry (consumed free
+/// trials). One row per phone number that has VERIFIED and used the FREE
+/// plan benefit on an agency account. Only a SHA-256 hash of the normalized
+/// phone is stored — the raw number is never persisted — so the registry can
+/// outlive the account it came from and still block the same number from
+/// claiming a second free plan/trial after account deletion.
+///
+/// Lifecycle (user directive):
+///  · rows are PERMANENT — account deletion does NOT remove them;
+///  · wiped when the platform is reset from the admin account
+///    (admin-reset "fraud_registry" section + full reset);
+///  · exportable from the admin Data Manager (generic table CSV export).
+model ConsumedFreeTrial {
+  id                String   @id @default(cuid())
+  /// SHA-256 hex of the normalized phone (validations.ts canonical form).
+  phoneHash         String   @unique
+  /// Masked human hint for admins (e.g. "05** *** 21") — never the full number.
+  phoneMasked       String?
+  /// Account role that consumed the trial (AGENCY_OWNER).
+  role              String   @default("AGENCY_OWNER")
+  /// Audit context captured at creation (Fraud Guard device fingerprinting).
+  userId            String?
+  agencyId          String?
+  agencyCode        String?
+  requestIp         String?
+  deviceFingerprint String?
+  androidId         String?
+  createdAt         DateTime @default(now())
+
+  @@index([createdAt])
+  @@map("consumed_free_trials")
+}
+
+/// 0.6.164 — FRAUD GUARD: Fixed QR & Public Link Binding. Tombstone of every
+/// agency/branch public code that ever existed. When the binding toggle is
+/// ON, a retired code can NEVER be re-issued to a new account: agency codes
+/// (customCode) and branch codes (subCode) are recorded at deletion time, so
+/// a "delete → recreate with the same code" loop cannot hijack the printed
+/// door-poster QR or the saved customer booking links of the original
+/// account. Codes are released only by the admin app reset.
+model RetiredAgencyCode {
+  id         String   @id @default(cuid())
+  /// The public code that must never come back (agency customCode or branch
+  /// subCode). Unique across both kinds.
+  code       String   @unique
+  /// AGENCY | BRANCH
+  kind       String   @default("AGENCY")
+  agencyId   String?
+  agencyName String?
+  ownerId    String?
+  retiredAt  DateTime @default(now())
+
+  @@index([retiredAt])
+  @@map("retired_agency_codes")
+}
+
 /// Pre-registration staging (0.6.54). The User row is created ONLY after the
 /// email/phone OTP verification completes — until then the signup payload is
 /// staged here (password stored as a hash, same policy as User.passwordHash),
@@ -154,6 +210,10 @@ model PendingRegistration {
   phoneVerified  Boolean  @default(false)
   /// IP that started the registration (audit).
   requestIp      String?
+  /// 0.6.164 Fraud Guard — client device fingerprint hash (browser
+  /// fingerprint on web, Android ID on the APK) sent with the register call.
+  /// Powers the fingerprint rate-limit bucket on signup + agency creation.
+  requestFingerprint String?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
   codes          PendingRegistrationCode[]
@@ -508,6 +568,18 @@ model SubscriptionPlan {
   /// login-capable on web/mobile/desktop but may only update settings and
   /// profile — every operational endpoint answers 402 SUBSCRIPTION_DORMANT.
   dormantLoginAllowed Boolean @default(true)
+  /// 0.6.164 — DORMANT OPERATIONS ALLOWANCE (plan-driven, replaces the
+  /// hardcoded "plan name === FREE" check). When true, an agency whose
+  /// subscription is NOT ACTIVE may still run the FULL queue workflow —
+  /// ticket issuance, counter claim, call-next, branch/service/counter setup
+  /// and staff creation — always bounded by THIS plan row's benefit limits
+  /// (monthlyTicketsCap, maxBranches, maxCountersPerBranch, …). Admin edits
+  /// to the plan or to this flag take effect on the very next request, so
+  /// benefits/limits can be re-dialed at any time without a code change.
+  /// The built-in FREE tier ships true (its 100 tickets/month + 1 counter +
+  /// 2 queues must actually be usable); paid tiers stay false (dormant =
+  /// settings-only, the historical behavior).
+  dormantOperations Boolean @default(false)
   /// Enterprise custom plan flag — when true, this plan is a bespoke plan built
   /// for a single enterprise and must NOT appear in the public plan catalog.
   isEnterprise      Boolean  @default(false)

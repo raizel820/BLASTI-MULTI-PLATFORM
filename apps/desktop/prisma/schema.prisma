@@ -344,6 +344,35 @@ model SubscriptionPlan {
   annualDiscount    Int      @default(0)
   /// Discount % when paying for 24 months upfront (e.g., 20 = 20% off)
   biennialDiscount  Int      @default(0)
+  /// Discount % when paying for 36 months upfront (e.g., 25 = 25% off)
+  triennialDiscount Int      @default(0)
+  // ─── 0.6.142/157/164 — BENEFITS ENGINE columns (mirrors packages/db) ─────
+  /// Max ACTIVE counters per branch. -1 = unlimited.
+  maxCountersPerBranch Int      @default(-1)
+  /// Max ACTIVE services (queues) per branch. -1 = unlimited.
+  maxActiveQueuesPerBranch Int  @default(-1)
+  /// Monthly ticket cap. -1 = unlimited.
+  monthlyTicketsCap Int      @default(-1)
+  /// Tiered analytics: NONE | BASIC | ADVANCED | FULL
+  analyticsLevel    String   @default("BASIC")
+  /// Online reservation channel flag.
+  onlineReservation Boolean  @default(true)
+  /// Walk-in reservation channel flag.
+  walkInReservation Boolean  @default(true)
+  /// Max simultaneously connected KIOSK devices. -1 = unlimited.
+  maxKiosks         Int      @default(0)
+  /// Max simultaneously connected PRINTER devices. -1 = unlimited.
+  maxPrinters       Int      @default(0)
+  /// Dormant posture: login-capable, settings-only.
+  dormantLoginAllowed Boolean @default(true)
+  /// 0.6.164 — dormant OPERATIONS allowance: when true a non-ACTIVE
+  /// subscription keeps the full queue workflow within this plan's limits
+  /// (the FREE tier ships true). Mirrors the cloud plan-benefits engine.
+  dormantOperations Boolean  @default(false)
+  /// Prompt-based AI poster generations per month. -1 = unlimited.
+  aiPostersPerMonth Int      @default(10)
+  /// Custom poster background uploads (paid-tier flag).
+  posterImageUploads Boolean @default(false)
   /// Enterprise custom plan flag — when true, this plan is a bespoke plan built
   /// for a single enterprise and must NOT appear in the public plan catalog.
   isEnterprise      Boolean  @default(false)

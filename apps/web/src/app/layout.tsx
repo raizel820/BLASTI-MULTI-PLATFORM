@@ -1,6 +1,13 @@
 import type { Metadata, Viewport } from "next";
 import Script from "next/script";
-import { Geist, Geist_Mono } from "next/font/google";
+// 0.6.164 — FONTS HOSTED LOCALLY (no Google Fonts network dependency).
+// Geist ships as a local npm package (woff2 bundled into the build output by
+// next/font/local under the hood) and the Arabic face is a committed woff2 in
+// src/fonts — builds and app shells (Capacitor APK / Electron) no longer
+// touch fonts.googleapis.com / fonts.gstatic.com at build OR runtime.
+import { GeistSans } from "geist/font/sans";
+import { GeistMono } from "geist/font/mono";
+import localFont from "next/font/local";
 import { ThemeProvider } from "next-themes";
 import { AuthProvider } from "@/components/providers/auth-provider";
 import { ErrorBoundary } from "@/components/shared/error-boundary";
@@ -14,14 +21,15 @@ import { PlatformProvider } from "@/hooks/use-platform";
 import { DatabaseProvider } from "@/db/provider";
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
+// Variable-weight Arabic face (100–900) — Geist has no Arabic glyphs, so
+// every Arabic string falls through the --font-sans chain to this face,
+// rendering identically on every device instead of depending on whatever
+// system fonts each phone/PC happens to ship.
+const notoSansArabic = localFont({
+  src: "../fonts/noto-sans-arabic-arabic-wght-normal.woff2",
+  variable: "--font-noto-arabic",
+  weight: "100 900",
+  display: "swap",
 });
 
 export const metadata: Metadata = {
@@ -104,7 +112,7 @@ export default function RootLayout({
     // Direction is now managed dynamically by useAppStore based on the active language
     // The DirectionManager component in AuthProvider handles document direction updates
     <html lang="ar" data-scroll-behavior="smooth" suppressHydrationWarning>
-      <body className={`${geistSans.variable} ${geistMono.variable} antialiased bg-background text-foreground font-[family-name:var(--font-geist-sans)]`}>
+      <body className={`${GeistSans.variable} ${GeistMono.variable} ${notoSansArabic.variable} antialiased bg-background text-foreground font-sans`}>
         {/* 0.6.144 — boot watchdog (see BOOT_WATCHDOG_SNIPPET above). Inline in
             the body HTML so it runs even when every other script on the page
             failed to load — that is exactly the failure it exists to recover. */}

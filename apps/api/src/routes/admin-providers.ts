@@ -40,7 +40,22 @@ import {
   saveProviderConfig,
   recordTestResult,
 } from '../lib/messaging/provider-config'
-import { DEV_BYPASS_CODES, getVerificationMode, setVerificationMode, type VerificationMode } from '../lib/verification-service'
+import {
+  DEV_BYPASS_CODES,
+  getVerificationMode,
+  getVerificationModeMatrix,
+  setVerificationMode,
+  setVerificationModeForRole,
+  verificationRoleKey,
+  type VerificationMode,
+  type VerificationRoleKey,
+} from '../lib/verification-service'
+// 0.6.164 — Fraud Guard settings + registry export (Platform Settings section).
+import {
+  getFraudGuardSettings,
+  setFraudGuardSetting,
+  type FraudGuardKey,
+} from '../lib/fraud-guard'
 import { sendTestEmail, checkEmailConnection } from '../lib/messaging/email-service'
 import { sendTestSms, getEsmsBalance } from '../lib/messaging/sms-sender'
 import {
@@ -92,32 +107,171 @@ app.get('/', async (c) => {
 // ─── Verification & Security — platform verification mode ──────────────
 
 /**
- * GET /verification-mode — current mandatory-verification mode.
- * 'both' (default) · 'email' · 'phone' · 'none' — which contacts are
- * mandatory at account creation/login (strict reset rule is INDEPENDENT:
- * password reset only ever uses VERIFIED contacts).
+ * GET /verification-mode — the mandatory-verification gate, now (0.6.164) a
+ * PER-ACCOUNT-TYPE matrix. `mode` = the platform-wide default applied to
+ * every account type without an override; `roles` carries each type's
+ * override (null = inherit). Modes: 'both' (default) · 'email' · 'phone' ·
+ * 'none' — which contacts are mandatory at account creation/login (strict
+ * reset rule is INDEPENDENT: password reset only ever uses VERIFIED
+ * contacts).
  */
 app.get('/verification-mode', async (c) => {
   try {
     await requireAdmin(c)
-    return c.json({ success: true, mode: await getVerificationMode() })
+    const matrix = await getVerificationModeMatrix()
+    return c.json({ success: true, mode: matrix.mode, roles: matrix.roles })
   } catch (error) {
     const err = authErrorResponse(error)
     return c.json({ success: false, error: err.error }, err.status as 400)
   }
 })
 
-/** PUT /verification-mode — { mode }: persist the platform gate. */
+/**
+ * PUT /verification-mode — persist the gate. Two shapes:
+ *   · { mode }                          → platform-wide default (all types
+ *                                         WITHOUT an own override follow it);
+ *   · { role, mode|null }               → per-account-type override for
+ *                                         role = customer | agency_owner |
+ *                                         agency_staff (null clears the
+ *                                         override — the type inherits).
+ */
 app.put('/verification-mode', async (c) => {
   try {
     await requireAdmin(c)
     const body = await c.req.json().catch(() => ({}))
+    const VALID_MODES = ['none', 'email', 'phone', 'both']
+
+    // Per-account-type override form.
+    if (body?.role) {
+      const roleKey = verificationRoleKey(String(body.role))
+      if (!roleKey) {
+        return c.json({ success: false, error: "role must be 'customer' | 'agency_owner' | 'agency_staff'" }, 400)
+      }
+      if (body.mode !== null && !VALID_MODES.includes(body.mode)) {
+        return c.json({ success: false, error: "mode must be 'none' | 'email' | 'phone' | 'both' | null" }, 400)
+      }
+      await setVerificationModeForRole(roleKey as VerificationRoleKey, body.mode as VerificationMode | null)
+      const matrix = await getVerificationModeMatrix()
+      return c.json({ success: true, mode: matrix.mode, roles: matrix.roles })
+    }
+
+    // Platform-wide default form.
     const mode = body?.mode as VerificationMode
-    if (!['none', 'email', 'phone', 'both'].includes(mode)) {
+    if (!VALID_MODES.includes(mode)) {
       return c.json({ success: false, error: "mode must be 'none' | 'email' | 'phone' | 'both'" }, 400)
     }
     await setVerificationMode(mode)
     return c.json({ success: true, mode })
+  } catch (error) {
+    const err = authErrorResponse(error)
+    return c.json({ success: false, error: err.error }, err.status as 400)
+  }
+})
+
+// ─── 0.6.164 — FRAUD GUARD (Platform Settings → Fraud Guard) ─────────────
+
+/**
+ * GET /fraud-guard — the five toggles + registry sizes for the settings UI.
+ */
+app.get('/fraud-guard', async (c) => {
+  try {
+    await requireAdmin(c)
+    const settings = await getFraudGuardSettings()
+    let registryCount: number | null = null
+    let retiredCodesCount: number | null = null
+    try {
+      registryCount = await db.consumedFreeTrial.count()
+    } catch {
+      registryCount = null // pre-migration DB
+    }
+    try {
+      retiredCodesCount = await db.retiredAgencyCode.count()
+    } catch {
+      retiredCodesCount = null
+    }
+    return c.json({ success: true, settings, registryCount, retiredCodesCount })
+  } catch (error) {
+    const err = authErrorResponse(error)
+    return c.json({ success: false, error: err.error }, err.status as 400)
+  }
+})
+
+/**
+ * PUT /fraud-guard — { key, enabled }: toggle ONE defense.
+ * key = phone_registry | email_normalization | disposable_email |
+ *       device_fingerprint | qr_binding
+ */
+app.put('/fraud-guard', async (c) => {
+  try {
+    const admin = await requireAdmin(c)
+    const body = await c.req.json().catch(() => ({}))
+    const key = body?.key as FraudGuardKey
+    const enabled = body?.enabled
+    const VALID_KEYS: FraudGuardKey[] = ['phone_registry', 'email_normalization', 'disposable_email', 'device_fingerprint', 'qr_binding']
+    if (!VALID_KEYS.includes(key)) {
+      return c.json({ success: false, error: `key must be one of ${VALID_KEYS.join(' | ')}` }, 400)
+    }
+    if (typeof enabled !== 'boolean') {
+      return c.json({ success: false, error: 'enabled must be a boolean' }, 400)
+    }
+    await setFraudGuardSetting(key, enabled)
+    await db.auditLog.create({
+      data: {
+        userId: admin.id,
+        action: 'FRAUD_GUARD_TOGGLE',
+        entityType: 'PLATFORM_SETTING',
+        entityId: `fraud.${key}`,
+        details: JSON.stringify({ key, enabled }),
+      },
+    }).catch(() => undefined)
+    const settings = await getFraudGuardSettings()
+    return c.json({ success: true, settings })
+  } catch (error) {
+    const err = authErrorResponse(error)
+    return c.json({ success: false, error: err.error }, err.status as 400)
+  }
+})
+
+/**
+ * GET /fraud-guard/export — CSV export of the Persistent Phone Hash
+ * Registry (consumed_free_trials) for the admin Data Manager. Hashes only —
+ * raw phone numbers were never stored.
+ */
+app.get('/fraud-guard/export', async (c) => {
+  try {
+    await requireAdmin(c)
+    let rows: Array<Record<string, unknown>> = []
+    try {
+      rows = await db.consumedFreeTrial.findMany({ orderBy: { createdAt: 'asc' } })
+    } catch {
+      rows = [] // pre-migration DB → empty export
+    }
+    const header = 'id,phoneHash,phoneMasked,role,agencyCode,requestIp,deviceFingerprint,androidId,createdAt'
+    const lines = rows.map((row) => {
+      const values = [
+        row.id,
+        row.phoneHash,
+        row.phoneMasked ?? '',
+        row.role ?? '',
+        row.agencyCode ?? '',
+        row.requestIp ?? '',
+        row.deviceFingerprint ?? '',
+        row.androidId ?? '',
+        row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt),
+      ]
+      return values.map((v) => {
+        const s = String(v)
+        return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+      }).join(',')
+    })
+    const csv = [header, ...lines].join('\n')
+    return new Response(csv, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/csv; charset=UTF-8',
+        'Content-Disposition': `attachment; filename="consumed_free_trials_${new Date().toISOString().slice(0, 10)}.csv"`,
+      },
+    })
   } catch (error) {
     const err = authErrorResponse(error)
     return c.json({ success: false, error: err.error }, err.status as 400)

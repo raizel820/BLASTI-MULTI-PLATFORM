@@ -169,6 +169,10 @@ export async function seed() {
       walkInReservation: true,
       maxKiosks: 0,
       maxPrinters: 0,
+      // 0.6.164 — the FREE tier's listed benefits must be USABLE without a
+      // payment: dormant operations ON so a never-paid agency can actually
+      // run the queue workflow within these limits.
+      dormantOperations: true,
       triennialDiscount: 0,
       priorityListing: false,
       customBranding: false,

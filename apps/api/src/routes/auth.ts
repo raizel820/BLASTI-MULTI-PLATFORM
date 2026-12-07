@@ -45,6 +45,17 @@ import {
   type VerificationPurpose,
   type IssueResult,
 } from '../lib/verification-service'
+// 0.6.164 — Fraud Guard: disposable emails, Gmail normalization, the
+// phone-hash registry, device fingerprinting on the signup surface.
+import {
+  checkPhoneHashRegistry,
+  emailCollidesNormalized,
+  enforceSignupDeviceRateLimit,
+  extractClientFraudSignals,
+  getFraudGuardSettings,
+  isDisposableEmail,
+  recordConsumedFreeTrial,
+} from '../lib/fraud-guard'
 // 0.6.54 — one phone number must never alias two unrelated identities
 // (user↔agency rule lives here; the unique-constraint checks stay inline).
 import { assertUserPhoneNotAgencyConflicting } from '../lib/phone-contacts'
@@ -614,6 +625,47 @@ app.post('/register', async (c) => {
 
     const notOwnPending = ownPendingId ? { id: { not: ownPendingId } } : {}
 
+    // ── 0.6.164 FRAUD GUARD (registration endpoint) ──────────────────────
+    // Device fingerprint capture (browser fingerprint on web, Android ID on
+    // the APK) + a dedicated per-device signup bucket, then the two contact
+    // defenses. Every check is independently toggleable from Platform
+    // Settings → Fraud Guard; storage failures fail open.
+    const fraudSignals = extractClientFraudSignals(c)
+    const fraudSettings = await getFraudGuardSettings()
+    // 3. Disposable Email Blocking — applies to ALL account types.
+    if (fraudSettings.disposable_email && isDisposableEmail(email)) {
+      return c.json({
+        success: false,
+        error: 'Temporary and disposable email addresses are not accepted. Please use a permanent email address.',
+        code: 'DISPOSABLE_EMAIL_BLOCKED',
+      }, 400)
+    }
+    // 4. Device fingerprinting — per-device signup bucket (in addition to
+    // the global registration + strict auth IP buckets).
+    if (fraudSettings.device_fingerprint) {
+      const deviceRl = enforceSignupDeviceRateLimit(fraudSignals)
+      if (deviceRl.blocked) {
+        return c.json({
+          success: false,
+          error: 'Too many signups from this device. Please try again later.',
+          code: 'SIGNUP_RATE_LIMITED',
+        }, 429)
+      }
+    }
+    // 1. Persistent Phone Hash Registry — an AGENCY_OWNER phone that already
+    // consumed the free-plan benefit (even on a since-deleted account)
+    // cannot register for a second free plan/trial.
+    if (fraudSettings.phone_registry && role === 'AGENCY_OWNER') {
+      const registryHit = await checkPhoneHashRegistry(phoneNumber)
+      if (registryHit.blocked) {
+        return c.json({
+          success: false,
+          error: 'This phone number has already used its free plan benefit. Subscribe to a paid plan or contact support to continue.',
+          code: 'FREE_TRIAL_CONSUMED',
+        }, 403)
+      }
+    }
+
     // Check for duplicate username — live accounts AND in-flight signups.
     const existingUser = await db.user.findUnique({
       where: { username: normalizedUsername },
@@ -651,6 +703,18 @@ app.post('/register', async (c) => {
       select: { id: true },
     })
     if (pendingEmail) {
+      return c.json(
+        { success: false, error: 'Email already registered' },
+        409,
+      )
+    }
+    // 0.6.164 Fraud Guard — Email Normalization (fraud.email_normalization):
+    // Gmail dots and +aliases collapse before uniqueness — a.b+1@gmail.com
+    // IS ab@gmail.com, so one inbox cannot pre-register itself twice.
+    const normalizedEmailCollision = await emailCollidesNormalized(normalizedEmail, {
+      excludePendingId: ownPendingId ?? undefined,
+    })
+    if (normalizedEmailCollision.collides) {
       return c.json(
         { success: false, error: 'Email already registered' },
         409,
@@ -702,7 +766,10 @@ app.post('/register', async (c) => {
     // 0.6.54 — platform verification mode 'none' mandates NO OTP: the account
     // is created immediately. (Previously this mode returned
     // requiresVerification with zero codes issued — an unsignable dead end.)
-    const verificationMode = await getVerificationMode()
+    // 0.6.164 — the mode RESOLVES PER ACCOUNT TYPE: the register payload's
+    // role picks the row (verification.mode.customer / .agency_owner),
+    // falling back to the platform-wide mode when the type has no override.
+    const verificationMode = await getVerificationMode(role)
     const immediateCreation = isSuperAdmin || verificationMode === 'none'
 
     // ── Immediate creation (SUPER_ADMIN, or platform mode 'none') ────────
@@ -870,6 +937,9 @@ app.post('/register', async (c) => {
           wilaya: registerWilaya,
           commune: registerCommune,
           requestIp: ip,
+          // 0.6.164 Fraud Guard — fingerprint hash rides with the staged row
+          // (consumed-free-trials registry row carries it at account creation).
+          requestFingerprint: fraudSignals.fingerprintHash || fraudSignals.androidIdHash || null,
           // Editing a contact resets THAT channel's verification progress —
           // a new address must be re-proven by a new code.
           ...(emailChanged ? { emailVerified: false } : {}),
@@ -891,6 +961,8 @@ app.post('/register', async (c) => {
           wilaya: registerWilaya,
           commune: registerCommune,
           requestIp: ip,
+          // 0.6.164 Fraud Guard — fingerprint hash rides with the staged row.
+          requestFingerprint: fraudSignals.fingerprintHash || fraudSignals.androidIdHash || null,
         },
         select: PENDING_SELECT,
       })
@@ -1052,7 +1124,7 @@ app.post('/verify', async (c) => {
         return c.json({ success: false, error: 'VERIFICATION_TOKEN_INVALID' }, 401)
       }
 
-      const pendingMode = await getVerificationMode()
+      const pendingMode = await getVerificationMode(refreshed.role)
       const pendingRequires = pendingModeRequires(pendingMode, Boolean(refreshed.email), Boolean(refreshed.phoneNumber))
       const stillPending = (pendingRequires.email && !refreshed.emailVerified) || (pendingRequires.phone && !refreshed.phoneVerified)
 
@@ -1133,6 +1205,27 @@ app.post('/verify', async (c) => {
         requestIp: ip,
         userAgent: c.req.header('user-agent'),
       })
+
+      // 0.6.164 Fraud Guard — Persistent Phone Hash Registry: the moment an
+      // AGENCY_OWNER account is created with an OTP-VERIFIED phone, its hash
+      // enters the permanent consumed-free-trials registry. The row survives
+      // account deletion, so the same number can never claim a second free
+      // plan/trial (purge happens only on the admin app reset).
+      if (refreshed.role === 'AGENCY_OWNER' && refreshed.phoneNumber && refreshed.phoneVerified) {
+        try {
+          await recordConsumedFreeTrial({
+            phone: refreshed.phoneNumber,
+            userId: user.id,
+            agencyId: pendingAgencyId,
+            agencyCode: refreshed.agencyCode,
+            role: 'AGENCY_OWNER',
+            requestIp: ip,
+            deviceFingerprint: refreshed.requestFingerprint,
+          })
+        } catch (fraudErr) {
+          console.warn('[auth/verify] fraud-guard registry write failed (non-fatal):', (fraudErr as Error)?.message)
+        }
+      }
 
       if (pendingAgencyId) {
         await db.agencyStaff.create({
@@ -1487,7 +1580,7 @@ app.post('/verification-status', async (c) => {
       if (!pending) {
         return c.json({ success: false, error: 'VERIFICATION_TOKEN_INVALID' }, 401)
       }
-      const pendingMode = await getVerificationMode()
+      const pendingMode = await getVerificationMode(pending.role)
       const pendingRequires = pendingModeRequires(pendingMode, Boolean(pending.email), Boolean(pending.phoneNumber))
       return c.json({
         success: true,

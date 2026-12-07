@@ -371,8 +371,11 @@ app.post('/assets', async (c) => {
       if (clientIp) recordFailedRequest(clientIp)
       return c.json({ success: false, error: 'No agency linked to this account' }, 403)
     }
-    // Operational gate + the paid-tier upload flag
-    const op = assertOperational(agency)
+    // Operational gate + the paid-tier upload flag. 0.6.164 — plan-aware:
+    // dormantOperations plans (FREE tier) keep poster/printing setup usable;
+    // the upload flag + AI-poster limits below still enforce the plan.
+    const uploadPlanRes = await resolveAgencyPlan(agency.id)
+    const op = assertOperational(agency, uploadPlanRes?.plan ?? null)
     if (!op.ok) return planLimitResponse(op)
     const uploadGate = await checkPlanBenefit(agency.id, 'posterImageUploads')
     if (!uploadGate.ok) return planLimitResponse(uploadGate)
@@ -466,7 +469,8 @@ app.post('/generate', async (c) => {
       if (clientIp) recordFailedRequest(clientIp)
       return c.json({ success: false, error: 'No agency linked to this account' }, 403)
     }
-    const op = assertOperational(agency)
+    const generatePlanRes = await resolveAgencyPlan(agency.id)
+    const op = assertOperational(agency, generatePlanRes?.plan ?? null)
     if (!op.ok) return planLimitResponse(op)
 
     const body = await c.req.json().catch(() => null)

@@ -97,6 +97,9 @@ const RESET_SECTION_ITEMS: Array<{ id: string; labelKey: TranslationKeys }> = [
   { id: 'queue', labelKey: 'resetSectionQueue' },
   { id: 'devices', labelKey: 'resetSectionDevices' },
   { id: 'sessions', labelKey: 'resetSectionSessions' },
+  // 0.6.164 — Fraud Guard registries (consumed-free-trials phone hashes +
+  // retired agency codes). MUST match apps/api/src/routes/admin-reset.ts.
+  { id: 'fraud_registry', labelKey: 'resetSectionFraudRegistry' },
 ];
 
 interface ResetResult {

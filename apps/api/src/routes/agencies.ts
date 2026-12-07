@@ -3,6 +3,16 @@ import { Hono } from 'hono'
 import { db, Prisma } from '@blasti/db'
 import { requireRole, requireAgencyAccess, authErrorResponse, createSessionToken, resolveClientPlatform, readSessionIdFromContext } from '../lib/auth'
 import { adminCreateAgencySchema, updateAgencyProfileSchema, validateBody, wilayaCodeRegex } from '../lib/validations'
+// 0.6.164 — Fraud Guard: phone-hash registry, disposable emails, device
+// fingerprinting + creation rate limits, retired-code binding.
+import {
+  checkPhoneHashRegistry,
+  enforceAgencyCreationRateLimit,
+  extractClientFraudSignals,
+  getFraudGuardSettings,
+  isPublicCodeRetired,
+  recordConsumedFreeTrial,
+} from '../lib/fraud-guard'
 // Task 5-a (0.6.120) — owner consent ledger for self-service agency creation.
 import { recordUserConsents } from '../lib/legal-server'
 import { enforceRateLimit, getClientIp, AGENCY_LISTING_RATE_LIMIT, AGENCY_SEARCH_RATE_LIMIT, PUBLIC_RATE_LIMIT, isRateLimitError, rateLimitErrorResponse, recordFailedRequest, recordSuccessfulRequest } from '../lib/rate-limit'
@@ -403,6 +413,18 @@ app.get('/code/:code', async (c) => {
 
     const code = c.req.param('code')
 
+    // 0.6.164 Fraud Guard — Fixed QR & Public Link Binding: a retired code
+    // answers 410 GONE (clear "permanently closed" signal for the printed
+    // door poster / stale bookmark) instead of a plain 404.
+    const retiredAgencyCodeHit = await isPublicCodeRetired(code)
+    if (retiredAgencyCodeHit.retired) {
+      return c.json({
+        success: false,
+        error: 'This agency code is no longer active — the agency it belonged to has been closed.',
+        code: 'RETIRED_AGENCY_CODE',
+      }, 410)
+    }
+
     const agency = await db.agency.findUnique({
       where: { customCode: code },
       include: {
@@ -682,6 +704,17 @@ app.get('/branches/by-code/:subCode', async (c) => {
     const rawCode = c.req.param('subCode').trim()
     if (!rawCode) {
       return c.json({ success: false, error: 'Branch not found' }, 404)
+    }
+
+    // 0.6.164 Fraud Guard — retired branch sub-codes answer 410 GONE (see the
+    // /code/:code resolver) so dead printed signage never 404s silently.
+    const retiredBranchCodeHit = await isPublicCodeRetired(rawCode)
+    if (retiredBranchCodeHit.retired) {
+      return c.json({
+        success: false,
+        error: 'This branch code is no longer active — the branch it belonged to has been closed.',
+        code: 'RETIRED_AGENCY_CODE',
+      }, 410)
     }
 
     // Sub-codes derive from the agency customCode (user-chosen codes may be
@@ -966,6 +999,44 @@ app.post('/', async (c) => {
 
     const { name, nameAr, nameFr, customCode, category, address, phone, ownerId, description, workingHoursStart, workingHoursEnd, workingDays, services } = validation.data
 
+    // ── 0.6.164 FRAUD GUARD (agency creation endpoint) ────────────────────
+    // Device fingerprint + IP capture and dedicated per-IP/per-device rate
+    // limits (fraud.device_fingerprint), then the Persistent Phone Hash
+    // Registry check (fraud.phone_registry): a phone number that already
+    // consumed the free-plan benefit on a (possibly deleted) account can
+    // never open a second free agency.
+    const fraudSettings = await getFraudGuardSettings()
+    const fraudSignals = extractClientFraudSignals(c)
+    if (fraudSettings.device_fingerprint) {
+      const rl = enforceAgencyCreationRateLimit(fraudSignals)
+      if (rl.blocked) {
+        console.warn('[agencies] fraud-guard creation rate-limited:', rl.scope, fraudSignals.ip)
+        return c.json({
+          success: false,
+          error: 'Too many agency creation attempts from this device or network. Please try again later.',
+          code: 'AGENCY_CREATE_RATE_LIMITED',
+        }, 429)
+      }
+    }
+    if (fraudSettings.phone_registry) {
+      // SessionUser carries no phone — read it from the owner row. The
+      // self-service path runs as the owner themselves (resolvedOwnerId is
+      // assigned below = user.id for non-admin callers).
+      const ownerRowForCheck = await db.user.findUnique({
+        where: { id: user.id },
+        select: { phoneNumber: true },
+      }).catch(() => null)
+      const ownerPhoneForCheck = ownerRowForCheck?.phoneNumber || phone || null
+      const registryHit = await checkPhoneHashRegistry(ownerPhoneForCheck)
+      if (registryHit.blocked) {
+        return c.json({
+          success: false,
+          error: 'This phone number has already used its free plan benefit. Subscribe to a paid plan or contact support to continue.',
+          code: 'FREE_TRIAL_CONSUMED',
+        }, 403)
+      }
+    }
+
     // Task 51 — Agency Location & Maps: optional canonical location picked on
     // the create-agency map (spec §27/§28). PAIR rule enforced here (lat/lng
     // together, or absent); a valid pair stamps locationUpdatedAt=now. Range
@@ -1054,6 +1125,20 @@ app.post('/', async (c) => {
           ? `${base}${attempt}`
           : `${base}${Date.now().toString(36).toUpperCase().slice(-4)}`
       }
+    }
+
+    // 0.6.164 Fraud Guard — Fixed QR & Public Link Binding: a retired code
+    // (from a deleted agency) can never be re-issued, so the original
+    // account's printed door-poster QR and saved booking links are never
+    // hijacked by a successor account. The derived branch sub-code
+    // ("<CODE>-M1") is covered transitively by the same tombstone.
+    const retiredCodeHit = await isPublicCodeRetired(finalCustomCode)
+    if (retiredCodeHit.retired) {
+      return c.json({
+        success: false,
+        error: 'This agency code belonged to a previously deleted agency and is permanently retired. Please choose a different code.',
+        code: 'AGENCY_CODE_RETIRED',
+      }, 409)
     }
 
     // Ghost-session guard (defense in depth): the auth layer now rejects
@@ -1230,6 +1315,28 @@ app.post('/', async (c) => {
         details: JSON.stringify({ name, customCode: finalCustomCode, category, ownerId: resolvedOwnerId }),
       },
     })
+
+    // 0.6.164 Fraud Guard — Persistent Phone Hash Registry: the owner's
+    // VERIFIED phone (OTP-verified at signup) is hashed into the permanent
+    // consumed-free-trials registry the moment its free agency is opened.
+    try {
+      const ownerRowForRegistry = await db.user.findUnique({
+        where: { id: resolvedOwnerId },
+        select: { phoneNumber: true },
+      }).catch(() => null)
+      await recordConsumedFreeTrial({
+        phone: ownerRowForRegistry?.phoneNumber || phone || null,
+        userId: resolvedOwnerId,
+        agencyId: agency.id,
+        agencyCode: finalCustomCode,
+        role: 'AGENCY_OWNER',
+        requestIp: fraudSignals.ip,
+        deviceFingerprint: fraudSignals.fingerprintHash,
+        androidId: fraudSignals.androidIdHash,
+      })
+    } catch (fraudErr) {
+      console.warn('[agencies] fraud-guard registry write failed (non-fatal):', (fraudErr as Error)?.message)
+    }
 
     // Task 5-a (0.6.120) — record the agency owner's consent rows (context
     // 'agency_create') for the exact document versions shown in the wizard

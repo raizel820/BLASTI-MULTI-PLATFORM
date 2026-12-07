@@ -285,6 +285,14 @@ const COPY = {
     verifFailed: 'تعذر حفظ وضع التحقق',
     verifCurrent: 'الوضع الحالي',
     verifIcon: 'درع التحقق',
+    verifRolesTitle: 'حسب نوع الحساب',
+    verifRolesSubtitle: 'اضبط التحقق الإلزامي لكل نوع حساب على حدة — القيم المخصصة تتجاوز الوضع العام.',
+    verifRoleCustomer: 'حساب العميل',
+    verifRoleAgencyOwner: 'حساب مالك المؤسسة',
+    verifRoleAgencyStaff: 'حساب موظف/وكيل',
+    verifRoleInherit: 'وراثة الوضع العام',
+    verifRoleSaved: 'تم حفظ إعداد التحقق لهذا النوع',
+    verifRoleSaveFailed: 'تعذر حفظ إعداد التحقق',
   },
   en: {
     title: 'Notifications & Providers',
@@ -403,6 +411,14 @@ const COPY = {
     verifFailed: 'Could not save the verification mode',
     verifCurrent: 'Current mode',
     verifIcon: 'verification shield',
+    verifRolesTitle: 'Per account type',
+    verifRolesSubtitle: 'Dial mandatory verification for EACH account type — a custom value overrides the platform-wide mode.',
+    verifRoleCustomer: 'Customer account',
+    verifRoleAgencyOwner: 'Agency owner account',
+    verifRoleAgencyStaff: 'Agency staff / agent account',
+    verifRoleInherit: 'Inherit platform default',
+    verifRoleSaved: 'Verification setting saved for this account type',
+    verifRoleSaveFailed: 'Could not save the verification setting',
   },
 };
 
@@ -613,6 +629,14 @@ export function AdminProvidersSettings() {
   const [previewOpen, setPreviewOpen] = useState(false);
   // ── Verification & Security (platform gate) ──
   const [verifMode, setVerifMode] = useState<VerificationModeUI>('both');
+  // 0.6.164 — per-account-type overrides. Value 'inherit' = no PlatformSetting
+  // row for that type → the platform-wide mode applies.
+  const [verifRoles, setVerifRoles] = useState<Record<'customer' | 'agency_owner' | 'agency_staff', VerificationModeUI | 'inherit'>>({
+    customer: 'inherit',
+    agency_owner: 'inherit',
+    agency_staff: 'inherit',
+  });
+  const [verifRoleSaving, setVerifRoleSaving] = useState<string | null>(null);
   const [verifSaving, setVerifSaving] = useState(false);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewData, setPreviewData] = useState<{ subject: string | null; text: string; html: string | null; useProviderTemplate: boolean; providerTemplateId: string | null } | null>(null);
@@ -915,11 +939,46 @@ export function AdminProvidersSettings() {
         const json = await res.json().catch(() => ({}));
         if (!cancelled && res.ok && json?.success && json.mode) {
           setVerifMode(json.mode as VerificationModeUI);
+          // 0.6.164 — per-account-type matrix (null = inherit).
+          const roles = json.roles as Record<string, string | null> | undefined;
+          if (roles) {
+            const pick = (v: string | null | undefined) =>
+              v === 'none' || v === 'email' || v === 'phone' || v === 'both' ? (v as VerificationModeUI) : 'inherit';
+            setVerifRoles({
+              customer: pick(roles.customer),
+              agency_owner: pick(roles.agency_owner),
+              agency_staff: pick(roles.agency_staff),
+            });
+          }
         }
       } catch { /* default stays */ }
     })();
     return () => { cancelled = true; };
   }, []);
+
+  // 0.6.164 — persist ONE account-type override ({ role, mode|null }); null
+  // clears the override so the type inherits the platform-wide mode again.
+  const saveVerificationRole = async (role: 'customer' | 'agency_owner' | 'agency_staff', value: VerificationModeUI | 'inherit') => {
+    setVerifRoleSaving(role);
+    try {
+      const res = await apiFetch('/api/admin/providers/verification-mode', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role, mode: value === 'inherit' ? null : value }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json?.success) {
+        setVerifRoles((prev) => ({ ...prev, [role]: value }));
+        toast.success(c.verifRoleSaved);
+      } else {
+        toast.error(json?.error || c.verifRoleSaveFailed);
+      }
+    } catch {
+      toast.error(c.verifRoleSaveFailed);
+    } finally {
+      setVerifRoleSaving(null);
+    }
+  };
 
   const saveVerificationMode = async (mode: VerificationModeUI) => {
     setVerifSaving(true);
@@ -1224,6 +1283,45 @@ export function AdminProvidersSettings() {
                   <Loader2 className="h-3 w-3 animate-spin" /> {c.verifSaving}
                 </p>
               )}
+              <Separator className="my-1" />
+              {/* 0.6.164 — per-account-type matrix (customer / agency owner /
+                  agency staff). 'inherit' deletes the override server-side. */}
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold text-foreground">{c.verifRolesTitle}</Label>
+                <p className="text-[10px] text-muted-foreground">{c.verifRolesSubtitle}</p>
+              </div>
+              <div className="grid grid-cols-1 gap-2">
+                {([
+                  ['customer', c.verifRoleCustomer],
+                  ['agency_owner', c.verifRoleAgencyOwner],
+                  ['agency_staff', c.verifRoleAgencyStaff],
+                ] as Array<['customer' | 'agency_owner' | 'agency_staff', string]>).map(([role, label]) => (
+                  <div key={role} className="flex items-center gap-2">
+                    <Label htmlFor={`verif-role-${role}`} className="text-[11px] font-medium text-foreground min-w-[9.5rem] flex-1 sm:flex-none">
+                      {label}
+                    </Label>
+                    <Select
+                      value={verifRoles[role]}
+                      onValueChange={(v) => saveVerificationRole(role, v as VerificationModeUI | 'inherit')}
+                      disabled={verifRoleSaving === role}
+                    >
+                      <SelectTrigger id={`verif-role-${role}`} className="h-8 w-full sm:w-56 text-[11px]">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="inherit">{c.verifRoleInherit}</SelectItem>
+                        <SelectItem value="both">{c.verifModeBoth}</SelectItem>
+                        <SelectItem value="email">{c.verifModeEmail}</SelectItem>
+                        <SelectItem value="phone">{c.verifModePhone}</SelectItem>
+                        <SelectItem value="none">{c.verifModeNone}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    {verifRoleSaving === role && (
+                      <Loader2 className="h-3 w-3 animate-spin shrink-0 text-muted-foreground" />
+                    )}
+                  </div>
+                ))}
+              </div>
               <div className="rounded-xl border border-emerald-200/70 dark:border-emerald-900/40 bg-emerald-50/60 dark:bg-emerald-950/20 p-3 flex items-start gap-2">
                 <ShieldCheck className="h-4 w-4 mt-0.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                 <p className="text-[11px] leading-relaxed text-emerald-800 dark:text-emerald-300">{c.verifStrictNote}</p>

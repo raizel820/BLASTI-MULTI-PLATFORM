@@ -1,6 +1,6 @@
 import { enforceQueueStaffAuthority, queueGateErrorBody } from './agency'
 // 0.6.142 — subscription BENEFITS ENGINE: dormant gate on the call surface.
-import { assertOperational, planLimitResponse } from '../lib/plan-benefits'
+import { assertOperational, planLimitResponse, resolveAgencyPlan } from '../lib/plan-benefits'
 import { Hono } from 'hono'
 import { db } from '@blasti/db'
 import { requireAuth, requireAgencyAccess, authErrorResponse } from '../lib/auth'
@@ -61,13 +61,25 @@ app.post('/call-next', async (c) => {
 
     const agencyCheck = await db.agency.findUnique({ where: { id: agencyId } })
     if (!agencyCheck) return c.json({ success: false, error: 'Agency not found' }, 404)
-    if (agencyCheck.subscriptionStatus !== 'ACTIVE' && agencyCheck.subscriptionStatus !== 'TRIAL') {
-      return c.json({ success: false, error: 'An active subscription is required to use queue features' }, 403)
-    }
+    // 0.6.164 — plan-driven gate (mirrors the canonical /api/agency/queue/call-next):
+    // ACTIVE subscription, or a plan whose dormantOperations flag is ON — a
+    // never-paid FREE agency serves its tickets instead of hitting a dead 403.
+    const callNextSubGate = await (async () => {
+      const resolved = await resolveAgencyPlan(agencyId)
+      const plan = resolved?.plan ?? null
+      const status = String(resolved?.agency.subscriptionStatus || '').toUpperCase()
+      const operational = (status === 'ACTIVE' || status === 'TRIAL')
+        && (!resolved?.agency.subscriptionExpiresAt || resolved.agency.subscriptionExpiresAt.getTime() > Date.now())
+      if (operational || (plan && plan.dormantOperations)) return null
+      return c.json({ success: false, error: 'An active subscription is required to use queue features', code: 'SUBSCRIPTION_DORMANT' }, 403)
+    })()
+    if (callNextSubGate) return callNextSubGate
 
     // 0.6.142 benefits engine — dormant gate (also catches a status still
-    // reading ACTIVE after its expiry date passed).
-    const callNextOp = assertOperational(agencyCheck)
+    // reading ACTIVE after its expiry date passed). 0.6.164 — plan-aware:
+    // dormantOperations plans keep the queue workflow available.
+    const callNextPlanRes = await resolveAgencyPlan(agencyId)
+    const callNextOp = assertOperational(agencyCheck, callNextPlanRes?.plan ?? null)
     if (!callNextOp.ok) {
       return planLimitResponse(callNextOp)
     }

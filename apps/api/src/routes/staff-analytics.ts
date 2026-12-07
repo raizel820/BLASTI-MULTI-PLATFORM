@@ -41,7 +41,7 @@ import { round1, utcHourKey } from '../lib/analytics-dashboard'
 // 0.6.142 — subscription BENEFITS ENGINE: staff analytics ride the agency's
 // plan tier (BASIC overview/live queue, ADVANCED personal reports) + the
 // dormant gate (analytics are operational endpoints).
-import { assertOperational, checkPlanBenefit, planLimitResponse } from '../lib/plan-benefits'
+import { assertOperational, checkPlanBenefit, planLimitResponse, resolveAgencyPlan } from '../lib/plan-benefits'
 
 const app = new Hono()
 
@@ -60,7 +60,10 @@ async function staffAnalyticsGate(
     select: { subscriptionStatus: true, subscriptionExpiresAt: true },
   })
   if (!agencyRow) return null // fail-open: agency vanished mid-request
-  const op = assertOperational(agencyRow)
+  // 0.6.164 — plan-aware dormant gate; the analytics LEVEL check below still
+  // enforces the plan tier (FREE = NONE → denied regardless).
+  const analyticsPlanRes = await resolveAgencyPlan(agencyId)
+  const op = assertOperational(agencyRow, analyticsPlanRes?.plan ?? null)
   if (!op.ok) return planLimitResponse(op)
   const gate = await checkPlanBenefit(agencyId, 'analytics', { required })
   return gate.ok ? null : planLimitResponse(gate)

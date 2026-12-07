@@ -126,6 +126,8 @@ interface SubscriptionPlan {
   customBranding: boolean;
   apiAccess: boolean;
   dormantLoginAllowed: boolean;
+  // 0.6.164 — dormant OPERATIONS allowance (plan-driven free-tier gate).
+  dormantOperations: boolean;
   isActive: boolean;
   sortOrder: number;
   quarterlyDiscount: number;
@@ -187,6 +189,7 @@ interface PlanFormData {
   customBranding: boolean;
   apiAccess: boolean;
   dormantLoginAllowed: boolean;
+  dormantOperations: boolean;
   isActive: boolean;
   isEnterprise: boolean;
   sortOrder: number;
@@ -232,6 +235,9 @@ const defaultFormData: PlanFormData = {
   customBranding: false,
   apiAccess: false,
   dormantLoginAllowed: false,
+  // 0.6.164 — paid plans default OFF (dormant = settings-only); the FREE
+  // tier ships ON via the seed/backfill so its benefits are usable.
+  dormantOperations: false,
   isActive: true,
   isEnterprise: false,
   sortOrder: 0,
@@ -277,6 +283,7 @@ const TOGGLE_FIELDS: {
   { key: 'posterImageUploads', labelKey: 'adminSubPosterUploads', hintKey: 'adminSubPosterUploadsHint' },
   { key: 'analyticsEnabled', labelKey: 'analyticsEnabled' },
   { key: 'dormantLoginAllowed', labelKey: 'adminSubDormantLoginAllowed' },
+  { key: 'dormantOperations', labelKey: 'adminSubDormantOperations', hintKey: 'adminSubDormantOperationsHint' },
 ];
 
 const ANALYTICS_LEVELS: {
@@ -531,6 +538,7 @@ export function AdminSubscriptionPlans() {
       customBranding: !!plan.customBranding,
       apiAccess: !!plan.apiAccess,
       dormantLoginAllowed: !!plan.dormantLoginAllowed,
+      dormantOperations: !!((plan as unknown as Record<string, unknown>).dormantOperations),
       isActive: !!plan.isActive,
       isEnterprise: !!plan.isEnterprise,
       sortOrder: Number(plan.sortOrder ?? 0),

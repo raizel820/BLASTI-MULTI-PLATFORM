@@ -57,6 +57,11 @@ export interface AgencyPlan {
   aiPostersPerMonth: number
   /** Custom image uploads for poster backgrounds (paid-tier flag). */
   posterImageUploads: boolean
+  // 0.6.164 — DORMANT OPERATIONS ALLOWANCE (plan-driven). When true, a
+  // NON-ACTIVE subscription may still run the full queue workflow — bounded
+  // by THIS plan's limits. Replaces the hardcoded plan-name==='FREE' check
+  // so the admin can dial (or retire) the allowance per plan at any time.
+  dormantOperations: boolean
 }
 
 export interface ResolvedAgencyPlan {
@@ -91,7 +96,7 @@ export type PlanBenefitResult =
     }
 
 export type OperationalResult =
-  | { ok: true; /** 0.6.163 — true when admitted via the FREE-tier ticketing allowance (status INACTIVE, plan 'FREE'). */ freeTierTicketing?: boolean }
+  | { ok: true; /** 0.6.164 — true when admitted via the plan's dormantOperations allowance (status not ACTIVE, plan row opts in). */ freeTierTicketing?: boolean }
   | {
       ok: false
       code: 'SUBSCRIPTION_DORMANT'
@@ -139,6 +144,7 @@ const PLAN_SELECT = {
   priorityListing: true,
   aiPostersPerMonth: true,
   posterImageUploads: true,
+  dormantOperations: true,
 } satisfies Prisma.SubscriptionPlanSelect
 
 /**
@@ -202,47 +208,40 @@ export function isSubscriptionOperational(
 }
 
 /**
- * 0.6.163 — FREE-TIER TICKETING ALLOWANCE.
+ * 0.6.164 — DORMANT OPERATIONS ALLOWANCE (plan-driven).
  *
- * Plan contract (user directive): the FREE plan allows ticket ISSUANCE up to
- * its monthlyTicketsCap, but EVERY other function stays disabled until a
- * paid plan is subscribed. Historically a never-paid (FREE + INACTIVE)
- * agency was fully dormant — it could not issue even ONE ticket, and the
- * only way to activate ticketing was paying (even a 0-DA transaction).
- *
- * The allowance applies ONLY when the agency's effective plan is the FREE
- * catalog tier. Call sites that pass the plan row admit a dormant FREE
- * agency into the TICKET-CREATION paths (online join, staff walk-in, kiosk
- * dispensing, kiosk-device dispensing, QR check-in) — the benefit checks
- * that immediately follow the dormant gate (onlineReservation /
- * walkInReservation / monthlyTickets) still enforce the free limits, so a
- * FREE agency gets up to monthlyTicketsCap tickets/month and nothing more.
- * Paid tiers (BASIC/PREMIUM/custom) that go dormant get NO allowance —
- * exactly the pre-0.6.163 behavior.
+ * Plan contract (user directive): the FREE plan is not a dead catalog row —
+ * its listed benefits (monthlyTicketsCap tickets, maxCountersPerBranch
+ * counters, maxActiveQueuesPerBranch queues, …) must be USABLE before any
+ * payment. Whether a non-ACTIVE subscription may keep operating the queue is
+ * now a PER-PLAN flag (SubscriptionPlan.dormantOperations) the admin dials
+ * in the plans editor — the engine no longer hardcodes plan.name === 'FREE'.
+ * Admin edits to the flag or to any limit take effect on the next request
+ * (the catalog is read fresh on every check — nothing to redeploy).
  */
-export function isFreeTicketingAllowance(
-  plan: Pick<AgencyPlan, 'name'> | null | undefined,
+export function isDormantOperationsAllowed(
+  plan: Pick<AgencyPlan, 'dormantOperations'> | null | undefined,
 ): boolean {
-  return !!plan && plan.name === 'FREE'
+  return !!plan && plan.dormantOperations === true
 }
 
 /**
- * Dormant gate for operational endpoints (queue join/call, ticket creation,
- * counter control, device pairing, kiosk session, analytics). Non-throwing:
- * routes do `const op = assertOperational(agency); if (!op.ok) return
+ * Dormant gate for operational endpoints. Non-throwing: routes do
+ * `const op = assertOperational(agency, plan); if (!op.ok) return
  * planLimitResponse(op)`.
  *
- * 0.6.163 — pass the agency's RESOLVED plan row (resolveAgencyPlan) to opt
- * the call site into the FREE-tier ticketing allowance above. Ticket-creation
- * routes pass it; every other operational endpoint calls it WITHOUT the plan
- * and keeps the strict dormant semantics.
+ * 0.6.164 — the second argument is the agency's RESOLVED plan row
+ * (resolveAgencyPlan). Passing it opts the call site into the plan's
+ * dormantOperations allowance: a dormant agency on a plan that sets the
+ * flag keeps running the queue workflow within that plan's benefit limits.
+ * Call sites WITHOUT the plan keep the strict dormant semantics.
  */
 export function assertOperational(
   agency: Pick<AgencySubscriptionSnapshot, 'subscriptionStatus' | 'subscriptionExpiresAt'> | null | undefined,
-  plan?: Pick<AgencyPlan, 'name'> | null,
+  plan?: Pick<AgencyPlan, 'dormantOperations'> | null,
 ): OperationalResult {
   if (isSubscriptionOperational(agency)) return { ok: true }
-  if (isFreeTicketingAllowance(plan)) return { ok: true, freeTierTicketing: true }
+  if (isDormantOperationsAllowed(plan)) return { ok: true, freeTierTicketing: true }
   const expired = !!(agency?.subscriptionExpiresAt && agency.subscriptionExpiresAt.getTime() <= Date.now())
   return {
     ok: false,
@@ -251,6 +250,48 @@ export function assertOperational(
     expired,
     message:
       'Your subscription is inactive, so queue operations are paused. Only agency settings and profile updates are available right now — renew your subscription to resume serving tickets.',
+  }
+}
+
+// ─── 0.6.164 — plan-driven subscription gates for routes ───────────────────
+
+export type QueueSubscriptionGate =
+  | { ok: true; agency: AgencySubscriptionSnapshot; plan: AgencyPlan | null; dormantOps: boolean }
+  | { ok: false; status: 402 | 403; code: 'SUBSCRIPTION_DORMANT'; message: string }
+
+/**
+ * THE queue-features gate. Replaces the old two-step pattern
+ * (`hasActiveSubscription` 403 + strict `assertOperational` 402) with ONE
+ * plan-driven decision:
+ *
+ *   · subscription ACTIVE/TRIAL (and unexpired)              → allowed, full plan;
+ *   · subscription dormant + plan.dormantOperations === true → allowed, the plan's
+ *     benefit limits (applied by the caller's checkPlanLimit/checkPlanBenefit)
+ *     keep it inside the catalog contract — this is how a never-paid FREE
+ *     agency actually gets its 100 tickets/month, 1 counter and 2 queues;
+ *   · anything else                                          → 403/402 denial.
+ *
+ * The catalog row is re-read on every call, so an admin changing a plan's
+ * dormantOperations flag or limits adapts the platform on the next request —
+ * no redeploy, no restart.
+ */
+export async function requireQueueSubscription(agencyId: string): Promise<QueueSubscriptionGate> {
+  const resolved = await resolveAgencyPlan(agencyId)
+  if (!resolved) {
+    return { ok: false, status: 403, code: 'SUBSCRIPTION_DORMANT', message: 'Agency not found' }
+  }
+  const { agency, plan } = resolved
+  if (isSubscriptionOperational(agency)) {
+    return { ok: true, agency, plan, dormantOps: false }
+  }
+  if (isDormantOperationsAllowed(plan)) {
+    return { ok: true, agency, plan, dormantOps: true }
+  }
+  return {
+    ok: false,
+    status: 403,
+    code: 'SUBSCRIPTION_DORMANT',
+    message: 'An active subscription is required to use queue features',
   }
 }
 
@@ -556,6 +597,10 @@ const SCHEMA_DEFAULT_BENEFITS = {
   // uploads off) — every pre-0.6.157 plan row sits exactly here.
   aiPostersPerMonth: 10,
   posterImageUploads: false,
+  // 0.6.164 — raw schema default for the dormant-operations flag (paid-tier
+  // posture: dormant = settings-only). The FREE row is flipped separately
+  // below so admin-tuned FREE catalogs still get the allowance.
+  dormantOperations: false,
 } as const
 
 const TIER_BENEFIT_BACKFILL: Record<string, Partial<Record<keyof typeof SCHEMA_DEFAULT_BENEFITS, number | string | boolean>>> = {
@@ -618,6 +663,16 @@ export async function ensureSeededPlanBenefits(): Promise<void> {
         data: benefits as Record<string, number | string | boolean>,
       })
     }
+    // 0.6.164 — flip the built-in FREE tier's dormant-operations allowance ON
+    // regardless of how tuned its OTHER columns are (the guarded backfill
+    // above skips admin-tuned rows, but a FREE row that predates the flag
+    // must still gain the allowance — it IS the free-plan benefit). Idempotent:
+    // an admin who turns the flag OFF in the plans editor is respected — the
+    // WHERE only ever matches rows still at the schema default.
+    await db.subscriptionPlan.updateMany({
+      where: { name: 'FREE', dormantOperations: false },
+      data: { dormantOperations: true },
+    })
   } catch (err) {
     console.warn('[plan-benefits] benefit backfill skipped:', err instanceof Error ? err.message : err)
   }

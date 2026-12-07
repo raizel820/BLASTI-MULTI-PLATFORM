@@ -749,6 +749,9 @@ export const createSubscriptionPlanSchema = z.object({
   // Dormant posture: a non-operational subscription still allows login +
   // settings/profile updates (operational endpoints answer 402).
   dormantLoginAllowed: z.boolean().optional(),
+  // 0.6.164 — dormant OPERATIONS allowance: a non-operational subscription
+  // on this plan keeps the full queue workflow (within this plan's limits).
+  dormantOperations: z.boolean().optional(),
 })
 
 export const updateSubscriptionPlanSchema = z.object({
@@ -792,6 +795,8 @@ export const updateSubscriptionPlanSchema = z.object({
   posterImageUploads: z.boolean().optional(),
   triennialDiscount: z.number().int().min(0).max(100).optional(),
   dormantLoginAllowed: z.boolean().optional(),
+  // 0.6.164 — dormant OPERATIONS allowance (see the create schema).
+  dormantOperations: z.boolean().optional(),
 })
 
 // ─── Hardware Ordering (Agency) ─────────────────────────────────────────────

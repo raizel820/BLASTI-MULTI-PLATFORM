@@ -46,6 +46,13 @@ export interface BlastiPlatformInfo {
   appVersion: string;
   osVersion: string;
   deviceModel: string;
+  /**
+   * 0.6.164 Fraud Guard — stable device identifier. On Android this is the
+   * ANDROID_ID (from Device.getIdentifiers().uuid); empty on web/desktop.
+   * The cloud API hashes it into the x-blasti-android-id header for the
+   * agency-creation fingerprinting + rate limiting.
+   */
+  deviceId: string;
 }
 
 export interface BlastiNotificationOptions {
@@ -122,6 +129,16 @@ export const blastiNativePlugin: BlastiNativePlugin = {
     // Fill real device info via the Device plugin (Capacitor 8)
     let osVersion = '';
     let deviceModel = '';
+    // 0.6.164 Fraud Guard — ANDROID_ID for the device fingerprinting defense
+    // (Device.getId().identifier is the SSAID on Android 8+; identifierForVendor
+    // on iOS). Best-effort: an unavailable Device plugin keeps it empty.
+    let deviceId = '';
+    try {
+      const id = await Device.getId();
+      deviceId = id.identifier || '';
+    } catch {
+      // Device plugin unavailable — keep empty fallback
+    }
     try {
       const info = await Device.getInfo();
       osVersion = info.osVersion || '';
@@ -136,6 +153,7 @@ export const blastiNativePlugin: BlastiNativePlugin = {
       appVersion: appInfo.version,
       osVersion,
       deviceModel,
+      deviceId,
     };
   },
 

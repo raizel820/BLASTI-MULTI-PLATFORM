@@ -23,8 +23,10 @@ import {
   MapPin,
   Wallet,
   ShieldCheck,
+  ShieldAlert,
   HelpCircle,
   SlidersHorizontal,
+  FileCog,
   type LucideIcon,
 } from 'lucide-react';
 import { useLanguage } from '@/hooks/use-language';
@@ -56,6 +58,9 @@ const SETTINGS_SECTIONS: SettingsSection[] = [
   // pair (both views stay wired as harmless dead routes).
   { view: 'admin-payment-settings', icon: Wallet, titleKey: 'settingsPaymentCenter', descKey: 'settingsPaymentCenterDesc' },
   { view: 'admin-settings-security', icon: ShieldCheck, titleKey: 'settingsSecuritySub', descKey: 'settingsSecuritySubDesc' },
+  // 0.6.164 — Fraud Guard: phone-hash registry, email normalization,
+  // disposable blocking, device fingerprinting, QR-code binding.
+  { view: 'admin-settings-fraud', icon: ShieldAlert, titleKey: 'fraudGuardTitle', descKey: 'fraudGuardDesc' },
   { view: 'admin-settings-faq', icon: HelpCircle, titleKey: 'settingsFaqSub', descKey: 'settingsFaqSubDesc' },
   { view: 'admin-settings-config', icon: SlidersHorizontal, titleKey: 'settingsSystemConfig', descKey: 'settingsSystemConfigDesc' },
   // 0.6.156 — Environment Manager: secure super-admin configuration service

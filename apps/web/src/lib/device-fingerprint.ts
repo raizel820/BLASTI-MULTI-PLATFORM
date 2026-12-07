@@ -93,3 +93,37 @@ export async function generateDeviceFingerprint(): Promise<string> {
   const raw = components.join('|');
   return djb2Hash(raw);
 }
+
+// ─── 0.6.164 Fraud Guard — per-request device identity headers ──────────────
+// apiFetch attaches these to EVERY API call (cached after the first call):
+//   · x-blasti-fingerprint — stable browser fingerprint hash (web/desktop).
+//   · x-blasti-android-id  — Android ID from the native plugin (APK shell),
+//     read off the window.__BLASTI_NATIVE__ bridge exposed by setup.ts.
+// The server hashes + rate-limits on these (fraud.device_fingerprint) and
+// stores them in the consumed-free-trials registry — the raw values never
+// leave the device unhashed at rest.
+
+let cachedFraudSignalHeaders: Record<string, string> | null = null;
+
+export async function getFraudSignalHeaders(): Promise<Record<string, string>> {
+  if (cachedFraudSignalHeaders) return cachedFraudSignalHeaders;
+  const headers: Record<string, string> = {};
+  try {
+    headers['x-blasti-fingerprint'] = await generateDeviceFingerprint();
+  } catch {
+    // SSR or unavailable APIs — header simply omitted.
+  }
+  try {
+    const native = (window as unknown as {
+      __BLASTI_NATIVE__?: { getPlatform?: () => Promise<{ deviceId?: string }> };
+    }).__BLASTI_NATIVE__;
+    if (native?.getPlatform) {
+      const info = await native.getPlatform();
+      if (info?.deviceId) headers['x-blasti-android-id'] = String(info.deviceId);
+    }
+  } catch {
+    // Non-native shell — header simply omitted.
+  }
+  cachedFraudSignalHeaders = headers;
+  return headers;
+}

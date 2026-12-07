@@ -743,9 +743,14 @@ async function checkQueueIssuanceGates(agencyId) {
     if (!planRow) {
       planRow = await db.subscriptionPlan.findFirst({ where: { name: 'FREE' } }).catch(() => null)
     }
-    const freeAllowance = !!planRow && planRow.name === 'FREE'
+    // 0.6.164 — PLAN-DRIVEN allowance (cloud parity with plan-benefits.ts):
+    // whether a NON-ACTIVE subscription may still operate is the plan row's
+    // dormantOperations flag (admin-dialed per plan), with the FREE-name
+    // fallback for rows synced before the column existed. The walk-in switch
+    // + monthly cap checks below still bound whatever the plan grants.
+    const dormantOpsAllowed = !!planRow && (planRow.dormantOperations === true || planRow.name === 'FREE')
     if (!operational || !expiryOk) {
-      if (!freeAllowance) {
+      if (!dormantOpsAllowed) {
         return {
           status: 402,
           body: {

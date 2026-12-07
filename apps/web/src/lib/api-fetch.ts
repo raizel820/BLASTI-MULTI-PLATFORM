@@ -92,6 +92,20 @@ export async function apiFetch(
     }
   }
 
+  // 0.6.164 Fraud Guard — attach the device identity headers (browser
+  // fingerprint + Android ID on the APK shell) to every API call so the
+  // server can fingerprint + rate-limit the signup/agency-creation surfaces.
+  // Cached after the first call — no measurable cost on the hot paths.
+  try {
+    const { getFraudSignalHeaders } = await import('./device-fingerprint');
+    const fraudHeaders = await getFraudSignalHeaders();
+    for (const [key, value] of Object.entries(fraudHeaders)) {
+      if (!headers[key.toLowerCase()]) headers[key] = value;
+    }
+  } catch {
+    // Non-fatal: the header is defense-in-depth, never a request blocker.
+  }
+
   // Handle body — detect FormData vs JSON string
   let body: unknown = undefined;
   if (options?.body != null) {

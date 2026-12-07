@@ -85,6 +85,10 @@ const RESET_SECTIONS = [
   'queue',
   'devices',
   'sessions',
+  // 0.6.164 — Fraud Guard registries: the permanent consumed-free-trials
+  // phone-hash registry + retired agency/branch public-code tombstones.
+  // The ONLY sanctioned way to release a phone hash or re-issue a code.
+  'fraud_registry',
 ] as const
 
 type ResetSection = (typeof RESET_SECTIONS)[number]
@@ -110,6 +114,7 @@ const SECTION_ORDER: ResetSection[] = [
   'customers',
   'agencies',
   'logs', // DB rows last; files are wiped after the tx commits
+  'fraud_registry', // registries release last (nothing references them)
 ]
 
 // ─── log-vault helpers (SAME base-dir logic as routes/logs.ts) ──────────────
@@ -435,6 +440,29 @@ async function resetSessions(tx: any, summary: Summary, callerId: string): Promi
 }
 
 /**
+ * Section: fraud_registry (0.6.164) — releases the Fraud Guard permanent
+ * registries:
+ *   · consumedFreeTrial  — the Persistent Phone Hash Registry
+ *     (consumed_free_trials): SHA-256 hashes of phones that used the free
+ *     plan benefit. Deleted ONLY here / by a full reset — never by account
+ *     deletion — then exportable again from the Data Manager.
+ *   · retiredAgencyCode  — the Fixed QR & Public Link Binding tombstones;
+ *     wiping them re-allows the deleted agencies' public codes.
+ */
+async function resetFraudRegistry(tx: any, summary: Summary): Promise<void> {
+  try {
+    bump(summary, 'consumedFreeTrials', (await tx.consumedFreeTrial.deleteMany({})).count)
+  } catch {
+    // Pre-migration DB — the tables do not exist yet.
+  }
+  try {
+    bump(summary, 'retiredAgencyCodes', (await tx.retiredAgencyCode.deleteMany({})).count)
+  } catch {
+    // Pre-migration DB.
+  }
+}
+
+/**
  * FULL reset — everything back to the initial state produced by
  * packages/db/prisma/seed-if-empty.ts, PRESERVING (hard guard):
  *   • SUPER_ADMIN/ADMIN user accounts (+ the caller)
@@ -532,6 +560,20 @@ async function resetFull(
   // ── category dictionary: keep BUILT-INS, drop user-created customs ──
   // (Specialty/CategoryTerm of customs cascade with their parent.)
   bump(summary, 'agencyCategories', (await tx.agencyCategory.deleteMany({ where: { isCustom: true } })).count)
+
+  // ── 0.6.164 Fraud Guard — "deleted when app reset from admin account": a
+  // full reset releases the permanent phone-hash registry and the retired
+  // public-code tombstones (same as the dedicated fraud_registry section).
+  try {
+    bump(summary, 'consumedFreeTrials', (await tx.consumedFreeTrial.deleteMany({})).count)
+  } catch {
+    // Pre-migration DB.
+  }
+  try {
+    bump(summary, 'retiredAgencyCodes', (await tx.retiredAgencyCode.deleteMany({})).count)
+  } catch {
+    // Pre-migration DB.
+  }
 }
 
 // ─── route ──────────────────────────────────────────────────────────────────
@@ -606,6 +648,7 @@ app.post('/', async (c) => {
             case 'queue': await resetQueue(tx, summary); break
             case 'devices': await resetDevices(tx, summary); break
             case 'sessions': await resetSessions(tx, summary, caller.id); break
+            case 'fraud_registry': await resetFraudRegistry(tx, summary); break
           }
         }
       },

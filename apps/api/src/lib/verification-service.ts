@@ -64,26 +64,116 @@ function hashCode(code: string): string {
 // ─── Verification mode (super-admin setting, PlatformSetting row) ───────────
 
 export type VerificationMode = 'none' | 'email' | 'phone' | 'both'
+/** Account types the per-role verification matrix covers (0.6.164). */
+export type VerificationRoleKey = 'customer' | 'agency_owner' | 'agency_staff'
 const VERIFICATION_MODE_KEY = 'verification.mode'
+/** 0.6.164 — per-account-type overrides: verification.mode.<roleKey>. */
+const VERIFICATION_ROLE_KEY: Record<VerificationRoleKey, string> = {
+  customer: 'verification.mode.customer',
+  agency_owner: 'verification.mode.agency_owner',
+  agency_staff: 'verification.mode.agency_staff',
+}
 const VERIFICATION_MODES: VerificationMode[] = ['none', 'email', 'phone', 'both']
 
-/** Read the platform verification mode (default 'both' = the historical gate). */
-export async function getVerificationMode(): Promise<VerificationMode> {
+/**
+ * Map a User.role onto the per-role settings key. SUPER_ADMIN is exempt from
+ * gating anyway (resolveVerificationStatus short-circuits); any other/legacy
+ * role falls back to the platform default.
+ */
+export function verificationRoleKey(role: string | null | undefined): VerificationRoleKey | null {
+  switch (role) {
+    case 'CUSTOMER':
+      return 'customer'
+    case 'AGENCY_OWNER':
+      return 'agency_owner'
+    case 'AGENCY_STAFF':
+      return 'agency_staff'
+    default:
+      return null
+  }
+}
+
+/**
+ * Read the verification mode that applies to ONE account type.
+ *
+ * 0.6.164 — PER-ACCOUNT-TYPE MATRIX (user directive: "i must for each account
+ * type set the settings for required verification phone/email when creating
+ * account — agency owner, agency, customer"). Each account type has its own
+ * PlatformSetting key (verification.mode.customer / .agency_owner /
+ * .agency_staff). When a type has no override the platform-wide
+ * verification.mode applies — so existing deployments keep behaving exactly
+ * as before until the admin dials the matrix.
+ */
+export async function getVerificationMode(role?: string | null): Promise<VerificationMode> {
   try {
-    const row = await db.platformSetting.findUnique({ where: { key: VERIFICATION_MODE_KEY } })
-    const value = row?.value as VerificationMode | undefined
+    const roleKey = verificationRoleKey(role)
+    if (roleKey) {
+      const row = await db.platformSetting.findUnique({ where: { key: VERIFICATION_ROLE_KEY[roleKey] } })
+      const value = row?.value as VerificationMode | undefined
+      if (value && VERIFICATION_MODES.includes(value)) return value
+    }
+    const fallback = await db.platformSetting.findUnique({ where: { key: VERIFICATION_MODE_KEY } })
+    const value = fallback?.value as VerificationMode | undefined
     return value && VERIFICATION_MODES.includes(value) ? value : 'both'
   } catch {
     return 'both'
   }
 }
 
-/** Persist the platform verification mode. */
+/** Read the whole matrix (admin settings UI). null = inherit global. */
+export async function getVerificationModeMatrix(): Promise<{
+  mode: VerificationMode
+  roles: { customer: VerificationMode | null; agency_owner: VerificationMode | null; agency_staff: VerificationMode | null }
+}> {
+  const mode = await getVerificationMode()
+  const roles: { customer: VerificationMode | null; agency_owner: VerificationMode | null; agency_staff: VerificationMode | null } = {
+    customer: null,
+    agency_owner: null,
+    agency_staff: null,
+  }
+  try {
+    const rows = await db.platformSetting.findMany({
+      where: { key: { in: Object.values(VERIFICATION_ROLE_KEY) } },
+    })
+    for (const row of rows) {
+      const value = row.value as VerificationMode
+      if (!VERIFICATION_MODES.includes(value)) continue
+      const entry = Object.entries(VERIFICATION_ROLE_KEY).find(([, key]) => key === row.key)
+      if (entry) roles[entry[0] as VerificationRoleKey] = value
+    }
+  } catch {
+    // Matrix unreadable → all inherit.
+  }
+  return { mode, roles }
+}
+
+/** Persist the platform-wide mode. */
 export async function setVerificationMode(mode: VerificationMode): Promise<void> {
   if (!VERIFICATION_MODES.includes(mode)) throw new Error(`INVALID_VERIFICATION_MODE:${mode}`)
   await db.platformSetting.upsert({
     where: { key: VERIFICATION_MODE_KEY },
     create: { key: VERIFICATION_MODE_KEY, value: mode },
+    update: { value: mode },
+  })
+}
+
+/**
+ * Persist ONE account-type override. `null` clears the override (the type
+ * inherits the platform-wide mode again).
+ */
+export async function setVerificationModeForRole(
+  roleKey: VerificationRoleKey,
+  mode: VerificationMode | null,
+): Promise<void> {
+  const key = VERIFICATION_ROLE_KEY[roleKey]
+  if (mode === null) {
+    await db.platformSetting.deleteMany({ where: { key } })
+    return
+  }
+  if (!VERIFICATION_MODES.includes(mode)) throw new Error(`INVALID_VERIFICATION_MODE:${mode}`)
+  await db.platformSetting.upsert({
+    where: { key },
+    create: { key, value: mode },
     update: { value: mode },
   })
 }
@@ -172,7 +262,9 @@ export async function resolveVerificationStatus(user: UserLike): Promise<Verific
 
   // Mode-aware gate: the super-admin picks which contacts are mandatory
   // (Platform Settings → Notifications & Providers → Verification & Security).
-  const mode = await getVerificationMode()
+  // 0.6.164 — the mode RESOLVES PER ACCOUNT TYPE (customer / agency_owner /
+  // agency_staff) with the platform-wide mode as the fallback.
+  const mode = await getVerificationMode(user.role)
   if (mode === 'none') return status
   const requires = modeRequires(mode)
   status.emailRequired = requires.email && Boolean(user.email) && !user.emailVerified

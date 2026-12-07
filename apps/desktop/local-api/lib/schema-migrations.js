@@ -60,7 +60,7 @@ const path = require('path')
 // v12 = payment-settings transfer details (r21-6).
 // v13 = counter control (claim/heartbeat lease + control requests — r21-8).
 // v14 = per-device new-user onboarding state (0.6.129).
-const LOCAL_SCHEMA_VERSION = 14
+const LOCAL_SCHEMA_VERSION = 15
 
 /**
  * Incremental upgrade steps BETWEEN versions. Each step:
@@ -273,6 +273,32 @@ const MIGRATION_STEPS = [
     name: 'device-onboarding-state (DeviceRegistration.onboardingCompletedAt — 0.6.129)',
     statements: [
       'ALTER TABLE "DeviceRegistration" ADD COLUMN "onboardingCompletedAt" DATETIME',
+    ],
+  },
+  {
+    // 0.6.164 — SubscriptionPlan benefits-engine columns. The desktop prisma
+    // schema (regenerated client) now models the cloud benefit columns
+    // (0.6.142/157/164): the local plan row drives the offline dormant-gate
+    // (checkQueueIssuanceGates) and must carry dormantOperations to honor
+    // the plan-driven FREE allowance. Additive / data-preserving; each ALTER
+    // is guarded by the tolerant runner so partially-migrated DBs re-run
+    // cleanly. Mirrors the schema-init-sql.js DDL.
+    version: 15,
+    name: 'subscription-plan benefits columns (0.6.142/157/164)',
+    statements: [
+      'ALTER TABLE "SubscriptionPlan" ADD COLUMN "triennialDiscount" INTEGER NOT NULL DEFAULT 0',
+      'ALTER TABLE "SubscriptionPlan" ADD COLUMN "maxCountersPerBranch" INTEGER NOT NULL DEFAULT -1',
+      'ALTER TABLE "SubscriptionPlan" ADD COLUMN "maxActiveQueuesPerBranch" INTEGER NOT NULL DEFAULT -1',
+      'ALTER TABLE "SubscriptionPlan" ADD COLUMN "monthlyTicketsCap" INTEGER NOT NULL DEFAULT -1',
+      'ALTER TABLE "SubscriptionPlan" ADD COLUMN "analyticsLevel" TEXT NOT NULL DEFAULT \'BASIC\'',
+      'ALTER TABLE "SubscriptionPlan" ADD COLUMN "onlineReservation" BOOLEAN NOT NULL DEFAULT true',
+      'ALTER TABLE "SubscriptionPlan" ADD COLUMN "walkInReservation" BOOLEAN NOT NULL DEFAULT true',
+      'ALTER TABLE "SubscriptionPlan" ADD COLUMN "maxKiosks" INTEGER NOT NULL DEFAULT 0',
+      'ALTER TABLE "SubscriptionPlan" ADD COLUMN "maxPrinters" INTEGER NOT NULL DEFAULT 0',
+      'ALTER TABLE "SubscriptionPlan" ADD COLUMN "dormantLoginAllowed" BOOLEAN NOT NULL DEFAULT true',
+      'ALTER TABLE "SubscriptionPlan" ADD COLUMN "dormantOperations" BOOLEAN NOT NULL DEFAULT false',
+      'ALTER TABLE "SubscriptionPlan" ADD COLUMN "aiPostersPerMonth" INTEGER NOT NULL DEFAULT 10',
+      'ALTER TABLE "SubscriptionPlan" ADD COLUMN "posterImageUploads" BOOLEAN NOT NULL DEFAULT false',
     ],
   },
 ]

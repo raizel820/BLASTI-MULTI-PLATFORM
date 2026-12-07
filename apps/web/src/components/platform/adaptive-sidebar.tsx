@@ -39,6 +39,7 @@ import {
   Server,
   BellRing,
   ShieldCheck,
+  ShieldAlert,
   HelpCircle,
   SlidersHorizontal,
   FileCog,
@@ -678,6 +679,8 @@ export function AdaptiveAdminSidebar({ open, onClose }: { open: boolean; onClose
         // from this menu.
         { view: 'admin-payment-settings', icon: Wallet, label: t('settingsPaymentCenter') },
         { view: 'admin-settings-security', icon: ShieldCheck, label: t('settingsSecuritySub') },
+        // 0.6.164 — Fraud Guard.
+        { view: 'admin-settings-fraud', icon: ShieldAlert, label: t('fraudGuardTitle') },
         { view: 'admin-settings-faq', icon: HelpCircle, label: t('settingsFaqSub') },
         { view: 'admin-settings-config', icon: SlidersHorizontal, label: t('settingsSystemConfig') },
         // 0.6.156 — Environment Manager: super-admin secure configuration

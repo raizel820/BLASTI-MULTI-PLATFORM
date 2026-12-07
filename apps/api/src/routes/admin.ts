@@ -19,6 +19,8 @@ import { getSettingRaw } from '../lib/config-manager'
 import { SETTLED_TRANSACTION_STATUSES } from '../lib/enums'
 // Agencies Management — dictionary-backed category validation.
 import { categorySlugError } from '../lib/categories'
+// 0.6.164 — Fraud Guard: retired-code binding (create guard + delete tombstones).
+import { isPublicCodeRetired, retireAgencyPublicCodes } from '../lib/fraud-guard'
 // Server analyzer (VPS resource samples + engine/manager classification).
 import { SERVER_COMPONENTS, getLinkMbpsCap } from '../lib/server-metrics'
 // Online (Chargily) payment reconciliation — the admin transactions console can
@@ -215,6 +217,25 @@ app.post('/agencies', async (c) => {
     // SECURITY: ownerId must always be provided — derive from admin session if missing
     const resolvedOwnerId = ownerId || admin.id
 
+    const finalAdminCode = customCode || `AG${Date.now().toString(36).toUpperCase()}`
+
+    // 0.6.164 Fraud Guard — retired public codes can never be re-issued
+    // (same binding contract as the self-service creation route).
+    const retiredAdminCodeHit = await isPublicCodeRetired(finalAdminCode)
+    if (retiredAdminCodeHit.retired) {
+      return c.json({
+        success: false,
+        error: 'This agency code belonged to a previously deleted agency and is permanently retired.',
+        code: 'AGENCY_CODE_RETIRED',
+      }, 409)
+    }
+
+    // 0.6.164 — PARITY with the self-service route: admin-created agencies
+    // also get the Task 83 auto-created MAIN branch ("<CODE>-M1", seeded
+    // with the agency address) and a QueueSettings row. The admin console
+    // twin used to skip both, leaving freshly created agencies without the
+    // first branch — the exact "the first auto main branch is not created"
+    // report.
     const agency = await db.agency.create({
       data: {
         name,
@@ -225,8 +246,21 @@ app.post('/agencies', async (c) => {
         phone,
         category,
         ownerId: resolvedOwnerId,
-        customCode: customCode || `AG${Date.now().toString(36).toUpperCase()}`,
+        customCode: finalAdminCode,
+        queueSettings: {
+          create: {},
+        },
+        branches: {
+          create: {
+            name,
+            isMain: true,
+            subCode: `${finalAdminCode}-M1`,
+            ...(address ? { address } : {}),
+            ...(phone ? { phone } : {}),
+          },
+        },
       },
+      include: { branches: true },
     })
 
     await db.auditLog.create({
@@ -421,6 +455,15 @@ app.delete('/agencies/:id', async (c) => {
     const admin = await requireAdmin(c)
 
     const id = c.req.param('id')
+    // 0.6.164 Fraud Guard — Fixed QR & Public Link Binding: capture the
+    // agency's public codes BEFORE the cascade wipes them, then tombstone
+    // them so they can never be re-issued to a successor account (printed
+    // door-poster QR + saved booking links of the original account stay
+    // bound to it — account switching cannot hijack the signage).
+    const dyingAgency = await db.agency.findUnique({
+      where: { id },
+      select: { id: true, customCode: true, name: true, ownerId: true, branches: { select: { subCode: true } } },
+    })
     // Cascade delete all related records (complete cascade)
     await dbRaw.$transaction(async (tx) => {
       await tx.review.deleteMany({ where: { agencyId: id } })
@@ -438,6 +481,16 @@ app.delete('/agencies/:id', async (c) => {
       await tx.branch.deleteMany({ where: { agencyId: id } })
       await tx.agency.delete({ where: { id } })
     })
+
+    if (dyingAgency) {
+      await retireAgencyPublicCodes({
+        id: dyingAgency.id,
+        customCode: dyingAgency.customCode,
+        name: dyingAgency.name,
+        ownerId: dyingAgency.ownerId,
+        branchCodes: dyingAgency.branches.map((b) => b.subCode),
+      })
+    }
 
     await db.auditLog.create({
       data: {

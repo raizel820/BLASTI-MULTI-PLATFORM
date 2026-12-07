@@ -139,6 +139,8 @@ const AdminSettingsFinancialPage = lazyNamed(() => import('@/components/admin/ad
 // r21-6 — unified Payment Center (Gateways + Transfers + Reconciliation).
 const AdminPaymentSettingsPage = lazyNamed(() => import('@/components/admin/admin-payment-settings'), 'AdminPaymentSettings');
 const AdminSettingsSecurityPage = lazyNamed(() => import('@/components/admin/admin-settings-security-page'), 'AdminSettingsSecurityPage');
+// 0.6.164 — Fraud Guard settings page.
+const AdminSettingsFraudPage = lazyNamed(() => import('@/components/admin/admin-settings-fraud-page'), 'AdminSettingsFraudPage');
 const AdminSettingsFaqPage = lazyNamed(() => import('@/components/admin/admin-settings-faq-page'), 'AdminSettingsFaqPage');
 const AdminSettingsConfigPage = lazyNamed(() => import('@/components/admin/admin-settings-config-page'), 'AdminSettingsConfigPage');
 // 0.6.156 — Environment Manager (Platform Settings, SUPER_ADMIN only).
@@ -262,6 +264,7 @@ function warmRoleViews(role: string): void {
       // r21-6 — unified Payment Center chunk warmed alongside the settings pages.
       () => import('@/components/admin/admin-payment-settings'),
       () => import('@/components/admin/admin-settings-security-page'),
+      () => import('@/components/admin/admin-settings-fraud-page'),
       () => import('@/components/admin/admin-settings-faq-page'),
       () => import('@/components/admin/admin-settings-config-page'),
       () => import('@/components/admin/admin-settings-env-page'),
@@ -500,6 +503,9 @@ const ViewRouter = memo(function ViewRouter() {
               return <AdminPaymentSettingsPage />;
             case 'admin-settings-security':
               return <AdminSettingsSecurityPage />;
+            // 0.6.164 — Fraud Guard.
+            case 'admin-settings-fraud':
+              return <AdminSettingsFraudPage />;
             case 'admin-settings-faq':
               return <AdminSettingsFaqPage />;
             case 'admin-settings-config':
@@ -971,6 +977,7 @@ export default function Home() {
     // r21-6 — unified Payment Center.
     'admin-payment-settings': t('settingsPaymentCenter') + ' - BLASTI',
     'admin-settings-security': t('settingsSecuritySub') + ' - BLASTI',
+    'admin-settings-fraud': t('fraudGuardTitle') + ' - BLASTI',
     'admin-settings-faq': t('settingsFaqSub') + ' - BLASTI',
     'admin-settings-config': t('settingsSystemConfig') + ' - BLASTI',
     // 0.6.156 — Environment Manager.

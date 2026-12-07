@@ -189,6 +189,8 @@ export type ViewName =
   | 'admin-settings-maps'
   | 'admin-settings-payments'
   | 'admin-settings-security'
+  // 0.6.164 — Fraud Guard (Platform Settings, SUPER_ADMIN only).
+  | 'admin-settings-fraud'
   | 'admin-settings-faq'
   | 'admin-settings-config'
   // 0.6.156 — Environment Manager (Platform Settings, SUPER_ADMIN only).
@@ -441,6 +443,7 @@ const viewHashMap: Record<ViewName, string> = {
   'admin-settings-maps': '#/admin/settings/maps',
   'admin-settings-payments': '#/admin/settings/payments',
   'admin-settings-security': '#/admin/settings/security',
+  'admin-settings-fraud': '#/admin/settings/fraud',
   'admin-settings-faq': '#/admin/settings/faq',
   'admin-settings-config': '#/admin/settings/config',
   // 0.6.156 — Environment Manager.
@@ -642,6 +645,8 @@ const VALID_VIEW_NAMES: Set<string> = new Set<string>([
   // (VALID_VIEW_NAMES mirrors the ViewName union).
   'admin-settings-vps', 'admin-settings-providers', 'admin-settings-maps',
   'admin-settings-payments', 'admin-settings-security', 'admin-settings-faq',
+  // 0.6.164 — Fraud Guard survives persisted-state sanitization.
+  'admin-settings-fraud',
   'admin-settings-config', 'admin-settings-env', 'admin-settings-financial',
   // r21-6 — unified Payment Center (survives persisted-state sanitization).
   'admin-payment-settings',

@@ -60,7 +60,9 @@ import { attachSpecialties, categorySlugError, getActiveSpecialtyMap, parseSpeci
 import { computeAnalyticsDashboard, DASHBOARD_PERIODS, round1, type DashboardPeriod } from '../lib/analytics-dashboard'
 // 0.6.142 — subscription BENEFITS ENGINE: plan-limit + dormant gates (lib
 // encodes the limits; these routes are its HTTP enforcement surface).
-import { assertOperational, checkPlanBenefit, planLimitResponse, resolveAgencyPlan, type AnalyticsLevel } from '../lib/plan-benefits'
+import { assertOperational, checkPlanBenefit, planLimitResponse, requireQueueSubscription, resolveAgencyPlan, type AnalyticsLevel } from '../lib/plan-benefits'
+// 0.6.164 — per-account-type verification matrix (staff phone requirement).
+import { getVerificationMode } from '../lib/verification-service'
 import {
   aggregateReservations,
   aggregateRatings,
@@ -813,19 +815,16 @@ app.post('/branches', async (c) => {
     // ONLY when the owner granted canCreateBranches (owner/SUPER_ADMIN pass).
     await requireAgencyAuthority(c, agencyId, 'canCreateBranches')
 
-    // Task 31 bug 5: branch creation is a paid feature — gate on subscription
-    // status (ACTIVE|TRIAL), same contract as the queue routes.
-    const branchAgency = await db.agency.findUnique({
-      where: { id: agencyId },
-      select: { subscriptionStatus: true },
-    })
-    if (!branchAgency) {
-      return c.json({ success: false, error: 'Agency not found' }, 404)
-    }
-    if (!hasActiveSubscription(branchAgency.subscriptionStatus)) {
+    // Task 31 bug 5 + 0.6.164 — branch creation is a QUEUE feature, gated by
+    // the plan-driven subscription gate (ACTIVE/TRIAL — or a plan whose
+    // dormantOperations flag is ON, which is how a never-paid FREE agency
+    // gets to use its maxBranches=1 benefit). The plan's maxBranches limit
+    // below stays the real ceiling.
+    const branchGate = await requireQueueSubscription(agencyId)
+    if (!branchGate.ok) {
       return c.json(
-        { success: false, error: 'An active subscription is required to use queue features' },
-        403
+        { success: false, error: branchGate.message, code: branchGate.code },
+        branchGate.status as any
       )
     }
 
@@ -1562,12 +1561,16 @@ async function handleCounterClaim(c: Context) {
 
     // 0.6.142 benefits engine — counter CONTROL is operational: a dormant
     // agency cannot acquire a desk. (Release/heartbeat stay ungated so
-    // in-flight work can wind down during the expiry grace.)
+    // in-flight work can wind down during the expiry grace.) 0.6.164 —
+    // except when the plan's dormantOperations flag is ON: resolving the
+    // catalog row lets a never-paid FREE agency claim its
+    // maxCountersPerBranch desk and actually serve the tickets it issues.
     const claimAgencyRow = await db.agency.findUnique({
       where: { id: agencyId },
       select: { subscriptionStatus: true, subscriptionExpiresAt: true },
     })
-    const claimOp = assertOperational(claimAgencyRow)
+    const claimPlanRes = await resolveAgencyPlan(agencyId)
+    const claimOp = assertOperational(claimAgencyRow, claimPlanRes?.plan ?? null)
     if (!claimOp.ok) {
       return planLimitResponse(claimOp)
     }
@@ -1908,12 +1911,14 @@ app.post('/counters/:counterId/request-control', async (c) => {
     }
 
     // 0.6.142 benefits engine — this route DIRECT-claims free counters, so it
-    // needs the same dormant gate as /counters/:counterId/claim.
+    // needs the same dormant gate as /counters/:counterId/claim. 0.6.164 —
+    // plan-aware: dormantOperations plans keep the workflow available.
     const requestControlAgencyRow = await db.agency.findUnique({
       where: { id: agencyId },
       select: { subscriptionStatus: true, subscriptionExpiresAt: true },
     })
-    const requestControlOp = assertOperational(requestControlAgencyRow)
+    const requestControlPlanRes = await resolveAgencyPlan(agencyId)
+    const requestControlOp = assertOperational(requestControlAgencyRow, requestControlPlanRes?.plan ?? null)
     if (!requestControlOp.ok) {
       return planLimitResponse(requestControlOp)
     }
@@ -4031,17 +4036,16 @@ app.post('/queue/call-next', async (c) => {
     if (!agencyCheck) {
       return c.json({ error: 'Agency not found' }, 404)
     }
-    if (!hasActiveSubscription(agencyCheck.subscriptionStatus)) {
+    // 0.6.164 — plan-driven gate: ACTIVE subscription, or a plan whose
+    // dormantOperations flag is ON (a never-paid FREE agency can call next
+    // within its ticket/counter benefits). Replaces the old hasActiveSubscription
+    // 403 + strict assertOperational 402 pair.
+    const callNextGate = await requireQueueSubscription(agencyId)
+    if (!callNextGate.ok) {
       return c.json(
-        { error: 'An active subscription is required to use queue features' },
-        403
+        { error: callNextGate.message, code: callNextGate.code },
+        callNextGate.status as any
       )
-    }
-    // 0.6.142 benefits engine — dormant gate (also catches a status still
-    // reading ACTIVE after its expiry date passed).
-    const callNextOp = assertOperational(agencyCheck)
-    if (!callNextOp.ok) {
-      return planLimitResponse(callNextOp)
     }
 
     // Check if queue is paused
@@ -4288,10 +4292,13 @@ app.post('/queue/toggle-pause', async (c) => {
     if (!agencyCheck) {
       return c.json({ error: 'Agency not found' }, 404)
     }
-    if (!hasActiveSubscription(agencyCheck.subscriptionStatus)) {
+    // 0.6.164 — plan-driven gate (see the call-next site): pause/resume is
+    // part of the queue workflow a dormantOperations plan keeps available.
+    const pauseSubGate = await requireQueueSubscription(agencyId)
+    if (!pauseSubGate.ok) {
       return c.json(
-        { error: 'An active subscription is required to use queue features' },
-        403
+        { error: pauseSubGate.message, code: pauseSubGate.code },
+        pauseSubGate.status as any
       )
     }
 
@@ -5942,6 +5949,25 @@ app.post('/staff/create', async (c) => {
       )
     }
 
+    // 0.6.164 — per-account-type verification matrix: when the AGENCY_STAFF
+    // verification mode mandates a phone (phone|both), owner-created staff
+    // accounts MUST carry a phone number — the login gate re-issues OTPs for
+    // it and the staff confirms on first login (/verify with the
+    // verificationToken the login returns). Email-mandating modes impose
+    // nothing here: staff accounts have no email field at creation, and the
+    // gate only mandates contacts the account actually holds.
+    const staffVerificationMode = await getVerificationMode('AGENCY_STAFF')
+    if (
+      (staffVerificationMode === 'phone' || staffVerificationMode === 'both') &&
+      !phoneNumber
+    ) {
+      return c.json({
+        success: false,
+        error: 'Platform settings require a verified phone number for staff accounts — add a phone number to create this staff member.',
+        code: 'STAFF_PHONE_REQUIRED',
+      }, 400)
+    }
+
     // Task 31 bug 8: a staff member must be associated with a branch of the
     // SAME agency. branchId is optional at the schema level (legacy clients),
     // but when provided it must resolve to a branch owned by this agency.
@@ -6894,11 +6920,29 @@ app.get('/subscription', async (c) => {
       // null fail-open). The UI uses this to disable paid-only surfaces
       // (kiosks, analytics, poster image uploads…) for the FREE tier BEFORE
       // hitting a 402 — the plan contract is "FREE = monthly-capped tickets,
-      // every other function disabled until a paid plan".
+      // every other function disabled until a paid plan". 0.6.164 — the row
+      // also carries dormantOperations, so the UI knows the allowance state.
       benefits: await (async () => {
         try {
           const resolvedBenefits = await resolveAgencyPlan(agency.id)
           return resolvedBenefits?.plan ?? null
+        } catch {
+          return null
+        }
+      })(),
+      // 0.6.164 — live usage counters so the UI can render "X / cap" meters
+      // from the CURRENT catalog (adapts when the admin re-dials limits).
+      usage: await (async () => {
+        try {
+          const monthStart = new Date()
+          monthStart.setUTCDate(1)
+          monthStart.setUTCHours(0, 0, 0, 0)
+          const monthEnd = new Date(monthStart)
+          monthEnd.setUTCMonth(monthEnd.getUTCMonth() + 1)
+          const monthlyTicketsUsed = await db.reservation.count({
+            where: { agencyId: agency.id, joinedAt: { gte: monthStart, lt: monthEnd } },
+          })
+          return { monthlyTicketsUsed, monthStart: monthStart.toISOString(), monthEnd: monthEnd.toISOString() }
         } catch {
           return null
         }

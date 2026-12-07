@@ -99,6 +99,8 @@ export const viewToUrl: Record<ViewName, string> = {
   'admin-settings-maps': '/admin/settings/maps',
   'admin-settings-payments': '/admin/settings/payments',
   'admin-settings-security': '/admin/settings/security',
+  // 0.6.164 — Fraud Guard settings.
+  'admin-settings-fraud': '/admin/settings/fraud',
   'admin-settings-faq': '/admin/settings/faq',
   'admin-settings-config': '/admin/settings/config',
   // 0.6.156 — Environment Manager. Role guard inherited from the `admin-`
