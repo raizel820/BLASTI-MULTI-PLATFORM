@@ -252,6 +252,16 @@ if (process.env.NODE_ENV === 'production') {
   assertProductionSecret('ENCRYPTION_KEY', process.env.ENCRYPTION_KEY || process.env.NEXTAUTH_SECRET)
   assertProductionSecret('QR_HMAC_SECRET', process.env.QR_HMAC_SECRET || process.env.NEXTAUTH_SECRET)
   console.log('[boot] production secret check: NEXTAUTH_SECRET / ENCRYPTION_KEY / QR_HMAC_SECRET ok')
+  // 0.6.167 — NON-fatal signing-key notice. The offline entitlement signer
+  // falls back to the built-in default keypair (its public half is compiled
+  // into the desktop build — a per-deployment key is not possible without a
+  // matching desktop release). Rotating it later = set
+  // ENTITLEMENT_SIGNING_KEY_DER here + ship a desktop update with the new
+  // public half. Surface the fallback so operators know which key is live.
+  if (!process.env.ENTITLEMENT_SIGNING_KEY_DER) {
+    console.warn('[boot] entitlement signing key: using the BUILT-IN default keypair (no ENTITLEMENT_SIGNING_KEY_DER set). ' +
+      'Offline entitlements are signed with the key whose public half ships in the desktop app; rotate via ENTITLEMENT_SIGNING_KEY_DER + a matching desktop release.')
+  }
 }
 
 // Phase 1c: Allowed origins for CSWSH protection
@@ -329,7 +339,14 @@ app.use('*', cors({
   // Secrecy-0.6.48: x-blasti-attest (HMAC-signed platform proof from the
   // native shells) — same preflight rule; without it every Capacitor
   // request carrying it dies at OPTIONS before reaching the API.
-  allowHeaders: ['Content-Type', 'Authorization', 'Cookie', 'x-internal-secret', 'X-Idempotency-Key', 'x-blasti-network', 'x-blasti-device', 'x-blasti-client', 'x-blasti-attest'],
+  // 0.6.167 — FRAUD GUARD PREFLIGHT FIX (regression of the Task-55 class):
+  // apiFetch attaches x-blasti-fingerprint (+ x-blasti-android-id on the APK
+  // shell) to EVERY request since 0.6.164, but this allowlist was never
+  // extended — every browser request died at preflight ("Failed to fetch"),
+  // breaking login and every other browser-surface API call. Same rule as
+  // above: any new x-blasti-* client header MUST be added HERE in the same
+  // change that introduces it.
+  allowHeaders: ['Content-Type', 'Authorization', 'Cookie', 'x-internal-secret', 'X-Idempotency-Key', 'x-blasti-network', 'x-blasti-device', 'x-blasti-client', 'x-blasti-attest', 'x-blasti-fingerprint', 'x-blasti-android-id'],
   exposeHeaders: ['Set-Cookie', 'X-Idempotency-Replayed'],
   credentials: true,
   maxAge: 86400,

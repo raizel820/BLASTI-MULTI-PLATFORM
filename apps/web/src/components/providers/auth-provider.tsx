@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useAppStore, updateDocumentDirection, hydrateFromSession, setViewFromHash, parseHashToView, parseJoinCodeFromHash, updateHashForView, isHashChangeSuppressed } from '@/store/use-app-store';
+import { useAppStore, hydrateFromSession, setViewFromHash, parseHashToView, parseJoinCodeFromHash, updateHashForView, isHashChangeSuppressed } from '@/store/use-app-store';
 import { isRevoked, setRevoked, clearRevoked } from '@/lib/authz-state';
 import { adoptImportedLocalSessionUser } from '@/lib/session-heal';
 // Task 2-b (sub-tasks 1+3) — boot-time enforcement of the remember-me

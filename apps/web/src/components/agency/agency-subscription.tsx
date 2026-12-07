@@ -4,6 +4,8 @@ import { startChargilyCheckout, fetchPaymentSettings, type PublicPaymentSettings
 import { IN_APP_PAYMENTS_ENABLED } from '@/lib/app-edition';
 import { logTx } from '@/lib/remote-logger';
 import type { TranslationKeys } from '@/i18n';
+import { localizedCurrency } from '@/lib/money';
+import { Price } from '@/components/shared/price';
 
 import { useState, useEffect, useRef, useCallback, useMemo, type ReactNode } from 'react';
 import { useAppStore } from '@/store/use-app-store';
@@ -1102,9 +1104,6 @@ function PaymentDialog({
   // the current subscription has creditable remaining value, the charge is
   // listTotal − credit (the gateway minimum is applied server-side).
   const effectiveCharge = quote?.credit?.eligible ? quote.chargeAmount : totalPrice;
-  const priceLabel = selectedPlan
-    ? `${effectiveCharge.toLocaleString()} ${selectedPlan.currency}`
-    : '';
   // Cycle label reflects the chosen billing period (e.g. "3 Months" instead of
   // the plan's static billingCycle when an extended period is selected).
   const cycleLabel = selectedPlan
@@ -1147,9 +1146,9 @@ function PaymentDialog({
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <p className="text-sm font-bold text-white truncate">{getLocalizedPlanName(selectedPlan)}</p>
+                    <p className="text-sm font-bold text-white truncate"><span dir="auto">{getLocalizedPlanName(selectedPlan)}</span></p>
                     {selectedPlan && (
-                      <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wide bg-white/25 text-white">
+                      <span dir="auto" className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wide bg-white/25 text-white">
                         {selectedPlan.name}
                       </span>
                     )}
@@ -1159,7 +1158,15 @@ function PaymentDialog({
                   </p>
                 </div>
                 <div className="text-end flex-shrink-0">
-                  <p className="text-xl font-extrabold text-white leading-tight">{priceLabel}</p>
+                  <p className="leading-tight">
+                    <Price
+                      amount={effectiveCharge}
+                      currency={selectedPlan?.currency}
+                      lang={lang}
+                      amountClassName="text-2xl font-extrabold text-white"
+                      currencyClassName="text-[0.72em] font-semibold text-white/80"
+                    />
+                  </p>
                   {currentDiscount > 0 && (
                     <p className="text-[10px] font-semibold text-emerald-100 inline-flex items-center gap-1">
                       <Sparkles className="h-3 w-3" />
@@ -1331,14 +1338,12 @@ function PaymentDialog({
                                   </span>
                                 )}
                               </div>
-                              <div className="flex items-baseline gap-1.5">
-                                <span className="text-base font-extrabold text-foreground">
-                                  {total.toLocaleString()}
-                                </span>
-                                <span className="text-[11px] font-medium text-muted-foreground">
-                                  {selectedPlan.currency}
-                                </span>
-                              </div>
+                              <Price
+                                amount={total}
+                                currency={selectedPlan?.currency}
+                                lang={lang}
+                                amountClassName="text-base font-extrabold text-foreground"
+                              />
                               <div className="flex items-center justify-between gap-2 min-h-[16px]">
                                 {discount > 0 ? (
                                   <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-400">
@@ -1349,8 +1354,15 @@ function PaymentDialog({
                                   <span />
                                 )}
                                 {p > 1 && (
-                                  <span className="text-[10px] text-muted-foreground">
-                                    ≈ {Math.round(total / p).toLocaleString()}{t('perMonth')}
+                                  <span className="text-xs text-muted-foreground">
+                                    ≈{' '}
+                                    <Price
+                                      amount={Math.round(total / p)}
+                                      currency={selectedPlan?.currency}
+                                      lang={lang}
+                                      suffix={t('perMonth')}
+                                      amountClassName="text-xs font-bold text-muted-foreground"
+                                    />
                                   </span>
                                 )}
                               </div>
@@ -1362,12 +1374,22 @@ function PaymentDialog({
                         <div className="flex items-center gap-2 p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800/40">
                           <Sparkles className="h-4 w-4 text-emerald-600 dark:text-emerald-400 flex-shrink-0" />
                           <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                            {t('savings')} {savingsAmount.toLocaleString()} {selectedPlan.currency}
+                            {t('savings')}{' '}
+                            <Price
+                              amount={savingsAmount}
+                              currency={selectedPlan?.currency}
+                              lang={lang}
+                              amountClassName="text-xs font-bold text-emerald-700 dark:text-emerald-400"
+                            />
                             {' · '}
-                            {lang === 'ar' ? 'ما يعادل' : lang === 'fr' ? 'équivalent' : 'equiv.'}
-                            {' '}
-                            {Math.round(monthlyEquivalent).toLocaleString()} {selectedPlan.currency}
-                            {t('perMonth')}
+                            {lang === 'ar' ? 'ما يعادل' : lang === 'fr' ? 'équivalent' : 'equiv.'}{' '}
+                            <Price
+                              amount={Math.round(monthlyEquivalent)}
+                              currency={selectedPlan?.currency}
+                              lang={lang}
+                              suffix={t('perMonth')}
+                              amountClassName="text-xs font-bold text-emerald-700 dark:text-emerald-400"
+                            />
                           </p>
                         </div>
                       )}
@@ -1685,7 +1707,7 @@ function PaymentDialog({
                       <div className="space-y-2.5">
                         <div className="flex items-center justify-between">
                           <span className="text-xs text-muted-foreground">{t('selectPlan')}</span>
-                          <span className="text-sm font-medium text-foreground">{getLocalizedPlanName(selectedPlan)}</span>
+                          <span className="text-sm font-medium text-foreground"><span dir="auto">{getLocalizedPlanName(selectedPlan)}</span></span>
                         </div>
                         {/* Billing period — only shown when an extended period
                             (3/6/12/24 months) is selected. */}
@@ -1726,9 +1748,12 @@ function PaymentDialog({
                         {period > 1 && selectedPlan && savingsAmount > 0 && (
                           <div className="flex items-center justify-between">
                             <span className="text-xs text-muted-foreground">{t('totalAmount')}</span>
-                            <span className="text-xs text-muted-foreground line-through">
-                              {(selectedPlan.price * period).toLocaleString()} {selectedPlan.currency}
-                            </span>
+                            <Price
+                              amount={selectedPlan.price * period}
+                              currency={selectedPlan.currency}
+                              lang={lang}
+                              amountClassName="text-xs font-medium text-muted-foreground line-through"
+                            />
                           </div>
                         )}
                         {/* Upgrade / early-renewal credit — server-computed proration
@@ -1756,8 +1781,9 @@ function PaymentDialog({
                               <span className="text-xs text-muted-foreground">
                                 {lang === 'ar' ? 'القيمة غير المستخدمة المخصومة' : lang === 'fr' ? 'Valeur non utilisée déduite' : 'Unused value credited'}
                               </span>
-                              <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
-                                −{quote.credit.creditApplied.toLocaleString()} {selectedPlan.currency}
+                              <span className="inline-flex items-baseline gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                                <span dir="ltr" className="tabular-nums">−{quote.credit.creditApplied.toLocaleString()}</span>
+                                <span>{localizedCurrency(selectedPlan.currency, lang)}</span>
                               </span>
                             </div>
                             {quote.minimumApplied && (
@@ -1776,10 +1802,14 @@ function PaymentDialog({
                           <span className="text-sm font-semibold text-foreground">
                             {lang === 'ar' ? 'المجموع' : 'Total'}
                           </span>
-                          <span className="text-lg font-extrabold text-emerald-600 dark:text-emerald-400">
-                            {priceLabel}
-                            <span className="text-[11px] text-muted-foreground font-medium ms-1">{cycleLabel}</span>
-                          </span>
+                          <Price
+                            amount={effectiveCharge}
+                            currency={selectedPlan?.currency}
+                            lang={lang}
+                            amountClassName="text-lg font-extrabold text-emerald-600 dark:text-emerald-400"
+                            suffix={cycleLabel || undefined}
+                            suffixClassName="text-xs text-muted-foreground font-medium"
+                          />
                         </div>
                       </div>
                     </div>
@@ -1834,7 +1864,7 @@ function PaymentDialog({
                                       >
                                         <div className="min-w-0">
                                           <p className="text-xs font-semibold text-foreground truncate">{prodName}</p>
-                                          <p className="text-[10px] text-muted-foreground">{p.basePrice.toLocaleString()} DZD</p>
+                                          <p className="text-xs text-muted-foreground">{p.basePrice.toLocaleString()} {localizedCurrency('DZD', lang)}</p>
                                         </div>
                                         <div className="flex items-center gap-1.5 flex-shrink-0">
                                           <Button
@@ -1946,22 +1976,22 @@ function PaymentDialog({
                                   }
                                   return (
                                     <div className="rounded-lg bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800/40 p-2.5 space-y-1">
-                                      <div className="flex justify-between text-[11px]">
+                                      <div className="flex justify-between text-xs">
                                         <span className="text-muted-foreground">{t('totalBasePrice')}</span>
-                                        <span className="font-medium">{totalBase.toLocaleString()} DZD</span>
+                                        <span className="font-medium">{totalBase.toLocaleString()} {localizedCurrency('DZD', lang)}</span>
                                       </div>
                                       {hwPaymentModel === 'UPFRONT' ? (
                                         <div className="flex justify-between text-xs">
                                           <span className="font-semibold">{t('totalPrice')}</span>
                                           <span className="font-extrabold text-emerald-600 dark:text-emerald-400">
-                                            {upfrontTotal.toLocaleString()} DZD
+                                            {upfrontTotal.toLocaleString()} {localizedCurrency('DZD', lang)}
                                           </span>
                                         </div>
                                       ) : (
                                         <div className="flex justify-between text-xs">
                                           <span className="font-semibold">{t('monthlyExtra')}</span>
                                           <span className="font-extrabold text-emerald-600 dark:text-emerald-400">
-                                            {monthlyExtra.toLocaleString()} DZD {t('perMonth')}
+                                            {monthlyExtra.toLocaleString()} {localizedCurrency('DZD', lang)} {t('perMonth')}
                                           </span>
                                         </div>
                                       )}
@@ -2012,9 +2042,9 @@ function PaymentDialog({
                       <PlanIcon className="h-4.5 w-4.5 text-emerald-600 dark:text-emerald-400" />
                     </div>
                     <div className="min-w-0">
-                      <p className="text-sm font-bold text-foreground truncate">{getLocalizedPlanName(selectedPlan)}</p>
+                      <p className="text-sm font-bold text-foreground truncate"><span dir="auto">{getLocalizedPlanName(selectedPlan)}</span></p>
                       {selectedPlan && (
-                        <p className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground">
+                        <p dir="auto" className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground">
                           {selectedPlan.name}
                         </p>
                       )}
@@ -2091,17 +2121,21 @@ function PaymentDialog({
                       <>
                         <div className="flex items-center justify-between">
                           <span className="text-muted-foreground">{t('totalAmount')}</span>
-                          <span className="text-muted-foreground line-through">
-                            {(selectedPlan.price * period).toLocaleString()} {selectedPlan.currency}
-                          </span>
+                          <Price
+                            amount={selectedPlan.price * period}
+                            currency={selectedPlan.currency}
+                            lang={lang}
+                            amountClassName="text-xs font-medium text-muted-foreground line-through"
+                          />
                         </div>
                         <div className="flex items-center justify-between text-emerald-700 dark:text-emerald-400">
                           <span className="inline-flex items-center gap-1">
                             <Sparkles className="h-3 w-3" />
                             {t('savings')}
                           </span>
-                          <span className="font-bold">
-                            −{savingsAmount.toLocaleString()} {selectedPlan.currency}
+                          <span className="inline-flex items-baseline gap-1.5 text-xs">
+                            <span dir="ltr" className="font-bold tabular-nums">−{savingsAmount.toLocaleString()}</span>
+                            <span className="font-semibold">{localizedCurrency(selectedPlan.currency, lang)}</span>
                           </span>
                         </div>
                       </>
@@ -2111,18 +2145,27 @@ function PaymentDialog({
                     <div className="flex items-center justify-between pt-1">
                       <span className="text-sm font-bold text-foreground">{t('totalAmount')}</span>
                       <span className="text-end">
-                        <span className="block text-lg font-extrabold text-emerald-600 dark:text-emerald-400 leading-tight">
-                          {priceLabel}
+                        <span className="block leading-tight">
+                          <Price
+                            amount={effectiveCharge}
+                            currency={selectedPlan?.currency}
+                            lang={lang}
+                            amountClassName="text-xl font-extrabold text-emerald-600 dark:text-emerald-400"
+                          />
                         </span>
-                        <span className="block text-[10px] text-muted-foreground">{cycleLabel}</span>
+                        <span className="block text-xs text-muted-foreground">{cycleLabel}</span>
                       </span>
                     </div>
                     {period > 1 && selectedPlan && (
-                      <p className="text-[10px] text-muted-foreground text-end">
-                        {lang === 'ar' ? 'ما يعادل' : lang === 'fr' ? 'équivalent' : 'equiv.'}
-                        {' '}
-                        {Math.round(monthlyEquivalent).toLocaleString()} {selectedPlan.currency}
-                        {t('perMonth')}
+                      <p className="text-xs text-muted-foreground text-end">
+                        {lang === 'ar' ? 'ما يعادل' : lang === 'fr' ? 'équivalent' : 'equiv.'}{' '}
+                        <Price
+                          amount={Math.round(monthlyEquivalent)}
+                          currency={selectedPlan?.currency}
+                          lang={lang}
+                          suffix={t('perMonth')}
+                          amountClassName="font-semibold"
+                        />
                       </p>
                     )}
                   </div>
@@ -2170,7 +2213,14 @@ function PaymentDialog({
                 {paymentStep === 3 ? (isChargilyMethod ? t('redirectToPayment') : t('confirm')) : t('next')}
                 {paymentStep === 3 && selectedPlan && (
                   <span className="hidden lg:inline ms-1 opacity-90">
-                    · {priceLabel}
+                    ·{' '}
+                    <Price
+                      amount={effectiveCharge}
+                      currency={selectedPlan?.currency}
+                      lang={lang}
+                      amountClassName="font-bold"
+                      currencyClassName="text-[0.72em] font-semibold"
+                    />
                   </span>
                 )}
               </Button>
@@ -2299,8 +2349,8 @@ function HardwareCatalog({
                   <p className="text-sm font-semibold text-foreground truncate">{getProductName(p)}</p>
                   <p className="text-[11px] text-muted-foreground">{p.category}</p>
                 </div>
-                <Badge variant="outline" className="text-[10px] flex-shrink-0">
-                  {p.basePrice.toLocaleString()} DZD
+                <Badge variant="outline" className="text-xs flex-shrink-0">
+                  {p.basePrice.toLocaleString()} {localizedCurrency('DZD', lang)}
                 </Badge>
               </div>
               {/* Quantity selector */}
@@ -2414,21 +2464,21 @@ function HardwareCatalog({
           <div className="space-y-2 text-sm flex-1">
             <div className="flex justify-between">
               <span className="text-muted-foreground">{t('totalBasePrice')}</span>
-              <span className="font-medium">{totalBase.toLocaleString()} DZD</span>
+              <span className="font-medium">{totalBase.toLocaleString()} {localizedCurrency('DZD', lang)}</span>
             </div>
             {paymentModel === 'UPFRONT' ? (
               <>
                 {upfrontDiscount > 0 && (
                   <div className="flex justify-between text-emerald-600 dark:text-emerald-400">
                     <span>{t('upfrontDiscount')}</span>
-                    <span>-{Math.round((totalBase * upfrontDiscount) / 100).toLocaleString()} DZD</span>
+                    <span>-{Math.round((totalBase * upfrontDiscount) / 100).toLocaleString()} {localizedCurrency('DZD', lang)}</span>
                   </div>
                 )}
                 <Separator />
                 <div className="flex justify-between">
                   <span className="font-semibold">{t('totalPrice')}</span>
                   <span className="font-extrabold text-emerald-600 dark:text-emerald-400">
-                    {upfrontTotal.toLocaleString()} DZD
+                    {upfrontTotal.toLocaleString()} {localizedCurrency('DZD', lang)}
                   </span>
                 </div>
               </>
@@ -2442,11 +2492,11 @@ function HardwareCatalog({
                 <div className="flex justify-between">
                   <span className="font-semibold">{t('monthlyExtra')}</span>
                   <span className="font-extrabold text-emerald-600 dark:text-emerald-400">
-                    {monthlyExtra.toLocaleString()} DZD {t('perMonth')}
+                    {monthlyExtra.toLocaleString()} {localizedCurrency('DZD', lang)} {t('perMonth')}
                   </span>
                 </div>
-                <p className="text-[11px] text-muted-foreground">
-                  {commitmentMonths} {t('months')} · {t('totalPrice')}: {monthlyGrandTotal.toLocaleString()} DZD
+                <p className="text-xs text-muted-foreground">
+                  {commitmentMonths} {t('months')} · {t('totalPrice')}: {monthlyGrandTotal.toLocaleString()} {localizedCurrency('DZD', lang)}
                 </p>
               </>
             )}
@@ -3831,9 +3881,6 @@ export function AgencySubscription() {
       {isActive && currentPlanObj && (() => {
         const accent = getPlanAccent(currentPlanObj);
         const PlanIcon = accent.icon;
-        const priceDisplay = currentPlanObj.price === 0
-          ? (lang === 'ar' ? 'مجاناً' : lang === 'fr' ? 'Gratuit' : 'Free')
-          : `${currentPlanObj.price.toLocaleString()} ${currentPlanObj.currency}`;
         const cycleLabel = currentPlanObj.price === 0
           ? ''
           : getBillingCycleLabel(currentPlanObj.billingCycle, lang);
@@ -3872,7 +3919,7 @@ export function AgencySubscription() {
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <h3 className="text-lg sm:text-xl font-bold text-foreground">{getLocalizedPlanName(currentPlanObj)}</h3>
+                      <h3 className="text-lg sm:text-xl font-bold text-foreground"><span dir="auto">{getLocalizedPlanName(currentPlanObj)}</span></h3>
                       {isCurrentEnterprise && (
                         <Badge
                           className="text-[10px] font-extrabold uppercase tracking-wide bg-gradient-to-r from-amber-500 to-purple-600 text-white border-transparent shadow-sm"
@@ -3887,7 +3934,7 @@ export function AgencySubscription() {
                         {t('activeSubscription')}
                       </Badge>
                     </div>
-                    <p className="text-xs text-muted-foreground mt-0.5">{currentPlanObj.name}</p>
+                    <p dir="auto" className="text-xs text-muted-foreground mt-0.5">{currentPlanObj.name}</p>
                     {isCurrentEnterprise ? (
                       <p className="text-xs text-amber-700 dark:text-amber-400 mt-1 flex items-start gap-1">
                         <Sparkles className="h-3 w-3 mt-0.5 flex-shrink-0" />
@@ -3900,8 +3947,20 @@ export function AgencySubscription() {
                   {/* Price block — right-aligned on sm+, full-width row on mobile */}
                   <div className="text-end flex-shrink-0">
                     <div className="flex items-baseline justify-end gap-1">
-                      <span className="text-2xl sm:text-3xl font-extrabold text-foreground">{priceDisplay}</span>
-                      {cycleLabel && <span className="text-xs text-muted-foreground">{cycleLabel}</span>}
+                      {currentPlanObj.price === 0 ? (
+                        <span className="text-2xl sm:text-3xl font-extrabold text-foreground">
+                          {lang === 'ar' ? 'مجاناً' : lang === 'fr' ? 'Gratuit' : 'Free'}
+                        </span>
+                      ) : (
+                        <Price
+                          amount={currentPlanObj.price}
+                          currency={currentPlanObj.currency}
+                          lang={lang}
+                          amountClassName="text-2xl sm:text-3xl font-extrabold text-foreground"
+                          suffix={cycleLabel || undefined}
+                          suffixClassName="text-xs text-muted-foreground"
+                        />
+                      )}
                     </div>
                     <p className="text-[10px] text-muted-foreground mt-0.5">{billingNote}</p>
                   </div>
@@ -4123,10 +4182,8 @@ export function AgencySubscription() {
             const isEnterprisePlan = !!plan.isEnterprise;
             const isPremiumLike = plan.name.toUpperCase() === 'PREMIUM' || plan.name.toUpperCase() === 'PRO';
 
-            // Display price: free plans show "Free" label, otherwise the price + currency
-            const priceDisplay = isFree
-              ? (lang === 'ar' ? 'مجاناً' : lang === 'fr' ? 'Gratuit' : 'Free')
-              : `${plan.price.toLocaleString()} ${plan.currency}`;
+            // 0.6.167 — free plans keep the localized "Free" label in the card
+            // body below; paid plans render through <Price>.
             const cycleLabel = isFree ? '' : getBillingCycleLabel(plan.billingCycle, lang);
 
             return (
@@ -4178,7 +4235,7 @@ export function AgencySubscription() {
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <h3 className="font-bold text-lg text-foreground">{getLocalizedPlanName(plan)}</h3>
+                          <h3 className="font-bold text-lg text-foreground"><span dir="auto">{getLocalizedPlanName(plan)}</span></h3>
                           {isCurrent && (
                             <Badge className="text-[10px] bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800">
                               <CheckCircle2 className="h-3 w-3 me-1" />
@@ -4186,7 +4243,7 @@ export function AgencySubscription() {
                             </Badge>
                           )}
                         </div>
-                        <p className="text-xs text-muted-foreground">{plan.name}</p>
+                        <p dir="auto" className="text-xs text-muted-foreground">{plan.name}</p>
                         {isEnterprisePlan ? (
                           <p className="text-xs text-amber-700 dark:text-amber-400 mt-1 line-clamp-2">
                             {t('enterprisePlanDesc')}
@@ -4199,10 +4256,20 @@ export function AgencySubscription() {
 
                     {/* Price */}
                     <div className="mb-4 pb-4 border-b border-border/50">
-                      <p className="text-3xl font-extrabold text-foreground">
-                        {priceDisplay}
-                        {cycleLabel && <span className="text-sm font-medium text-muted-foreground ms-1">{cycleLabel}</span>}
-                      </p>
+                      {isFree ? (
+                        <p className="text-3xl font-extrabold text-foreground">
+                          {lang === 'ar' ? 'مجاناً' : lang === 'fr' ? 'Gratuit' : 'Free'}
+                        </p>
+                      ) : (
+                        <Price
+                          amount={plan.price}
+                          currency={plan.currency}
+                          lang={lang}
+                          amountClassName="text-3xl font-extrabold text-foreground"
+                          suffix={cycleLabel || undefined}
+                          suffixClassName="text-sm font-medium text-muted-foreground"
+                        />
+                      )}
                       <p className="text-xs text-muted-foreground mt-0.5">
                         {plan.billingCycle === 'YEARLY'
                           ? (lang === 'ar' ? 'يُحاسب سنوياً' : lang === 'fr' ? 'Facturé annuellement' : 'Billed yearly')
@@ -4428,7 +4495,7 @@ export function AgencySubscription() {
                           <th key={plan.id} className="text-center py-3 px-4 text-xs font-semibold text-emerald-700 dark:text-emerald-400 min-w-[110px]">
                             <div className="flex flex-col items-center gap-0.5">
                               <PIcon className="h-3.5 w-3.5" />
-                              <span className="truncate max-w-[100px]">{getLocalizedPlanName(plan)}</span>
+                              <span dir="auto" className="truncate max-w-[100px]">{getLocalizedPlanName(plan)}</span>
                             </div>
                           </th>
                         );
@@ -4448,7 +4515,14 @@ export function AgencySubscription() {
                             <span className="text-xs font-bold text-foreground">
                               {isFree
                                 ? (lang === 'ar' ? 'مجاناً' : lang === 'fr' ? 'Gratuit' : 'Free')
-                                : `${plan.price.toLocaleString()} ${plan.currency}`}
+                                : (
+                                  <Price
+                                    amount={plan.price}
+                                    currency={plan.currency}
+                                    lang={lang}
+                                    amountClassName="text-xs font-bold text-foreground"
+                                  />
+                                )}
                             </span>
                           </td>
                         );
@@ -4638,9 +4712,11 @@ export function AgencySubscription() {
                         </p>
                       </div>
                       <div className="text-end flex-shrink-0">
-                        <p className="text-sm font-bold text-foreground">
-                          {totalDisplay.toLocaleString()} {t('currency')}
-                        </p>
+                        <Price
+                          amount={totalDisplay}
+                          lang={lang}
+                          amountClassName="text-sm font-bold text-foreground"
+                        />
                         {order.paymentModel === 'MONTHLY' && (
                           <p className="text-[10px] text-muted-foreground">{t('perMonth')}</p>
                         )}
@@ -4919,7 +4995,7 @@ export function AgencySubscription() {
 
                       {/* Amount + cancel action */}
                       <div className="text-end flex-shrink-0">
-                        <p className="text-sm font-bold text-foreground">{displayAmount.toLocaleString()} {t('currency')}</p>
+                        <Price amount={displayAmount} lang={lang} amountClassName="text-sm font-bold text-foreground" />
                         {isPending && (
                           <Button
                             size="sm"
@@ -5000,11 +5076,13 @@ export function AgencySubscription() {
           </AlertDialogHeader>
           {cancelTx && (
             <div className="rounded-xl border border-border/50 bg-muted/30 p-3 text-sm">
-              <p className="font-medium text-foreground">
+              <p dir="auto" className="font-medium text-foreground">
                 {cancelTx.planName || resolvePlanName(cancelTx.plan) || cancelTx.plan}
               </p>
               <p className="text-muted-foreground text-xs mt-0.5">
-                {(cancelTx.amountPaid ?? cancelTx.amount).toLocaleString()} {t('currency')} · {t('pending')}
+                <Price amount={cancelTx.amountPaid ?? cancelTx.amount} lang={lang} amountClassName="font-normal" />
+                {' · '}
+                {t('pending')}
               </p>
             </div>
           )}
@@ -5047,11 +5125,19 @@ export function AgencySubscription() {
               {t('choosePaymentMethod')}
             </DialogTitle>
             <DialogDescription>
-              {payOrderTarget
-                ? `${payOrderTarget.items
-                    .map((it) => `${it.quantity}× ${getHardwareProductName(it.product)}`)
-                    .join(' · ')} — ${payOrderTarget.upfrontTotal.toLocaleString()} ${t('currency')}`
-                : ''}
+              {payOrderTarget ? (
+                <>
+                  <span dir="auto">
+                    {payOrderTarget.items
+                      .map((it) => `${it.quantity}× ${getHardwareProductName(it.product)}`)
+                      .join(' · ')}
+                  </span>
+                  {' — '}
+                  <Price amount={payOrderTarget.upfrontTotal} lang={lang} amountClassName="font-normal" />
+                </>
+              ) : (
+                ''
+              )}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2.5">

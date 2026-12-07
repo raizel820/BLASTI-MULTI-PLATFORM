@@ -16,6 +16,7 @@ import { ClientBootHardening } from "@/components/shared/client-boot-hardening";
 import { UploadImageRecovery } from "@/components/shared/upload-image-recovery";
 import { AppUpdateManager } from "@/components/shared/app-update-manager";
 import { LockscreenNotificationGate } from "@/components/shared/lockscreen-notification";
+import { DirectionManager } from "@/components/shared/direction-manager";
 import { AppIntroAnimation } from "@/components/shared/app-intro-animation";
 import { PlatformProvider } from "@/hooks/use-platform";
 import { DatabaseProvider } from "@/db/provider";
@@ -108,10 +109,12 @@ export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    // Phase 4: Dynamic RTL/LTR — removed hardcoded dir="rtl" and lang="ar"
-    // Direction is now managed dynamically by useAppStore based on the active language
-    // The DirectionManager component in AuthProvider handles document direction updates
-    <html lang="ar" data-scroll-behavior="smooth" suppressHydrationWarning>
+    // 0.6.167 — ARABIC-FIRST DIRECTION: the SSR HTML ships dir="rtl" so the
+    // very first paint is already right-to-left (Arabic is the app's first
+    // language — fr/en users flip to LTR client-side via DirectionManager).
+    // Direction remains dynamic: DirectionManager (mounted below) re-applies
+    // document direction on every effective-language change.
+    <html lang="ar" dir="rtl" data-scroll-behavior="smooth" suppressHydrationWarning>
       <body className={`${GeistSans.variable} ${GeistMono.variable} ${notoSansArabic.variable} antialiased bg-background text-foreground font-sans`}>
         {/* 0.6.144 — boot watchdog (see BOOT_WATCHDOG_SNIPPET above). Inline in
             the body HTML so it runs even when every other script on the page
@@ -128,6 +131,11 @@ export default function RootLayout({
           <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false} disableTransitionOnChange>
           {/* Launch intro — Capacitor shells only (web/desktop skip; ?intro=1 previews) */}
           <AppIntroAnimation />
+          {/* 0.6.167 — the real DirectionManager (the comment that used to
+              promise one inside AuthProvider was wrong for 6 releases):
+              re-applies <html> dir/lang whenever the effective language
+              changes, so fr/en correctly flip the whole document to LTR. */}
+          <DirectionManager />
           {/* Task 41 — legacy SW unregister + chunk-error auto-recovery (phone flicker fix) */}
           <ClientBootHardening />
           {/* Native-shell image recovery — retries failed /api/upload/file

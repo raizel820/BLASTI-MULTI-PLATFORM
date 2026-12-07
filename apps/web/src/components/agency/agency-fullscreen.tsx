@@ -78,7 +78,7 @@ import { isApiUnreachable, isBothUnreachable } from '@/lib/api-client';
 // window's 127.0.0.1:3080 dead-QR class on ALL walk-in surfaces).
 import { buildClaimUrl } from '@/lib/claim-base';
 import { logQueue } from '@/lib/remote-logger';
-import { isSubscriptionActive } from '@/hooks/use-subscription';
+import { isQueueAccessible } from '@/hooks/use-subscription';
 import { useAgencyAuthority } from '@/hooks/use-agency-authority';
 
 // ─── Types ────────────────────────────────────────────────────────────────
@@ -114,6 +114,9 @@ interface DashboardStats {
   currentQueueNumber: string;
   // Task 31 bug 5: supplied by /api/agency/stats — drives the queue lock.
   subscriptionStatus?: string;
+  // 0.6.165 — plan-driven queue gate fields (CURRENT plan allowance).
+  dormantOperations?: boolean;
+  queueAccessible?: boolean;
 }
 
 interface ServiceOption {
@@ -341,9 +344,9 @@ export function AgencyFullscreen() {
   const [services, setServices] = useState<ServiceOption[]>([]);
   const [queueEntries, setQueueEntries] = useState<QueueEntry[]>([]);
 
-  // Task 31 bug 5: paid/queue feature gate — ACTIVE|TRIAL, undefined (pre-fetch)
-  // stays unlocked; the server still enforces the authoritative 403 gate.
-  const queueLocked = !isSubscriptionActive(stats?.subscriptionStatus);
+  // Task 31 bug 5 + 0.6.165: PLAN-DRIVEN queue gate — ACTIVE|TRIAL, or the
+  // CURRENT plan's dormantOperations allowance (surfaced by /stats).
+  const queueLocked = !isQueueAccessible(stats?.subscriptionStatus, stats?.dormantOperations);
   const guardSubscription = () => {
     if (queueLocked) {
       toast.error(t('subscriptionRequired'));

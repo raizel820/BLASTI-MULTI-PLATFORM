@@ -60,7 +60,7 @@ import { attachSpecialties, categorySlugError, getActiveSpecialtyMap, parseSpeci
 import { computeAnalyticsDashboard, DASHBOARD_PERIODS, round1, type DashboardPeriod } from '../lib/analytics-dashboard'
 // 0.6.142 — subscription BENEFITS ENGINE: plan-limit + dormant gates (lib
 // encodes the limits; these routes are its HTTP enforcement surface).
-import { assertOperational, checkPlanBenefit, planLimitResponse, requireQueueSubscription, resolveAgencyPlan, type AnalyticsLevel } from '../lib/plan-benefits'
+import { assertOperational, checkPlanBenefit, isSubscriptionOperational, planLimitResponse, requireQueueSubscription, resolveAgencyPlan, type AnalyticsLevel } from '../lib/plan-benefits'
 // 0.6.164 — per-account-type verification matrix (staff phone requirement).
 import { getVerificationMode } from '../lib/verification-service'
 import {
@@ -6393,6 +6393,25 @@ app.get('/stats', async (c) => {
       return c.json({ error: 'Agency not found' }, 404)
     }
 
+    // 0.6.165 — PLAN-DRIVEN QUEUE GATE for the dashboards. The frontend lock
+    // must follow the CURRENT catalog row, not just subscriptionStatus: a
+    // plan with dormantOperations=true keeps the queue usable for a dormant
+    // (never-paid / INACTIVE) agency within its benefit limits, and the admin
+    // can flip the flag or any limit in the plans editor — the next stats
+    // poll re-locks / re-unlocks the UI (no app update, no restart).
+    const planGate = await (async () => {
+      try {
+        const resolved = await resolveAgencyPlan(agencyId)
+        return {
+          planName: resolved?.plan?.name ?? null,
+          dormantOperations: resolved?.plan?.dormantOperations === true,
+        }
+      } catch {
+        // Fail-open to status-only gating on any catalog read failure.
+        return { planName: null, dormantOperations: false }
+      }
+    })()
+
     const todayStart = getTodayStart()
     const todayEnd = getTodayEnd()
 
@@ -6586,6 +6605,13 @@ app.get('/stats', async (c) => {
       ratingDistribution: ratingDist,
       // Subscription info
       subscriptionStatus: agency.subscriptionStatus,
+      // 0.6.165 — plan-driven queue gate fields (see planGate above):
+      //   queueAccessible = ACTIVE/TRIAL status OR the CURRENT plan allows
+      //   dormant operations. The dashboards bind their queue lock to THIS
+      //   instead of the raw status so FREE-tier agencies can work.
+      currentPlanName: planGate.planName,
+      dormantOperations: planGate.dormantOperations,
+      queueAccessible: isSubscriptionOperational(agency) || planGate.dormantOperations,
       // Enhanced metrics
       estimatedWaitRange: {
         minMinutes: overallEta.estimatedMinMinutes,
@@ -6596,6 +6622,40 @@ app.get('/stats', async (c) => {
       walkInCount,
       onlineReservationCount,
     })
+  } catch (error) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
+  }
+})
+
+// ─── agency/entitlement (0.6.166 — SIGNED OFFLINE ENTITLEMENT) ─────────────
+// The desktop fetches this after every successful sync and stores it as
+// entitlement.json (verified with its embedded public key BEFORE write). The
+// local-api offline gate prefers this signed snapshot over the local DB rows,
+// so editing the SQLite file no longer unlocks paid limits while offline.
+
+app.get('/entitlement', async (c) => {
+  try {
+    const caller = await requireAuth(c)
+    const agencyIdParam = c.req.query('agencyId')
+    let agencyId: string | null
+    if (agencyIdParam) {
+      await ensureAgencyIdOwnership(c, agencyIdParam)
+      await requireAgencyAccess(c, agencyIdParam)
+      agencyId = agencyIdParam
+    } else {
+      agencyId = caller.agencyId || (await resolveUserAgencyId(caller))
+    }
+    if (!agencyId) {
+      return c.json({ success: false, error: 'No agency associated with this account' }, 403)
+    }
+
+    const { signEntitlementForAgency } = await import('../lib/entitlements')
+    const entitlement = await signEntitlementForAgency(agencyId)
+    if (!entitlement) {
+      return c.json({ success: false, error: 'Agency not found' }, 404)
+    }
+    return c.json({ success: true, entitlement })
   } catch (error) {
     const err = authErrorResponse(error)
     return c.json({ success: err.success, error: err.error }, err.status as any)

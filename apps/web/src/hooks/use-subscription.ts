@@ -20,10 +20,31 @@ export function isSubscriptionActive(status?: string | null): boolean {
   return status === 'ACTIVE' || status === 'TRIAL';
 }
 
+/**
+ * 0.6.165 — PLAN-DRIVEN queue gate (replaces the status-only lock for queue
+ * surfaces). ACTIVE/TRIAL always passes; any other status passes only when
+ * the agency's CURRENT plan carries the dormantOperations allowance
+ * (SubscriptionPlan.dormantOperations — the admin-dialable "this plan's
+ * benefits are usable before any payment" flag).
+ *
+ * The flag travels from the live catalog via /api/agency/stats, so an admin
+ * re-dialing a plan's flag or limits re-locks / re-unlocks the UI on the
+ * next poll — strictly following the account's current plan with zero app
+ * updates. undefined status (pre-fetch) never locks; the server still
+ * enforces the authoritative 402/403 gates.
+ */
+export function isQueueAccessible(status?: string | null, dormantOperations?: boolean | null): boolean {
+  if (status === undefined || status === null) return true; // pre-fetch/unknown never locks
+  if (status === 'ACTIVE' || status === 'TRIAL') return true;
+  return dormantOperations === true;
+}
+
 /** Shape of GET /api/agency/subscription (only the fields we consume). */
 interface SubscriptionResponse {
   status?: string;
   currentPlan?: string;
+  /** 0.6.164+ — resolved SubscriptionPlan row (carries dormantOperations). */
+  benefits?: { dormantOperations?: boolean } | null;
 }
 
 export interface UseSubscriptionActiveResult {
@@ -31,6 +52,10 @@ export interface UseSubscriptionActiveResult {
   status: string | null;
   /** True (unlocked) until a concrete non-active status arrives. */
   isActive: boolean;
+  /** 0.6.165 — the CURRENT plan's dormantOperations allowance (null = unknown). */
+  dormantOperations: boolean | null;
+  /** 0.6.165 — plan-aware queue gate: isActive OR the plan allows dormant ops. */
+  queueAccessible: boolean;
   loading: boolean;
 }
 
@@ -44,6 +69,7 @@ export interface UseSubscriptionActiveResult {
  */
 export function useSubscriptionActive(agencyId?: string | null): UseSubscriptionActiveResult {
   const [status, setStatus] = useState<string | null>(null);
+  const [dormantOperations, setDormantOperations] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(false);
 
   const fetchStatus = useCallback(async () => {
@@ -56,6 +82,8 @@ export function useSubscriptionActive(agencyId?: string | null): UseSubscription
       });
       const next = typeof res.data?.status === 'string' ? res.data.status : null;
       if (next) setStatus(next);
+      const planDormant = res.data?.benefits?.dormantOperations;
+      if (typeof planDormant === 'boolean') setDormantOperations(planDormant);
       // Non-2xx throws ApiClientError → keep the previous status (null =
       // unlocked); the server still enforces the authoritative gate.
     } catch {
@@ -69,5 +97,11 @@ export function useSubscriptionActive(agencyId?: string | null): UseSubscription
     fetchStatus();
   }, [fetchStatus]);
 
-  return { status, isActive: isSubscriptionActive(status), loading };
+  return {
+    status,
+    isActive: isSubscriptionActive(status),
+    dormantOperations,
+    queueAccessible: isQueueAccessible(status, dormantOperations),
+    loading,
+  };
 }

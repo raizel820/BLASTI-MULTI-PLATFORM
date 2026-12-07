@@ -30,6 +30,7 @@ import {
 import { Printer, Download, Link2, Loader2, Eye, Languages } from 'lucide-react';
 import { toast } from 'sonner';
 import { useLanguage } from '@/hooks/use-language';
+import { Price } from '@/components/shared/price';
 import { languageNames, type Language } from '@/i18n';
 import {
   fetchInvoiceQr,
@@ -166,7 +167,8 @@ export function InvoicePreviewDialog({ invoice, open, onOpenChange }: InvoicePre
             {t('billingPreview')} — <span dir="ltr">{invoice.displayNumber}</span>
           </DialogTitle>
           <DialogDescription className="text-xs sm:text-sm">
-            {invoice.recipientName} · {invoice.amount.toLocaleString()} {invoice.currency}
+            <span dir="auto">{invoice.recipientName}</span> ·{' '}
+            <Price amount={invoice.amount} currency={invoice.currency} lang={lang} amountClassName="font-semibold" />
           </DialogDescription>
         </DialogHeader>
 

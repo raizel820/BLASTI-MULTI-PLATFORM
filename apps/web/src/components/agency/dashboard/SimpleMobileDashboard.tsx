@@ -16,7 +16,7 @@ import { toast } from 'sonner';
 import { apiFetch } from '@/lib/api-fetch';
 import { isApiUnreachable, isBothUnreachable } from '@/lib/api-client';
 import { logQueue } from '@/lib/remote-logger';
-import { isSubscriptionActive } from '@/hooks/use-subscription';
+import { isQueueAccessible } from '@/hooks/use-subscription';
 import { CreateAgencyForm } from '@/components/agency/create-agency-form';
 // 0.6.157 — AI Poster Service studio dialog (prominent Create Poster CTA).
 import { PosterStudioDialog } from '@/components/agency/poster-studio';
@@ -38,6 +38,9 @@ interface QueueStats {
   todayReservations?: number;
   // Task 31 bug 5: supplied by /api/agency/stats — drives the queue lock.
   subscriptionStatus?: string;
+  // 0.6.165 — plan-driven queue gate fields (CURRENT plan allowance).
+  dormantOperations?: boolean;
+  queueAccessible?: boolean;
 }
 
 interface CurrentlyServing {
@@ -476,8 +479,9 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
   // ─── Actions ─────────────────────────────────────────────────────────
   const callNext = useCallback(async () => {
     if (actionLoading) return;
-    // Task 31 bug 5: client-side feedback for the subscription gate.
-    if (!isSubscriptionActive(stats?.subscriptionStatus)) {
+    // Task 31 bug 5 + 0.6.165: PLAN-DRIVEN gate — ACTIVE|TRIAL, or the CURRENT
+    // plan's dormantOperations allowance (surfaced by /stats).
+    if (!isQueueAccessible(stats?.subscriptionStatus, stats?.dormantOperations)) {
       toast.error(t('subscriptionRequired'));
       return;
     }
@@ -688,8 +692,9 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
   const completedToday = stats?.servedToday ?? 0;
   const avgTime = stats?.avgWaitTime ?? 0;
   const isPaused = stats?.isPaused ?? false;
-  // Task 31 bug 5: unknown (pre-fetch) stays unlocked — server still enforces.
-  const queueUnlocked = isSubscriptionActive(stats?.subscriptionStatus);
+  // Task 31 bug 5 + 0.6.165: PLAN-DRIVEN gate — unknown (pre-fetch) stays
+  // unlocked; a dormant agency passes when its CURRENT plan allows dormant ops.
+  const queueUnlocked = isQueueAccessible(stats?.subscriptionStatus, stats?.dormantOperations);
   const isRTL = lang === 'ar';
 
   return (

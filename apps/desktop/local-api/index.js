@@ -733,23 +733,113 @@ async function checkQueueIssuanceGates(agencyId) {
   //     plan.monthlyTicketsCap (-1 = unlimited).
   // Fail-open when no plan row exists locally (same convention as the cloud
   // engine — a missing catalog must never brick a working agency).
+  //
+  // ── 0.6.166 — SIGNED ENTITLEMENT PREFERENCE (tamper defense): when a
+  // verified cloud-signed snapshot exists for THIS agency, its status +
+  // benefits REPLACE the local DB rows as ground truth — editing the SQLite
+  // file (status='ACTIVE', cap=-1) no longer unlocks anything offline. A file
+  // that exists but FAILS signature verification is treated as tampering and
+  // locks the gate to the dormant-FREE contract. Only a MISSING file (legacy
+  // install / first boot offline) falls back to the DB rows below.
   {
-    const status = String(agency.subscriptionStatus || '').toUpperCase()
-    const operational = status === 'ACTIVE' || status === 'TRIAL'
-    const expiryOk = !agency.subscriptionExpiresAt || new Date(agency.subscriptionExpiresAt).getTime() > Date.now()
-    let planRow = agency.subscriptionPlanId
-      ? await db.subscriptionPlan.findUnique({ where: { id: agency.subscriptionPlanId } }).catch(() => null)
-      : null
-    if (!planRow) {
-      planRow = await db.subscriptionPlan.findFirst({ where: { name: 'FREE' } }).catch(() => null)
+    const entStore = (function () { try { return require('./lib/entitlement-store') } catch { return null } })()
+    const ent = entStore ? entStore.resolveEffectiveEntitlement(null, agencyId) : { source: 'db-fallback', payload: null }
+
+    let status, expiryOk, dormantOpsAllowed, walkInAllowed, monthlyCap
+    let effectiveMaxActiveReservations = null // null → queue-full gate keeps the agency row
+
+    // ── 0.6.167 — PLAN-INTEGRITY SEAL (db-fallback hardening): a synced device
+    // ALWAYS carries a seal row (written after every pull + the initial
+    // snapshot — lib/plan-seal.js). If the synced plan rows exist but the seal
+    // no longer recomputes against them, the SQLite file was hand-edited — the
+    // DB rows may no longer be trusted. And a seal stamped
+    // entitlementSeen=true with a MISSING entitlement.json is equally a tamper
+    // (the signed snapshot file was deleted — the DELETE-attack).
+    let sealTampered = false
+    if (ent.source === 'db-fallback') {
+      let sealState = 'missing'
+      let sealRow = null
+      try {
+        const planSeal = require('./lib/plan-seal')
+        sealState = await planSeal.verifyPlanSeal(db, agencyId)
+        if (sealState !== 'missing') sealRow = await planSeal.readSeal(db)
+      } catch { sealState = 'missing' }
+      if (sealState === 'tampered') {
+        sealTampered = true
+        console.warn('[LocalAPI] PLAN SEAL TAMPER DETECTED — local DB rows edited by hand; gate locked to dormant-FREE for agency', agencyId)
+      } else if (sealState === 'ok' && sealRow && sealRow.entitlementSeen === true) {
+        sealTampered = true
+        console.warn('[LocalAPI] entitlement.json missing although a signed snapshot was previously delivered — treating as tamper; locked to dormant-FREE')
+      } else if (sealState === 'missing') {
+        // 0.6.167 hardening — the SEAL-DELETE attack: a device synced by THIS
+        // build always carries a seal row (written after every pull + the
+        // initial snapshot), so plan rows WITHOUT a seal mean the seal itself
+        // was hand-deleted (the same "erase the evidence, edit the rows"
+        // move as deleting entitlement.json). Same tamper class, same
+        // response. A genuinely never-synced device has NO plan rows and
+        // stays on the legacy path (which fails closed on its own — no plan
+        // row ⇒ no dormant allowance).
+        const planRowCount = await db.subscriptionPlan.count().catch(() => 0)
+        if (planRowCount > 0) {
+          sealTampered = true
+          console.warn('[LocalAPI] PLAN SEAL MISSING although', planRowCount, 'synced plan rows exist — seal row deleted or written by a foreign build; gate locked to dormant-FREE for agency', agencyId)
+        }
+      }
+      // 'mismatch' → seal from another agency binding — no evidence here,
+      // EXACTLY the historical DB-row behavior below.
     }
-    // 0.6.164 — PLAN-DRIVEN allowance (cloud parity with plan-benefits.ts):
-    // whether a NON-ACTIVE subscription may still operate is the plan row's
-    // dormantOperations flag (admin-dialed per plan), with the FREE-name
-    // fallback for rows synced before the column existed. The walk-in switch
-    // + monthly cap checks below still bound whatever the plan grants.
-    const dormantOpsAllowed = !!planRow && (planRow.dormantOperations === true || planRow.name === 'FREE')
-    if (!operational || !expiryOk) {
+
+    // 0.6.167 — ONE shared dormant-FREE code path for both tamper classes:
+    // invalid-signature ('locked-down') and plan-seal tamper (above).
+    const lockedDown = ent.source === 'locked-down' || sealTampered
+
+    if (ent.source === 'entitlement' && ent.payload) {
+      const p = ent.payload
+      status = String(p.status || '').toUpperCase()
+      expiryOk = !p.subscriptionExpiresAt || new Date(p.subscriptionExpiresAt).getTime() > Date.now()
+      dormantOpsAllowed = p.benefits.dormantOperations === true
+      walkInAllowed = p.benefits.walkInReservation !== false
+      monthlyCap = Number(p.benefits.monthlyTicketsCap)
+      effectiveMaxActiveReservations = Number(p.benefits.maxActiveReservations)
+    } else if (lockedDown && entStore) {
+      // entitlement.json existed but FAILED verification — tamper response:
+      // enforce the most restrictive dormant-FREE contract, DB ignored.
+      // 0.6.167: plan-seal tamper (hand-edited rows / deleted snapshot file)
+      // lands on the SAME contract via entStore.lockedDownPayload.
+      const p = ent.payload || entStore.lockedDownPayload(agencyId)
+      status = String(p.status).toUpperCase()
+      expiryOk = true
+      dormantOpsAllowed = true
+      walkInAllowed = true
+      monthlyCap = p.benefits.monthlyTicketsCap
+      effectiveMaxActiveReservations = p.benefits.maxActiveReservations
+      if (ent.source === 'locked-down') {
+        console.warn('[LocalAPI] ENTITLEMENT TAMPER DETECTED (signature invalid) — gate locked to dormant-FREE for agency', agencyId)
+      }
+    } else if (!lockedDown) {
+      // Pre-0.6.166 behavior — synced DB rows (legacy installs / no file yet).
+      status = String(agency.subscriptionStatus || '').toUpperCase()
+      expiryOk = !agency.subscriptionExpiresAt || new Date(agency.subscriptionExpiresAt).getTime() > Date.now()
+      let planRow = agency.subscriptionPlanId
+        ? await db.subscriptionPlan.findUnique({ where: { id: agency.subscriptionPlanId } }).catch(() => null)
+        : null
+      if (!planRow) {
+        planRow = await db.subscriptionPlan.findFirst({ where: { name: 'FREE' } }).catch(() => null)
+      }
+      // 0.6.164 — PLAN-DRIVEN allowance (cloud parity with plan-benefits.ts):
+      // whether a NON-ACTIVE subscription may still operate is the plan row's
+      // dormantOperations flag (admin-dialed per plan), with the FREE-name
+      // fallback for rows synced before the column existed. The walk-in switch
+      // + monthly cap checks below still bound whatever the plan grants.
+      dormantOpsAllowed = !!planRow && (planRow.dormantOperations === true || planRow.name === 'FREE')
+      walkInAllowed = !!planRow && planRow.walkInReservation !== false
+      monthlyCap = planRow ? Number(planRow.monthlyTicketsCap) : -1
+      // effectiveMaxActiveReservations stays null → queue-full keeps the agency row
+    }
+    // (lockedDown with entStore unavailable leaves the vars unset — the
+    //  dormant gate below then answers 402, i.e. still fail-closed.)
+
+    if (!operationalStatus(status) || !expiryOk) {
       if (!dormantOpsAllowed) {
         return {
           status: 402,
@@ -761,36 +851,34 @@ async function checkQueueIssuanceGates(agencyId) {
         }
       }
     }
-    if (planRow) {
-      if (planRow.walkInReservation === false) {
+    if (walkInAllowed === false) {
+      return {
+        status: 402,
+        body: {
+          success: false,
+          code: 'PLAN_LIMIT',
+          error: 'Your plan does not include walk-in tickets. Upgrade your subscription to unlock it.',
+        },
+      }
+    }
+    const cap = Number(monthlyCap)
+    if (Number.isFinite(cap) && cap !== -1) {
+      const monthStart = new Date()
+      monthStart.setUTCDate(1)
+      monthStart.setUTCHours(0, 0, 0, 0)
+      const monthEnd = new Date(monthStart)
+      monthEnd.setUTCMonth(monthEnd.getUTCMonth() + 1)
+      const monthlyCount = await db.reservation.count({
+        where: { agencyId, joinedAt: { gte: monthStart, lt: monthEnd } },
+      }).catch(() => 0)
+      if (monthlyCount >= cap) {
         return {
           status: 402,
           body: {
             success: false,
             code: 'PLAN_LIMIT',
-            error: `Your ${planRow.displayName} plan does not include walk-in tickets. Upgrade your subscription to unlock it.`,
+            error: `Your plan allows up to ${cap} tickets per month. Upgrade your subscription to add more.`,
           },
-        }
-      }
-      const cap = Number(planRow.monthlyTicketsCap)
-      if (Number.isFinite(cap) && cap !== -1) {
-        const monthStart = new Date()
-        monthStart.setUTCDate(1)
-        monthStart.setUTCHours(0, 0, 0, 0)
-        const monthEnd = new Date(monthStart)
-        monthEnd.setUTCMonth(monthEnd.getUTCMonth() + 1)
-        const monthlyCount = await db.reservation.count({
-          where: { agencyId, joinedAt: { gte: monthStart, lt: monthEnd } },
-        }).catch(() => 0)
-        if (monthlyCount >= cap) {
-          return {
-            status: 402,
-            body: {
-              success: false,
-              code: 'PLAN_LIMIT',
-              error: `Your ${planRow.displayName} plan allows up to ${cap} tickets per month. Upgrade your subscription to add more.`,
-            },
-          }
         }
       }
     }
@@ -805,10 +893,47 @@ async function checkQueueIssuanceGates(agencyId) {
   const activeCount = await db.reservation.count({
     where: { agencyId, status: { in: ['WAITING', 'CALLED'] } },
   }).catch(() => 0)
-  if (activeCount >= agency.maxActiveReservations) {
+  // 0.6.166 — when a signed entitlement drives the gate, its
+  // maxActiveReservations cap outranks the (user-editable) agency row.
+  const maxActiveCap = (effectiveMaxActiveReservations !== null && Number.isFinite(effectiveMaxActiveReservations) && effectiveMaxActiveReservations > 0)
+    ? effectiveMaxActiveReservations
+    : agency.maxActiveReservations
+  if (activeCount >= maxActiveCap) {
     return { status: 400, body: { success: false, error: 'Queue is full' } }
   }
   return null
+}
+
+/** ACTIVE/TRIAL subscription statuses (mirror of cloud isSubscriptionOperational status rule). */
+function operationalStatus(status) {
+  return status === 'ACTIVE' || status === 'TRIAL'
+}
+
+// ─── 0.6.167 — resolve the agency's CURRENT plan limits: verified signed
+// entitlement first (offline tamper-proof), locked-down contract on tamper,
+// synced DB rows as legacy fallback. Mirrors checkQueueIssuanceGates.
+// Used by the per-resource plan-limit checks (branches, counters, queues).
+async function resolveEffectivePlanLimits(agencyId) {
+  const entStore = (function () { try { return require('./lib/entitlement-store') } catch { return null } })()
+  const ent = entStore ? entStore.resolveEffectiveEntitlement(null, agencyId) : { source: 'db-fallback', payload: null }
+  if ((ent.source === 'entitlement' || ent.source === 'locked-down') && ent.payload) {
+    const b = ent.payload.benefits
+    return { source: ent.source, benefits: b, planName: ent.payload.planName, displayName: ent.payload.displayName || ent.payload.planName }
+  }
+  // db-fallback (+ plan-seal tamper → locked-down, same contract)
+  try {
+    const planSeal = require('./lib/plan-seal')
+    const sealState = await planSeal.verifyPlanSeal(db, agencyId)
+    if (sealState === 'tampered') {
+      const fallback = entStore ? entStore.lockedDownPayload(agencyId) : null
+      if (fallback) return { source: 'locked-down', benefits: fallback.benefits, planName: 'FREE', displayName: 'Free' }
+    }
+  } catch { /* seal layer unavailable — legacy rows */ }
+  const agencyRow = await db.agency.findUnique({ where: { id: agencyId }, select: { subscriptionPlanId: true } })
+  let plan = agencyRow && agencyRow.subscriptionPlanId ? await db.subscriptionPlan.findUnique({ where: { id: agencyRow.subscriptionPlanId } }) : null
+  if (!plan) plan = await db.subscriptionPlan.findFirst({ where: { name: 'FREE' } })
+  if (!plan) return null
+  return { source: 'db', benefits: plan, planName: plan.name, displayName: plan.displayName || plan.name }
 }
 
 /**
@@ -5897,6 +6022,25 @@ function createApp() {
       const permGate = await checkAgencyPermission(undefined, 'canManageServices')
       if (!permGate.ok) return c.json(permGate.body, permGate.status)
 
+      // 0.6.167 — plan limit: maxActiveQueuesPerBranch (-1 = unlimited),
+      // entitlement-first via resolveEffectivePlanLimits. Locally a "queue" IS
+      // a Service row (SubscriptionPlan.maxActiveQueuesPerBranch = "Max ACTIVE
+      // services (queues) per branch") and Service is AGENCY-scoped — every
+      // branch's counters draw from this same catalog — so the ACTIVE service
+      // count is the faithful local per-branch queue count. (Cloud nuance: the
+      // cloud counts only CounterService-bound services per branch, but no
+      // local route writes bindings — a binding-based count could never trip
+      // at create time.) Fail-open on any error.
+      try {
+        const limits = await resolveEffectivePlanLimits(agencyId)
+        if (limits && limits.benefits && limits.benefits.maxActiveQueuesPerBranch !== -1 && limits.benefits.maxActiveQueuesPerBranch != null) {
+          const activeQueueCount = await db.service.count({ where: { agencyId, isActive: true } })
+          if (activeQueueCount >= Number(limits.benefits.maxActiveQueuesPerBranch)) {
+            return c.json({ success: false, code: 'PLAN_LIMIT_REACHED', error: `Your ${limits.displayName} plan allows up to ${limits.benefits.maxActiveQueuesPerBranch} active queues. Upgrade your subscription to add more.`, limit: Number(limits.benefits.maxActiveQueuesPerBranch), current: activeQueueCount }, 403)
+          }
+        }
+      } catch (limitErr) { console.warn('[LocalAPI] Queue plan-limit check skipped:', limitErr && limitErr.message) }
+
       const body = await c.req.json()
       const { name, prefix, estimatedDuration, description, price, durationMinutes, priority, nameAr, nameFr } = body
 
@@ -6208,27 +6352,21 @@ function createApp() {
       }
 
       // Task 35: enforce the subscription plan's branch limit locally too
-      // (cloud mirror — maxBranches, -1 = unlimited). Uses the locally synced
-      // plan row so the same limit applies offline.
+      // (cloud mirror — maxBranches, -1 = unlimited).
+      // 0.6.167 — the limits now resolve ENTITLEMENT-FIRST via
+      // resolveEffectivePlanLimits(): a verified signed snapshot outranks the
+      // (hand-editable) synced plan row; a plan-seal tamper locks the limit to
+      // the dormant-FREE contract; legacy installs keep the DB-row behavior.
       try {
-        const agencyRow = await db.agency.findUnique({
-          where: { id: agencyId },
-          select: { subscriptionPlanId: true },
-        })
-        let limitPlan = agencyRow && agencyRow.subscriptionPlanId
-          ? await db.subscriptionPlan.findUnique({ where: { id: agencyRow.subscriptionPlanId } })
-          : null
-        if (!limitPlan) {
-          limitPlan = await db.subscriptionPlan.findFirst({ where: { name: 'FREE' } })
-        }
-        if (limitPlan && limitPlan.maxBranches !== -1 && limitPlan.maxBranches !== null && limitPlan.maxBranches !== undefined) {
+        const limitInfo = await resolveEffectivePlanLimits(agencyId)
+        if (limitInfo && limitInfo.benefits && limitInfo.benefits.maxBranches !== -1 && limitInfo.benefits.maxBranches !== null && limitInfo.benefits.maxBranches !== undefined) {
           const branchCount = await db.branch.count({ where: { agencyId } })
-          if (branchCount >= limitPlan.maxBranches) {
+          if (branchCount >= Number(limitInfo.benefits.maxBranches)) {
             return c.json({
               success: false,
               code: 'PLAN_LIMIT_REACHED',
-              error: `Your ${limitPlan.displayName} plan allows up to ${limitPlan.maxBranches} branches. Upgrade your subscription to add more.`,
-              limit: limitPlan.maxBranches,
+              error: `Your ${limitInfo.displayName} plan allows up to ${limitInfo.benefits.maxBranches} branches. Upgrade your subscription to add more.`,
+              limit: Number(limitInfo.benefits.maxBranches),
               current: branchCount,
             }, 403)
           }
@@ -6478,6 +6616,21 @@ function createApp() {
       if (number === undefined) {
         return c.json({ success: false, error: 'Counter number is required' }, 400)
       }
+
+      // 0.6.167 — plan limit: maxCountersPerBranch (-1 = unlimited),
+      // entitlement-first via resolveEffectivePlanLimits (mirror of the cloud
+      // countersPerBranch benefit — ACTIVE counters only). Unassigned counters
+      // (no branchId) skip the cap — there is no branch to scope the count to.
+      try {
+        const limits = await resolveEffectivePlanLimits(agencyId)
+        if (limits && limits.benefits && limits.benefits.maxCountersPerBranch !== -1 && limits.benefits.maxCountersPerBranch != null && branchId) {
+          const branchIdStr = String(branchId)
+          const counterCount = await db.counter.count({ where: { branchId: branchIdStr, isActive: true } })
+          if (counterCount >= Number(limits.benefits.maxCountersPerBranch)) {
+            return c.json({ success: false, code: 'PLAN_LIMIT_REACHED', error: `Your ${limits.displayName} plan allows up to ${limits.benefits.maxCountersPerBranch} counters per branch. Upgrade your subscription to add more.`, limit: Number(limits.benefits.maxCountersPerBranch), current: counterCount }, 403)
+          }
+        }
+      } catch (limitErr) { console.warn('[LocalAPI] Counter plan-limit check skipped:', limitErr && limitErr.message) }
 
       // Part Q: business write + outbox row commit atomically.
       const counter = await withOutboxTransaction(async (tx) => {
@@ -9400,6 +9553,18 @@ function createApp() {
       // Task 37-d: service management needs canManageServices (owners bypass).
       const permGate = await checkAgencyPermission(undefined, 'canManageServices')
       if (!permGate.ok) return c.json(permGate.body, permGate.status)
+      // 0.6.167 — plan limit: maxActiveQueuesPerBranch, same contract as the
+      // /api/services twin above (a Service IS the local "queue"; ACTIVE
+      // service count = the local per-branch active-queue count). Fail-open.
+      try {
+        const limits = await resolveEffectivePlanLimits(agencyId)
+        if (limits && limits.benefits && limits.benefits.maxActiveQueuesPerBranch !== -1 && limits.benefits.maxActiveQueuesPerBranch != null) {
+          const activeQueueCount = await db.service.count({ where: { agencyId, isActive: true } })
+          if (activeQueueCount >= Number(limits.benefits.maxActiveQueuesPerBranch)) {
+            return c.json({ success: false, code: 'PLAN_LIMIT_REACHED', error: `Your ${limits.displayName} plan allows up to ${limits.benefits.maxActiveQueuesPerBranch} active queues. Upgrade your subscription to add more.`, limit: Number(limits.benefits.maxActiveQueuesPerBranch), current: activeQueueCount }, 403)
+          }
+        }
+      } catch (limitErr) { console.warn('[LocalAPI] Queue plan-limit check skipped:', limitErr && limitErr.message) }
       const body = await c.req.json()
       const { name, nameAr, nameFr, prefix } = body
       if (!name) return c.json({ success: false, error: 'Service name is required' }, 400)
@@ -10084,6 +10249,26 @@ function createApp() {
         }
       }
 
+      // 0.6.166 — surface the SIGNED ENTITLEMENT state so the renderer (and
+      // support diagnostics) can see what the offline gate actually trusts:
+      // verified snapshot > tamper-locked-down > DB-row fallback.
+      const entitlementInfo = (function () {
+        try {
+          const store = require('./lib/entitlement-store')
+          const resolved = store.resolveEffectiveEntitlement(null, agencyId)
+          return {
+            source: resolved.source,
+            verified: resolved.verified,
+            planName: resolved.payload?.planName ?? null,
+            status: resolved.payload?.status ?? null,
+            benefits: resolved.payload?.benefits ?? null,
+            expiresAt: resolved.payload ? new Date(resolved.payload.exp).toISOString() : null,
+          }
+        } catch {
+          return { source: 'db-fallback', verified: false, planName: null, status: null, benefits: null, expiresAt: null }
+        }
+      })()
+
       return c.json({
         // Task 32 (bug A companion): the built-in default tier is FREE, not
         // BASIC — mirrors the cloud (agency.ts:3531 uses the healed tier).
@@ -10094,6 +10279,8 @@ function createApp() {
         daysRemaining,
         isExpired,
         isExpiringSoon,
+        // 0.6.166 — signed entitlement ground truth (offline gate input).
+        entitlement: entitlementInfo,
         availablePlans,
         recentTransactions,
       })

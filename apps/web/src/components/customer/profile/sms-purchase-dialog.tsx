@@ -34,6 +34,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import type { Language } from '@/i18n';
+import { Price } from '@/components/shared/price';
 import type { ProfileTranslate } from './profile-types';
 import {
   fetchPaymentSettings,
@@ -174,7 +175,14 @@ export function SmsPurchaseDialog({
             {t('smsBuyTitle')}
           </DialogTitle>
           <DialogDescription>
-            {packId ? `${packId} ${t('messages')} — ${price} ${t('currency')}` : ''}
+            {packId ? (
+              <>
+                <span dir="auto">{packId}</span> {t('messages')} —{' '}
+                <Price amount={price} lang={lang} amountClassName="text-sm font-bold" />
+              </>
+            ) : (
+              ''
+            )}
           </DialogDescription>
         </DialogHeader>
 

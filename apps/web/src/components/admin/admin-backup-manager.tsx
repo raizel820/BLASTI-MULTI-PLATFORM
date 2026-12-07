@@ -744,9 +744,9 @@ export function AdminBackupManager() {
               disabled={createBusy || overview?.busy}
             >
               {createBusy || overview?.busy ? (
-                <Loader2 className="h-4 w-4 animate-spin ml-2" />
+                <Loader2 className="h-4 w-4 animate-spin ms-2" />
               ) : (
-                <Plus className="h-4 w-4 ml-2" />
+                <Plus className="h-4 w-4 ms-2" />
               )}
               {createBusy || overview?.busy ? tr('backupCreating') : tr('backupCreateBtn')}
             </Button>
@@ -854,7 +854,7 @@ export function AdminBackupManager() {
                   />
                 </div>
                 <Button variant="outline" className="w-full" onClick={saveSettings} disabled={savingSettings}>
-                  {savingSettings && <Loader2 className="h-4 w-4 animate-spin ml-2" />}
+                  {savingSettings && <Loader2 className="h-4 w-4 animate-spin ms-2" />}
                   {tr('backupSaveSettings')}
                 </Button>
               </>
@@ -993,7 +993,7 @@ export function AdminBackupManager() {
               <CardDescription>{tr('backupTargetsDesc')}</CardDescription>
             </div>
             <Button className="bg-emerald-600 hover:bg-emerald-700" size="sm" onClick={() => setAddDialogOpen(true)}>
-              <Plus className="h-4 w-4 ml-1" />
+              <Plus className="h-4 w-4 ms-1" />
               {tr('backupAddTarget')}
             </Button>
           </div>
@@ -1384,7 +1384,7 @@ export function AdminBackupManager() {
               onClick={addTarget}
               disabled={addingTarget}
             >
-              {addingTarget && <Loader2 className="h-4 w-4 animate-spin ml-2" />}
+              {addingTarget && <Loader2 className="h-4 w-4 animate-spin ms-2" />}
               {tr('backupAddTarget')}
             </Button>
           </div>
@@ -1424,7 +1424,7 @@ export function AdminBackupManager() {
               onClick={startRestore}
               disabled={restoreBusy}
             >
-              {restoreBusy && <Loader2 className="h-4 w-4 animate-spin ml-2" />}
+              {restoreBusy && <Loader2 className="h-4 w-4 animate-spin ms-2" />}
               {restoreBusy ? tr('backupRestoring') : tr('backupRestore')}
             </Button>
           </div>

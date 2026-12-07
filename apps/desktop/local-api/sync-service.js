@@ -1605,7 +1605,70 @@ async function _pullFromCloud(options) {
       }
     } catch { /* local realtime not available (tests / early boot) */ }
   }
+
+  // 0.6.166 — SIGNED ENTITLEMENT REFRESH: after every successful pull, fetch
+  // a freshly signed plan-benefits snapshot from the cloud and persist it
+  // (verified BEFORE write — see lib/entitlement-store.js). Admin plan/status
+  // edits therefore reach the OFFLINE gate within one sync cycle, and the
+  // 30-day TTL keeps long-offline machines from enforcing stale benefits.
+  // Failure is silent-by-design: offline/unreachable keeps the last verified
+  // snapshot; a first-ever fetch failure leaves no file (DB-row fallback).
+  var entSaved = null;
+  try {
+    entSaved = await _refreshEntitlement(agencyId);
+  } catch (entErr) {
+    console.warn('[SyncService] entitlement refresh failed (non-fatal):', (entErr && entErr.message) || entErr);
+  }
+  // 0.6.167 — PLAN-INTEGRITY SEAL: after every successful pull, re-stamp the
+  // HMAC seal over the CURRENT plan/agency rows (lib/plan-seal.js) so the
+  // issuance gate can detect hand-edited SQLite rows offline. Non-fatal: a
+  // failed seal write degrades to the previous seal (or legacy DB-row mode),
+  // it never breaks the pull. entitlementSeen is stamped TRUE whenever the
+  // cloud served a VERIFIED snapshot this cycle — even when the
+  // entitlement.json write itself failed (saved===false with verified===true;
+  // _refreshEntitlement returns exactly that shape) — because "the device HAS
+  // seen a signed snapshot" is what the DELETE-attack rule inside
+  // checkQueueIssuanceGates keys on. (writePlanSeal itself OR-merges the flag
+  // with the stored seal, so a pull whose fetch failed cannot un-see history.)
+  try {
+    var planSeal = require('./lib/plan-seal');
+    await planSeal.writePlanSeal(db, agencyId, { entitlementSeen: !!(entSaved && entSaved.verified) });
+  } catch (sealErr) { console.warn('[SyncService] plan seal write failed (non-fatal):', sealErr && sealErr.message); }
+
   return { applied: applied, conflicts: conflictCount, deleted: deletedCount, pages: pages, deferred: deferredTotal, appliedModels: appliedModelNames };
+}
+
+// ─── 0.6.166 — Signed entitlement fetch (offline tamper defense) ─────────────
+var _entitlementStore = null;
+function _entitlementStoreLazy() {
+  if (!_entitlementStore) {
+    try { _entitlementStore = require('./lib/entitlement-store'); } catch { _entitlementStore = null; }
+  }
+  return _entitlementStore;
+}
+
+async function _refreshEntitlement(agencyId) {
+  var store = _entitlementStoreLazy();
+  if (!store || !_config.cloudBaseUrl || !_authToken || !agencyId) return null;
+  var response = await fetch(_config.cloudBaseUrl + '/api/agency/entitlement?agencyId=' + encodeURIComponent(agencyId), {
+    method: 'GET',
+    headers: { 'Authorization': 'Bearer ' + _authToken, 'Accept': 'application/json' },
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!response.ok) {
+    throw new Error('entitlement fetch failed: ' + response.status);
+  }
+  var body = await response.json();
+  if (!body || !body.success || !body.entitlement) {
+    throw new Error('entitlement payload missing');
+  }
+  var saved = store.saveEntitlement(null, body.entitlement, agencyId);
+  if (saved.verified) {
+    console.log('[SyncService] entitlement refreshed + verified (plan: ' + (saved.payload && saved.payload.planName) + ', status: ' + (saved.payload && saved.payload.status) + ')');
+  } else {
+    console.warn('[SyncService] entitlement signature INVALID — nothing persisted (tamper defense)');
+  }
+  return saved;
 }
 
 // ─── Durable Deferred-Change Queue (Part K) ──────────────────────────────────

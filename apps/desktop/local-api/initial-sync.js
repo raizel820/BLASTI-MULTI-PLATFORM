@@ -1983,6 +1983,25 @@ async function _runInitialSyncInner(options, activeSync, syncId, startTime) {
     lastError: null,
   })
 
+  // ── 0.6.167 — PLAN-INTEGRITY SEAL: the initial snapshot just committed ALL
+  // synced rows (stages + snapshot bridge + the READY flip above, which is the
+  // LAST stage commit — every failure path returned earlier, so reaching this
+  // line means the sync succeeded). Stamp the HMAC seal over the plan/agency
+  // rows NOW so the very first offline gate run is tamper-aware, even before
+  // the first incremental pull re-stamps it. entitlementSeen stays FALSE here
+  // — the import is raw DB data; the SIGNED entitlement arrives via the first
+  // pull's _refreshEntitlement (sync-service), whose seal write flips the flag.
+  // agencyId + db are the run's own options (destructured at the top of
+  // _runInitialSyncInner) — the import is always for the logged-in agency.
+  // Non-fatal: a failed seal write degrades to legacy DB-row mode until the
+  // next pull; it never breaks the import.
+  try {
+    const planSeal = require('./lib/plan-seal')
+    await planSeal.writePlanSeal(db, agencyId, { entitlementSeen: false })
+  } catch (sealErr) {
+    console.warn('[InitialSync] plan seal write failed (non-fatal):', sealErr && sealErr.message)
+  }
+
   // ── Step 6: Bridge to incremental sync (bookkeeping) ──────────────────
   // The ENGINE CURSOR (lastPulledSequence + legacy _lastPulledSequence) was
   // already adopted to bridgeFinalSequence in Step 4e BEFORE the READY flip.

@@ -76,7 +76,7 @@ import { apiFetch } from '@/lib/api-fetch';
 import { apiClient } from '@/lib/api-client';
 import { isBothUnreachable } from '@/lib/api-client';
 import { debounceTrailing } from '@/lib/debounce';
-import { isSubscriptionActive } from '@/hooks/use-subscription';
+import { isQueueAccessible } from '@/hooks/use-subscription';
 import { logQueue } from '@/lib/remote-logger';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 // Task 5-b — per-category terminology scope (owner side).
@@ -117,6 +117,10 @@ interface DashboardStats {
   hourlyWaitTime?: number[];
   ratingDistribution?: number[];
   subscriptionStatus?: string;
+  // 0.6.165 — plan-driven queue gate fields from GET /api/agency/stats.
+  currentPlanName?: string | null;
+  dormantOperations?: boolean;
+  queueAccessible?: boolean;
   activeCounters?: number;
   walkInCount?: number;
   onlineReservationCount?: number;
@@ -300,9 +304,10 @@ export function AgencyDashboard() {
   const agencyId = user?.agencyId || '';
   const realtime = useRealtime();
 
-  // Task 31 bug 5: paid/queue feature gate — ACTIVE|TRIAL, undefined (pre-fetch)
-  // stays unlocked; the server still enforces the authoritative 403 gate.
-  const queueLocked = !isSubscriptionActive(stats?.subscriptionStatus);
+  // Task 31 bug 5 + 0.6.165: PLAN-DRIVEN queue gate — ACTIVE|TRIAL, or the
+  // CURRENT plan's dormantOperations allowance (surfaced by /stats). The
+  // admin re-dialing the plan re-locks / re-unlocks on the next poll.
+  const queueLocked = !isQueueAccessible(stats?.subscriptionStatus, stats?.dormantOperations);
   const guardSubscription = () => {
     if (queueLocked) {
       toast.error(t('subscriptionRequired'));
@@ -1098,8 +1103,10 @@ export function AgencyDashboard() {
           device. No-op on desktop browsers (they ARE the manager). */}
       <PhonePairingAgent />
 
-      {/* Subscription Inactive Banner */}
-      {stats?.subscriptionStatus && stats.subscriptionStatus !== 'ACTIVE' && (
+      {/* Subscription Inactive Banner — only when the queue is actually
+          locked (0.6.165): a FREE agency operating under the plan's
+          dormantOperations allowance sees an upsell hint, not a lock. */}
+      {queueLocked && stats?.subscriptionStatus && (
         <motion.div
           initial={{ opacity: 0, y: -10 }}
           animate={{ opacity: 1, y: 0 }}

@@ -29,6 +29,7 @@ import {
 } from '@/lib/chargily-checkout';
 import { viewToUrl } from '@/lib/route-map';
 import { logTx } from '@/lib/remote-logger';
+import { localizedCurrency } from '@/lib/money';
 import { IN_APP_PAYMENTS_ENABLED } from '@/lib/app-edition';
 import {
   isValidPaymentReturnView,
@@ -165,7 +166,7 @@ function readReturnQuery(): { status: string | null; checkout: string | null; re
 export function PaymentResult() {
   const user = useAppStore((s) => s.user);
   const setView = useAppStore((s) => s.setView);
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
 
   const [phase, setPhase] = useState<Phase>('confirming');
   const [checkoutId, setCheckoutId] = useState<string | null>(null);
@@ -615,6 +616,9 @@ export function PaymentResult() {
     role === 'AGENCY_OWNER' || role === 'AGENCY_STAFF' ? 'agency-subscription' : 'customer-profile';
 
   const knownAmount = data?.amount ?? pending?.amount ?? null;
+  // 0.6.167 — ISO currency code from the checkout poll; undefined until the
+  // first verified poll lands (falls back to the i18n token below).
+  const knownCurrency = data?.currency ?? null;
 
   // 0.6.82 — the manual bounce button only makes sense OUTSIDE the app shells
   // (it rescues the payer stuck in the browser when the auto-bounce failed —
@@ -807,9 +811,11 @@ export function PaymentResult() {
               <div className="w-full rounded-xl bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-100 dark:border-emerald-800/40 px-4 py-3 flex items-center justify-between">
                 <span className="text-sm text-muted-foreground">{t('amountPaidLabel')}</span>
                 {/* 0.6.143 RTL audit: t('currency') is «د.ج» — inside a
-                    forced-LTR span it landed on the wrong side of the amount. */}
-                <span className="text-lg font-bold text-emerald-700 dark:text-emerald-400">
-                  <span dir="ltr">{knownAmount.toLocaleString()}</span> {t('currency')}
+                    forced-LTR span it landed on the wrong side of the amount.
+                    0.6.167: localized token + baseline-gap row (Price parity). */}
+                <span className="text-lg font-bold text-emerald-700 dark:text-emerald-400 inline-flex items-baseline gap-1.5">
+                  <span dir="ltr" className="tabular-nums">{knownAmount.toLocaleString()}</span>
+                  <span>{knownCurrency ? localizedCurrency(knownCurrency, lang) : t('currency')}</span>
                 </span>
               </div>
             )}

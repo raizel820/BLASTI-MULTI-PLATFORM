@@ -542,17 +542,17 @@ export function AgencyFullscreenHistory() {
             {/* Search */}
             <div className="p-3 pb-2">
               <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500 dark:text-gray-400" />
+                <Search className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500 dark:text-gray-400" />
                 <Input
                   placeholder={`${t('search')}...`}
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="h-9 w-full pl-9 pr-9 rounded-lg border-gray-800 bg-gray-900 text-white placeholder:text-gray-500 text-sm focus-visible:ring-gray-700"
+                  className="h-9 w-full ps-9 pe-9 rounded-lg border-gray-800 bg-gray-900 text-white placeholder:text-gray-500 text-sm focus-visible:ring-gray-700"
                 />
                 {searchQuery && (
                   <button
                     onClick={() => setSearchQuery('')}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 dark:text-gray-400 hover:text-gray-300"
+                    className="absolute end-3 top-1/2 -translate-y-1/2 text-gray-500 dark:text-gray-400 hover:text-gray-300"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -594,23 +594,23 @@ export function AgencyFullscreenHistory() {
 
               {/* Date From */}
               <div className="relative">
-                <Calendar className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3 w-3 text-gray-500 dark:text-gray-400 pointer-events-none" />
+                <Calendar className="absolute start-2.5 top-1/2 -translate-y-1/2 h-3 w-3 text-gray-500 dark:text-gray-400 pointer-events-none" />
                 <Input
                   type="date"
                   value={dateFrom}
                   onChange={(e) => { setDateFrom(e.target.value); setPage(1); }}
-                  className="h-8 w-auto min-w-[130px] pl-7 pr-2 border-gray-800 bg-gray-900 text-gray-300 text-xs rounded-lg [color-scheme:dark]"
+                  className="h-8 w-auto min-w-[130px] ps-7 pe-2 border-gray-800 bg-gray-900 text-gray-300 text-xs rounded-lg [color-scheme:dark]"
                 />
               </div>
 
               {/* Date To */}
               <div className="relative">
-                <Calendar className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3 w-3 text-gray-500 dark:text-gray-400 pointer-events-none" />
+                <Calendar className="absolute start-2.5 top-1/2 -translate-y-1/2 h-3 w-3 text-gray-500 dark:text-gray-400 pointer-events-none" />
                 <Input
                   type="date"
                   value={dateTo}
                   onChange={(e) => { setDateTo(e.target.value); setPage(1); }}
-                  className="h-8 w-auto min-w-[130px] pl-7 pr-2 border-gray-800 bg-gray-900 text-gray-300 text-xs rounded-lg [color-scheme:dark]"
+                  className="h-8 w-auto min-w-[130px] ps-7 pe-2 border-gray-800 bg-gray-900 text-gray-300 text-xs rounded-lg [color-scheme:dark]"
                 />
               </div>
 

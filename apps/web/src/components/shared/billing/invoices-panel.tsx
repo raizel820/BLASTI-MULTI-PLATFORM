@@ -51,7 +51,7 @@ import {
 import { ChevronLeft, ChevronRight, Eye, FileText, Loader2, ShieldCheck, Search, ReceiptText, Ban, History } from 'lucide-react';
 import { toast } from 'sonner';
 import { useLanguage } from '@/hooks/use-language'
-import { type TranslationKeys } from '@/i18n';;
+import { Price } from '@/components/shared/price';
 import type { TranslationKeys } from '@/i18n';
 import {
   cancelInvoice,
@@ -183,7 +183,8 @@ export function InvoicesPanel({ title = '', subtitle = '', adminMode = false, pa
   };
 
   const typeLabel = (s: string) => (s === 'SMS' ? t('billingTypeSms') : s === 'SUBSCRIPTION' ? t('billingTypeSubscription') : s === 'HARDWARE' ? t('txHardwarePayment') : s);
-  const money = (n: number, currency: string) => `${n.toLocaleString()} ${currency === 'DZD' && lang === 'ar' ? 'دج' : currency}`;
+  // 0.6.167 — the ad-hoc money() helper (a third دج/DZD currency variant) is
+  // gone; every monetary datum here renders through <Price> → lib/money.ts.
 
   /** 0.6.55 — open the QR verification audit trail for one invoice. */
   const openVerifications = async (inv: InvoiceRecord) => {
@@ -219,7 +220,13 @@ export function InvoicesPanel({ title = '', subtitle = '', adminMode = false, pa
             </div>
             <div className="rounded-lg border p-3 text-center">
               <div className="text-xl sm:text-2xl font-bold text-teal-700 dark:text-teal-400">
-                {money(kpis.invoiced, invoices[0]?.currency ?? 'DZD')}
+                <Price
+                  amount={kpis.invoiced}
+                  currency={invoices[0]?.currency ?? 'DZD'}
+                  lang={lang}
+                  amountClassName="text-xl sm:text-2xl font-bold text-teal-700 dark:text-teal-400"
+                  currencyClassName="text-[0.72em] font-semibold text-teal-700 dark:text-teal-400"
+                />
               </div>
               <div className="text-[10px] sm:text-xs text-muted-foreground mt-0.5">{t('billingStatsInvoiced')}</div>
             </div>
@@ -352,7 +359,15 @@ export function InvoicesPanel({ title = '', subtitle = '', adminMode = false, pa
                     )}
                   </TableCell>
                   <TableCell className="max-w-[180px] truncate" title={inv.recipientName}>{inv.recipientName}</TableCell>
-                  <TableCell className="text-end font-semibold whitespace-nowrap">{money(inv.amount, inv.currency)}</TableCell>
+                  <TableCell className="text-end font-semibold whitespace-nowrap">
+                    <Price
+                      amount={inv.amount}
+                      currency={inv.currency}
+                      lang={lang}
+                      amountClassName="text-foreground"
+                      currencyClassName="text-[0.72em] font-semibold text-muted-foreground"
+                    />
+                  </TableCell>
                   <TableCell className="whitespace-nowrap text-muted-foreground text-xs">
                     {new Date(inv.issuedAt).toLocaleDateString()}
                   </TableCell>

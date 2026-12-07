@@ -1685,6 +1685,30 @@ function createWindow() {
     mainWindow.webContents.openDevTools({ mode: 'detach' });
   }
 
+  // 0.6.166 — PRODUCTION DEVTOOLS LOCKDOWN: the renderer must stay an
+  // untrusted display layer for the subscription gate. In packaged builds,
+  // DevTools would let a curious operator flip `queueLocked` in memory,
+  // inspect the embedded cloud URL/token surface, or poke the local API from
+  // a privileged context. The AUTHORITATIVE checks live in the local-api main
+  // process (and the cloud API when online) — this only closes the easiest
+  // door. Dev (isDev) keeps full DevTools for debugging.
+  if (!isDev) {
+    mainWindow.webContents.on('devtools-opened', () => {
+      try { mainWindow.webContents.closeDevTools(); } catch { /* window gone */ }
+      console.warn('[BLASTI Desktop] DevTools opened in packaged build — closed automatically.');
+    });
+    mainWindow.webContents.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown') return;
+      const code = input.code || '';
+      const devtoolsKey =
+        code === 'F12' ||
+        (input.control && input.shift && (code === 'KeyI' || code === 'KeyJ' || code === 'KeyC'));
+      if (devtoolsKey) {
+        event.preventDefault();
+      }
+    });
+  }
+
   // Open external links in system browser (not in Electron window).
   // ── 0.6.84 — EXTERNAL-OPEN DEDUPE (the "two identical gateway tabs" bug) ──
   // The payment flow called window.open(hostedGatewayUrl): the handler below
