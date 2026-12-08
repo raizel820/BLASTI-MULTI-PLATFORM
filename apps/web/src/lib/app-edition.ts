@@ -44,6 +44,19 @@ export const BLASTI_EDITION: BlastiEdition =
 export const IN_APP_PAYMENTS_ENABLED: boolean = BLASTI_EDITION !== 'play';
 
 /**
+ * 0.6.171 — Master gate for the SERVER-DELIVERED app-update system (update
+ * checks against /api/app-builds/*, pushed `update:available` payloads, APK
+ * downloads via the system DownloadManager, delta-patch application).
+ *
+ * `false` on the Google Play edition ONLY: the Play AAB must NEVER receive
+ * push or delta updates from the BLASTI server — Play policies forbid
+ * self-updating app code, and the AAB is updated exclusively through the
+ * Google Play store. Direct distributions (website APK, desktop, web) keep
+ * the full update channel.
+ */
+export const SERVER_APP_UPDATES_ENABLED: boolean = BLASTI_EDITION !== 'play';
+
+/**
  * Uniform, policy-safe refusal message thrown by guarded payment functions.
  * Deliberately names the OTHER distributions in plain text (no links, no
  * buttons, no URLs) — Google Play forbids CTAs that route users out of the

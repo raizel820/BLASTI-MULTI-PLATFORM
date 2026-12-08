@@ -24,6 +24,9 @@ import { useLanguage } from '@/hooks/use-language';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { useResumeRefresh } from '@/lib/resume-refresh';
+// 0.6.171 — play edition (Google Play AAB): server push/delta updates are
+// excluded by policy — the store channel owns updates there.
+import { SERVER_APP_UPDATES_ENABLED } from '@/lib/app-edition';
 import {
   Dialog,
   DialogContent,
@@ -70,6 +73,9 @@ export function AppUpdateManager() {
 
   // ── Wiring: IPC events + startup check + Capacitor resume listener ────────
   useEffect(() => {
+    // 0.6.171 — play edition: no update IPC listeners, no startup check, no
+    // resume re-check. The whole manager renders null below.
+    if (!SERVER_APP_UPDATES_ENABLED) return () => {};
     const w = window as unknown as {
       electronAPI?: {
         onUpdateAvailable?: (cb: (raw: unknown) => void) => void;
@@ -167,6 +173,8 @@ export function AppUpdateManager() {
   // 60s auto-check throttle guards spam, and the web shell no-ops inside
   // check() (browsers have no in-app updater).
   useEffect(() => {
+    // 0.6.171 — play edition: no periodic server update checks.
+    if (!SERVER_APP_UPDATES_ENABLED) return () => {};
     const PERIODIC_UPDATE_CHECK_MS = 4 * 60 * 60 * 1000;
     const id = setInterval(() => {
       void check('periodic');
@@ -177,8 +185,13 @@ export function AppUpdateManager() {
   // Foreground resume (desktop restore, browser tab return) — the bus fires
   // only after a REAL absence (≥3s hidden), so this is not a focus spinner.
   useResumeRefresh(() => {
+    if (!SERVER_APP_UPDATES_ENABLED) return;
     void check('resume');
   });
+
+  // 0.6.171 — play edition: the manager renders NOTHING (no dialog, no
+  // mandatory gate) — updates arrive exclusively via Google Play.
+  if (!SERVER_APP_UPDATES_ENABLED) return null;
 
   if (!info) return null;
 

@@ -250,6 +250,45 @@ export function CheckoutDialog({
   const monthlyEq = selectedPlan ? getMonthlyEquivalent(selectedPlan, period) : 0;
   const credit = typeof quote?.upgradeCredit === 'number' ? Math.max(0, quote.upgradeCredit) : 0;
   const charge = isHardware ? (hardwareOrder?.total ?? 0) : Math.max(0, total - credit);
+  // 0.6.170 — a genuinely $0 plan (the FREE tier) never routes through a
+  // payment flow: step 1's CTA activates it instantly (POST
+  // /api/agency/subscription/activate-free). Fully-covered PAID upgrades
+  // (charge 0 via credit) keep the normal wizard — they still create a real
+  // transaction for the admin stream.
+  const isFreeCheckout = !isHardware && !!selectedPlan && selectedPlan.price === 0;
+
+  // ── Submit: free-plan instant activation ──
+  const handleFreeActivate = useCallback(async () => {
+    if (!selectedPlan || submitting) return;
+    setSubmitting(true);
+    logTx('purchase_ui_interact', `free plan activation requested (${selectedPlan.name})`, {
+      txType: 'subscription',
+      plan: selectedPlan.name,
+      period: 1,
+      method: 'free',
+    });
+    try {
+      const res = await apiFetch('/api/agency/subscription/activate-free', { method: 'POST' });
+      if (res.ok) {
+        toast.success(t('freePlanActivated'));
+        logTx('checkout_created', `free plan activated (${selectedPlan.name})`, {
+          txType: 'subscription',
+          plan: selectedPlan.name,
+          method: 'free',
+          status: 'ACTIVE',
+        });
+        onSuccess();
+        onOpenChange(false);
+      } else {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        toast.error(body.error || t('error'));
+      }
+    } catch {
+      toast.error(t('error'));
+    } finally {
+      setSubmitting(false);
+    }
+  }, [selectedPlan, submitting, t, onSuccess, onOpenChange]);
 
   // ── Submit: gateway path ──
   const handleGateway = useCallback(async () => {
@@ -382,9 +421,11 @@ export function CheckoutDialog({
 
         <Stepper
           step={step}
-          labels={isHardware
-            ? [t('stepPaymentMethod'), t('stepConfirm' as TranslationKeys)]
-            : [t('stepPlanPeriod' as TranslationKeys), t('stepPaymentMethod'), t('stepConfirm' as TranslationKeys)]}
+          labels={isFreeCheckout
+            ? [t('stepPlanPeriod' as TranslationKeys)]
+            : isHardware
+              ? [t('stepPaymentMethod'), t('stepConfirm' as TranslationKeys)]
+              : [t('stepPlanPeriod' as TranslationKeys), t('stepPaymentMethod'), t('stepConfirm' as TranslationKeys)]}
         />
 
         <div className="max-h-[55dvh] overflow-y-auto pe-1 custom-scrollbar">
@@ -457,12 +498,22 @@ export function CheckoutDialog({
                   </div>
                 </div>
 
+                {/* 0.6.170 — FREE plan: instant activation, no payment steps */}
+                {isFreeCheckout && (
+                  <div className="flex items-start gap-2.5 rounded-xl bg-emerald-50 p-3 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">
+                    <BadgeCheck className="mt-0.5 h-4 w-4 shrink-0" />
+                    <p className="text-[11px] font-medium leading-relaxed">{t('freePlanInstantNote')}</p>
+                  </div>
+                )}
+
                 <Button
-                  onClick={() => setStep(2)}
-                  className="h-11 w-full rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 text-sm font-bold text-white shadow-md shadow-emerald-500/20 hover:from-emerald-600 hover:to-teal-700"
+                  onClick={isFreeCheckout ? handleFreeActivate : () => setStep(2)}
+                  disabled={submitting}
+                  className="h-11 w-full rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 text-sm font-bold text-white shadow-md shadow-emerald-500/20 hover:from-emerald-600 hover:to-teal-700 disabled:opacity-50"
                 >
-                  {t('continueToPayment' as TranslationKeys)}
-                  {lang === 'ar' ? <ChevronLeft className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                  {submitting && isFreeCheckout ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                  {isFreeCheckout ? t('activateFreePlan') : t('continueToPayment' as TranslationKeys)}
+                  {!isFreeCheckout && (lang === 'ar' ? <ChevronLeft className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />)}
                 </Button>
               </motion.div>
             )}

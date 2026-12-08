@@ -10,6 +10,7 @@ import { useAvatarSrc } from '@/lib/avatar-src';
 import { usePlatform } from '@/hooks/use-platform';
 import { nativeBridge } from '@/lib/native-bridge';
 import { useAppUpdateStore } from '@/store/use-app-update-store';
+import { SERVER_APP_UPDATES_ENABLED } from '@/lib/app-edition';
 import { runManualUpdateCheck } from '@/components/shared/app-update-manager';
 import { Button } from '@/components/ui/button';
 import {
@@ -414,13 +415,16 @@ export function AdaptiveAgencySidebar({ open, onClose }: { open: boolean; onClos
           <KeyRound className="h-5 w-5" />
           {t('changePassword')}
         </button>
-        <button
-          onClick={() => { void runManualUpdateCheck(lang); }}
-          className="flex items-center gap-3 w-full px-3 py-2 rounded-xl text-sm text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-        >
-          <RefreshCw className={`h-5 w-5 ${updateChecking ? 'animate-spin text-emerald-600 dark:text-emerald-400' : ''}`} />
-          {updateChecking ? t('updateChecking') : updatePostponedPending ? t('updateNow') : t('updateCheckForUpdates')}
-        </button>
+        {/* 0.6.171 — play edition: no server updates (Play store owns them). */}
+        {SERVER_APP_UPDATES_ENABLED && (
+          <button
+            onClick={() => { void runManualUpdateCheck(lang); }}
+            className="flex items-center gap-3 w-full px-3 py-2 rounded-xl text-sm text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+          >
+            <RefreshCw className={`h-5 w-5 ${updateChecking ? 'animate-spin text-emerald-600 dark:text-emerald-400' : ''}`} />
+            {updateChecking ? t('updateChecking') : updatePostponedPending ? t('updateNow') : t('updateCheckForUpdates')}
+          </button>
+        )}
         {/* 0.6.20 — desktop-only fresh-install reset (renders null on web/mobile) */}
         <ResetAppDataButton onDismiss={onClose} />
         <button

@@ -35,6 +35,14 @@ import {
   savePostponedVersion,
 } from '@/lib/app-update-settings';
 
+// 0.6.171 — PLAY EDITION: no server-delivered updates, ever.
+// The Google Play AAB is updated EXCLUSIVELY through the Play Store. Server
+// push/delta delivery into a Play build violates Play policy (self-updating
+// code) and would fight the store's own update channel. The build-time
+// LITERAL is used at every choke point below so the bundler folds the branch
+// and eliminates the whole check/download/delta body from the play bundle.
+const UPDATES_BLOCKED = process.env.NEXT_PUBLIC_BLASTI_EDITION === 'play';
+
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export type AppUpdateStatus =
@@ -551,6 +559,9 @@ function createAppUpdateStore() {
     check: async (trigger) => {
       const shell = currentShell();
       if (shell === 'web') return false; // plain web never self-updates
+      // 0.6.171 — play edition: the store channel owns updates. Never probe
+      // /api/app-versions/check, never offer a server APK/delta.
+      if (UPDATES_BLOCKED) return false;
 
       const { lastCheckAt, checking } = get();
       if (checking) return false;
@@ -679,6 +690,8 @@ function createAppUpdateStore() {
     },
 
     startDownload: async () => {
+      // 0.6.171 — play edition: no server APK/delta downloads (Play policy).
+      if (UPDATES_BLOCKED) return;
       const { info, status } = get();
       if (!info || status === 'downloading' || status === 'downloaded') return;
       // 0.6.52 — THE delivery-mode decision line: delta chain vs full
@@ -819,6 +832,8 @@ function createAppUpdateStore() {
     },
 
     install: async () => {
+      // 0.6.171 — play edition: nothing was ever downloaded; no install.
+      if (UPDATES_BLOCKED) return;
       const { status, deltaApplied } = get();
       if (status !== 'downloaded') return;
       ulog('install', deltaApplied ? 'install = RELAUNCH ONLY (delta already applied — no NSIS run)' : 'install = NSIS INSTALLER (main quits, silent install, relaunch)', { to: get().info?.version });
@@ -896,6 +911,8 @@ function createAppUpdateStore() {
 
     resolvePendingInstall: async () => {
       if (currentShell() !== 'capacitor') return null;
+      // 0.6.171 — play edition: no staged server APK can exist.
+      if (UPDATES_BLOCKED) return null;
       const from = pendingInstallFromVersion;
       pendingInstallFromVersion = null;
       if (!from) return null;
@@ -954,6 +971,10 @@ function createAppUpdateStore() {
     ingestPushPayload: async (payload) => {
       const shell = currentShell();
       if (shell === 'web') return;
+      // 0.6.171 — play edition: pushed `update:available` payloads (device-
+      // telemetry check-ins) are IGNORED entirely — the Play build must not
+      // receive server-delivered updates.
+      if (UPDATES_BLOCKED) return;
       if (!payload?.version || !payload?.downloadUrl) return;
       ulog('push', 'pushed update payload received (device-telemetry check-in)', { version: payload.version, mandatory: payload.isMandatory === true || payload.push?.isMandatory === true });
       const { info, status } = get();
@@ -1021,6 +1042,8 @@ function createAppUpdateStore() {
     resetNeedsPermission: () => set({ needsInstallPermission: false }),
 
     openInstallerManually: async () => {
+      // 0.6.171 — play edition: no server installer was ever downloaded.
+      if (UPDATES_BLOCKED) return;
       try {
         const result = await electronAPI()?.openDownloadedInstaller?.();
         if (result && result.ok === false) {
@@ -1083,6 +1106,8 @@ export const useAppUpdateStore = (() => {
  */
 export async function manualUpdateCheck(): Promise<ManualCheckResult> {
   if (currentShell() === 'web') return 'up-to-date';
+  // 0.6.171 — play edition: manual checks never reach the server either.
+  if (UPDATES_BLOCKED) return 'up-to-date';
   const state = useAppUpdateStore.getState();
   const alreadyAvailable = state.status === 'available' || state.status === 'downloading' || state.status === 'downloaded';
   const found = await state.check('manual');

@@ -83,12 +83,15 @@ export interface CurrentPlanHeroProps {
   isFree: boolean;
   /** Multiplier for the ring: the plan's typical cycle length in days. */
   cycleDays?: number;
+  /** 0.6.171 — false on the play edition: renew/upgrade CTAs are hidden
+   *  (plans are read-only there; payments run in the other distributions). */
+  paymentsEnabled?: boolean;
   onRenew: () => void;
   onUpgrade: () => void;
   onCancel: () => void;
 }
 
-export function CurrentPlanHero({ sub, t, isFree, cycleDays = 30, onRenew, onUpgrade, onCancel }: CurrentPlanHeroProps) {
+export function CurrentPlanHero({ sub, t, isFree, cycleDays = 30, paymentsEnabled = true, onRenew, onUpgrade, onCancel }: CurrentPlanHeroProps) {
   const expired = sub.isExpired || sub.status === 'EXPIRED';
   const expiringSoon = sub.isExpiringSoon;
   const days = typeof sub.daysRemaining === 'number' ? Math.max(0, sub.daysRemaining) : 0;
@@ -153,9 +156,10 @@ export function CurrentPlanHero({ sub, t, isFree, cycleDays = 30, onRenew, onUpg
           )}
         </div>
 
-        {/* CTAs */}
+        {/* CTAs — renew/upgrade lead to the plan checkout; both are hidden
+            on the play edition where payments are excluded by policy. */}
         <div className="mt-4 flex flex-wrap gap-2">
-          {!isFree && (
+          {paymentsEnabled && !isFree && (
             <Button
               onClick={onRenew}
               className="h-11 min-w-[120px] rounded-xl bg-white px-4 text-sm font-extrabold text-emerald-700 shadow-sm hover:bg-emerald-50"
@@ -164,13 +168,15 @@ export function CurrentPlanHero({ sub, t, isFree, cycleDays = 30, onRenew, onUpg
               {t('renewNow')}
             </Button>
           )}
-          <Button
-            onClick={onUpgrade}
-            className="h-11 min-w-[120px] rounded-xl bg-emerald-500/30 px-4 text-sm font-extrabold text-white ring-1 ring-white/30 backdrop-blur hover:bg-emerald-500/45"
-          >
-            <TrendingUp className="h-4 w-4" />
-            {t('upgrade')}
-          </Button>
+          {paymentsEnabled && (
+            <Button
+              onClick={onUpgrade}
+              className="h-11 min-w-[120px] rounded-xl bg-emerald-500/30 px-4 text-sm font-extrabold text-white ring-1 ring-white/30 backdrop-blur hover:bg-emerald-500/45"
+            >
+              <TrendingUp className="h-4 w-4" />
+              {t('upgrade')}
+            </Button>
+          )}
           {!isFree && (
             <Button
               onClick={onCancel}
@@ -182,11 +188,14 @@ export function CurrentPlanHero({ sub, t, isFree, cycleDays = 30, onRenew, onUpg
           )}
         </div>
 
-        {/* Trust line */}
-        <div className="mt-3 flex items-center gap-1.5 text-[10px] font-semibold text-white/60">
-          <ShieldCheck className="h-3.5 w-3.5" />
-          <span className="uppercase tracking-wide">{t('chargilySecureNote')}</span>
-        </div>
+        {/* Trust line — names the payment gateway, so it only renders where
+            in-app payments actually exist (0.6.171). */}
+        {paymentsEnabled && (
+          <div className="mt-3 flex items-center gap-1.5 text-[10px] font-semibold text-white/60">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            <span className="uppercase tracking-wide">{t('chargilySecureNote')}</span>
+          </div>
+        )}
       </div>
     </motion.section>
   );

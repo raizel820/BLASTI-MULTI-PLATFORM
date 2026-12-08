@@ -24,6 +24,7 @@ import {
 } from '@/lib/app-update-settings';
 import { runManualUpdateCheck } from '@/components/shared/app-update-manager';
 import { useAppUpdateStore } from '@/store/use-app-update-store';
+import { SERVER_APP_UPDATES_ENABLED } from '@/lib/app-edition';
 import { cn } from '@/lib/utils';
 
 export function AppUpdateSettingsCard() {
@@ -46,6 +47,10 @@ export function AppUpdateSettingsCard() {
   const handleManualCheck = async () => {
     await runManualUpdateCheck(lang);
   };
+
+  // 0.6.171 — play edition: no server-update settings (updates come from
+  // Google Play only) — the whole card renders nothing.
+  if (!SERVER_APP_UPDATES_ENABLED) return null;
 
   return (
     <div className="rounded-2xl border border-border bg-white dark:bg-gray-900/80 shadow-sm overflow-hidden">

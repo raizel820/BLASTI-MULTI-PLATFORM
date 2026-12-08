@@ -1306,6 +1306,36 @@ app.post('/', async (c) => {
       console.warn('[agencies] nested create capture failed:', (qsErr as Error)?.message)
     }
 
+    // 0.6.170 — AUTO-ACTIVATE THE FREE DEFAULT PLAN. The schema default leaves
+    // a fresh agency INACTIVE on the FREE tier, which the old UI read as
+    // "subscription not active" and locked the auto main branch, counter
+    // creation and queue management — even though the FREE plan's listed
+    // benefits (1 branch, 1 counter, 100 monthly tickets) are meant to be
+    // usable before any payment. Every fresh agency now starts genuinely
+    // ACTIVE on the catalog FREE row (no expiry — free never lapses); the
+    // plan's benefit limits stay the only ceiling. Best-effort: a broken
+    // catalog must never fail the registration.
+    try {
+      const freePlan = await db.subscriptionPlan.findFirst({
+        where: { name: 'FREE', isActive: true },
+        select: { id: true, price: true },
+      })
+      if (freePlan && freePlan.price === 0) {
+        await db.agency.update({
+          where: { id: agency.id },
+          data: {
+            subscriptionStatus: 'ACTIVE',
+            subscriptionTier: 'FREE',
+            subscriptionPlanId: freePlan.id,
+            subscriptionStartsAt: new Date(),
+            subscriptionExpiresAt: null,
+          },
+        })
+      }
+    } catch (freeActivateErr) {
+      console.warn('[agencies] free-plan auto-activation failed (non-fatal):', (freeActivateErr as Error)?.message)
+    }
+
     await db.auditLog.create({
       data: {
         userId: user.id,

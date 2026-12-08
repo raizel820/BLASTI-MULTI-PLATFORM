@@ -239,8 +239,10 @@ export interface HardwareSectionProps {
   orders: HardwareOrder[];
   enabled: boolean;
   t: T;
-  /** Pay a pending UPFRONT order through the checkout dialog (same flow). */
-  onPayOrder: (orderId: string) => void;
+  /** Pay a pending UPFRONT order through the checkout dialog (same flow).
+   *  0.6.171 — undefined on the play edition: the pay CTA is hidden and the
+   *  real checkout code is excluded from the bundle by the build alias. */
+  onPayOrder?: (orderId: string) => void;
 }
 
 export function HardwareSection({ products, orders, enabled, t, onPayOrder }: HardwareSectionProps) {
@@ -278,13 +280,15 @@ export function HardwareSection({ products, orders, enabled, t, onPayOrder }: Ha
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 <Price amount={order.upfrontTotal} lang="ar" amountClassName="text-xs font-extrabold" />
-                <Button
-                  size="sm"
-                  onClick={() => onPayOrder(order.id)}
-                  className="h-8 rounded-lg bg-gradient-to-r from-emerald-500 to-teal-600 px-3 text-[11px] font-extrabold text-white"
-                >
-                  {t('payNow')}
-                </Button>
+                {onPayOrder && (
+                  <Button
+                    size="sm"
+                    onClick={() => onPayOrder(order.id)}
+                    className="h-8 rounded-lg bg-gradient-to-r from-emerald-500 to-teal-600 px-3 text-[11px] font-extrabold text-white"
+                  >
+                    {t('payNow')}
+                  </Button>
+                )}
               </div>
             </div>
           ))}

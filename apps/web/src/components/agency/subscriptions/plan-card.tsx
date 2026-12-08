@@ -57,7 +57,8 @@ export interface PlanCardProps {
   t: T;
   isCurrent: boolean;
   period: number;
-  onSelect: () => void;
+  /** 0.6.171 — undefined on the play edition: CTA replaced by a read-only note. */
+  onSelect?: () => void;
   index?: number;
 }
 
@@ -161,18 +162,26 @@ export function PlanCard({ plan, lang, t, isCurrent, period, onSelect, index = 0
         )}
       </ul>
 
-      {/* CTA */}
-      <Button
-        onClick={onSelect}
-        disabled={isCurrent}
-        className={`h-11 w-full rounded-xl text-sm font-extrabold shadow-md transition-all ${
-          isCurrent
-            ? 'cursor-default bg-muted text-muted-foreground shadow-none'
-            : 'bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-emerald-500/20 hover:from-emerald-600 hover:to-teal-700'
-        }`}
-      >
-        {isCurrent ? t('active') : t('selectPlan')}
-      </Button>
+      {/* CTA — 0.6.171: the play edition (Google Play) has no payment flows,
+          so instead of a dead "select plan" button the card shows a
+          policy-safe hint pointing to the other distributions. */}
+      {!onSelect && !isCurrent ? (
+        <div className="rounded-xl border border-dashed border-muted-foreground/30 bg-muted/30 px-3 py-2.5 text-center text-[10px] font-semibold leading-relaxed text-muted-foreground">
+          {t('playPaymentsNote')}
+        </div>
+      ) : (
+        <Button
+          onClick={onSelect}
+          disabled={isCurrent}
+          className={`h-11 w-full rounded-xl text-sm font-extrabold shadow-md transition-all ${
+            isCurrent
+              ? 'cursor-default bg-muted text-muted-foreground shadow-none'
+              : 'bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-emerald-500/20 hover:from-emerald-600 hover:to-teal-700'
+          }`}
+        >
+          {isCurrent ? t('active') : t('selectPlan')}
+        </Button>
+      )}
     </motion.div>
   );
 }

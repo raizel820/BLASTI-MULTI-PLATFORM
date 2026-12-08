@@ -32,6 +32,7 @@ import { useAvatarSrc } from '@/lib/avatar-src';
 import { usePlatform } from '@/hooks/use-platform';
 import { nativeBridge } from '@/lib/native-bridge';
 import { useAppUpdateStore } from '@/store/use-app-update-store';
+import { SERVER_APP_UPDATES_ENABLED } from '@/lib/app-edition';
 import { runManualUpdateCheck } from '@/components/shared/app-update-manager';
 import { LanguageSwitcher } from '@/components/shared/language-switcher';
 import { ThemeToggle } from '@/components/shared/theme-toggle';
@@ -494,16 +495,19 @@ function CustomerMobileBottomNav({ currentView, setView, unreadCount, user, logo
                   </div>
                 )}
 
-                {/* App-update manual check / update now */}
-                <button
-                  onClick={() => { void runManualUpdateCheck(lang); }}
-                  className="w-full flex items-center gap-3 px-3 h-11 rounded-xl hover:bg-muted dark:hover:bg-gray-800 transition-colors"
-                >
-                  <RefreshCw className={`h-[18px] w-[18px] text-emerald-600 dark:text-emerald-400 ${updateChecking ? 'animate-spin' : ''}`} />
-                  <span className="text-sm font-medium text-foreground">
-                    {updateChecking ? t('updateChecking') : updatePostponedPending ? t('updateNow') : t('updateCheckForUpdates')}
-                  </span>
-                </button>
+                {/* App-update manual check / update now — 0.6.171: hidden on
+                    the play edition (Google Play delivers updates). */}
+                {SERVER_APP_UPDATES_ENABLED && (
+                  <button
+                    onClick={() => { void runManualUpdateCheck(lang); }}
+                    className="w-full flex items-center gap-3 px-3 h-11 rounded-xl hover:bg-muted dark:hover:bg-gray-800 transition-colors"
+                  >
+                    <RefreshCw className={`h-[18px] w-[18px] text-emerald-600 dark:text-emerald-400 ${updateChecking ? 'animate-spin' : ''}`} />
+                    <span className="text-sm font-medium text-foreground">
+                      {updateChecking ? t('updateChecking') : updatePostponedPending ? t('updateNow') : t('updateCheckForUpdates')}
+                    </span>
+                  </button>
+                )}
               </div>
 
               <div className="h-px bg-border mx-5" />

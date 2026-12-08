@@ -34,7 +34,10 @@ import { ProfilePreferences } from './profile/profile-preferences';
 import { ProfileNotifications } from './profile/profile-notifications';
 import { ProfileSmsSettings } from './profile/profile-sms-settings';
 import { ProfileSmsWallet } from './profile/profile-sms-wallet';
-import { SmsPurchaseDialog, type SmsPackId } from './profile/sms-purchase-dialog';
+// 0.6.171 — ABSOLUTE specifier: the play-edition build alias redirects this
+// import to a no-op stub so the SMS purchase dialog's payment code is
+// excluded from the Google Play AAB bundle.
+import { SmsPurchaseDialog, type SmsPackId } from '@/components/customer/profile/sms-purchase-dialog';
 import { ProfilePurchaseHistory } from './profile/profile-purchase-history';
 import { ProfileInvoices } from './profile/profile-invoices';
 import { ProfileDangerZone } from './profile/profile-danger-zone';

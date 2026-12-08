@@ -371,7 +371,12 @@ export type TranslationKeys = ArTranslationKeys
   | 'listPrice' | 'prorationCredit' | 'dueToday' | 'continueToPayment' | 'receiptAttached'
   | 'expiresOn'
   | 'subscriptionsSectionTitle' | 'subscriptionsSectionSub'
-  | 'perSmsCost' | 'smsInstantNote';
+  | 'perSmsCost' | 'smsInstantNote'
+  // 0.6.170 — free-plan activation + plans-filter empty states
+  | 'activateFreePlan' | 'freePlanActivated' | 'freePlanInstantNote'
+  | 'noUpgradesForPlan' | 'noDowngradesForPlan' | 'noOtherPlans'
+  // 0.6.171 — play edition (Google Play) read-only payment note
+  | 'playPaymentsNote';
 
 export type Language = 'ar' | 'fr' | 'en';
 

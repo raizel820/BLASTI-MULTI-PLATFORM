@@ -242,10 +242,13 @@ export function AgencyBranches() {
   const { t, lang } = useLanguage();
   const agencyId = user?.agencyId;
 
-  // Task 31 bug 5: branch/counter creation is a paid feature. isActive stays
-  // true until a concrete INACTIVE/TRIAL-less status arrives (offline-first),
-  // and the server enforces the authoritative gate.
-  const { isActive: subscriptionActive } = useSubscriptionActive(agencyId);
+  // Task 31 bug 5 + 0.6.170 — branch/counter creation is gated by the
+  // PLAN-AWARE queue gate (ACTIVE/TRIAL — or the current plan's
+  // dormantOperations allowance, which is how a never-paid FREE agency uses
+  // its 1-branch/1-counter/100-tickets benefits). The old status-only
+  // isActive lock wrongly disabled the FREE tier's UI. Offline-first: true
+  // until a concrete status arrives; the server enforces the real gate.
+  const { queueAccessible: subscriptionActive } = useSubscriptionActive(agencyId);
 
   // State
   const [branches, setBranches] = useState<Branch[]>([]);

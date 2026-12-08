@@ -2537,7 +2537,27 @@ ApiClient.prototype.request = async function<T>(
   }
 
   // ── Offline Mutation: Store in WatermelonDB ─────────────────────
-  if (isMutation && isApiCall && _isOffline && !_offlineExcluded) {
+  // 0.6.171 — ONLY reservation mutations are queueable (the WDB offline layer
+  // implements reservation create + status transitions and nothing else), so
+  // ONLY they may be intercepted here. Everything else MUST fall through to
+  // the live request path even when the offline latch is armed:
+  // isEffectivelyOffline() can be true while the server this request actually
+  // targets is perfectly healthy. In LAN/WiFi-only desktops every cloud-proxy
+  // route (auth/settings/sync) fails the whole cloud→LAN chain (both hops hit
+  // the same local API) and arms isBothUnreachable() for 30s, repeatedly — the
+  // latch is effectively permanent with no internet. Pre-refusing here made
+  // the Devices Manager pairing request (and every other LAN-local mutation:
+  // counter create, queue launch, device ops) fail WITHOUT a single byte on
+  // the wire with "This operation cannot be queued — the API server recently
+  // returned an error" even though the local API was up the whole time.
+  // Attempting the request is always honest: the failover chain below either
+  // succeeds (latch was stale) or throws an accurate network error.
+  const isQueueableOfflineMutation =
+    isMutation && isApiCall && !_offlineExcluded && path.includes('/reservations');
+  if (isMutation && isApiCall && !_offlineExcluded && _isOffline && !isQueueableOfflineMutation) {
+    console.log(`[ApiClient:OFFLINE_MUT] ${method} ${path} → NOT queueable (non-reservation) — attempting live request despite offline latch (bothDown=${_isBothDown})`);
+  }
+  if (isQueueableOfflineMutation && _isOffline) {
     console.log(`[ApiClient:OFFLINE_MUT] ${method} ${path} → WatermelonDB queue (bothUnreachable=${_isBothDown})`);
     try {
       const { createOfflineReservation, updateOfflineReservationStatus } =
@@ -2602,21 +2622,13 @@ ApiClient.prototype.request = async function<T>(
       console.warn('[ApiClient] WatermelonDB offline mutation failed:', err);
     }
 
-    // Generic offline mutation — can't be queued in WDB, return error.
-    // HONESTY FIX: isEffectivelyOffline() can be true even while the machine
-    // is online (it also flips when cloud AND LAN recently returned 5xx).
-    // In that case "You are offline" lied to the user — the real cause was a
-    // server error (e.g. the agency-create FK 500). Surface the truth so the
-    // user retries (server may have healed) instead of hunting for a network
-    // problem that does not exist.
-    if (navigator.onLine) {
-      throw new ApiClientError(
-        'This operation cannot be queued — the API server recently returned an error. Please try again in a few seconds.',
-        0,
-        null,
-      );
-    }
-    throw new ApiClientError('You are offline and this operation cannot be queued', 0, null);
+    // WDB could not queue this reservation (no body / unknown shape) — fall
+    // through to the live request path below. If the server is genuinely
+    // unreachable, the failover chain throws an accurate error and the error
+    // path retries the WDB queue (wdbMutEligible). No pre-refusal here:
+    // 0.6.171 removed the "This operation cannot be queued" throw because it
+    // blocked LAN/WiFi-only mutations (device pairing, counter create, queue
+    // launch) that the latch wrongly believed were offline.
   }
 
   // ── Online-only path + cloud known-down → fail fast ─────────────────────

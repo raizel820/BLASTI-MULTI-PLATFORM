@@ -7692,10 +7692,17 @@ app.get('/enterprise-request', async (c) => {
 
 // ─── agency/subscription/cancel ─────────────────────────────────────────────
 //
-// Cancel the agency's active subscription. Unlike /subscription/unsubscribe
-// (which also downgrades the tier to BASIC and triggers a downgrade cleanup),
-// this endpoint only flips the status to INACTIVE and clears the start/expiry
-// dates — the subscriptionTier is preserved for historical reference.
+// Cancel the agency's paid subscription. 0.6.170 — the account AUTO-RETURNS
+// to the FREE default plan (the user directive: cancellation must land the
+// agency back on FREE, not on a plan-picker dead end):
+//   · subscriptionTier/subscriptionPlanId → the catalog FREE row
+//   · status → ACTIVE with no expiry (FREE never lapses; the plan's benefit
+//     limits — 1 branch, 1 counter, 100 monthly tickets — stay the ceiling)
+//   · excess resources beyond the FREE limits get the same handleDowngrade
+//     cleanup as /subscription/unsubscribe (newest counters deactivated,
+//     7-day grace window)
+// Unlike /subscription/unsubscribe this endpoint is the UI cancel button's
+// wire contract — response shape unchanged ({ success: true }).
 
 app.post('/subscription/cancel', async (c) => {
   try {
@@ -7718,16 +7725,38 @@ app.post('/subscription/cancel', async (c) => {
       return c.json({ success: false, error: 'Agency not found' }, 404)
     }
 
+    // Resolve the catalog FREE row (best-effort — a broken catalog must not
+    // fail the cancellation itself; the tier string is still set below).
+    const freePlan = await db.subscriptionPlan.findFirst({
+      where: { name: 'FREE', isActive: true },
+      select: { id: true },
+    })
+
     await db.agency.update({
       where: { id: agencyId },
       data: {
-        subscriptionStatus: 'INACTIVE',
-        subscriptionStartsAt: null,
+        // 0.6.170 — land back on the FREE default plan, ACTIVE with no
+        // expiry: the free tier is permanently usable within its limits.
+        subscriptionStatus: 'ACTIVE',
+        subscriptionTier: 'FREE',
+        subscriptionPlanId: freePlan?.id ?? null,
+        subscriptionStartsAt: new Date(),
         subscriptionExpiresAt: null,
-        // NOTE: subscriptionTier is intentionally NOT cleared — kept for
-        // historical reference so admins can see what the agency was on.
       },
     })
+
+    // Same excess-resource cleanup as unsubscribe: when the previous tier was
+    // a paid plan, deactivate counters beyond the FREE limits (newest first)
+    // and open the 7-day grace window.
+    if (agency.subscriptionTier !== 'FREE') {
+      try {
+        await handleDowngrade(agencyId, 'FREE')
+      } catch (downgradeError) {
+        // Cleanup must never fail the cancellation — the agency row above is
+        // already on FREE and plan-limit checks guard every endpoint anyway.
+        console.error('[agency] subscription/cancel: downgrade cleanup failed (cancel still succeeded):', downgradeError)
+      }
+    }
 
     // Audit logging is best-effort (Task 33-D): the agency row above is the
     // source of truth and the cancel already succeeded — an audit-write
@@ -7744,6 +7773,7 @@ app.post('/subscription/cancel', async (c) => {
             agencyId,
             previousTier: agency.subscriptionTier,
             previousStatus: agency.subscriptionStatus,
+            landedOn: 'FREE',
           }),
         },
       })
@@ -7751,11 +7781,99 @@ app.post('/subscription/cancel', async (c) => {
       console.error('[agency] subscription/cancel: audit log write failed (cancel still succeeded):', auditError)
     }
 
-    // Idempotent by design: calling cancel on an already-INACTIVE agency just
-    // rewrites the same values and returns success. PENDING payment
-    // transactions are intentionally left untouched (admins still review the
-    // last receipt).
+    // Idempotent by design: cancelling an already-FREE agency just rewrites
+    // the same values and returns success. PENDING payment transactions are
+    // intentionally left untouched (admins still review the last receipt).
     return c.json({ success: true })
+  } catch (error) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
+  }
+})
+
+// ─── agency/subscription/activate-free ──────────────────────────────────────
+//
+// 0.6.170 — ONE-CLICK FREE ACTIVATION. Selecting the FREE plan in the
+// subscriptions UI must never route through a payment flow (the old wizard
+// asked for a 0 DZD gateway checkout / receipt upload). This endpoint
+// instantly activates the catalog FREE plan: status ACTIVE, no expiry, plan
+// linked — the benefit limits (maxBranches, maxCountersPerBranch,
+// monthlyTicketsCap…) are the only ceiling. Free = free.
+
+app.post('/subscription/activate-free', async (c) => {
+  try {
+    const user = await requireAuth(c)
+    const agencyId = user.agencyId || await resolveUserAgencyId(user)
+    if (!agencyId) {
+      return c.json({ success: false, error: 'No agency found for this user' }, 404)
+    }
+
+    // Same authority contract as cancel/unsubscribe (canManageSubscription).
+    await requireAgencyAuthority(c, agencyId, 'canManageSubscription')
+
+    const agency = await db.agency.findUnique({
+      where: { id: agencyId },
+      select: { id: true, subscriptionTier: true, subscriptionStatus: true },
+    })
+    if (!agency) {
+      return c.json({ success: false, error: 'Agency not found' }, 404)
+    }
+
+    const freePlan = await db.subscriptionPlan.findFirst({
+      where: { name: 'FREE', isActive: true },
+      select: { id: true, name: true, price: true },
+    })
+    if (!freePlan) {
+      return c.json({ success: false, error: 'The free plan is not available right now' }, 503)
+    }
+    // Guard: this endpoint only ever activates a genuinely $0 plan — if an
+    // admin repriced FREE, it is no longer "free" and must go through the
+    // normal payment flows.
+    if (freePlan.price !== 0) {
+      return c.json({ success: false, error: 'The free plan is not free — use the payment flow' }, 409)
+    }
+
+    await db.agency.update({
+      where: { id: agencyId },
+      data: {
+        subscriptionStatus: 'ACTIVE',
+        subscriptionTier: 'FREE',
+        subscriptionPlanId: freePlan.id,
+        subscriptionStartsAt: new Date(),
+        subscriptionExpiresAt: null,
+      },
+    })
+
+    // Landing on FREE from a paid plan: same excess-resource cleanup as
+    // cancel/unsubscribe (counters beyond the FREE limits deactivated, 7-day
+    // grace window).
+    if (agency.subscriptionTier !== 'FREE') {
+      try {
+        await handleDowngrade(agencyId, 'FREE')
+      } catch (downgradeError) {
+        console.error('[agency] subscription/activate-free: downgrade cleanup failed (activation still succeeded):', downgradeError)
+      }
+    }
+
+    try {
+      await db.auditLog.create({
+        data: {
+          userId: user.id,
+          action: 'SUBSCRIPTION_ACTIVATE_FREE',
+          entityType: 'AGENCY',
+          entityId: agencyId,
+          details: JSON.stringify({
+            agencyId,
+            previousTier: agency.subscriptionTier,
+            previousStatus: agency.subscriptionStatus,
+          }),
+        },
+      })
+    } catch (auditError) {
+      console.error('[agency] subscription/activate-free: audit log write failed (activation still succeeded):', auditError)
+    }
+
+    return c.json({ success: true, plan: 'FREE' })
   } catch (error) {
     const err = authErrorResponse(error)
     return c.json({ success: err.success, error: err.error }, err.status as any)

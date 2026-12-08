@@ -27,7 +27,8 @@ export interface PlansSectionProps {
   t: T;
   period: number;
   onPeriodChange: (p: number) => void;
-  onSelect: (plan: SubscriptionPlan) => void;
+  /** 0.6.171 — undefined on the play edition: cards render read-only. */
+  onSelect?: (plan: SubscriptionPlan) => void;
 }
 
 /** Period selector shown when ANY plan offers a multi-month discount. */
@@ -113,19 +114,10 @@ export function PlansSection({
     { id: 'down', label: t('availableDowngrades'), icon: ArrowDownRight },
   ];
 
-  if (visible.length === 0 && filter !== 'all') {
-    return (
-      <section className="space-y-3" aria-label={t('planComparison')}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-extrabold text-foreground">{t('planComparison')}</h2>
-          <PeriodSelector plans={plans} period={period} onChange={onPeriodChange} lang={lang} />
-        </div>
-        <div className="rounded-2xl border border-dashed border-muted-foreground/30 bg-muted/30 p-6 text-center text-xs font-medium text-muted-foreground">
-          {filter === 'up' ? t('noUpgradesAvailable') : t('noUpgradeAvailable')}
-        </div>
-      </section>
-    );
-  }
+  // 0.6.170 — empty-state message per tab. The filter tabs ALWAYS stay
+  // rendered (bug: an empty upgrade/downgrade list used to swallow the whole
+  // block including the navigation buttons, stranding the user on the tab).
+  const emptyMessage = filter === 'up' ? t('noUpgradesForPlan') : filter === 'down' ? t('noDowngradesForPlan') : t('noOtherPlans');
 
   return (
     <motion.section
@@ -140,11 +132,19 @@ export function PlansSection({
         <PeriodSelector plans={plans} period={period} onChange={onPeriodChange} lang={lang} />
       </div>
 
-      {/* Filter tabs */}
+      {/* Filter tabs — always visible so navigation never disappears */}
       <div className="flex gap-1.5" role="tablist" aria-label={t('planComparison')}>
         {filters.map((f) => {
           const Icon = f.icon;
           const active = filter === f.id;
+          const count = f.id === 'all'
+            ? visible.length
+            : plans.filter((p) => {
+                if (p.id === currentPlanId) return false;
+                if (typeof currentPlanPrice !== 'number') return false;
+                if (f.id === 'up') return p.price > currentPlanPrice;
+                return p.price < currentPlanPrice;
+              }).length;
           return (
             <button
               key={f.id}
@@ -160,26 +160,39 @@ export function PlansSection({
             >
               <Icon className="h-3.5 w-3.5" />
               {f.label}
+              <span
+                className={`rounded-full px-1.5 py-px text-[9px] font-extrabold ${
+                  active ? 'bg-white/25 text-white' : 'bg-background/70 text-muted-foreground'
+                }`}
+              >
+                {count}
+              </span>
             </button>
           );
         })}
       </div>
 
-      {/* Grid */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {visible.map((plan, i) => (
-          <PlanCard
-            key={plan.id}
-            plan={plan}
-            lang={lang}
-            t={t}
-            index={i}
-            period={period}
-            isCurrent={plan.id === currentPlanId}
-            onSelect={() => onSelect(plan)}
-          />
-        ))}
-      </div>
+      {/* Grid — or the inline empty state when the active tab has no plans */}
+      {visible.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-muted-foreground/30 bg-muted/30 p-6 text-center text-xs font-medium text-muted-foreground">
+          {emptyMessage}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {visible.map((plan, i) => (
+            <PlanCard
+              key={plan.id}
+              plan={plan}
+              lang={lang}
+              t={t}
+              index={i}
+              period={period}
+              isCurrent={plan.id === currentPlanId}
+              onSelect={onSelect ? () => onSelect(plan) : undefined}
+            />
+          ))}
+        </div>
+      )}
     </motion.section>
   );
 }

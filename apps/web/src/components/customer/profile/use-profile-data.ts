@@ -383,7 +383,10 @@ export function useProfileData() {
     // 0.6.135 — play edition: the manual (receipt-verification) purchase is a
     // payment flow — blocked at the source. The wallet UI hides the pack
     // buttons; this guard keeps the request unreachable regardless.
-    if (!IN_APP_PAYMENTS_ENABLED) {
+    // 0.6.171 — the guard uses the BUILD-TIME LITERAL (not the re-exported
+    // const) so the bundler folds the branch and dead-code-eliminates the
+    // whole purchase POST below from the play bundle.
+    if (process.env.NEXT_PUBLIC_BLASTI_EDITION === 'play' || !IN_APP_PAYMENTS_ENABLED) {
       toast.error(PAYMENTS_DISABLED_MESSAGE);
       return;
     }

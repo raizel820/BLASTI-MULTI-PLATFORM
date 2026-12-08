@@ -37,7 +37,10 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { InvoicesPanel } from '@/components/shared/billing/invoices-panel';
-import { CheckoutDialog } from './checkout-dialog';
+// 0.6.171 — ABSOLUTE specifier (never relative './checkout-dialog'): the
+// play-edition build alias redirects `@/…` imports of payment modules to
+// no-op stubs, so this wizard's code is excluded from the Google Play AAB.
+import { CheckoutDialog } from '@/components/agency/subscriptions/checkout-dialog';
 import { CurrentPlanHero } from './current-plan-hero';
 import { PlansSection } from './plans-section';
 import { TransactionsCard } from './transactions-card';
@@ -46,6 +49,7 @@ import { useAppStore } from '@/store/use-app-store';
 import { useLanguage } from '@/hooks/use-language';
 import { apiFetch } from '@/lib/api-fetch';
 import { fetchPaymentSettings, type PublicPaymentSettings } from '@/lib/chargily-checkout';
+import { IN_APP_PAYMENTS_ENABLED } from '@/lib/app-edition';
 import { logTx } from '@/lib/remote-logger';
 import type { TranslationKeys } from '@/i18n';
 import type {
@@ -198,7 +202,11 @@ export function AgencySubscription() {
     void fetchHardware();
     void fetchHardwareOrders();
     void fetchEnterpriseRequests();
-    void fetchPaymentSettings().then(setSettings);
+    // 0.6.171 — play edition: no payment settings fetch (manual methods
+    // exist only for the payment flows that Play excludes).
+    if (IN_APP_PAYMENTS_ENABLED) {
+      void fetchPaymentSettings().then(setSettings);
+    }
   }, []);
 
   // Live settlement refresh — immediate + 4s double pass (unchanged contract).
@@ -305,9 +313,11 @@ export function AgencySubscription() {
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
-            <Button size="sm" onClick={scrollToPlans} className="h-8 rounded-lg bg-amber-600 px-3 text-[11px] font-bold text-white hover:bg-amber-700">
-              {t('agencySubDormantRenew')}
-            </Button>
+            {IN_APP_PAYMENTS_ENABLED && (
+              <Button size="sm" onClick={scrollToPlans} className="h-8 rounded-lg bg-amber-600 px-3 text-[11px] font-bold text-white hover:bg-amber-700">
+                {t('agencySubDormantRenew')}
+              </Button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -332,6 +342,7 @@ export function AgencySubscription() {
           t={t}
           isFree={isFree}
           cycleDays={cycleDays}
+          paymentsEnabled={IN_APP_PAYMENTS_ENABLED}
           onRenew={scrollToPlans}
           onUpgrade={scrollToPlans}
           onCancel={() => setCancelDialogOpen(true)}
@@ -355,7 +366,8 @@ export function AgencySubscription() {
           t={t}
           period={period}
           onPeriodChange={setPeriod}
-          onSelect={openPlanCheckout}
+          // 0.6.171 — play edition: no subscribe CTA (plans stay read-only).
+          onSelect={IN_APP_PAYMENTS_ENABLED ? openPlanCheckout : undefined}
         />
       </div>
 
@@ -385,15 +397,19 @@ export function AgencySubscription() {
         orders={hardwareOrders}
         enabled={hardwareSettings.hardwareEnabled}
         t={t}
-        onPayOrder={(orderId) => {
-          const order = hardwareOrders.find((o) => o.id === orderId);
-          if (order) openHardwarePay(order);
-        }}
+        // 0.6.171 — play edition: no hardware order payment CTA.
+        onPayOrder={IN_APP_PAYMENTS_ENABLED
+          ? (orderId) => {
+              const order = hardwareOrders.find((o) => o.id === orderId);
+              if (order) openHardwarePay(order);
+            }
+          : undefined}
       />
       <EnterpriseCard requests={enterpriseRequests} t={t} onSubmitted={fetchEnterpriseRequests} />
       <FaqCard items={faqs} t={t} />
 
-      {/* Checkout dialog (plans + hardware pay) */}
+      {/* Checkout dialog (plans + hardware pay) — stubbed to a no-op render
+          in the play edition by the build-time alias. */}
       <CheckoutDialog
         open={checkoutOpen}
         onOpenChange={setCheckoutOpen}

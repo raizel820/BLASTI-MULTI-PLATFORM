@@ -82,6 +82,39 @@ const editionRaw = String(
 const BLASTI_EDITION = editionRaw === "play" ? "play" : "direct";
 process.env.NEXT_PUBLIC_BLASTI_EDITION = BLASTI_EDITION;
 
+// ─── 0.6.171 — PLAY EDITION CODE-LEVEL PAYMENT EXCLUSION ────────────
+// The 0.6.135 runtime flag (IN_APP_PAYMENTS_ENABLED) HIDES payment UI, but
+// hidden UI still ships its code: the 0.6.169 checkout wizard, payment
+// methods step, SMS purchase dialog, gateway client and settle-watcher were
+// all statically imported and therefore present in the Play AAB. Google Play
+// policy review (and the product requirement) demands the payment code NOT
+// EXIST in the bundle — not merely be unreachable.
+//
+// When the edition is 'play', every import of the payment-only modules below
+// (static AND dynamic, e.g. page.tsx's lazyNamed payment-result chunk) is
+// redirected to a tiny interface-compatible stub under
+// src/lib/play-edition-stubs/. The real modules drop out of the module graph
+// entirely — `grep` over the export output proves zero payment markers.
+// Direct editions (website APK / desktop / web) resolve the real modules and
+// never see the stubs.
+//
+// NOTE: import sites MUST use the absolute `@/…` specifier (never a relative
+// './file') for the alias to catch them — audited for every payment module.
+const PLAY_EDITION_ALIASES: Record<string, string> = BLASTI_EDITION === "play"
+  ? {
+      // Turbopack resolveAlias values are PROJECT-ROOT-RELATIVE requests
+      // (apps/web is the project root) — absolute FS paths are NOT valid
+      // alias targets there.
+      "@/lib/chargily-checkout": "./src/lib/play-edition-stubs/chargily-checkout.ts",
+      "@/lib/payment-settle-watcher": "./src/lib/play-edition-stubs/payment-settle-watcher.ts",
+      "@/lib/payment-deep-link": "./src/lib/play-edition-stubs/payment-deep-link.ts",
+      "@/components/agency/subscriptions/checkout-dialog": "./src/lib/play-edition-stubs/checkout-dialog.tsx",
+      "@/components/shared/checkout/payment-methods": "./src/lib/play-edition-stubs/payment-methods.tsx",
+      "@/components/customer/profile/sms-purchase-dialog": "./src/lib/play-edition-stubs/sms-purchase-dialog.tsx",
+      "@/components/shared/payment-result": "./src/lib/play-edition-stubs/payment-result.tsx",
+    }
+  : {};
+
 // Bake a machine-readable marker INTO the export. `public/` is copied
 // verbatim into out/ (and from there into the Capacitor android assets by
 // `cap sync`), so every consumer reads the same truth:
@@ -151,6 +184,18 @@ function privateLanOrigins(): string[] {
 const nextConfig: NextConfig = {
   // Static export for Capacitor mobile builds (NEXT_BUILD_MODE=export).
   ...(isExportMode ? { output: "export" as const } : {}),
+
+  // 0.6.171 — play-edition payment stubs (see PLAY_EDITION_ALIASES above).
+  // Turbopack is the production bundler for `next build` in Next 16 — that is
+  // what gradle.js / the AAB pipeline run, so the alias lives under
+  // turbopack.resolveAlias. (Top-level `resolve` is not a valid Next 16 key.)
+  ...(Object.keys(PLAY_EDITION_ALIASES).length > 0
+    ? {
+        turbopack: {
+          resolveAlias: PLAY_EDITION_ALIASES,
+        },
+      }
+    : {}),
 
   // 0.6.144 — OUT-OF-PLACE PRODUCTION BUILDS (deploy-oracle-vps.sh sets
   // NEXT_DIST_DIR=.next-next): the VPS deploy used to run `next build` IN
