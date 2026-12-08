@@ -118,6 +118,8 @@ export interface ProfileSmsWalletProps {
   smsPurchasingPackId: string | null;
   onPurchaseSms: (packId: string) => void;
   t: ProfileTranslate;
+  /** 0.6.169 — render locale for <Price> money tokens. */
+  lang: Language;
 }
 
 export interface ProfilePurchaseHistoryProps {

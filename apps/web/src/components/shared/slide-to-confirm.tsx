@@ -2,7 +2,7 @@
 
 import { useState, useRef, useCallback } from 'react';
 import { motion } from 'framer-motion';
-import { ChevronRight, Check, Lock } from 'lucide-react';
+import { ChevronRight, ChevronLeft, Check, Lock } from 'lucide-react';
 import { useLanguage } from '@/hooks/use-language';
 
 interface SlideToConfirmProps {
@@ -11,7 +11,13 @@ interface SlideToConfirmProps {
 }
 
 export function SlideToConfirm({ onConfirm, label }: SlideToConfirmProps) {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
+  // 0.6.168 — RTL mechanics fix. The thumb anchors at `start-1` (RIGHT edge
+  // in RTL) but `x: sliderX` always moved it PHYSICALLY right — off the
+  // container: the drag dead-ended instantly in Arabic. sliderX stays a
+  // direction-agnostic MAGNITUDE (distance slid from the start edge) and the
+  // sign is applied once, at the transform, from the active language.
+  const isRtl = lang === 'ar';
   const [isSliding, setIsSliding] = useState(false);
   const [isConfirmed, setIsConfirmed] = useState(false);
   const [sliderX, setSliderX] = useState(0);
@@ -36,11 +42,12 @@ export function SlideToConfirm({ onConfirm, label }: SlideToConfirmProps) {
 
   const handleMove = useCallback((clientX: number) => {
     if (!isSliding || isConfirmed) return;
-    const diff = clientX - startXRef.current;
+    // Magnitude from the start edge: LTR drags rightward, RTL drags leftward.
+    const diff = isRtl ? startXRef.current - clientX : clientX - startXRef.current;
     const maxSlide = containerWidth > 0 ? containerWidth - 60 : 0;
     const clampedX = Math.max(0, Math.min(diff, maxSlide));
     setSliderX(clampedX);
-  }, [isSliding, isConfirmed, containerWidth]);
+  }, [isSliding, isConfirmed, containerWidth, isRtl]);
 
   const triggerConfirm = useCallback(() => {
     setIsConfirmed(true);
@@ -65,7 +72,9 @@ export function SlideToConfirm({ onConfirm, label }: SlideToConfirmProps) {
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (isConfirmed) return;
 
-    if (e.key === 'ArrowRight') {
+    // Forward key follows the slide direction (ArrowRight LTR, ArrowLeft RTL).
+    const forwardKey = isRtl ? 'ArrowLeft' : 'ArrowRight';
+    if (e.key === forwardKey) {
       e.preventDefault();
       if (containerRef.current && containerWidth === 0) {
         setContainerWidth(containerRef.current.offsetWidth);
@@ -87,7 +96,7 @@ export function SlideToConfirm({ onConfirm, label }: SlideToConfirmProps) {
         triggerConfirm();
       }
     }
-  }, [isConfirmed, containerWidth, sliderX, progress, triggerConfirm]);
+  }, [isConfirmed, containerWidth, sliderX, progress, triggerConfirm, isRtl]);
 
   return (
     <div>
@@ -111,7 +120,8 @@ export function SlideToConfirm({ onConfirm, label }: SlideToConfirmProps) {
         onFocus={() => setIsFocused(true)}
         onBlur={() => setIsFocused(false)}
       >
-        {/* Background text / track */}
+        {/* Background text / track — chevrons point ALONG the slide
+            direction (0.6.168: in RTL they pointed back into the label). */}
         <div className="absolute inset-0 flex items-center justify-center">
           {!isConfirmed ? (
             <div className="flex items-center gap-2">
@@ -119,12 +129,12 @@ export function SlideToConfirm({ onConfirm, label }: SlideToConfirmProps) {
                 animate={{ x: [-2, 2, -2] }}
                 transition={{ duration: 1.5, repeat: Infinity, ease: 'easeInOut' }}
               >
-                <ChevronRight className="h-5 w-5 text-white/60" />
+                {isRtl ? <ChevronLeft className="h-5 w-5 text-white/60" /> : <ChevronRight className="h-5 w-5 text-white/60" />}
               </motion.div>
               <span className="text-sm font-semibold text-white/70">
                 {label || t('slideToConfirm') || 'Slide to confirm'}
               </span>
-              <ChevronRight className="h-5 w-5 text-white/60" />
+              {isRtl ? <ChevronLeft className="h-5 w-5 text-white/60" /> : <ChevronRight className="h-5 w-5 text-white/60" />}
             </div>
           ) : (
             <div className="flex items-center gap-2">
@@ -145,10 +155,11 @@ export function SlideToConfirm({ onConfirm, label }: SlideToConfirmProps) {
           />
         )}
 
-        {/* Slider thumb */}
+        {/* Slider thumb — the magnitude is signed ONCE here: negative X in
+            RTL moves the thumb toward the physical end (left) edge. */}
         <motion.div
           className="absolute top-1 start-1 h-10 w-10 sm:h-12 sm:w-12 rounded-xl bg-white dark:bg-gray-900 shadow-lg flex items-center justify-center cursor-grab active:cursor-grabbing z-10"
-          animate={{ x: sliderX }}
+          animate={{ x: isRtl ? -sliderX : sliderX }}
           transition={isSliding ? { type: 'tween', duration: 0 } : { type: 'spring', stiffness: 400, damping: 30 }}
           style={{ touchAction: 'none' }}
         >

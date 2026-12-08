@@ -721,6 +721,14 @@ async function checkQueueIssuanceGates(agencyId) {
   }).catch(() => null)
   if (!agency) return null // unknown agency — the route's own 404/403 paths apply
 
+  // 0.6.168 FIX — FUNCTION-SCOPE anchor: the queue-full gate at the bottom of
+  // this function reads `effectiveMaxActiveReservations` OUTSIDE the plan
+  // block below. Declaring it inside the block (`let`, 0.6.166) threw
+  // ReferenceError on EVERY fall-through issuance → HTTP 500 on all desktop
+  // ticket creation (field: launch self-test "فشل إنشاء الطابور (HTTP 500)").
+  // null → queue-full gate keeps the agency row.
+  let effectiveMaxActiveReservations = null
+
   // ── 0.6.163 — PLAN ENFORCEMENT (offline parity with the cloud walk-in
   // route, apps/api/src/routes/agency.ts): issuance used to run with NO
   // subscription checks — a dormant or FREE-tier desktop could issue tickets
@@ -746,7 +754,7 @@ async function checkQueueIssuanceGates(agencyId) {
     const ent = entStore ? entStore.resolveEffectiveEntitlement(null, agencyId) : { source: 'db-fallback', payload: null }
 
     let status, expiryOk, dormantOpsAllowed, walkInAllowed, monthlyCap
-    let effectiveMaxActiveReservations = null // null → queue-full gate keeps the agency row
+    // (effectiveMaxActiveReservations lives at FUNCTION scope — see 0.6.168 FIX above.)
 
     // ── 0.6.167 — PLAN-INTEGRITY SEAL (db-fallback hardening): a synced device
     // ALWAYS carries a seal row (written after every pull + the initial
@@ -832,7 +840,14 @@ async function checkQueueIssuanceGates(agencyId) {
       // fallback for rows synced before the column existed. The walk-in switch
       // + monthly cap checks below still bound whatever the plan grants.
       dormantOpsAllowed = !!planRow && (planRow.dormantOperations === true || planRow.name === 'FREE')
-      walkInAllowed = !!planRow && planRow.walkInReservation !== false
+      // 0.6.168 FIX — walk-in must FAIL OPEN when no plan row exists locally
+      // (the documented fail-open convention: "a missing catalog must never
+      // brick a working agency"). The 0.6.166 rewrite (`!!planRow && …`)
+      // inverted it: a device with NO synced plan catalog got walkInAllowed
+      // = false → every walk-in 402'd (fresh install / catalog-less device).
+      // 0.6.164/0.6.165 semantics restored: only an EXISTING plan row with an
+      // explicit walkInReservation === false blocks walk-in.
+      walkInAllowed = planRow ? planRow.walkInReservation !== false : true
       monthlyCap = planRow ? Number(planRow.monthlyTicketsCap) : -1
       // effectiveMaxActiveReservations stays null → queue-full keeps the agency row
     }

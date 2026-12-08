@@ -253,6 +253,7 @@ export function CustomerProfile() {
             if (!IN_APP_PAYMENTS_ENABLED) return;
             setSmsBuyPackId(packId);
           }}
+          lang={lang}
           t={t}
         />
 

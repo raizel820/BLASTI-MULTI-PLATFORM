@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, type Variants } from 'framer-motion';
 import { useAppStore } from '@/store/use-app-store';
 import { useLanguage } from '@/hooks/use-language'
 import { type TranslationKeys } from '@/i18n';;
@@ -53,7 +53,7 @@ interface CurrentlyServing {
 
 // ─── Pulse Animation Keyframes ─────────────────────────────────────────────
 
-const pulseGlow = {
+const pulseGlow: Variants = {
   initial: { scale: 1, opacity: 1 },
   animate: {
     scale: [1, 1.05, 1],
@@ -61,16 +61,16 @@ const pulseGlow = {
     transition: {
       duration: 2,
       repeat: Infinity,
-      ease: 'easeInOut',
+      ease: 'easeInOut' as const,
     },
   },
 };
 
-const newTicketPulse = {
+const newTicketPulse: Variants = {
   initial: { scale: 1 },
   animate: {
     scale: [1, 1.15, 1.08, 1.15, 1],
-    transition: { duration: 0.8, ease: 'easeOut' },
+    transition: { duration: 0.8, ease: 'easeOut' as const },
   },
 };
 
@@ -801,9 +801,21 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
               {/* Glow effect behind the number */}
               <div className="absolute inset-0 blur-3xl bg-emerald-500/20 rounded-full scale-150" />
 
+              {/* 0.6.168 — length-aware hero sizing. The old fixed
+                  min(40vw,180px) rendered a 4-glyph ticket ("A024") ~400px
+                  wide on a 412px viewport — both edges clipped off-screen
+                  (field screenshot). Scale by glyph count so ANY ticket
+                  number fits inside the px-4 hero; max-w-full + the parent's
+                  overflow-hidden (0.6.163) keep pathological values safe. */}
               <span
-                className="relative text-[min(40vw,180px)] font-black leading-none select-none"
+                className="relative font-black leading-none select-none max-w-full whitespace-nowrap"
                 style={{
+                  fontSize: (() => {
+                    const n = (displayNumber || '—').replace(/\s+/g, '').length
+                    const vw = n >= 5 ? 17 : n === 4 ? 23 : n === 3 ? 31 : 40
+                    const px = n >= 5 ? 76 : n === 4 ? 100 : n === 3 ? 136 : 180
+                    return `min(${vw}vw, ${px}px)`
+                  })(),
                   background: 'linear-gradient(135deg, #10b981 0%, #14b8a6 30%, #06b6d4 70%, #10b981 100%)',
                   backgroundSize: '200% 200%',
                   WebkitBackgroundClip: 'text',
@@ -825,8 +837,14 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
             animate={{ opacity: 1, y: 0 }}
             className="mt-3 text-center"
           >
+            {/* 0.6.168 — the backend stores the LITERAL string 'Anonymous'
+                for nameless joins (kiosk/online — see device-kiosk.tsx notes).
+                It used to render raw on every locale; treat it as absent so
+                the localized walk-in label (دخول مباشر / Walk-in) shows. */}
             <p className="text-white/80 text-sm font-semibold">
-              {currentlyServing.customerName || (t('walkIn') || 'Walk-in')}
+              {currentlyServing.customerName && currentlyServing.customerName !== 'Anonymous'
+                ? currentlyServing.customerName
+                : (t('walkIn') || 'Walk-in')}
             </p>
             {currentlyServing.serviceName && (
               <p className="text-emerald-400/60 text-xs mt-0.5">
