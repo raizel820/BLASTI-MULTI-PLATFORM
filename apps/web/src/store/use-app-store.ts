@@ -128,6 +128,13 @@ export type ViewName =
   // Public + role-agnostic like invoice-verify: SEO links and shared URLs
   // must open for anonymous visitors.
   | 'category-landing'
+  // Public legal pages (#/legal/privacy, #/legal/terms and the unlisted
+  // #/legal/delete-account) — the dedicated, anonymous-accessible Privacy
+  // Policy and User Agreements pages reached from the home page's legal
+  // section + footer, plus the account-deletion instructions page whose
+  // link is shared from the admin Legal & Agreements console only. Public +
+  // role-agnostic like category-landing; the kind rides the hash tail.
+  | 'public-legal'
   // 0.6.159 — the modern design showcase page. The home page is the CLASSIC
   // homepage ('landing' renders it); this page is reached ONLY through the
   // home header's Explore dropdown. Public like 'landing'.
@@ -398,6 +405,10 @@ const viewHashMap: Record<ViewName, string> = {
   // #/invoice/verify/<token>. parseHashToView prefix-matches; the
   // updateHashForView guard below keeps the slug across setView calls.
   'category-landing': '#/category',
+  // Public legal pages — base hash; the kind rides the tail (#/legal/privacy,
+  // #/legal/terms, #/legal/delete-account), preserved by the
+  // updateHashForView guard below.
+  'public-legal': '#/legal',
   // 0.6.159 — modern design showcase page (exact hash, no tail to preserve).
   'landing-new': '#/landing-new',
   // Legacy alias — same component as 'landing'.
@@ -504,6 +515,14 @@ export function updateHashForView(view: ViewName): void {
     const current = window.location.hash || '';
     if (/^#\/category\/./.test(current)) hash = current;
   }
+  // Public legal pages carry their kind in the hash tail (#/legal/privacy,
+  // #/legal/terms). setView() rewrites the hash on every navigation; without
+  // this guard switching documents from inside the page would snap back to
+  // bare #/legal and lose the deep link.
+  if (view === 'public-legal') {
+    const current = window.location.hash || '';
+    if (/^#\/legal\/./.test(current)) hash = current;
+  }
   _suppressHashChange = true;
   window.location.hash = hash;
   setTimeout(() => { _suppressHashChange = false; }, 50);
@@ -523,6 +542,11 @@ export function parseHashToView(hash: string): ViewName | null {
   // survive sanitization: keep it in the raw hash and let the view read it
   // via parseCategorySlugFromHash().
   if (/^#\/category\//.test(hash)) return 'category-landing';
+
+  // Public legal pages — #/legal/privacy and #/legal/terms. The kind must
+  // survive sanitization: keep it in the raw hash and let the view read it
+  // via parseLegalKindFromHash().
+  if (/^#\/legal\//.test(hash)) return 'public-legal';
 
   // Handle #/kiosk/CODE deep link
   const kioskMatch = hash.match(/^#\/kiosk\/?(.*)$/);
@@ -571,6 +595,25 @@ export function parseInvoiceVerifyToken(hash: string): string | null {
 export function parseCategorySlugFromHash(hash: string): string | null {
   const match = hash.match(/^#\/category\/([a-z\-]+)/i);
   return match ? match[1].toLowerCase() : null;
+}
+
+/**
+ * The document kind shown by the public legal page (#/legal/<kind>).
+ * 'delete-account' is the account-deletion instructions page — INTENTIONALLY
+ * NOT listed on the home page legal section or the landing footer; its URL
+ * is managed and shared from the admin Legal & Agreements console
+ * (Google Play account-deletion disclosure).
+ */
+export type PublicLegalKind = 'privacy' | 'terms' | 'delete-account';
+
+/**
+ * Public legal pages — extract the document kind from a `#/legal/<kind>`
+ * hash. Returns null when the hash carries no recognizable kind (the view
+ * falls back to the Privacy Policy).
+ */
+export function parseLegalKindFromHash(hash: string): PublicLegalKind | null {
+  const match = hash.match(/^#\/legal\/(privacy|terms|delete-account)/i);
+  return match ? (match[1].toLowerCase() as PublicLegalKind) : null;
 }
 
 // Set view from hash
@@ -625,6 +668,9 @@ const VALID_VIEW_NAMES: Set<string> = new Set<string>([
   // 0.6.148 — public category landing pages (same rationale: must survive
   // persisted-state sanitization instead of bouncing anonymous visitors).
   'category-landing',
+  // Public legal pages (same rationale: must survive persisted-state
+  // sanitization instead of bouncing anonymous visitors).
+  'public-legal',
   // 0.6.159 — modern design showcase page (same public-view rationale).
   'landing-new',
   // Legacy alias of the classic home page (same public-view rationale).

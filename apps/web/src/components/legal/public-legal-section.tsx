@@ -1,101 +1,50 @@
 'use client'
 /**
- * PublicLegalSection (0.6.161) — the PUBLIC legal surface of the home page.
+ * PublicLegalSection (0.6.161, reworked) — the PUBLIC legal teaser of the
+ * home page.
  *
  * A "Privacy Policy & User Agreements" section rendered above the landing
  * footer, fed by the unauthenticated GET /api/legal-documents endpoint —
  * the exact active documents recorded in the admin Legal & Agreements
  * console (same versions the proof-of-consent ledger references).
  *
- * - Two cards: the Privacy Policy and the User Agreements (Customer /
- *   Agency Owner / Staff), each opening the shared document-viewer dialog.
- * - The landing footer's Legal column opens the same viewer through the
- *   `blasti:open-legal-doc` CustomEvent (docType in `detail`).
- * - Failure-tolerant by design: the landing page must NEVER break because
- *   the API is unreachable — the section degrades to a quiet retry row.
+ * Two cards: the Privacy Policy and the User Agreements (Customer /
+ * Agency Owner / Staff). Every entry NAVIGATES to the dedicated public
+ * legal pages (#/legal/privacy, #/legal/terms) — the full-screen readers
+ * with their own deep links (see public-legal-page.tsx) — instead of the
+ * old in-section dialog.
+ *
+ * Failure-tolerant by design: the landing page must NEVER break because
+ * the API is unreachable — the section degrades to a quiet retry row.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { useAppStore } from '@/store/use-app-store';
 import { useLanguage } from '@/hooks/use-language';
-import { type TranslationKeys } from '@/i18n';
-import { apiFetch } from '@/lib/api-fetch';
+import type { PublicLegalKind } from '@/store/use-app-store';
+import {
+  fetchPublicLegalDocs,
+  formatLegalDate,
+  AGREEMENT_DOC_TYPES,
+  DOC_TYPE_LABEL_KEY,
+  type PublicLegalDocument,
+} from './public-legal-data';
 import { motion } from 'framer-motion';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { Badge } from '@/components/ui/badge';
 import { AlertCircle, FileText, RefreshCw, Scale, Shield } from 'lucide-react';
 
-interface LegalDocument {
-  docType: string;
-  version: number;
-  title: string;
-  content: string;
-  effectiveDate: string;
-  updatedAt: string;
-}
-
-/** i18n label per docType (fallback when the API title is missing). */
-const DOC_TYPE_LABEL_KEY: Record<string, TranslationKeys> = {
-  AGREEMENT_CUSTOMER: 'adminLegalDocCustomer',
-  AGREEMENT_AGENCY_OWNER: 'adminLegalDocOwner',
-  AGREEMENT_STAFF: 'adminLegalDocStaff',
-  PRIVACY_POLICY: 'privacyPolicy',
-};
-
-const AGREEMENT_DOC_TYPES = ['AGREEMENT_CUSTOMER', 'AGREEMENT_AGENCY_OWNER', 'AGREEMENT_STAFF'];
-
-/** Footer links dispatch this to open the viewer without prop plumbing. */
-export const OPEN_LEGAL_DOC_EVENT = 'blasti:open-legal-doc';
-
-/** Module-level per-lang cache — success responses only (same as legal-consent). */
-const publicLegalCache = new Map<string, LegalDocument[]>();
-
-/** Locale-aware date formatting with a raw-string fallback (ar/fr/en). */
-function formatLegalDate(value: string | undefined, lang: string): string {
-  if (!value) return '';
-  try {
-    return new Date(value).toLocaleDateString(
-      lang === 'ar' ? 'ar-DZ' : lang === 'fr' ? 'fr-FR' : 'en-GB',
-      { dateStyle: 'medium' },
-    );
-  } catch {
-    return value;
-  }
-}
-
 export function PublicLegalSection() {
   const { t, lang } = useLanguage();
+  const setView = useAppStore((s) => s.setView);
 
-  const [docs, setDocs] = useState<LegalDocument[]>([]);
+  const [docs, setDocs] = useState<PublicLegalDocument[]>([]);
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
-
-  // Document viewer dialog (null = closed).
-  const [viewerDoc, setViewerDoc] = useState<LegalDocument | null>(null);
 
   const loadDocs = useCallback(async () => {
     setLoadState('loading');
-    // 1) cache hit (same lang, non-empty list) — no network round-trip.
-    const cached = publicLegalCache.get(lang);
-    if (cached && cached.length) {
-      setDocs(cached);
-      setLoadState('ready');
-      return;
-    }
-    // 2) network fetch — apiFetch never throws, so treat !ok as failure.
     try {
-      const res = await apiFetch('/api/legal-documents?lang=' + encodeURIComponent(lang));
-      if (!res.ok) throw new Error('legal-documents ' + res.status);
-      const data = await res.json();
-      const list: LegalDocument[] = Array.isArray(data?.documents) ? data.documents : [];
-      if (!list.length) throw new Error('legal-documents empty');
-      publicLegalCache.set(lang, list);
+      const list = await fetchPublicLegalDocs(lang);
       setDocs(list);
       setLoadState('ready');
     } catch {
@@ -109,41 +58,20 @@ export function PublicLegalSection() {
     loadDocs();
   }, [loadDocs]);
 
-  // Footer links (and any other surface) can open the viewer by docType.
-  useEffect(() => {
-    const onOpen = (e: Event) => {
-      const detail = (e as CustomEvent<{ docType?: string }>).detail;
-      const docType = detail?.docType;
-      if (!docType) return;
-      setDocs((current) => {
-        const target = current.find((d) => d.docType === docType);
-        if (target) setViewerDoc(target);
-        return current;
-      });
-    };
-    window.addEventListener(OPEN_LEGAL_DOC_EVENT, onOpen);
-    return () => window.removeEventListener(OPEN_LEGAL_DOC_EVENT, onOpen);
-  }, []);
-
-  // Keep the viewer doc in sync when the language refetch lands while open.
-  const viewerDocTypeRef = useRef<string | null>(null);
-  useEffect(() => {
-    viewerDocTypeRef.current = viewerDoc?.docType ?? null;
-  }, [viewerDoc]);
-  useEffect(() => {
-    if (!viewerDocTypeRef.current) return;
-    const fresh = docs.find((d) => d.docType === viewerDocTypeRef.current);
-    if (fresh) setViewerDoc(fresh);
-  }, [docs]);
+  // Open the dedicated public legal page: hash FIRST so the kind survives
+  // setView's updateHashForView tail guard, then the view switch — same
+  // pattern as the category landings.
+  const openLegalPage = useCallback((kind: PublicLegalKind) => {
+    window.location.hash = `#/legal/${kind}`;
+    setView('public-legal');
+  }, [setView]);
 
   const privacyDoc = docs.find((d) => d.docType === 'PRIVACY_POLICY') ?? null;
   const agreementDocs = AGREEMENT_DOC_TYPES
     .map((type) => docs.find((d) => d.docType === type))
-    .filter((d): d is LegalDocument => Boolean(d));
+    .filter((d): d is PublicLegalDocument => Boolean(d));
 
-  const viewerArabic = viewerDoc ? /[\u0600-\u06FF]/.test(viewerDoc.content) : false;
-
-  const docLabel = (doc: LegalDocument): string => {
+  const docLabel = (doc: PublicLegalDocument): string => {
     if (doc.title) return doc.title;
     const key = DOC_TYPE_LABEL_KEY[doc.docType];
     return key ? t(key) : doc.docType;
@@ -239,7 +167,7 @@ export function PublicLegalSection() {
                       {t('publicLegalPrivacyDesc')}
                     </p>
                     <Button
-                      onClick={() => setViewerDoc(privacyDoc)}
+                      onClick={() => openLegalPage('privacy')}
                       className="w-full gap-2 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white border-0"
                     >
                       <FileText className="h-4 w-4" />
@@ -273,7 +201,7 @@ export function PublicLegalSection() {
                       {agreementDocs.map((doc) => (
                         <button
                           key={doc.docType}
-                          onClick={() => setViewerDoc(doc)}
+                          onClick={() => openLegalPage('terms')}
                           className="w-full flex items-center justify-between gap-3 rounded-xl border border-emerald-100 dark:border-emerald-900/40 bg-emerald-50/60 dark:bg-emerald-950/30 px-4 py-3 text-start hover:bg-emerald-100/70 dark:hover:bg-emerald-900/40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
                         >
                           <span className="min-w-0 flex-1">
@@ -294,32 +222,6 @@ export function PublicLegalSection() {
           </div>
         )}
       </div>
-
-      {/* ─── Document viewer (shared with the footer links) ────────── */}
-      <Dialog open={Boolean(viewerDoc)} onOpenChange={(open) => { if (!open) setViewerDoc(null); }}>
-        <DialogContent className="max-w-2xl">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 pe-6">
-              <FileText className="h-5 w-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-              <span className="truncate">{viewerDoc ? docLabel(viewerDoc) : ''}</span>
-            </DialogTitle>
-            {viewerDoc && (
-              <DialogDescription>
-                {t('legalConsentVersion')} {viewerDoc.version}
-                {viewerDoc.effectiveDate ? ` · ${t('legalConsentEffective')} ${formatLegalDate(viewerDoc.effectiveDate, lang)}` : ''}
-              </DialogDescription>
-            )}
-          </DialogHeader>
-          <ScrollArea className="max-h-[60vh] rounded-md border">
-            <div
-              dir={viewerArabic ? 'rtl' : 'ltr'}
-              className="whitespace-pre-wrap text-sm leading-relaxed p-4"
-            >
-              {viewerDoc?.content}
-            </div>
-          </ScrollArea>
-        </DialogContent>
-      </Dialog>
     </section>
   );
 }

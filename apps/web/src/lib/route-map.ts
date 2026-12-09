@@ -61,6 +61,9 @@ export const viewToUrl: Record<ViewName, string> = {
   // 0.6.148 — public category landing pages (hash-only view, no filesystem
   // route): the slug rides the hash tail (#/category/lawyers).
   'category-landing': '/category',
+  // Public legal pages (hash-only view, no filesystem route): the doc kind
+  // rides the hash tail (#/legal/privacy, #/legal/terms).
+  'public-legal': '/legal',
   // 0.6.159 — modern design showcase page (hash-only view, reached ONLY
   // through the home header's Explore dropdown).
   'landing-new': '/landing-new',
@@ -169,6 +172,8 @@ export function getAllowedRolesForView(view: ViewName): Array<'CUSTOMER' | 'AGEN
   if (view === 'landing' || view === 'login' || view === 'register'
     // 0.6.148 — public category landings are anonymous-first, like invoice-verify.
     || view === 'category-landing'
+    // Public legal pages — anonymous-first, like category-landing.
+    || view === 'public-legal'
     // 0.6.159 — modern design showcase page (public, like the home page).
     || view === 'landing-new'
     // Legacy alias of the classic home page.

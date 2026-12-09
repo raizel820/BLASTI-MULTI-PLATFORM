@@ -48,14 +48,19 @@ import {
 } from '@/components/ui/collapsible';
 import {
   BookOpen,
+  Check,
   ChevronDown,
+  Copy,
   Download,
+  ExternalLink,
   Eye,
   FileText,
   History,
+  Link2,
   Loader2,
   Pencil,
   Scale,
+  UserX,
 } from 'lucide-react';
 
 interface LegalDocument {
@@ -151,6 +156,9 @@ export function AdminLegalManager() {
   const [consentsTotal, setConsentsTotal] = useState(0);
   const [ledgerLoading, setLedgerLoading] = useState(false);
   const [ledgerLoaded, setLedgerLoaded] = useState(false);
+  // Public-page share links (Legal & Agreements is the ONLY discovery surface
+  // for the unlisted account-deletion page — #/legal/delete-account).
+  const [copiedLink, setCopiedLink] = useState<string | null>(null);
 
   // ── data loading ──
   const loadDocuments = useCallback(async () => {
@@ -412,6 +420,43 @@ export function AdminLegalManager() {
     }
   };
 
+  // ── Public-page share links ──
+  // Legal & Agreements is the ONLY discovery surface for the unlisted
+  // account-deletion page (#/legal/delete-account): its permanent URL is
+  // copied/shared from here when a user (or the Play Console Data Safety
+  // form) needs it. Privacy/terms are also listed here for convenience.
+  const publicLegalLinks: Array<{ key: string; hash: string; label: string; unlisted?: boolean }> = [
+    { key: 'privacy', hash: '#/legal/privacy', label: t('privacyPolicy') },
+    { key: 'terms', hash: '#/legal/terms', label: t('legalUserAgreement') },
+    { key: 'delete-account', hash: '#/legal/delete-account', label: t('deleteAccount'), unlisted: true },
+  ];
+
+  const fullLinkUrl = (hash: string): string =>
+    `${window.location.origin}${window.location.pathname}${hash}`;
+
+  const copyPublicLink = async (key: string, hash: string) => {
+    try {
+      const url = fullLinkUrl(hash);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = url;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedLink(key);
+      toast.success(t('adminLegalPublicLinksCopied'));
+      setTimeout(() => setCopiedLink((cur) => (cur === key ? null : cur)), 2000);
+    } catch {
+      toast.error(t('copyFailed'));
+    }
+  };
+
   const renderVersionRow = (v: LegalDocument) => (
     <div key={v.id} className="space-y-2 rounded-md border p-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -460,6 +505,88 @@ export function AdminLegalManager() {
           {t('adminLegalConsentsTotal')}: {consentsRecorded ?? '—'}
         </Badge>
       </div>
+
+      {/* ── PUBLIC PAGE LINKS ──
+          Permanent shareable URLs for the public legal readers. The
+          account-deletion page is INTENTIONALLY absent from the home page's
+          legal section — this card is where its link is managed and shared. */}
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base flex items-center gap-2">
+            <Link2 className="h-4 w-4 text-emerald-600" />
+            {t('adminLegalPublicLinksTitle')}
+          </CardTitle>
+          <p className="text-sm text-muted-foreground">{t('adminLegalPublicLinksDesc')}</p>
+        </CardHeader>
+        <CardContent className="space-y-2 pt-0">
+          {publicLegalLinks.map((l) => (
+            <div
+              key={l.key}
+              className={cn(
+                'flex flex-col gap-2 rounded-lg border p-3 sm:flex-row sm:items-center',
+                l.unlisted && 'border-red-200 dark:border-red-900/60 bg-red-50/40 dark:bg-red-950/20',
+              )}
+            >
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                <div
+                  className={cn(
+                    'mt-0.5 h-8 w-8 shrink-0 rounded-lg flex items-center justify-center',
+                    l.key === 'delete-account'
+                      ? 'bg-red-100 dark:bg-red-900/40 text-red-600 dark:text-red-400'
+                      : 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300',
+                  )}
+                >
+                  {l.key === 'privacy' ? (
+                    <Scale className="h-4 w-4" />
+                  ) : l.key === 'terms' ? (
+                    <FileText className="h-4 w-4" />
+                  ) : (
+                    <UserX className="h-4 w-4" />
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <span className="text-sm font-medium">{l.label}</span>
+                  {l.unlisted && (
+                    <p className="text-[11px] leading-4 text-red-600 dark:text-red-400 mt-0.5">
+                      {t('adminLegalDeleteLinkNote')}
+                    </p>
+                  )}
+                  <p
+                    className="text-xs text-muted-foreground font-mono truncate mt-0.5"
+                    dir="ltr"
+                  >
+                    {fullLinkUrl(l.hash)}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => copyPublicLink(l.key, l.hash)}
+                  className="gap-1.5"
+                >
+                  {copiedLink === l.key ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-600" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  {copiedLink === l.key ? t('adminLegalPublicLinksCopied') : t('copy')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => window.open(fullLinkUrl(l.hash), '_blank')}
+                  className="gap-1.5"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  {t('open')}
+                </Button>
+              </div>
+            </div>
+          ))}
+        </CardContent>
+      </Card>
 
       <Tabs value={tab} onValueChange={handleTabChange} className="w-full">
         <TabsList>

@@ -22,9 +22,10 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { DownloadSection } from '@/components/platform/download-section';
 // 0.6.161 — public Privacy Policy & User Agreements section (fed by the
-// public /api/legal-documents endpoint) + footer legal links that open the
-// same document viewer via the blasti:open-legal-doc event.
-import { PublicLegalSection, OPEN_LEGAL_DOC_EVENT } from '@/components/legal/public-legal-section';
+// public /api/legal-documents endpoint). Reworked: the footer Legal column
+// now NAVIGATES to the dedicated public legal pages (#/legal/privacy,
+// #/legal/terms) instead of opening the old in-section dialog.
+import { PublicLegalSection } from '@/components/legal/public-legal-section';
 // Download CTA with the REAL published installers (OS picker dropdown)
 import { DownloadAppButton } from '@/components/platform/download-app-button';
 import { motion, useInView, AnimatePresence, MotionConfig } from 'framer-motion';
@@ -392,6 +393,14 @@ export function LandingClassic() {
   const openNewDesign = useCallback(() => {
     window.location.hash = '#/landing-new';
     setView('landing-new');
+  }, [setView]);
+
+  // Public legal pages — hash FIRST so the kind survives setView's
+  // updateHashForView tail guard, then the view switch renders
+  // PublicLegalPage, which reads the kind from the hash.
+  const openLegalPage = useCallback((kind: 'privacy' | 'terms') => {
+    window.location.hash = `#/legal/${kind}`;
+    setView('public-legal');
   }, [setView]);
 
   const features = [
@@ -1598,18 +1607,18 @@ export function LandingClassic() {
                   <p className="text-xs text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer transition-colors">{t('language')}</p>
                 </div>
               </div>
-              {/* 0.6.161 — Legal column: opens the public document viewer */}
+              {/* Legal column — navigates to the dedicated public legal pages */}
               <div className="col-span-2 md:col-span-1">
                 <h4 className="text-xs font-semibold text-foreground mb-3 uppercase tracking-wider">{t('publicLegalSectionLabel')}</h4>
                 <div className="space-y-2">
                   <p
-                    onClick={() => window.dispatchEvent(new CustomEvent(OPEN_LEGAL_DOC_EVENT, { detail: { docType: 'PRIVACY_POLICY' } }))}
+                    onClick={() => openLegalPage('privacy')}
                     className="text-xs text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer transition-colors"
                   >
                     {t('privacyPolicy')}
                   </p>
                   <p
-                    onClick={() => window.dispatchEvent(new CustomEvent(OPEN_LEGAL_DOC_EVENT, { detail: { docType: 'AGREEMENT_CUSTOMER' } }))}
+                    onClick={() => openLegalPage('terms')}
                     className="text-xs text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer transition-colors"
                   >
                     {t('legalUserAgreement')}

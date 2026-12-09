@@ -376,7 +376,20 @@ export type TranslationKeys = ArTranslationKeys
   | 'activateFreePlan' | 'freePlanActivated' | 'freePlanInstantNote'
   | 'noUpgradesForPlan' | 'noDowngradesForPlan' | 'noOtherPlans'
   // 0.6.171 — play edition (Google Play) read-only payment note
-  | 'playPaymentsNote';
+  | 'playPaymentsNote'
+  // 0.6.171 — dedicated public legal pages (#/legal/privacy, #/legal/terms)
+  | 'publicLegalPageBackHome' | 'publicLegalPageHint' | 'publicLegalAgreementTabs'
+  // Public account-deletion instructions page (#/legal/delete-account —
+  // unlisted; link shared from the admin Legal & Agreements console)
+  | 'deleteAccountHowTitle' | 'deleteAccountHowIntro' | 'deleteAccountHowStepsTitle'
+  | 'deleteAccountHowStep1' | 'deleteAccountHowStep2' | 'deleteAccountHowStep3'
+  | 'deleteAccountHowStep4' | 'deleteAccountHowStep5'
+  | 'deleteAccountWhatTitle' | 'deleteAccountWhat1' | 'deleteAccountWhat2'
+  | 'deleteAccountWhat3' | 'deleteAccountWhat4'
+  | 'deleteAccountNoAccessTitle' | 'deleteAccountNoAccessDesc'
+  | 'deleteAccountRetentionNote'
+  | 'adminLegalPublicLinksTitle' | 'adminLegalPublicLinksDesc'
+  | 'adminLegalPublicLinksCopied' | 'adminLegalDeleteLinkNote';
 
 export type Language = 'ar' | 'fr' | 'en';
 

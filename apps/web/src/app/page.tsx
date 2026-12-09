@@ -5,7 +5,7 @@ import { useEffect, useState, Suspense, memo, useCallback, useRef } from 'react'
 // (a failed/hanging chunk can no longer black-screen a view), plus idle-time
 // warming of the chunks the current role is most likely to open next.
 import { lazyNamed, warmViews } from '@/lib/lazy-view';
-import { useAppStore, updateDocumentDirection } from '@/store/use-app-store';
+import { useAppStore, updateDocumentDirection, parseLegalKindFromHash } from '@/store/use-app-store';
 import { useLanguage } from '@/hooks/use-language';
 import { isRTL, type Language } from '@/i18n';
 import { getProxiedUrl } from '@/lib/utils';
@@ -43,6 +43,10 @@ const LandingNew = lazyNamed(() => import('@/components/landing/landing-new'), '
 const LandingClassic = lazyNamed(() => import('@/components/landing/landing-classic'), 'LandingClassic');
 // 0.6.148 — public per-category marketing landing pages (#/category/<slug>)
 const CategoryLanding = lazyNamed(() => import('@/components/landing/category-landing'), 'CategoryLanding');
+// Public legal pages (#/legal/privacy, #/legal/terms) — dedicated anonymous
+// Privacy Policy / User Agreements readers linked from the home page's
+// legal section + footer.
+const PublicLegalPage = lazyNamed(() => import('@/components/legal/public-legal-page'), 'PublicLegalPage');
 // 0.6.48 — ONE unified login for every platform and account type (no role
 // tabs; the server auto-detects the account). The component adapts its layout
 // to the REAL app shell (Electron split-screen / Capacitor touch / web card).
@@ -557,6 +561,11 @@ const ViewRouter = memo(function ViewRouter() {
             // from the homepage header dropdown + shared SEO links).
             case 'category-landing':
               return <CategoryLanding />;
+            // Public legal pages — anonymous Privacy Policy / User Agreement
+            // readers (NO role gate: footer links + shared deep links land
+            // here with or without a session).
+            case 'public-legal':
+              return <PublicLegalPage />;
             default:
               return <LandingNew />;
           }
@@ -960,6 +969,12 @@ export default function Home() {
       // Task 5 (0.6.53): Billing Manager — merged transactions/invoices/legal view.
       'admin-billing-manager': t('billingManager') + ' - BLASTI',
       'invoice-verify': t('billingScannerTitle') + ' - BLASTI',
+      // Public legal pages — title follows the hash-tail document kind.
+      'public-legal': (parseLegalKindFromHash(window.location.hash) === 'terms'
+        ? t('legalUserAgreement')
+        : parseLegalKindFromHash(window.location.hash) === 'delete-account'
+          ? t('deleteAccountHowTitle')
+          : t('privacyPolicy')) + ' - BLASTI',
       'admin-agencies': t('agencies') + ' - BLASTI',
       'admin-audit': t('auditLogs') + ' - BLASTI',
       'admin-legal': t('adminLegalTitle') + ' - BLASTI',
@@ -1139,6 +1154,9 @@ export default function Home() {
     // 0.6.148 — public category landing pages render full-screen without the
     // authed shell, for anonymous visitors AND logged-in users alike.
     || currentView === 'category-landing'
+    // Public legal pages render full-screen without the authed shell, for
+    // anonymous visitors AND logged-in users alike.
+    || currentView === 'public-legal'
     // 0.6.159 — the modern design showcase page is equally public (reached
     // only via the home header's Explore dropdown).
     || currentView === 'landing-new'
