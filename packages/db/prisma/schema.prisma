@@ -83,6 +83,14 @@ model User {
   /// the next login anywhere. This is what enforces "the same account
   /// cannot be opened on two devices" — the newest login always wins.
   activeSessionId        String?
+  /// 0.7.00 — PDP-MODE RE-ONBOARDING (Law 18-07/25-11). When the platform
+  /// Personal Data Protection Mode is DISABLED, every user must consent to
+  /// the NORMAL-mode terms and complete the profile fields the mode had
+  /// suppressed (server-side consent tracking). Timestamp of that consent;
+  /// null = never consented. Compared against the Config-stored
+  /// `platform.pdp.disableEpoch` (set at disable time) by the re-onboarding
+  /// gate: pending when pdpConsentAt is null OR older than the epoch.
+  pdpConsentAt            DateTime?
   createdAt               DateTime       @default(now())
   updatedAt               DateTime       @updatedAt
   ownedAgencies           Agency[]
@@ -801,6 +809,33 @@ model QueueSettings {
   openedAt             DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
   agency               Agency    @relation(fields: [agencyId], references: [id])
+}
+
+/// ETA Engine v2.0 §2 — learned service-duration statistics per
+/// (agency, service[, staff]) tier. EWMA/log-space/ring-buffer snapshots are
+/// persisted as JSON by the recorder (apps/api/src/lib/duration-stats.ts,
+/// recordServiceCompletion) and consumed by the ETA engine to predict
+/// remaining waits. staffId-null rows are the service baseline tier.
+/// RESTORED in 0.7.00: the model had been lost from the schema in a past
+/// regeneration, which silently disabled the entire cloud ETA learning
+/// pipeline (recordServiceCompletion was dead code) AND the desktop offline
+/// learner (raw-SQL table missing). Do not remove without re-wiring both.
+model ServiceDurationStats {
+  id              String   @id @default(cuid())
+  agencyId        String
+  serviceId       String
+  staffId         String?
+  ewmaMeanMinutes Float    @default(0)
+  logMean         Float    @default(0)
+  logStd          Float    @default(0)
+  sampleCount     Int      @default(0)
+  excludedCount   Int      @default(0)
+  ringBuffer      String   @default("[]")
+  slotStats       String   @default("{}")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([agencyId, serviceId, staffId])
 }
 
 model Reservation {

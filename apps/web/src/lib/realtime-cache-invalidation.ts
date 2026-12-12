@@ -76,10 +76,14 @@ export function handleRealtimeCacheEvent(event: string): void {
     // instead of instantly. Deleting outright forces the very next fetch
     // (realtime handler refetch or poll tick) to a REAL network round-trip
     // that lands new data in the caller's setState.
+    // 0.7.00 (audit R2): agency:/staff:/payment:* edits landed only on the
+    // next 10-30s poll for the same reason — hard-invalidate them too.
     const hard = event.startsWith('queue:')
       || event.startsWith('reservation:')
       || event.startsWith('notification:')
-      || event === 'payment:completed';
+      || event.startsWith('agency:')
+      || event.startsWith('staff:')
+      || event.startsWith('payment:');
     apiClient.invalidatePrefixes(prefixes, { hard });
   })();
 }

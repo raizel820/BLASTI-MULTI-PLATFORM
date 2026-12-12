@@ -41,7 +41,7 @@
 		}
 	},
 	"android": {
-		"allowMixedContent": true,
+		"allowMixedContent": false,
 		"backgroundColor": "#10b981"
 	},
 	"ios": {

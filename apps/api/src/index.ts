@@ -71,6 +71,10 @@ const API_VERSION = (
 // ─── Route Modules ──────────────────────────────────────────────────────────
 
 import { authRoutes } from './routes/auth'
+// 0.7.00 — public no-auth account deletion flow (Law 18-07 erasure right).
+import { default as accountDeletionRoutes } from './routes/account-deletion'
+// 0.7.00 — Personal Data Protection Mode (Law 18-07/25-11, server-enforced).
+import { default as pdpModeRoutes } from './routes/pdp-mode'
 // 0.6.148 — public boot-stall ingest (stuck-loading reports from stuck, and
 // therefore UNAUTHENTICATED, web clients) + SUPER_ADMIN forensics read.
 import { diagnosticsRoutes } from './routes/diagnostics'
@@ -867,6 +871,8 @@ app.get('/stats', (c) => {
 // ─── API Routes ────────────────────────────────────────────────────────────
 
 app.route('/api/auth', authRoutes)
+app.route('/api/account-deletion', accountDeletionRoutes)
+app.route('/api/pdp-mode', pdpModeRoutes)
 app.route('/api/agency', agencyRoutes)
 app.route('/api/admin', adminRoutes)
 app.route('/api/admin/providers', adminProviderRoutes)
@@ -1106,10 +1112,19 @@ function broadcastEvent(event: Record<string, unknown>): number {
     // SAME shape the /device-status poll returns for pairingRequests, sent
     // FLAT so the kiosk handles both channels with one code path.
     const data = (event.data && typeof event.data === 'object' ? event.data : {}) as Record<string, unknown>
+    // 0.7.00 SECURITY (audit D1): the pairing-wait rooms are joined WITHOUT
+    // authentication (pre-pairing devices have no token yet) — broadcasting
+    // the raw deviceToken into them let any unauthenticated client harvest
+    // live pairing tokens. Strip ALL token fields from the broadcast; the
+    // device adopts its token through the authenticated accept-pairing flow.
+    const safeData: Record<string, unknown> = { ...data }
+    for (const tokenKey of ['deviceToken', 'device_token', 'token']) {
+      delete safeData[tokenKey]
+    }
     let recipients = 0
     for (const key of pairingWaitRoomKeys({ deviceId: data.deviceId, fingerprint: data.fingerprint })) {
       io.to(`pairing-wait:${key}`).emit('pairing-request', {
-        ...data,
+        ...safeData,
         sentAt: (typeof data.sentAt === 'string' && data.sentAt) || new Date().toISOString(),
       })
       const sockets = io.sockets.adapter.rooms.get(`pairing-wait:${key}`)
@@ -1782,8 +1797,25 @@ io.on('connection', async (socket) => {
   // PUBLIC rooms are keyed by the device's own identity (id + fingerprint)
   // and carry exactly one event type: 'pairing-request' (same payload the
   // poll returns). Sanitized so a payload can never craft a wildcard room.
+  // 0.7.00 SECURITY (audit D1): pairing-wait joins used to be free — an
+  // unauthenticated client could join ANY room and (before the token-strip
+  // above) harvest pairing tokens. Now: a joiner must present the EXACT
+  // fingerprint it waits for (knowledge of the announced fingerprint raises
+  // the bar) and joins are rate-limited per socket to blunt spam.
   socket.on('join:pairing-wait', (payload: unknown) => {
-    for (const key of pairingWaitRoomKeys(payload)) {
+    const keys = pairingWaitRoomKeys(payload)
+    if (keys.length === 0) return
+    const hasIdentity = !!(payload && typeof payload === 'object' &&
+      (String((payload as { fingerprint?: unknown }).fingerprint ?? '').trim() ||
+       String((payload as { deviceId?: unknown }).deviceId ?? '').trim()))
+    if (!hasIdentity) return
+    const joins = ((socket as any)._pairingWaitJoins ?? 0) as number
+    if (joins >= 20) {
+      console.warn(`[AUTH] Socket ${socket.id} exceeded pairing-wait join budget — rejected`)
+      return
+    }
+    ;(socket as any)._pairingWaitJoins = joins + 1
+    for (const key of keys) {
       socket.join(`pairing-wait:${key}`)
     }
   })
@@ -1797,9 +1829,10 @@ io.on('connection', async (socket) => {
   socket.on('join:device', async (token: string) => {
     if (!token || typeof token !== 'string') return
 
-    // Look up device by deviceToken
-    const device = await db.agencyDevice.findUnique({
-      where: { deviceToken: token },
+    // Look up device by deviceToken — 0.7.00 (audit D3): DISABLED devices are
+    // rejected here too (the 0.6.126 T1-5 fix only covered the HTTP gate).
+    const device = await db.agencyDevice.findFirst({
+      where: { deviceToken: token, status: { not: 'DISABLED' } },
       select: { id: true, agencyId: true, type: true, status: true }
     })
 

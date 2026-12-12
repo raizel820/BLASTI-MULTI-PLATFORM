@@ -6,6 +6,7 @@ import { validateBody, createReservationSchema, updateReservationStatusSchema, r
 import { emitQueueEvent, emitReservationEvent, emitNotificationEvent, emitKioskEvent, emitAgencyEvent } from '../lib/realtime-emit'
 import type { QueueEventType } from '../lib/realtime-emit'
 import { calculateETA, getEffectiveServiceTime, filterImmediateServiceWindow } from '../lib/eta-calculator'
+import { recordServiceCompletion } from '../lib/duration-stats'
 // 0.6.134 — walk-in joins take their initial estimate from the v2 engine
 // (the same brain that pushes 'eta:update'); scheduled joins stay legacy.
 import { etaForJoin } from '../lib/eta-engine'
@@ -805,13 +806,41 @@ app.post('/batch-complete', async (c) => {
     // Phase 3a: Fetch original data before updateMany (updateMany only returns a count)
     const originalReservations = await db.reservation.findMany({
       where: { id: { in: reservationIds }, agencyId: resolvedAgencyId, status: { in: ['WAITING', 'CALLED'] } },
-      select: { id: true, displayNumber: true, agencyId: true, serviceId: true, userId: true, status: true },
+      select: { id: true, displayNumber: true, agencyId: true, serviceId: true, userId: true, status: true, calledAt: true },
     })
 
+    const bulkCompletedAt = new Date()
     const results = await db.reservation.updateMany({
       where: { id: { in: reservationIds }, agencyId: resolvedAgencyId, status: { in: ['WAITING', 'CALLED'] } },
-      data: { status: 'COMPLETED', completedAt: new Date() },
+      data: { status: 'COMPLETED', completedAt: bulkCompletedAt },
     })
+
+    // ETA Engine v2.0 §2 — 0.7.00 RESTORE: feed the cloud duration learner for
+    // the bulk completion. Grouped per service; fire-and-forget best-effort.
+    void (async () => {
+      try {
+        const serviceIds = [...new Set(originalReservations.map((r) => r.serviceId).filter(Boolean))]
+        const services = serviceIds.length
+          ? await db.service.findMany({ where: { id: { in: serviceIds } }, select: { id: true, durationMinutes: true } })
+          : []
+        const durationById = new Map(services.map((s) => [s.id, s.durationMinutes]))
+        for (const r of originalReservations) {
+          if (!r.serviceId || !r.calledAt) continue
+          const durationMinutes = (bulkCompletedAt.getTime() - new Date(r.calledAt).getTime()) / 60000
+          if (!(durationMinutes > 0)) continue
+          await recordServiceCompletion({
+            agencyId: resolvedAgencyId,
+            serviceId: r.serviceId,
+            staffId: null,
+            businessDefaultMinutes: durationById.get(r.serviceId) ?? 10,
+            durationMinutes,
+            completedAt: bulkCompletedAt,
+          })
+        }
+      } catch (statsError) {
+        console.warn('[ETA-STATS] bulk-complete feed failed:', statsError instanceof Error ? statsError.message : statsError)
+      }
+    })()
 
     // Task 44: explicit per-record SyncChange capture for the bulk complete
     // (see agency.ts POST /branches note).

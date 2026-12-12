@@ -966,6 +966,16 @@ export async function aiChatForService(
   opts?: { temperature?: number; maxTokens?: number; timeoutMs?: number },
 ): Promise<AiServiceCallResult> {
   const runtime = await getAiServiceRuntime(serviceKey)
+  // 0.7.00 (audit A7): an explicitly DISABLED service is a HARD block —
+  // the admin kill-switch used to be illusory because disabled services
+  // reported configured:false and callers silently fell back to the legacy
+  // TranslationApiKey / bundled-SDK paths. enabled:false only occurs when a
+  // service ROW exists (the missing-row case reports enabled:true), so this
+  // guard never blocks an unconfigured service.
+  if (!runtime.enabled) {
+    void recordServiceCall(serviceKey, false, 'service disabled by the administrator')
+    return { configured: true, ok: false, error: 'service disabled by the administrator' }
+  }
   if (!runtime.configured) {
     return { configured: false, ok: false, error: 'service not configured' }
   }
@@ -1110,6 +1120,13 @@ export async function aiImageForService(
   opts: { prompt: string; size?: string; timeoutMs?: number },
 ): Promise<AiImageServiceResult> {
   const runtime = await getAiServiceRuntime(serviceKey)
+  // 0.7.00 (audit A7): hard block for explicitly disabled services (see
+  // aiChatForService) — the poster engine must NOT bypass the manager with
+  // the platform credential when the admin disabled the service.
+  if (!runtime.enabled) {
+    void recordServiceCall(serviceKey, false, 'service disabled by the administrator')
+    return { configured: true, ok: false, error: 'service disabled by the administrator' }
+  }
   if (!runtime.configured) {
     return { configured: false, ok: false, error: 'service not configured' }
   }

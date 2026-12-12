@@ -354,6 +354,12 @@ const CORE_REQUIRED_TABLES = [
   'SyncChange', 'SyncMutation', 'AgencyLocalState', 'DeletedRecord',
   // protected sync tables
   ...SYNC_INFRA_TABLES,
+  // ETA Engine v2.0 — offline duration learner (eta-local.js raw SQL).
+  // 0.7.00 RESTORE: the table had been lost from the embedded DDL, so the
+  // offline learner silently stayed cold forever. Listed as REQUIRED so the
+  // missing-table top-up creates it on legacy databases and the readiness
+  // gate verifies it on fresh ones.
+  'ServiceDurationStats',
 ]
 
 function loadRegistryModels() {

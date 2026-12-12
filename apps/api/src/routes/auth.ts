@@ -25,6 +25,7 @@ import { assignUidToUser } from '../lib/uid-generator'
 // account gets one ConsentRecord per required document version. Best-effort:
 // a ledger failure never blocks the registration.
 import { recordUserConsents } from '../lib/legal-server'
+import { isPdpModeEnabled } from '../lib/pdp-mode'
 import { normalizeRecordFileUrls } from '../lib/file-url'
 import {
   resolveVerificationStatus,
@@ -589,6 +590,33 @@ app.post('/register', async (c) => {
       return c.json({ success: false, error: 'Invalid role' }, 403)
     }
 
+    // ── 0.7.00 PDP MODE (Law 18-07/25-11 data minimisation) ──────────────
+    // When the platform Personal Data Protection Mode is ACTIVE:
+    //   · CUSTOMER accounts are created with ONLY username + password +
+    //     wilaya + commune — no real name, no email, no phone, no OTP.
+    //   · AGENCY_OWNER signups carry COMMERCIAL identity only (the agency
+    //     account) — the natural-person owner profile is skipped: no owner
+    //     name/email/phone is collected, no OTP channel exists.
+    //   · The real name must never be usable as the username (server-side
+    //     rule, not a UI courtesy).
+    const pdpRole = (validation.data as { role?: string }).role
+    const pdpActive = (pdpRole === 'CUSTOMER' || pdpRole === 'AGENCY_OWNER') && await isPdpModeEnabled()
+    if (pdpActive) {
+      const pdpUsername = String((validation.data as { username?: string }).username || '').trim()
+      const suppliedName = String((validation.data as { fullName?: string }).fullName || '').trim()
+      const looksLikeRealName = /^[\p{L}]+[\s.]+[\p{L}]+/u.test(pdpUsername)
+        || (suppliedName.length > 2 && pdpUsername.toLowerCase() === suppliedName.toLowerCase())
+      if (looksLikeRealName) {
+        return c.json({
+          success: false,
+          error: 'Usernames cannot look like a real name while the Personal Data Protection Mode is active. Choose a non-identifying username.',
+          code: 'PDP_USERNAME_REAL_NAME',
+        }, 400)
+      }
+    }
+    const pdpCustomer = pdpActive && pdpRole === 'CUSTOMER'
+    const pdpOwner = pdpActive && pdpRole === 'AGENCY_OWNER'
+
     const { username, fullName, password, email, phoneNumber, role, agencyCode } = validation.data
     // Task 5 — optional Algeria address (register form location selectors).
     // wilaya arrives as the canonical two-digit code (schema regex enforced);
@@ -633,7 +661,9 @@ app.post('/register', async (c) => {
     const fraudSignals = extractClientFraudSignals(c)
     const fraudSettings = await getFraudGuardSettings()
     // 3. Disposable Email Blocking — applies to ALL account types.
-    if (fraudSettings.disposable_email && isDisposableEmail(email)) {
+    // 0.7.00 PDP — under the mode a CUSTOMER signup carries no email at all,
+    // so the check only applies when one was actually supplied.
+    if (fraudSettings.disposable_email && email && isDisposableEmail(email)) {
       return c.json({
         success: false,
         error: 'Temporary and disposable email addresses are not accepted. Please use a permanent email address.',
@@ -688,6 +718,10 @@ app.post('/register', async (c) => {
     }
 
     // Task 22: email is now REQUIRED at registration (verified via OTP)
+    // 0.7.00 — SKIPPED under the PDP mode for customers AND agency owners:
+    // no email is collected (or stored) at all — the uniqueness machinery
+    // below cannot run on a null identifier.
+    if (!pdpActive) {
     const normalizedEmail = email.trim().toLowerCase()
     const existingEmail = await db.user.findUnique({
       where: { email: normalizedEmail },
@@ -756,6 +790,7 @@ app.post('/register', async (c) => {
         )
       }
     }
+    } // end !pdpActive (email/phone uniqueness skipped under PDP)
 
     // Hash password
     const passwordHash = await hashPassword(password)
@@ -770,7 +805,10 @@ app.post('/register', async (c) => {
     // role picks the row (verification.mode.customer / .agency_owner),
     // falling back to the platform-wide mode when the type has no override.
     const verificationMode = await getVerificationMode(role)
-    const immediateCreation = isSuperAdmin || verificationMode === 'none'
+    // 0.7.00 — PDP signups (customers AND agency owners) are immediate: no
+    // OTP channel exists to verify (nothing personal was collected), so the
+    // account is created on the spot.
+    const immediateCreation = isSuperAdmin || verificationMode === 'none' || pdpActive
 
     // ── Immediate creation (SUPER_ADMIN, or platform mode 'none') ────────
     // 0.6.54 — the account row is created ONLY inside this branch. The
@@ -780,15 +818,20 @@ app.post('/register', async (c) => {
       const user = await db.user.create({
         data: {
           username: normalizedUsername,
-          fullName,
+          // 0.7.00 PDP — non-identifying placeholders only: customers get a
+          // neutral label; agency owners carry their COMMERCIAL handle (the
+          // username) — no natural-person name is stored.
+          fullName: pdpCustomer ? 'Customer' : pdpOwner ? normalizedUsername : fullName,
           passwordHash,
-          email: normalizedEmail,
-          phoneNumber,
+          // 0.7.00 PDP — no personal email / phone collected at all.
+          email: pdpActive ? null : normalizedEmail,
+          phoneNumber: pdpActive ? null : phoneNumber,
           role: role || 'CUSTOMER',
           avatarUrl: avatarUrl || undefined,
-          emailVerified: true,
-          phoneVerified: true,
+          emailVerified: !pdpActive,
+          phoneVerified: !pdpActive,
           // Task 5 — optional Algeria address (absent → NULL columns).
+          // 0.7.00 PDP — customers store ONLY wilaya + commune here.
           wilaya: registerWilaya,
           commune: registerCommune,
         },
@@ -813,10 +856,12 @@ app.post('/register', async (c) => {
 
       // Task 5-a (0.6.120) — record the consent rows for the exact document
       // versions that were shown and accepted at registration (best-effort).
+      // 0.7.00 PDP — while the mode is active NO request IP is recorded with
+      // the consent proof (Law 18-07 data-minimisation rule).
       recordUserConsents(user.id, role || 'CUSTOMER', {
         context: 'registration',
-        requestIp: ip,
-        userAgent: c.req.header('user-agent'),
+        requestIp: pdpActive ? null : ip,
+        userAgent: pdpActive ? null : c.req.header('user-agent'),
       })
 
       // If agency code provided and role is AGENCY_OWNER, link to agency

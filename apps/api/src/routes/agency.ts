@@ -3,6 +3,8 @@ import { db } from '@blasti/db'
 import { requireAuth, requireAgencyAccess, requireResourceOwnership, resolveUserAgencyId, authErrorResponse, verifyAgencyOwnership, requireAgencyAuthority, getAgencyAuthority, STAFF_PERMISSION_KEYS, AuthError, type StaffPermission, type SessionUser } from '../lib/auth'
 // Task 5-a (0.6.120) — staff consent ledger (Law 18-07) + client IP capture.
 import { recordUserConsents } from '../lib/legal-server'
+import { recordServiceCompletion } from '../lib/duration-stats'
+import { pdpScrubTicketRows } from '../lib/pdp-mode'
 import { getClientIp } from '../lib/rate-limit'
 import { validateBody, createAnnouncementSchema, createBranchSchema, updateBranchSchema, createCounterSchema, updateCounterSchema, updateAgencyProfileSchema, updateAgencySettingsSchema, createServiceSchema, updateServiceSchema, updateStaffSchema, createStaffSchema, createReviewSchema, subscriptionPaySchema, subscriptionUnsubscribeSchema, updateWorkingHoursSchema, createHardwareOrderSchema, createEnterpriseRequestSchema } from '../lib/validations'
 import { servicePolicyPriceViolation, getServicePolicyForCategory } from './admin-service-policies'
@@ -50,7 +52,7 @@ import {
   canBypassCounterApproval,
 } from '../lib/counter-control'
 import { normalizeRecordFileUrls } from '../lib/file-url'
-import { enqueueUserNameTranslation } from '../lib/translation-agent'
+import { enqueueUserNameTranslation, enqueueEntityNameTranslations } from '../lib/translation-agent'
 // 0.6.54 — phone-uniqueness rules (user↔agency) + the phone-options picker.
 import { assertAgencyPhoneUsable, assertUserPhoneNotAgencyConflicting, getAgencyPhoneOptions } from '../lib/phone-contacts'
 // UID-0.6.14 — immutable per-user identifier ({TYPE}-{WILAYA}-{SEQ}).
@@ -504,7 +506,9 @@ app.get('/activity', async (c) => {
       }
     })
 
-    return c.json({ success: true, events })
+    // 0.7.00 PDP — booking/ticket cards show the TICKET NUMBER only (no
+    // customer names/phones anywhere in agency surfaces while the mode is on).
+    return c.json({ success: true, events: await pdpScrubTicketRows(events) })
   } catch (error: unknown) {
     const err = authErrorResponse(error)
     return c.json({ success: err.success, error: err.error }, err.status as any)
@@ -931,6 +935,17 @@ app.post('/branches', async (c) => {
       await recordSyncChangeNow({ agencyId, model: 'Branch', recordId: branch.id, operation: 'create' })
     } catch { /* capture must never fail the business write */ }
 
+    // 0.7.00 (audit A9) — translation coverage for branch names typed in one
+    // language (dictionary-first; agent batches the misses). Never blocks.
+    void enqueueEntityNameTranslations({
+      refType: 'branch',
+      refId: branch.id,
+      name: branch.name,
+      nameAr: branch.nameAr,
+      nameFr: branch.nameFr,
+      contentLanguage: (data as { contentLanguage?: string }).contentLanguage,
+    })
+
     // Emit realtime event (fire-and-forget)
     emitAgencyEvent('agency:updated', agencyId, {
       action: 'branch-created',
@@ -1035,6 +1050,19 @@ async function handleBranchUpdate(c: Context) {
     try {
       await recordSyncChangeNow({ agencyId: branch.agencyId, model: 'Branch', recordId: updated.id, operation: 'update' })
     } catch { /* capture must never fail the business write */ }
+
+    // 0.7.00 (audit A9) — rename re-enters the translation coverage so an
+    // edited base name refreshes its missing Ar/Fr columns.
+    if (typeof data.name === 'string' && data.name && data.name !== branch.name) {
+      void enqueueEntityNameTranslations({
+        refType: 'branch',
+        refId: updated.id,
+        name: updated.name,
+        nameAr: updated.nameAr,
+        nameFr: updated.nameFr,
+        contentLanguage: (data as { contentLanguage?: string }).contentLanguage,
+      })
+    }
 
     // Emit realtime event (fire-and-forget)
     emitAgencyEvent('agency:updated', branch.agencyId, {
@@ -1205,6 +1233,17 @@ app.post('/branches/:id/counters', async (c) => {
       },
     })
 
+    // 0.7.00 (audit A9) — translation coverage for counter names typed in one
+    // language. Never blocks the create.
+    void enqueueEntityNameTranslations({
+      refType: 'counter',
+      refId: counter.id,
+      name: counter.name,
+      nameAr: counter.nameAr,
+      nameFr: counter.nameFr,
+      contentLanguage: (body as { contentLanguage?: string }).contentLanguage,
+    })
+
     // r21-7 — service-level EXCLUSIVITY: a service assigned to a counter can
     // NOT be served by other counters. Last-writer wins (no 409): strip every
     // OTHER counter's binding for the same services.
@@ -1353,6 +1392,18 @@ app.patch('/branches/:id/counters/:counterId', async (c) => {
     try {
       await recordSyncChangeNow({ agencyId: counter.branch.agencyId, model: 'Counter', recordId: counterId, operation: 'update' })
     } catch { /* capture must never fail the business write */ }
+
+    // 0.7.00 (audit A9) — rename re-enters the translation coverage.
+    if (typeof data.name === 'string' && data.name && data.name !== counter.name) {
+      void enqueueEntityNameTranslations({
+        refType: 'counter',
+        refId: updated.id,
+        name: updated.name,
+        nameAr: updated.nameAr,
+        nameFr: updated.nameFr,
+        contentLanguage: (body as { contentLanguage?: string }).contentLanguage,
+      })
+    }
 
     // Emit realtime event (fire-and-forget)
     emitAgencyEvent('agency:updated', counter.branch.agencyId, {
@@ -3977,8 +4028,10 @@ app.get('/queue', async (c) => {
         : undefined,
     }))
 
+    // 0.7.00 PDP — live board rows carry NO customer identity while the
+    // mode is active (server-side strip — never a UI-only hide).
     return c.json({
-      entries,
+      entries: await pdpScrubTicketRows(entries),
       // Task 2-a — staff-facing counts derived from the SAME criteria as
       // call-next, with CANONICAL names (see lib/queue-waiting.ts contract):
       //   waitingCount   — all WAITING tickets in the queue (callable + scheduled)
@@ -4914,7 +4967,7 @@ app.patch('/queue/:id', async (c) => {
         },
       })
 
-      return { kind: 'OK' as const }
+      return { kind: 'OK' as const, completedAt: action === 'complete' ? (updateData.completedAt as Date) : null }
     })
 
     if (actionOutcome.kind === 'NOT_FOUND') {
@@ -4947,6 +5000,30 @@ app.patch('/queue/:id', async (c) => {
     // Task 2-a — complete/no-show/cancel all change the reservation-derived
     // counts exposed by the cached public GETs.
     invalidateResponseCacheTag('stats', 'agencies')
+
+    // ETA Engine v2.0 §2 — 0.7.00 RESTORE: feed the cloud duration learner on
+    // the explicit desk "complete" action. Fire-and-forget: never blocks or
+    // fails the queue write.
+    if (action === 'complete' && actionOutcome.kind === 'OK' && reservation.serviceId && reservation.calledAt) {
+      const durationMinutes = ((actionOutcome.completedAt ?? new Date()).getTime() - new Date(reservation.calledAt).getTime()) / 60000
+      if (durationMinutes > 0) {
+        void (async () => {
+          try {
+            const svc = await db.service.findUnique({ where: { id: reservation.serviceId! }, select: { durationMinutes: true } })
+            await recordServiceCompletion({
+              agencyId: reservation.agencyId,
+              serviceId: reservation.serviceId!,
+              staffId: null,
+              businessDefaultMinutes: svc?.durationMinutes ?? 10,
+              durationMinutes,
+              completedAt: actionOutcome.completedAt ?? new Date(),
+            })
+          } catch (statsError) {
+            console.warn('[ETA-STATS] explicit-complete feed failed:', statsError instanceof Error ? statsError.message : statsError)
+          }
+        })()
+      }
+    }
 
     // Emit realtime events (non-blocking — fire and forget). UNIFIED QUEUE:
     // every status change reaches every staff workstation in realtime —
@@ -5362,6 +5439,17 @@ app.post('/services', async (c) => {
       serviceId: service.id,
     })
 
+    // 0.7.00 (audit A8) — translation coverage for services created AFTER
+    // agency setup (the creation-time path covered inline services only).
+    void enqueueEntityNameTranslations({
+      refType: 'service',
+      refId: service.id,
+      name: service.name,
+      nameAr: service.nameAr,
+      nameFr: service.nameFr,
+      contentLanguage: (body as { contentLanguage?: string }).contentLanguage,
+    })
+
     return c.json({ service, success: true })
   } catch (error: unknown) {
     const err = authErrorResponse(error)
@@ -5451,6 +5539,18 @@ app.patch('/services/:id', async (c) => {
     try {
       await recordSyncChangeNow({ agencyId, model: 'Service', recordId: id, operation: 'update' })
     } catch { /* capture must never fail the business write */ }
+
+    // 0.7.00 (audit A8) — rename re-enters the translation coverage.
+    if (name && name !== existingService.name) {
+      void enqueueEntityNameTranslations({
+        refType: 'service',
+        refId: service.id,
+        name: service.name,
+        nameAr: service.nameAr,
+        nameFr: service.nameFr,
+        contentLanguage: (body as { contentLanguage?: string }).contentLanguage,
+      })
+    }
 
     // Emit realtime events (fire-and-forget)
     emitQueueEvent('queue:settings-updated', agencyId, {
@@ -6763,7 +6863,9 @@ app.get('/history', async (c) => {
     }))
 
     return c.json({
-      reservations: mapped,
+      // 0.7.00 PDP — history rows carry NO customer identity while the mode
+      // is active (ticket number only — server-side strip).
+      reservations: await pdpScrubTicketRows(mapped),
       total,
       page,
       limit,
@@ -6801,7 +6903,9 @@ app.get('/history/:id', async (c) => {
       return c.json({ error: 'Reservation not found' }, 404)
     }
 
-    return c.json({
+    // 0.7.00 PDP — the single-ticket detail is scrubbed the same way
+    // (ticket number only while the mode is active).
+    const [ticketDetail] = await pdpScrubTicketRows([{
       id: r.id,
       queueNumber: String(r.queueNumber),
       displayNumber: r.displayNumber,
@@ -6828,7 +6932,8 @@ app.get('/history/:id', async (c) => {
       rating: r.rating,
       counterId: r.counterId,
       counterName: r.counter?.name ?? null,
-    })
+    }])
+    return c.json(ticketDetail)
   } catch (error) {
     const err = authErrorResponse(error)
     return c.json({ success: err.success, error: err.error }, err.status as any)

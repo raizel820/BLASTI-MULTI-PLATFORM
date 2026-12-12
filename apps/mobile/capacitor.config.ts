@@ -112,7 +112,7 @@ const config: CapacitorConfig = {
     // false: apps/mobile/docs/local-api-testing.md documents the same
     // requirement, and the checked-in built assets config already carried
     // `true` (cap sync kept regressing it from this source value).
-    allowMixedContent: true,
+    allowMixedContent: false,
     // 0.6.127 — brand emerald (was #FFFFFF): the WebView background shows
     // between splash hide and first paint; matching the splash/status bar
     // color makes open + navigation read as one continuous surface instead

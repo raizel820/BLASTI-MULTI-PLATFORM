@@ -153,15 +153,20 @@ function supportsThinkingDisable(base: string): boolean {
   return /z\.ai|bigmodel\.cn/i.test(base)
 }
 
-const REF_TYPES = ['agency', 'service', 'agency-category', 'category-term', 'user'] as const
+const REF_TYPES = ['agency', 'service', 'branch', 'counter', 'agency-category', 'category-term', 'user'] as const
 type RefType = (typeof REF_TYPES)[number]
 
 /** Fields the agent may ever write, per ref type (strict whitelist). */
 const APPLYABLE_FIELDS: Record<RefType, ReadonlySet<string>> = {
   // 0.6.98 — agency gains the address columns; 'user' covers staff/owner
   // display names (transliteration into the other app languages).
+  // 0.7.00 (audit A9) — branches and counters joined the coverage: the UI
+  // allows trilingual entry, but owners typing one language left the other
+  // columns empty forever (the agent never covered these ref types).
   agency: new Set(['nameAr', 'nameFr', 'descriptionAr', 'descriptionFr', 'addressAr', 'addressFr']),
   service: new Set(['nameAr', 'nameFr']),
+  branch: new Set(['nameAr', 'nameFr']),
+  counter: new Set(['nameAr', 'nameFr']),
   'agency-category': new Set(['nameAr', 'nameFr']),
   'category-term': new Set(['valueAr', 'valueEn', 'valueFr']),
   user: new Set(['fullNameAr', 'fullNameFr']),
@@ -251,6 +256,19 @@ async function applyTranslation(
       const row = await db.service.findUnique({ where: { id: refId }, select: { [field]: true } })
       if (!row || !empty((row as Record<string, unknown>)[field])) return false
       await db.service.update({ where: { id: refId }, data: { [field]: text } })
+      return true
+    }
+    // 0.7.00 (audit A9) — branch / counter name columns.
+    if (refType === 'branch') {
+      const row = await db.branch.findUnique({ where: { id: refId }, select: { [field]: true } })
+      if (!row || !empty((row as Record<string, unknown>)[field])) return false
+      await db.branch.update({ where: { id: refId }, data: { [field]: text } })
+      return true
+    }
+    if (refType === 'counter') {
+      const row = await db.counter.findUnique({ where: { id: refId }, select: { [field]: true } })
+      if (!row || !empty((row as Record<string, unknown>)[field])) return false
+      await db.counter.update({ where: { id: refId }, data: { [field]: text } })
       return true
     }
     if (refType === 'agency-category') {
@@ -410,6 +428,49 @@ function mergeSummaries(target: EnqueueSummary, add: EnqueueSummary): void {
   target.queued += add.queued
   target.applied += add.applied
   target.skipped += add.skipped
+}
+
+/**
+ * 0.7.00 (audit A8/A9) — trilingual name coverage for a simple-named entity
+ * (service / branch / counter) created or renamed AFTER the agency-setup
+ * path (which only covered its inline services). Dictionary-first, batched
+ * for the agent windows, never blocks or fails the caller.
+ */
+export async function enqueueEntityNameTranslations(input: {
+  refType: 'service' | 'branch' | 'counter'
+  refId: string
+  name: string
+  nameAr?: string | null
+  nameFr?: string | null
+  contentLanguage?: string | null
+}): Promise<EnqueueSummary> {
+  const total: EnqueueSummary = { queued: 0, applied: 0, skipped: 0 }
+  try {
+    const text = normalizeForDictionary(input.name)
+    if (!text || text.length > MAX_SOURCE_CHARS) return total
+    const sourceLang = input.contentLanguage ? sanitizeLang(input.contentLanguage) : detectLang(text)
+    const canonField = nameFieldFor(sourceLang)
+    if (canonField && empty(canonField === 'nameAr' ? input.nameAr : input.nameFr)) {
+      await copySourceCanonical(input.refType, input.refId, canonField, text)
+    }
+    for (const targetLang of AGENT_LANGS) {
+      if (targetLang === sourceLang) continue
+      const field = nameFieldFor(targetLang)
+      if (!field) continue
+      if (!empty(targetLang === 'ar' ? input.nameAr : input.nameFr)) continue
+      mergeSummaries(total, await enqueueTextTranslation({
+        text,
+        sourceLang,
+        domain: input.refType,
+        refType: input.refType,
+        refId: input.refId,
+        field,
+      }))
+    }
+  } catch (error) {
+    console.warn(`[translation-agent] entity-name enqueue failed (${input.refType}):`, (error as Error)?.message || error)
+  }
+  return total
 }
 
 /**

@@ -732,13 +732,25 @@ export function AgencyDashboard() {
       pollIntervalRef.current = setInterval(() => {
         // Skip polling when the API is unreachable to avoid a storm of failed requests
         if (isBothUnreachable()) return;
+        // 0.7.00 (audit R3): the stats/queue GETs are deliberately
+        // cache-exempt — every hidden-tab tick was 2 real network round-trips.
+        // Pause while hidden; the visibility watcher below refetches on resume.
+        if (typeof document !== 'undefined' && document.hidden) return;
         fetchData();
       }, currentPollMsRef.current);
     };
     scheduleNextPoll();
 
+    // 0.7.00 (audit R3): refresh once when the tab becomes visible again so
+    // the paused-while-hidden polls never leave stale data on return.
+    const onVisibility = () => {
+      if (!document.hidden && !isBothUnreachable()) fetchData();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
     return () => {
       if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [fetchData, fetchAgencyCode, agencyId]);
 

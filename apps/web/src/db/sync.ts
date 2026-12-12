@@ -802,30 +802,62 @@ class SyncEngine {
         pushChanges: async ({ changes, lastPulledAt }) => {
           console.log('[SyncEngine] Pushing changes to', target);
 
-          const response = await fetch(this._buildUrl(baseUrl, '/api/sync/push', target), {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
-            credentials: 'include',
-            body: JSON.stringify({
-              changes,
-              lastPulledAt,
-              // Task 41 — same SUPER_ADMIN contract as pull: the push also
-              // 400s without an explicit agencyId for admin sessions.
-              ...(target === 'cloud' && this.getStoredUserAgencyId()
-                ? { agencyId: this.getStoredUserAgencyId() }
-                : {}),
-            }),
-          });
-
-          if (!response.ok) {
-            const errorData = await response.json().catch(() => ({}));
-            throw syncHttpErrorFromResponse(response.status, errorData, `Push failed with status ${response.status}`);
+          // 0.7.00 FIX (audit S1 — silent data loss): the server caps every
+          // push at 500 changes (slice(0,500)) and reports the remainder via
+          // `hasMore`. The old code sent everything in ONE POST, ignored
+          // `hasMore`, and WDB then marked ALL records synced — mutation
+          // #501+ of a long offline window was silently dropped forever.
+          // Chunk the payload client-side and keep pushing until every
+          // record has been accepted by the server.
+          const CHANGE_BATCH = 500;
+          const tables = Object.keys(changes || {});
+          type FlatChange = { table: string; kind: 'created' | 'updated' | 'deleted'; record: unknown };
+          const queue: FlatChange[] = [];
+          for (const table of tables) {
+            const bucket = (changes as Record<string, { created?: unknown[]; updated?: unknown[]; deleted?: unknown[] }>)[table] || {};
+            for (const kind of ['created', 'updated', 'deleted'] as const) {
+              for (const record of bucket[kind] || []) queue.push({ table, kind, record });
+            }
           }
 
-          console.log('[SyncEngine] Push complete');
+          if (queue.length === 0) {
+            console.log('[SyncEngine] Push complete (nothing to push)');
+            return;
+          }
+
+          for (let offset = 0; offset < queue.length; offset += CHANGE_BATCH) {
+            const slice = queue.slice(offset, offset + CHANGE_BATCH);
+            const batchChanges: Record<string, { created?: unknown[]; updated?: unknown[]; deleted?: unknown[] }> = {};
+            for (const item of slice) {
+              const bucket = batchChanges[item.table] || (batchChanges[item.table] = {});
+              const list = bucket[item.kind] || (bucket[item.kind] = []);
+              list.push(item.record);
+            }
+            const response = await fetch(this._buildUrl(baseUrl, '/api/sync/push', target), {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              credentials: 'include',
+              body: JSON.stringify({
+                changes: batchChanges,
+                lastPulledAt,
+                // Task 41 — same SUPER_ADMIN contract as pull: the push also
+                // 400s without an explicit agencyId for admin sessions.
+                ...(target === 'cloud' && this.getStoredUserAgencyId()
+                  ? { agencyId: this.getStoredUserAgencyId() }
+                  : {}),
+              }),
+            });
+
+            if (!response.ok) {
+              const errorData = await response.json().catch(() => ({}));
+              throw syncHttpErrorFromResponse(response.status, errorData, `Push failed with status ${response.status}`);
+            }
+          }
+
+          console.log('[SyncEngine] Push complete —', queue.length, 'change(s) in', Math.ceil(queue.length / CHANGE_BATCH), 'batch(es)');
         },
 
         sendCreatedAsUpdated: false,

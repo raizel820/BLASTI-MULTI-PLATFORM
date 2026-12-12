@@ -70,7 +70,9 @@ async function requireDeviceAuth(db, c) {
   if (!authHeader || !authHeader.startsWith('Bearer ')) return null
   const token = authHeader.slice(7)
   try {
-    return await db.agencyDevice.findUnique({ where: { deviceToken: token } })
+    // 0.7.00 (audit D3): DISABLED devices can no longer authenticate any
+    // device-board route (parity with the cloud printAuth/requireDeviceAuth).
+    return await db.agencyDevice.findFirst({ where: { deviceToken: token, status: { not: 'DISABLED' } } })
   } catch {
     return null
   }

@@ -563,6 +563,29 @@ model Service {
   @@unique([agencyId, name])
 }
 
+/// ETA Engine v2.0 §2 — learned service-duration statistics per
+/// (agency, service[, staff]) tier. Desktop offline ETA learner
+/// (local-api/lib/eta-local.js) reads/writes this table via raw SQL.
+/// RESTORED in 0.7.00 together with the cloud model (schema drift had
+/// silently disabled both learning pipelines). Never synced — local-only.
+model ServiceDurationStats {
+  id              String   @id @default(cuid())
+  agencyId        String
+  serviceId       String
+  staffId         String?
+  ewmaMeanMinutes Float    @default(0)
+  logMean         Float    @default(0)
+  logStd          Float    @default(0)
+  sampleCount     Int      @default(0)
+  excludedCount   Int      @default(0)
+  ringBuffer      String   @default("[]")
+  slotStats       String   @default("{}")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([agencyId, serviceId, staffId])
+}
+
 model QueueSettings {
   id                   String    @id @default(cuid())
   agencyId             String

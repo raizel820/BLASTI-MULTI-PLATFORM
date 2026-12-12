@@ -398,6 +398,19 @@ export function useRealtime(options?: UseRealtimeOptions) {
       socketRef.current = socket
       connectionCount++
 
+      // 0.7.00 FIX (audit R1): handlers registered during the native boot
+      // window (while socketRef.current was still null) were tracked in
+      // listenersRef but NEVER attached to the socket — mobile cold-boot
+      // subscribers (turn alerts, notifications) silently lost every socket
+      // event for the whole session. Replay every tracked listener onto the
+      // now-live socket. Idempotent: an already-attached handler is skipped.
+      for (const [event, handlers] of listenersRef.current) {
+        const attached = new Set(socket.listeners(event) as SocketHandler[])
+        for (const handler of handlers) {
+          if (!attached.has(handler)) socket.on(event, handler)
+        }
+      }
+
       const onConnect = () => {
         setConnectionStatus('connected')
         // 0.6.91 — device event stream: cloud realtime (re)connected. The

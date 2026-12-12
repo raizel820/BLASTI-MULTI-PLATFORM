@@ -1553,7 +1553,9 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
     if (deviceToken && typeof getDb === 'function') {
       try {
         const db = getDb()
-        const device = await db.agencyDevice.findUnique({ where: { deviceToken } })
+        // 0.7.00 (audit D3): DISABLED devices can no longer authenticate the
+        // print path (parity with the cloud printAuth fix).
+        const device = await db.agencyDevice.findFirst({ where: { deviceToken, status: { not: 'DISABLED' } } })
         if (device) {
           c.set('db', db)
           c.set('printDevice', device)

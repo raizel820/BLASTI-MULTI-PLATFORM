@@ -329,6 +329,7 @@ export function DeviceKiosk() {
         branchName: payload.branchName || undefined,
         sentByName: payload.sentByName || undefined,
         deviceToken: payload.deviceToken || undefined,
+        adoptionNonce: payload.adoptionNonce || undefined,
         sentAt: payload.sentAt || new Date().toISOString(),
       };
       // Dedupe: the same request may also arrive through the LAN offer or the poll.
@@ -1616,7 +1617,29 @@ export function DeviceKiosk() {
     // MANAGER-MINTED deviceToken: the accept can run even when this kiosk
     // never managed a cloud register (token-less waiting mode). Only a
     // request that carries NO token at all cannot proceed.
-    const acceptTokenAvailable = request.deviceToken || token;
+    // 0.7.00 (audit D1): when the request carries a single-use adoptionNonce
+    // instead of the raw token (new server), redeem it first — proving this
+    // kiosk owns the announced fingerprint — and use the returned token.
+    let acceptTokenAvailable = request.deviceToken || token;
+    if (!acceptTokenAvailable && request.adoptionNonce) {
+      try {
+        const adoptRes = await apiFetch('/api/agency-devices/public/adopt-pairing-token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            commandId: request.id,
+            nonce: request.adoptionNonce,
+            fingerprint: getStableKioskFingerprint(),
+          }),
+        });
+        const adoptData = await adoptRes.json();
+        if (adoptData?.success && typeof adoptData.deviceToken === 'string' && adoptData.deviceToken) {
+          request.deviceToken = adoptData.deviceToken;
+          acceptTokenAvailable = adoptData.deviceToken;
+          try { logDevice('kiosk_token_adopted', 'Redeemed the adoption nonce for the manager-issued token (single-use)', { deviceType: 'KIOSK', status: 'PAIRING' }); } catch { /* never block */ }
+        }
+      } catch { /* fall through — the guard below reports it */ }
+    }
     if (!acceptTokenAvailable) {
       console.warn('[Kiosk] Accept pairing called but no device token available (neither local nor manager-minted)');
       toast.error(t('kioskNoDeviceToken' as TranslationKeys));

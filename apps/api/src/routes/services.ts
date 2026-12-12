@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { db } from '@blasti/db'
 import { requireAgencyAccess, authErrorResponse } from '../lib/auth'
 import { createServiceSchema, validateBody } from '../lib/validations'
+import { enqueueEntityNameTranslations } from '../lib/translation-agent'
 
 const app = new Hono()
 
@@ -77,6 +78,18 @@ app.post('/', async (c) => {
         nameAr: validation.data.nameAr || null,
         prefix: prefix || validation.data.name.charAt(0).toUpperCase(),
       },
+    })
+
+    // 0.7.00 (audit A8) — translation coverage for services created through
+    // the legacy route (the canonical agency.ts POST /services got the same
+    // treatment). Dictionary-first; never blocks or fails the create.
+    void enqueueEntityNameTranslations({
+      refType: 'service',
+      refId: service.id,
+      name: service.name,
+      nameAr: service.nameAr,
+      nameFr: service.nameFr,
+      contentLanguage: (body as { contentLanguage?: string }).contentLanguage,
     })
 
     return c.json({ success: true, service }, 201)

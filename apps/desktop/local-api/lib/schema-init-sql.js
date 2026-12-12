@@ -366,6 +366,26 @@ CREATE TABLE "Service" (
 );
 
 -- CreateTable
+CREATE TABLE "ServiceDurationStats" (
+    -- ETA Engine v2.0 §2 — offline duration learner (eta-local.js raw SQL).
+    -- 0.7.00 RESTORE: previously lost from this DDL, which kept the offline
+    -- learner cold forever. Prisma model: apps/desktop/prisma/schema.prisma.
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "agencyId" TEXT NOT NULL,
+    "serviceId" TEXT NOT NULL,
+    "staffId" TEXT,
+    "ewmaMeanMinutes" REAL NOT NULL DEFAULT 0,
+    "logMean" REAL NOT NULL DEFAULT 0,
+    "logStd" REAL NOT NULL DEFAULT 0,
+    "sampleCount" INTEGER NOT NULL DEFAULT 0,
+    "excludedCount" INTEGER NOT NULL DEFAULT 0,
+    "ringBuffer" TEXT NOT NULL DEFAULT '[]',
+    "slotStats" TEXT NOT NULL DEFAULT '{}',
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL
+);
+
+-- CreateTable
 CREATE TABLE "QueueSettings" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "agencyId" TEXT NOT NULL,

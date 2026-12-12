@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { usePlatform } from '@/hooks/use-platform';
 import { useLanguage } from '@/hooks/use-language';
+import { PdpReOnboardingGate } from '@/components/shared/pdp-re-onboarding-gate';
 import { Minus, Square, X } from 'lucide-react';
 
 // ─── Electron Title Bar ───────────────────────────────────────────────────────
@@ -89,6 +90,10 @@ function ElectronTitleBar() {
 export function PlatformFrame({ children }: { children: React.ReactNode }) {
   const { platform, capabilities } = usePlatform();
 
+  // 0.7.00 — PDP-mode re-onboarding gate (consent + missing-info dialogs
+  // after the platform privacy mode is disabled). Mounted once per shell.
+  const pdpGate = <PdpReOnboardingGate />;
+
   // Electron: Add custom title bar with traffic lights
   if (platform.isElectron) {
     return (
@@ -99,6 +104,7 @@ export function PlatformFrame({ children }: { children: React.ReactNode }) {
             data-app-scroller — page.tsx resets THIS element's scrollTop on view
             change (window.scrollTo is a no-op for an inner scroll container). */}
         <div data-app-scroller className="flex-1 overflow-y-auto">{children}</div>
+        {pdpGate}
       </div>
     );
   }
@@ -116,10 +122,16 @@ export function PlatformFrame({ children }: { children: React.ReactNode }) {
       >
         {children}
         <div style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }} />
+        {pdpGate}
       </div>
     );
   }
 
   // Web: No extra chrome
-  return <>{children}</>;
+  return (
+    <>
+      {children}
+      {pdpGate}
+    </>
+  );
 }

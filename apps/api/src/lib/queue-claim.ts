@@ -42,6 +42,7 @@ import { db } from '@blasti/db'
 import { partitionWaiting, WAITING_CRITERIA_SELECT } from './queue-waiting'
 import { recordSyncChange } from './sync-helpers'
 import { withTxRetry } from './tx-retry'
+import { recordServiceCompletion } from './duration-stats'
 // Task 4-a — server-authoritative queue mutations land in the unified queue
 // event stream (logs/_queue/<day>.ndjson). This lib is THE choke point for
 // every call-next surface, so the claim lifecycle (claimed / contention /
@@ -84,7 +85,47 @@ export type ClaimNextTicketResult =
 export async function claimNextTicket(
   params: ClaimNextTicketParams,
 ): Promise<ClaimNextTicketResult> {
-  return withTxRetry((tx) => claimNextTicketTx(tx, params))
+  const result = await withTxRetry((tx) => claimNextTicketTx(tx, params))
+  // ETA Engine v2.0 §2 — 0.7.00 RESTORE: feed the cloud duration learner at
+  // the auto-complete site (service duration = called → auto-completed).
+  // Fire-and-forget: a stats failure must never affect the claim result.
+  if (result.ok && result.autoCompleted.length > 0) {
+    void recordAutoCompletedDurations(params.agencyId, result.autoCompleted)
+  }
+  return result
+}
+
+interface AutoCompletedEntry {
+  id: string
+  displayNumber: string
+  serviceId: string | null
+  calledAt: Date | null
+  completedAt: Date
+  businessDefaultMinutes: number | null
+}
+
+/** Best-effort cloud learner feed for the auto-completed tickets. */
+async function recordAutoCompletedDurations(
+  agencyId: string,
+  entries: AutoCompletedEntry[],
+): Promise<void> {
+  try {
+    for (const entry of entries) {
+      if (!entry.serviceId || !entry.calledAt) continue
+      const durationMinutes = (entry.completedAt.getTime() - new Date(entry.calledAt).getTime()) / 60000
+      if (!(durationMinutes > 0)) continue
+      await recordServiceCompletion({
+        agencyId,
+        serviceId: entry.serviceId,
+        staffId: null,
+        businessDefaultMinutes: entry.businessDefaultMinutes ?? 10,
+        durationMinutes,
+        completedAt: entry.completedAt,
+      })
+    }
+  } catch (error) {
+    console.warn('[ETA-STATS] auto-complete feed failed:', error instanceof Error ? error.message : error)
+  }
 }
 
 /** Transaction-body variant — reusable when composing larger transactions. */
@@ -99,16 +140,23 @@ export async function claimNextTicketTx(
 
   // ── Auto-complete the PREVIOUS customer for THIS counter only ──
   // Scoping to counterId keeps multiple receptions serving simultaneously.
-  const autoCompleted: { id: string; displayNumber: string }[] = []
+  const autoCompleted: AutoCompletedEntry[] = []
   if (counterId) {
     const counterCalled = (await tx.reservation.findMany({
       where: { counterId, status: 'CALLED' },
-      select: { id: true, displayNumber: true, calledAt: true },
-    })) as { id: string; displayNumber: string; calledAt: Date | null }[]
+      select: { id: true, displayNumber: true, calledAt: true, serviceId: true },
+    })) as { id: string; displayNumber: string; calledAt: Date | null; serviceId: string | null }[]
+    // Business defaults for the hard-bounds gate (owner-set per-service durations).
+    const serviceIds = [...new Set(counterCalled.map((r) => r.serviceId).filter(Boolean))] as string[]
+    const serviceDurations = serviceIds.length
+      ? await (tx as any).service.findMany({ where: { id: { in: serviceIds } }, select: { id: true, durationMinutes: true } })
+      : []
+    const durationById = new Map(serviceDurations.map((s: { id: string; durationMinutes: number | null }) => [s.id, s.durationMinutes]))
+    const completedAt = new Date()
     for (const called of counterCalled) {
       await tx.reservation.update({
         where: { id: called.id },
-        data: { status: 'COMPLETED', completedAt: new Date() },
+        data: { status: 'COMPLETED', completedAt },
       })
       await recordSyncChange({ tx, agencyId, model: 'Reservation', recordId: called.id, operation: 'update' })
       await (tx as any).auditLog.create({
@@ -124,7 +172,14 @@ export async function claimNextTicketTx(
           }),
         },
       })
-      autoCompleted.push({ id: called.id, displayNumber: called.displayNumber })
+      autoCompleted.push({
+        id: called.id,
+        displayNumber: called.displayNumber,
+        serviceId: called.serviceId ?? null,
+        calledAt: called.calledAt,
+        completedAt,
+        businessDefaultMinutes: called.serviceId ? durationById.get(called.serviceId) ?? null : null,
+      })
       // Task 4-a — the implicit auto-complete is an authoritative mutation:
       // log it (service duration = called → auto-completed) so the ticket
       // timeline never shows a gap between CALLED and the next claim.

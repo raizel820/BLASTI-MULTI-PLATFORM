@@ -10,7 +10,12 @@ import {
   rateLimitErrorResponse,
   recordSuccessfulRequest,
 } from '../lib/rate-limit'
-import { ensureDefaultLegalDocuments, getActiveLegalDocument } from '../lib/legal-server'
+import {
+  ensureDefaultLegalDocuments,
+  getDisplayableLegalDocument,
+  getOperatorLegalInfo,
+} from '../lib/legal-server'
+import { setConfig } from '../lib/config-manager'
 import { LEGAL_DOC_TYPES, LEGAL_DOC_TYPE_LABELS } from '../lib/legal'
 
 const app = new Hono()
@@ -38,16 +43,12 @@ app.get('/', async (c) => {
     const documents = []
     for (const docType of LEGAL_DOC_TYPES) {
       if (!types.includes(docType)) continue
-      const doc = await getActiveLegalDocument(docType)
+      // 0.7.00 — served content runs through the operator-identity
+      // interpolation ({{OPERATOR_NIF}} etc. resolved from the server-stored
+      // legal identity) so documents always display the CURRENT values.
+      const doc = await getDisplayableLegalDocument(docType, lang)
       if (!doc) continue
-      documents.push({
-        docType: doc.docType,
-        version: doc.version,
-        title: lang === 'ar' && doc.titleAr ? doc.titleAr : lang === 'fr' && doc.titleFr ? doc.titleFr : doc.title,
-        content: lang === 'ar' && doc.contentAr ? doc.contentAr : lang === 'fr' && doc.contentFr ? doc.contentFr : doc.content,
-        effectiveDate: doc.effectiveDate,
-        updatedAt: doc.updatedAt,
-      })
+      documents.push(doc)
     }
 
     if (clientIp) recordSuccessfulRequest(clientIp)
@@ -60,6 +61,69 @@ app.get('/', async (c) => {
     const message = error instanceof Error ? error.message : 'Internal server error'
     console.error('[legal-documents GET] Error:', message)
     return c.json({ error: 'Operation failed', details: message }, 500)
+  }
+})
+
+/**
+ * GET /api/legal-documents/operator — PUBLIC. The operator legal identity for
+ * the Legal Notice block on public pages (privacy policy header, deletion
+ * page, admin console preview). No auth — this data is published by design.
+ */
+app.get('/operator', async (c) => {
+  try {
+    const info = await getOperatorLegalInfo()
+    return c.json({ success: true, operator: info })
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Internal server error'
+    console.error('[legal-documents operator GET] Error:', message)
+    return c.json({ error: 'Operation failed' }, 500)
+  }
+})
+
+const operatorSchema = z.object({
+  name: z.string().max(300).optional().or(z.literal('')),
+  nif: z.string().max(300).optional().or(z.literal('')),
+  rc: z.string().max(300).optional().or(z.literal('')),
+  autoEntrepreneur: z.string().max(300).optional().or(z.literal('')),
+  address: z.string().max(500).optional().or(z.literal('')),
+  email: z.string().max(300).optional().or(z.literal('')),
+  phone: z.string().max(100).optional().or(z.literal('')),
+  dpo: z.string().max(300).optional().or(z.literal('')),
+})
+
+/**
+ * POST /api/legal-documents/operator — SUPER_ADMIN. Saves the operator legal
+ * identity. Every legal document renders these values dynamically on the
+ * next request — no document republication is required.
+ */
+app.post('/operator', async (c) => {
+  try {
+    await requireAdmin(c)
+    const body = await c.req.json()
+    const { data, error } = validateBody(operatorSchema, body)
+    if (error) {
+      return c.json({ success: false, error: error.error, details: error.details }, 400)
+    }
+    const KEY_MAP: Record<string, string> = {
+      name: 'legal.operator.name',
+      nif: 'legal.operator.nif',
+      rc: 'legal.operator.rc',
+      autoEntrepreneur: 'legal.operator.autoEntrepreneur',
+      address: 'legal.operator.address',
+      email: 'legal.operator.email',
+      phone: 'legal.operator.phone',
+      dpo: 'legal.dpo.contact',
+    }
+    for (const [field, key] of Object.entries(KEY_MAP)) {
+      const value = (data as Record<string, string>)[field]
+      if (value === undefined) continue
+      await setConfig(key, value.trim(), { category: 'legal', description: 'Operator legal identity (dynamic legal-document data)' })
+    }
+    const info = await getOperatorLegalInfo()
+    return c.json({ success: true, operator: info })
+  } catch (error) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
   }
 })
 

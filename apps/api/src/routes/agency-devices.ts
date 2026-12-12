@@ -213,8 +213,31 @@ function generatePairingCode(): string {
 const pairingFailures = new Map<string, { count: number; lockedUntil: number }>()
 const PAIRING_MAX_FAILURES = 6
 const PAIRING_LOCKOUT_MS = 10 * 60 * 1000
+// 0.7.00 (audit D9): the map is keyed by attacker-controlled pairing codes —
+// an unbounded loop of junk codes grew it forever (remote memory DoS on
+// /public/kiosk-auth). Bounded like kioskRateHits: oldest entries are
+// evicted past the cap; expired lockouts are pruned opportunistically.
+const PAIRING_FAILURES_MAX = 500
+
+function prunePairingFailures(): void {
+  if (pairingFailures.size <= PAIRING_FAILURES_MAX) return
+  const now = Date.now()
+  for (const [code, entry] of pairingFailures) {
+    if (entry.lockedUntil !== 0 && entry.lockedUntil <= now) pairingFailures.delete(code)
+    if (pairingFailures.size <= PAIRING_FAILURES_MAX) return
+  }
+  // Still over the cap (all active) — drop the oldest tracked codes.
+  const overflow = pairingFailures.size - PAIRING_FAILURES_MAX
+  let dropped = 0
+  for (const code of pairingFailures.keys()) {
+    pairingFailures.delete(code)
+    dropped++
+    if (dropped >= overflow) break
+  }
+}
 
 function isPairingCodeLocked(pairingCode: string): boolean {
+  prunePairingFailures()
   const entry = pairingFailures.get(pairingCode)
   if (!entry) return false
   if (entry.lockedUntil > Date.now()) return true
@@ -1469,9 +1492,11 @@ app.get('/public/device-status', async (c) => {
         branchId: payload.branchId,
         branchName: payload.branchName,
         sentByName: payload.sentByName,
-        // 0.6.100 — the manager-issued token the device adopts on accept
-        // (single canonical token across the manager store and this one).
+        // 0.7.00 SECURITY (audit D1): new commands carry a single-use
+        // adoption nonce instead of the raw token (legacy rows that still
+        // embed deviceToken keep working through the fallback field).
         deviceToken: payload.deviceToken,
+        adoptionNonce: payload.adoptionNonce,
         sentAt: cmd.createdAt,
       }
     })
@@ -1512,6 +1537,69 @@ app.get('/public/device-status', async (c) => {
     console.error('[DEVICE/PUBLIC/DEVICE-STATUS]', error)
     const err = authErrorResponse(error)
     return c.json({ success: err.success, error: err.error }, err.status as any)
+  }
+})
+
+// ─── POST /public/adopt-pairing-token — single-use token redemption (0.7.00) ──
+// SECURITY (audit D1): the raw device token no longer rides the public
+// pairing broadcast. A waiting device redeems the single-use adoption nonce
+// (delivered ONLY to the fingerprint-keyed pairing room) here, proving it
+// owns the announced fingerprint. One-shot: the nonce is consumed on first
+// success, so a harvested broadcast replay can never mint a second token.
+
+const adoptPairingTokenSchema = z.object({
+  commandId: z.string().min(1, 'commandId is required').max(100),
+  nonce: z.string().min(16, 'nonce is required').max(100),
+  fingerprint: z.string().min(1, 'fingerprint is required').max(200),
+})
+
+app.post('/public/adopt-pairing-token', async (c) => {
+  try {
+    const clientIp = enforceRateLimit(c, PUBLIC_RATE_LIMIT)
+    const body = await c.req.json().catch(() => ({}))
+    const validation = validateBody(adoptPairingTokenSchema, body)
+    if (validation.error) {
+      return c.json({ success: false, error: validation.error.error, details: validation.error.details }, 400)
+    }
+    const { commandId, nonce, fingerprint } = validation.data
+
+    const command = await db.deviceCommand.findFirst({
+      where: { id: commandId, type: 'PAIRING_REQUEST', status: 'PENDING' },
+    })
+    if (!command) {
+      return c.json({ success: false, error: 'Pairing request not found or expired' }, 404)
+    }
+    let payload: Record<string, unknown> = {}
+    try { payload = JSON.parse(command.payload) } catch { /* malformed — fail closed */ }
+    if (!payload.adoptionNonce || payload.adoptionNonce !== nonce) {
+      return c.json({ success: false, error: 'Invalid adoption nonce' }, 403)
+    }
+    // The redeemer must be the announced device: its fingerprint must match
+    // the fingerprint the manager paired (fuzzy-free exact compare).
+    const device = await db.agencyDevice.findUnique({ where: { id: command.deviceId }, select: { deviceToken: true, deviceFingerprint: true, status: true } })
+    if (!device || !device.deviceFingerprint || device.deviceFingerprint !== fingerprint) {
+      return c.json({ success: false, error: 'Fingerprint does not match the paired device' }, 403)
+    }
+    if (payload.adoptedAt) {
+      return c.json({ success: false, error: 'This adoption nonce was already redeemed' }, 409)
+    }
+    if (!device.deviceToken) {
+      return c.json({ success: false, error: 'This device carries no adoptable token' }, 409)
+    }
+
+    // Consume the nonce (single-use) BEFORE releasing the token.
+    payload.adoptedAt = new Date().toISOString()
+    await db.deviceCommand.update({ where: { id: command.id }, data: { payload: JSON.stringify(payload) } })
+
+    if (clientIp) recordSuccessfulRequest(clientIp)
+    return c.json({ success: true, deviceToken: device.deviceToken, deviceId: command.deviceId })
+  } catch (error: unknown) {
+    if (isRateLimitError(error)) {
+      const res = rateLimitErrorResponse(error)
+      return c.json(res.data, res.status as any)
+    }
+    console.error('[DEVICE/PUBLIC/ADOPT-PAIRING-TOKEN]', error)
+    return c.json({ success: false, error: 'Operation failed' }, 500)
   }
 })
 
@@ -2585,6 +2673,12 @@ app.post('/:id/pairing-request', async (c) => {
     }
 
     // Create a PAIRING_REQUEST command for the device
+    // 0.7.00 SECURITY (audit D1): the pairing-request payload used to carry
+    // the device's RAW auth token into PUBLIC socket rooms (joinable with
+    // only the device's announced fingerprint). It now carries a single-use
+    // adoption nonce instead: the device exchanges nonce+fingerprint for the
+    // token via POST /public/adopt-pairing-token (one-shot, rate-limited).
+    const adoptionNonce = crypto.randomBytes(16).toString('hex')
     const command = await db.deviceCommand.create({
       data: {
         deviceId,
@@ -2596,6 +2690,7 @@ app.post('/:id/pairing-request', async (c) => {
           agencyNameFr: agency.nameFr,
           sentBy: user.id,
           sentByName: user.fullName || user.username,
+          adoptionNonce,
         }),
         status: 'PENDING',
         ttl: 600, // 10 minutes to respond
@@ -2626,7 +2721,9 @@ app.post('/:id/pairing-request', async (c) => {
       agencyNameAr: agency.nameAr || undefined,
       agencyNameFr: agency.nameFr || undefined,
       sentByName: user.fullName || user.username,
-      deviceToken: device.deviceToken || undefined,
+      // 0.7.00 SECURITY (audit D1): adoption nonce replaces the raw token —
+      // the device redeems it (once) via POST /public/adopt-pairing-token.
+      adoptionNonce,
       sentAt: command.createdAt instanceof Date ? command.createdAt.toISOString() : String(command.createdAt),
     })
 
@@ -4689,6 +4786,10 @@ app.post('/discovery/pairing-request-by-identity', async (c) => {
     if (!agency) {
       return c.json({ success: false, error: 'Agency not found' }, 404)
     }
+    // 0.7.00 SECURITY (audit D1): adoption nonce replaces the raw token in
+    // the command payload AND the realtime payload (single-use redemption via
+    // POST /public/adopt-pairing-token — see the /:id/pairing-request path).
+    const adoptionNonce = crypto.randomBytes(16).toString('hex')
     const command = await db.deviceCommand.create({
       data: {
         deviceId: device.id,
@@ -4700,8 +4801,7 @@ app.post('/discovery/pairing-request-by-identity', async (c) => {
           agencyNameFr: agency.nameFr,
           sentBy: user.id,
           sentByName: user.fullName || user.username,
-          // 0.6.100 — the device adopts this token on accept (canonical id).
-          deviceToken: device.deviceToken || undefined,
+          adoptionNonce,
         }),
         status: 'PENDING',
         ttl: 600,
@@ -4725,7 +4825,8 @@ app.post('/discovery/pairing-request-by-identity', async (c) => {
       agencyNameAr: agency.nameAr || undefined,
       agencyNameFr: agency.nameFr || undefined,
       sentByName: user.fullName || user.username,
-      deviceToken: device.deviceToken || undefined,
+      // 0.7.00 SECURITY (audit D1): adoption nonce replaces the raw token.
+      adoptionNonce,
       sentAt: command.createdAt instanceof Date ? command.createdAt.toISOString() : String(command.createdAt),
     })
     appendDeviceEvent({
@@ -5045,7 +5146,10 @@ const printAuth: MiddlewareHandler<AgencyDevicesEnv> = async (c, next) => {
   const deviceToken = c.req.header('x-device-token')
   if (deviceToken) {
     try {
-      const device = await db.agencyDevice.findUnique({ where: { deviceToken } })
+      // 0.7.00 (audit D3): DISABLED devices can no longer authenticate — the
+      // 0.6.126 T1-5 fix only covered requireDeviceAuth, leaving the print
+      // path open to revoked kiosks.
+      const device = await db.agencyDevice.findFirst({ where: { deviceToken, status: { not: 'DISABLED' } } })
       if (device) {
         c.set('printDevice', device)
         await next()

@@ -21,8 +21,13 @@ export interface PairingRequest {
   branchName?: string;
   /** Operator who sent the pairing request from the manager device. */
   sentByName?: string;
-  /** 0.6.100 — the manager-issued token this device ADOPTS on accept. */
+  /** 0.6.100 — the manager-issued token this device ADOPTS on accept.
+   *  0.7.00 (audit D1): new servers no longer broadcast the raw token — they
+   *  deliver a single-use adoptionNonce instead; the device redeems it via
+   *  POST /api/agency-devices/public/adopt-pairing-token during accept. */
   deviceToken?: string;
+  /** 0.7.00 — single-use nonce replacing the raw token in public channels. */
+  adoptionNonce?: string;
   sentAt: string;
   // ── 0.6.106 — DEVICE-TO-DEVICE LAN delivery metadata ────────────────────
   // Set when the request arrived as a unicast UDP offer from the manager's

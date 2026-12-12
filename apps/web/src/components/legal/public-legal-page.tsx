@@ -228,6 +228,217 @@ function DeleteAccountHowPanel({
   );
 }
 
+/**
+ * 0.7.00 — FUNCTIONAL deletion flow (no login needed): identify → OTP →
+ * confirm → erase. Sits ABOVE the static instructions panel on
+ * #/legal/delete-account. Talks to the public /api/account-deletion flow;
+ * every failure is surfaced inline and never leaves the page broken.
+ */
+function DeleteAccountFlowPanel({
+  lang,
+  t,
+}: {
+  lang: Language;
+  t: (key: TranslationKeys) => string;
+}) {
+  const arabic = lang === 'ar';
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1); // 4 = done
+  const [identifier, setIdentifier] = useState('');
+  const [code, setCode] = useState('');
+  const [confirmWord, setConfirmWord] = useState('');
+  const [deletionToken, setDeletionToken] = useState('');
+  const [sentMeta, setSentMeta] = useState<{ channel: string; target: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
+
+  const channelLabel = (channel: string) => channel === 'email' ? 'E-mail' : 'SMS';
+
+  const sendCode = async () => {
+    setBusy(true); setError(null); setWarning(null);
+    try {
+      const res = await apiFetch('/api/account-deletion/request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier }),
+      });
+      const data = await res.json();
+      if (!data?.success) {
+        setError(data?.error || 'Request failed');
+        return;
+      }
+      if (data.warning) setWarning(t('acctDeleteNotDelivered'));
+      setSentMeta({ channel: channelLabel(data.channel || 'email'), target: data.maskedTarget || '' });
+      setStep(2);
+    } catch {
+      setError('Network error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const verifyCode = async () => {
+    setBusy(true); setError(null);
+    try {
+      const res = await apiFetch('/api/account-deletion/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier, code }),
+      });
+      const data = await res.json();
+      if (!data?.success || !data?.deletionToken) {
+        setError(data?.error || 'Verification failed');
+        return;
+      }
+      setDeletionToken(data.deletionToken);
+      setStep(3);
+    } catch {
+      setError('Network error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmDeletion = async () => {
+    if (confirmWord.trim().toUpperCase() !== 'DELETE') {
+      setError('Type DELETE exactly to confirm');
+      return;
+    }
+    setBusy(true); setError(null);
+    try {
+      const res = await apiFetch('/api/account-deletion/confirm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: deletionToken }),
+      });
+      const data = await res.json();
+      if (!data?.success) {
+        setError(data?.code === 'AGENCY_OWNER_DELETE_BLOCKED' ? t('acctDeleteOwnerBlocked') : (data?.error || 'Deletion failed'));
+        return;
+      }
+      setStep(4);
+    } catch {
+      setError('Network error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const inputCls = 'w-full h-11 rounded-lg border bg-background px-3 text-sm outline-none focus:ring-2 focus:ring-red-500/40';
+
+  return (
+    <motion.article
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.3, ease: 'easeOut' }}
+      className="rounded-2xl border border-red-300/60 dark:border-red-900/60 bg-card shadow-sm overflow-hidden"
+    >
+      <div className="px-5 md:px-7 py-5 border-b bg-red-500/5">
+        <h1 className="text-lg md:text-xl font-bold leading-tight">{t('acctDeleteFlowTitle')}</h1>
+        <p className="text-xs text-muted-foreground mt-2 leading-relaxed">{t('acctDeleteFlowIntro')}</p>
+      </div>
+      <div className="px-5 md:px-7 py-6 space-y-4" lang={arabic ? 'ar' : lang} dir={arabic ? 'rtl' : 'ltr'}>
+        {step < 4 && (
+          <p className="text-[11px] font-bold text-red-600 dark:text-red-400 uppercase tracking-wide">
+            {t('acctDeleteStepOf').replace('{current}', String(Math.min(step, 3))).replace('{total}', '3')}
+          </p>
+        )}
+
+        {step === 1 && (
+          <div className="space-y-3">
+            <label className="block text-xs font-bold" htmlFor="acct-delete-identifier">{t('acctDeleteIdentifierLabel')}</label>
+            <input
+              id="acct-delete-identifier"
+              className={inputCls}
+              value={identifier}
+              onChange={(e) => setIdentifier(e.target.value)}
+              placeholder="name@example.com · +213..."
+              autoComplete="off"
+              dir="ltr"
+            />
+            <Button
+              onClick={sendCode}
+              disabled={busy || identifier.trim().length < 5}
+              className="w-full sm:w-auto gap-2 bg-red-600 hover:bg-red-700 text-white"
+            >
+              {busy ? <RefreshCw className="h-4 w-4 animate-spin" /> : <UserX className="h-4 w-4" />}
+              {t('acctDeleteSendCode')}
+            </Button>
+          </div>
+        )}
+
+        {step === 2 && (
+          <div className="space-y-3">
+            <p className="text-xs leading-6 text-muted-foreground">
+              {t('acctDeleteCodeSentVia')
+                .replace('{channel}', sentMeta?.channel || '')
+                .replace('{target}', sentMeta?.target || '')}
+            </p>
+            <label className="block text-xs font-bold" htmlFor="acct-delete-code">{t('acctDeleteCodeLabel')}</label>
+            <input
+              id="acct-delete-code"
+              className={inputCls}
+              value={code}
+              onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              placeholder="000000"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              dir="ltr"
+            />
+            <Button
+              onClick={verifyCode}
+              disabled={busy || code.length < 4}
+              className="w-full sm:w-auto gap-2 bg-red-600 hover:bg-red-700 text-white"
+            >
+              {busy ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Shield className="h-4 w-4" />}
+              {t('acctDeleteVerify')}
+            </Button>
+          </div>
+        )}
+
+        {step === 3 && (
+          <div className="space-y-3">
+            <p className="text-xs leading-6 text-red-600 dark:text-red-400 font-bold">{t('acctDeleteConfirmTitle')}</p>
+            <p className="text-xs leading-6 text-muted-foreground">{t('acctDeleteConfirmHint')}</p>
+            <input
+              className={inputCls}
+              value={confirmWord}
+              onChange={(e) => setConfirmWord(e.target.value)}
+              placeholder="DELETE"
+              autoComplete="off"
+              dir="ltr"
+              aria-label={t('acctDeleteConfirmTitle')}
+            />
+            <Button
+              onClick={confirmDeletion}
+              disabled={busy || confirmWord.trim().toUpperCase() !== 'DELETE'}
+              className="w-full sm:w-auto gap-2 bg-red-600 hover:bg-red-700 text-white"
+            >
+              {busy ? <RefreshCw className="h-4 w-4 animate-spin" /> : <AlertTriangle className="h-4 w-4" />}
+              {t('acctDeleteConfirmButton')}
+            </Button>
+          </div>
+        )}
+
+        {step === 4 && (
+          <div className="rounded-xl border border-emerald-200/60 dark:border-emerald-900/50 bg-emerald-50/60 dark:bg-emerald-950/30 p-4 flex items-start gap-3">
+            <Shield className="h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400 mt-0.5" />
+            <p className="text-sm font-bold text-emerald-800 dark:text-emerald-200">{t('acctDeleteSuccess')}</p>
+          </div>
+        )}
+
+        {warning && <p className="text-xs leading-6 text-amber-600 dark:text-amber-400">{warning}</p>}
+        {error && (
+          <p className="text-xs leading-6 text-red-600 dark:text-red-400 flex items-center gap-1.5">
+            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+            {error}
+          </p>
+        )}
+      </div>
+    </motion.article>
+  );
+}
+
 export function PublicLegalPage() {
   const { t, lang } = useLanguage();
   const setView = useAppStore((s) => s.setView);
@@ -416,11 +627,14 @@ export function PublicLegalPage() {
               </div>
             </div>
           ) : kind === 'delete-account' ? (
-            <DeleteAccountHowPanel
-              lang={lang}
-              t={t}
-              onOpenPrivacy={() => openKind('privacy')}
-            />
+            <div className="space-y-6">
+              <DeleteAccountFlowPanel lang={lang} t={t} />
+              <DeleteAccountHowPanel
+                lang={lang}
+                t={t}
+                onOpenPrivacy={() => openKind('privacy')}
+              />
+            </div>
           ) : !activeDoc ? (
             <div className="rounded-2xl border border-dashed py-12 text-center px-6">
               <p className="text-sm text-muted-foreground">{t('publicLegalNoDocs')}</p>

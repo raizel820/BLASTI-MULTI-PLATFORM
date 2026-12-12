@@ -17,6 +17,7 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   Dialog,
@@ -128,7 +129,7 @@ export function AdminLegalManager() {
   const [loading, setLoading] = useState(true);
 
   // ── tabs ──
-  const [tab, setTab] = useState<'docs' | 'ledger'>('docs');
+  const [tab, setTab] = useState<'docs' | 'ledger' | 'privacy'>('docs');
 
   // ── read dialog ──
   const [readDoc, setReadDoc] = useState<LegalDocument | null>(null);
@@ -592,7 +593,14 @@ export function AdminLegalManager() {
         <TabsList>
           <TabsTrigger value="docs">{t('adminLegalTabDocs')}</TabsTrigger>
           <TabsTrigger value="ledger">{t('adminLegalTabLedger')}</TabsTrigger>
+          <TabsTrigger value="privacy">{t('pdpModeTitle')}</TabsTrigger>
         </TabsList>
+
+        {/* ── PRIVACY TAB (0.7.00): PDP mode toggle + operator legal identity ── */}
+        <TabsContent value="privacy" className="mt-4 space-y-4">
+          <PdpModeCard t={t} />
+          <OperatorIdentityCard t={t} />
+        </TabsContent>
 
         {/* ── DOCUMENTS TAB ── */}
         <TabsContent value="docs" className="mt-4">
@@ -949,5 +957,159 @@ export function AdminLegalManager() {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+// ─── 0.7.00 — PDP Mode card (server-enforced platform-wide privacy mode) ────
+type TFn = (key: Parameters<ReturnType<typeof useLanguage>['t']>[0]) => string;
+
+function PdpModeCard({ t }: { t: TFn }) {
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await apiFetch('/api/pdp-mode/admin');
+      const data = await res.json();
+      if (data?.success) setEnabled(!!data.enabled);
+    } catch { /* the card shows the inactive state until a successful read */ }
+  }, []);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const toggle = async (next: boolean) => {
+    setBusy(true);
+    try {
+      const res = await apiFetch('/api/pdp-mode/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: next }),
+      });
+      const data = await res.json();
+      if (data?.success) {
+        setEnabled(!!data.enabled);
+        toast.success(t('pdpModeToggleSaved'));
+      } else {
+        toast.error(data?.error || 'Operation failed');
+      }
+    } catch {
+      toast.error('Network error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <CardTitle className="text-base leading-snug">{t('pdpModeTitle')}</CardTitle>
+            <Badge
+              variant="outline"
+              className={cn(
+                'mt-2',
+                enabled
+                  ? 'border-emerald-300 text-emerald-700 dark:border-emerald-700 dark:text-emerald-400'
+                  : 'text-muted-foreground',
+              )}
+            >
+              {enabled ? t('pdpModeActive') : t('pdpModeInactive')}
+            </Badge>
+          </div>
+          <Switch
+            checked={!!enabled}
+            disabled={busy || enabled === null}
+            onCheckedChange={(v) => void toggle(v)}
+            aria-label={t('pdpModeTitle')}
+          />
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <p className="text-xs leading-6 text-muted-foreground">{t('pdpModeDesc')}</p>
+        {enabled === false && (
+          <p className="text-xs leading-6 rounded-lg border border-amber-300/60 dark:border-amber-800/60 bg-amber-50/60 dark:bg-amber-950/30 p-3 text-amber-800 dark:text-amber-300">
+            {t('pdpModeDisableWarn')}
+          </p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+// ─── 0.7.00 — Operator legal identity (dynamic legal-document data) ─────────
+const OPERATOR_FIELDS = [
+  { key: 'name', labelKey: 'operatorLegalName' },
+  { key: 'nif', labelKey: 'operatorNif' },
+  { key: 'rc', labelKey: 'operatorRc' },
+  { key: 'autoEntrepreneur', labelKey: 'operatorAutoEntrepreneur' },
+  { key: 'address', labelKey: 'operatorAddress' },
+  { key: 'email', labelKey: 'operatorEmail' },
+  { key: 'phone', labelKey: 'operatorPhone' },
+  { key: 'dpo', labelKey: 'operatorDpo' },
+] as const;
+
+function OperatorIdentityCard({ t }: { t: TFn }) {
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await apiFetch('/api/legal-documents/operator');
+        const data = await res.json();
+        if (data?.success && data.operator) {
+          const next: Record<string, string> = {};
+          for (const f of OPERATOR_FIELDS) next[f.key] = data.operator[f.key] === '—' ? '' : String(data.operator[f.key] ?? '');
+          setValues(next);
+        }
+      } catch { /* empty form until a successful read */ }
+    })();
+  }, []);
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      const res = await apiFetch('/api/legal-documents/operator', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(values),
+      });
+      const data = await res.json();
+      if (data?.success) toast.success(t('operatorIdentitySaved'));
+      else toast.error(data?.error || 'Operation failed');
+    } catch {
+      toast.error('Network error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <CardTitle className="text-base leading-snug">{t('operatorIdentityTitle')}</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <p className="text-xs leading-6 text-muted-foreground">{t('operatorIdentityDesc')}</p>
+        <div className="grid gap-3 md:grid-cols-2">
+          {OPERATOR_FIELDS.map((f) => (
+            <div key={f.key} className="space-y-1.5">
+              <Label htmlFor={`operator-${f.key}`} className="text-xs font-bold">{t(f.labelKey)}</Label>
+              <Input
+                id={`operator-${f.key}`}
+                value={values[f.key] ?? ''}
+                onChange={(e) => setValues((prev) => ({ ...prev, [f.key]: e.target.value }))}
+                className="h-9"
+              />
+            </div>
+          ))}
+        </div>
+        <Button onClick={save} disabled={busy} className="gap-2">
+          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+          {t('adminLegalPublish')}
+        </Button>
+      </CardContent>
+    </Card>
   );
 }

@@ -325,6 +325,24 @@ export function RegisterForm() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [role, setRole] = useState<UserRole>(isDesktopNative ? 'AGENCY_OWNER' : 'CUSTOMER');
+
+  // 0.7.00 PDP MODE — the register form reads the platform flag (public GET
+  // /api/pdp-mode) and switches CUSTOMER signups to the minimal form:
+  // username + password + wilaya + commune ONLY (no name/email/phone, no OTP
+  // step — the server creates the account immediately under the mode).
+  const [pdpModeEnabled, setPdpModeEnabled] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await apiFetch('/api/pdp-mode');
+        const data = await res.json();
+        if (!cancelled && data?.success) setPdpModeEnabled(!!data.enabled);
+      } catch { /* mode unreadable → normal form */ }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+  const pdpCustomerActive = pdpModeEnabled && role === 'CUSTOMER';
   const [adminCode, setAdminCode] = useState('');
   // Task 5 — optional Algeria address: wilaya = two-digit official code,
   // commune = baladiya LATIN name (the canonical form the API stores).
@@ -440,11 +458,15 @@ export function RegisterForm() {
     }
 
     // Task 22: email is required (it will be verified via OTP)
+    // 0.7.00 PDP — under the Personal Data Protection Mode the email is NOT
+    // collected at all (the server creates the account immediately, no OTP).
     const trimmedEmail = email.trim();
-    if (!trimmedEmail) {
-      errors.email = emailCopy.required;
-    } else if (!isValidEmail(trimmedEmail)) {
-      errors.email = emailCopy.invalid;
+    if (!pdpCustomerActive) {
+      if (!trimmedEmail) {
+        errors.email = emailCopy.required;
+      } else if (!isValidEmail(trimmedEmail)) {
+        errors.email = emailCopy.invalid;
+      }
     }
 
     if (!password) {
@@ -461,19 +483,20 @@ export function RegisterForm() {
 
     setFieldErrors(errors);
     return Object.keys(errors).length === 0;
-  }, [username, email, emailCopy, password, confirmPassword, usernameStatus, t]);
+  }, [username, email, emailCopy, password, confirmPassword, usernameStatus, pdpCustomerActive, t]);
 
   // Validate step 2 fields
   const validateStep2 = useCallback((): boolean => {
     const errors: Record<string, string> = {};
 
-    if (!fullName.trim()) {
+    // 0.7.00 PDP — no real name is collected under the mode.
+    if (!pdpCustomerActive && !fullName.trim()) {
       errors.fullName = t('fieldRequired' as any);
     }
 
     setFieldErrors(errors);
     return Object.keys(errors).length === 0;
-  }, [fullName, t]);
+  }, [fullName, pdpCustomerActive, t]);
 
   // Clear field error when user types
   const clearFieldError = useCallback((field: string) => {
@@ -1183,6 +1206,12 @@ export function RegisterForm() {
                             {/* Account fields — ONE input per line at all sizes
                                 (Task 31-A: two inputs per row looked cramped
                                 inside the desktop form card) */}
+                            {pdpCustomerActive && (
+                              <div className="rounded-xl border border-emerald-300/60 dark:border-emerald-800/60 bg-emerald-50/60 dark:bg-emerald-950/30 p-3 space-y-1">
+                                <p className="text-xs font-bold text-emerald-800 dark:text-emerald-300">{t('pdpRegisterNote')}</p>
+                                <p className="text-[11px] leading-5 text-muted-foreground">{t('pdpRegisterUsernameRule')}</p>
+                              </div>
+                            )}
                             <div className="grid grid-cols-1 gap-4">
                               {/* Username with availability check */}
                               <div className="space-y-1">
@@ -1230,6 +1259,10 @@ export function RegisterForm() {
                               </div>
 
                               {/* Email (Task 22: required — verified via OTP after register) */}
+                              {/* 0.7.00 PDP — hidden entirely under the mode: no email
+                                  is collected at all (server creates the account
+                                  immediately, no OTP step follows). */}
+                              {!pdpCustomerActive && (
                               <FloatingInput
                                 id="reg-email"
                                 label={t('email')}
@@ -1247,6 +1280,7 @@ export function RegisterForm() {
                                 focusedField={focusedField}
                                 error={fieldErrors.email}
                               />
+                              )}
 
                               {/* Password + strength */}
                               <div className="space-y-1.5">
