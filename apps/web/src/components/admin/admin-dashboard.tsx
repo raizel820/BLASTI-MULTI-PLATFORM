@@ -71,6 +71,8 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { motion, AnimatePresence } from 'framer-motion';
+// 0.7.02 — PDP Mode quick-access card (Admin → dashboard discoverability)
+import { AdminPdpDashboardCard } from './admin-pdp-card';
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 
@@ -505,6 +507,7 @@ function TrendBadge({ trend, value }: { trend: 'up' | 'down' | 'neutral'; value:
 export function AdminDashboard() {
   const { setView, user, logout } = useAppStore();
   const { t, lang } = useLanguage();
+  // 0.7.02 — PDP status card state lives inside <AdminPdpDashboardCard>.
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [activities, setActivities] = useState<ActivityItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -1004,6 +1007,9 @@ export function AdminDashboard() {
           </div>
         </div>
       </motion.div>
+
+      {/* ═══ 0.7.02 — PDP Mode quick-access card (discoverability fix) ═══ */}
+      <AdminPdpDashboardCard />
 
       {/* ═══ Auto-refresh & Export Bar ═══ */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">

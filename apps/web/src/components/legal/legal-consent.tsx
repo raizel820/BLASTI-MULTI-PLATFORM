@@ -59,11 +59,21 @@ interface LegalDocument {
   updatedAt: string;
 }
 
-/** role → agreement docType; PRIVACY_POLICY is always paired. */
+/** role → agreement docType; PRIVACY_POLICY is always paired.
+ *  0.7.02 — the Full-mode twin is resolved dynamically below from the
+ *  platform mode (GET /api/pdp-mode): PDP ON → Zero-PII set, OFF → Full set. */
 const ROLE_TO_AGREEMENT_DOC: Record<LegalConsentRole, string> = {
   CUSTOMER: 'AGREEMENT_CUSTOMER',
   AGENCY_OWNER: 'AGREEMENT_AGENCY_OWNER',
   STAFF: 'AGREEMENT_STAFF',
+};
+
+/** 0.7.02 — base docType → Full-mode twin (mirrors the server mapping). */
+const DOC_TYPE_FULL_TWIN: Record<string, string> = {
+  AGREEMENT_CUSTOMER: 'AGREEMENT_CUSTOMER_FULL',
+  AGREEMENT_AGENCY_OWNER: 'AGREEMENT_AGENCY_OWNER_FULL',
+  AGREEMENT_STAFF: 'AGREEMENT_STAFF_FULL',
+  PRIVACY_POLICY: 'PRIVACY_POLICY_FULL',
 };
 
 // Module-level cache keyed by `${lang}` (per docType) — success responses
@@ -85,7 +95,27 @@ function formatLegalDate(value: string | undefined, lang: string): string {
 
 export function LegalConsentBlock({ role, checked, onCheckedChange, className }: LegalConsentBlockProps) {
   const { t, lang } = useLanguage();
-  const agreementType = ROLE_TO_AGREEMENT_DOC[role];
+  const baseAgreementType = ROLE_TO_AGREEMENT_DOC[role];
+
+  // 0.7.02 — the platform mode decides WHICH document set governs this
+  // consent (Zero-PII under PDP mode, Full set otherwise), mirroring the
+  // server-side resolveConsentDocTypesForRole used by the consent ledger.
+  const [pdpFullMode, setPdpFullMode] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await apiFetch('/api/pdp-mode');
+        if (!cancelled && res.ok) {
+          const data = await res.json();
+          if (data?.success && data.enabled === false) setPdpFullMode(true);
+        }
+      } catch { /* PDP default stays Zero-PII */ }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+  const agreementType = pdpFullMode ? (DOC_TYPE_FULL_TWIN[baseAgreementType] ?? baseAgreementType) : baseAgreementType;
+  const privacyType = pdpFullMode ? 'PRIVACY_POLICY_FULL' : 'PRIVACY_POLICY';
 
   const [agreementDoc, setAgreementDoc] = useState<LegalDocument | null>(null);
   const [privacyDoc, setPrivacyDoc] = useState<LegalDocument | null>(null);
@@ -103,7 +133,7 @@ export function LegalConsentBlock({ role, checked, onCheckedChange, className }:
     // 1) cache hit (same lang, both docTypes present) — no network round-trip.
     const cached = legalDocsCache.get(lang);
     const cachedAgreement = cached?.get(agreementType);
-    const cachedPrivacy = cached?.get('PRIVACY_POLICY');
+    const cachedPrivacy = cached?.get(privacyType);
     if (cachedAgreement && cachedPrivacy) {
       setAgreementDoc(cachedAgreement);
       setPrivacyDoc(cachedPrivacy);
@@ -113,13 +143,13 @@ export function LegalConsentBlock({ role, checked, onCheckedChange, className }:
     // 2) network fetch — apiFetch never throws, so treat !ok as failure.
     try {
       const res = await apiFetch(
-        '/api/legal-documents?lang=' + lang + '&types=' + encodeURIComponent(agreementType + ',PRIVACY_POLICY'),
+        '/api/legal-documents?lang=' + lang + '&types=' + encodeURIComponent(agreementType + ',' + privacyType),
       );
       if (!res.ok) throw new Error('legal-documents ' + res.status);
       const data = await res.json();
       const list: LegalDocument[] = Array.isArray(data?.documents) ? data.documents : [];
       const agreement = list.find((d) => d.docType === agreementType) ?? null;
-      const privacy = list.find((d) => d.docType === 'PRIVACY_POLICY') ?? null;
+      const privacy = list.find((d) => d.docType === privacyType) ?? null;
       if (!agreement || !privacy) throw new Error('legal-documents incomplete');
       // Cache the success response so re-renders/mounts stay stable.
       let store = legalDocsCache.get(lang);
@@ -128,7 +158,7 @@ export function LegalConsentBlock({ role, checked, onCheckedChange, className }:
         legalDocsCache.set(lang, store);
       }
       store.set(agreementType, agreement);
-      store.set('PRIVACY_POLICY', privacy);
+      store.set(privacyType, privacy);
       setAgreementDoc(agreement);
       setPrivacyDoc(privacy);
       setLoadState('ready');
@@ -136,7 +166,7 @@ export function LegalConsentBlock({ role, checked, onCheckedChange, className }:
       // Not cached — the destructive retry row below lets the user refetch.
       setLoadState('error');
     }
-  }, [agreementType, lang]);
+  }, [agreementType, privacyType, lang]);
 
   // Load on mount and whenever the language changes (locale switch → refetch).
   useEffect(() => {

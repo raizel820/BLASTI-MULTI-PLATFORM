@@ -82,13 +82,21 @@ app.get('/operator', async (c) => {
 
 const operatorSchema = z.object({
   name: z.string().max(300).optional().or(z.literal('')),
+  legalStatus: z.string().max(300).optional().or(z.literal('')),
   nif: z.string().max(300).optional().or(z.literal('')),
   rc: z.string().max(300).optional().or(z.literal('')),
   autoEntrepreneur: z.string().max(300).optional().or(z.literal('')),
+  rib: z.string().max(300).optional().or(z.literal('')),
   address: z.string().max(500).optional().or(z.literal('')),
   email: z.string().max(300).optional().or(z.literal('')),
   phone: z.string().max(100).optional().or(z.literal('')),
   dpo: z.string().max(300).optional().or(z.literal('')),
+  dpoName: z.string().max(300).optional().or(z.literal('')),
+  dpoEmail: z.string().max(300).optional().or(z.literal('')),
+  hostingProvider: z.string().max(300).optional().or(z.literal('')),
+  hostingCountry: z.string().max(300).optional().or(z.literal('')),
+  anpdpRef: z.string().max(300).optional().or(z.literal('')),
+  communicationProviders: z.string().max(400).optional().or(z.literal('')),
 })
 
 /**
@@ -106,13 +114,21 @@ app.post('/operator', async (c) => {
     }
     const KEY_MAP: Record<string, string> = {
       name: 'legal.operator.name',
+      legalStatus: 'legal.operator.legalStatus',
       nif: 'legal.operator.nif',
       rc: 'legal.operator.rc',
       autoEntrepreneur: 'legal.operator.autoEntrepreneur',
+      rib: 'legal.operator.rib',
       address: 'legal.operator.address',
       email: 'legal.operator.email',
       phone: 'legal.operator.phone',
       dpo: 'legal.dpo.contact',
+      dpoName: 'legal.dpo.name',
+      dpoEmail: 'legal.dpo.email',
+      hostingProvider: 'legal.hosting.provider',
+      hostingCountry: 'legal.hosting.country',
+      anpdpRef: 'legal.anpdp.ref',
+      communicationProviders: 'legal.communication.providers',
     }
     for (const [field, key] of Object.entries(KEY_MAP)) {
       const value = (data as Record<string, string>)[field]
@@ -129,7 +145,18 @@ app.post('/operator', async (c) => {
 
 // ─── Admin surface (SUPER_ADMIN) ────────────────────────────────────────────
 
-const DOC_TYPE_ENUM = ['AGREEMENT_AGENCY_OWNER', 'AGREEMENT_STAFF', 'AGREEMENT_CUSTOMER', 'PRIVACY_POLICY'] as const
+// 0.7.02 — EIGHT documents per the uploaded legal pack: the Zero-PII
+// (anonymous guest) set plus the Full-mode twin of each document.
+const DOC_TYPE_ENUM = [
+  'AGREEMENT_AGENCY_OWNER',
+  'AGREEMENT_STAFF',
+  'AGREEMENT_CUSTOMER',
+  'PRIVACY_POLICY',
+  'AGREEMENT_AGENCY_OWNER_FULL',
+  'AGREEMENT_STAFF_FULL',
+  'AGREEMENT_CUSTOMER_FULL',
+  'PRIVACY_POLICY_FULL',
+] as const
 
 const publishSchema = z.object({
   docType: z.enum(DOC_TYPE_ENUM),

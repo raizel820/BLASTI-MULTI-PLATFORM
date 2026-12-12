@@ -42,6 +42,7 @@ import {
   formatLegalDate,
   isArabicContent,
   AGREEMENT_DOC_TYPES,
+  DOC_TYPE_FULL_TWIN,
   DOC_TYPE_LABEL_KEY,
   type PublicLegalDocument,
 } from './public-legal-data';
@@ -478,6 +479,25 @@ export function PublicLegalPage() {
   // Terms page: which agreement tab is active (Customer / Owner / Staff).
   const [agreementIdx, setAgreementIdx] = useState(0);
 
+  // ─── 0.7.02 — Legal-pack mode switcher ────────────────────────────────
+  // The pack publishes TWO document sets: the Anonymous Guest (Zero-PII)
+  // set and the Full Standard Mode set. The platform's CURRENT mode
+  // (GET /api/pdp-mode) preselects the set; visitors can still read both.
+  const [legalMode, setLegalMode] = useState<'zero-pii' | 'full'>('zero-pii');
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await apiFetch('/api/pdp-mode');
+        if (!cancelled && res.ok) {
+          const data = await res.json();
+          if (data?.success && data.enabled === false) setLegalMode('full');
+        }
+      } catch { /* default stays Zero-PII */ }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
   // Keep the tab title in sync when switching kinds INSIDE the page: the
   // parent title map in page.tsx only re-runs on view changes, so an
   // in-place #/legal/privacy ↔ #/legal/terms switch would leave the old
@@ -493,9 +513,15 @@ export function PublicLegalPage() {
     document.title = pageTitle;
   }, [pageTitle]);
 
-  const privacyDoc = docs.find((d) => d.docType === 'PRIVACY_POLICY') ?? null;
+  // 0.7.02 — mode-aware document resolution with fallback to the Zero-PII
+  // twin whenever the Full-mode twin has no active version.
+  const pickDoc = (baseType: string): PublicLegalDocument | null => {
+    const wanted = legalMode === 'full' ? (DOC_TYPE_FULL_TWIN[baseType] ?? baseType) : baseType;
+    return docs.find((d) => d.docType === wanted) ?? docs.find((d) => d.docType === baseType) ?? null;
+  };
+  const privacyDoc = pickDoc('PRIVACY_POLICY');
   const agreementDocs = AGREEMENT_DOC_TYPES
-    .map((type) => docs.find((d) => d.docType === type))
+    .map((type) => pickDoc(type))
     .filter((d): d is PublicLegalDocument => Boolean(d));
 
   const activeDoc = kind === 'privacy'
@@ -674,6 +700,32 @@ export function PublicLegalPage() {
                 <p className="text-xs text-muted-foreground mt-3 leading-relaxed">
                   {t('publicLegalPageHint')}
                 </p>
+              </div>
+
+              {/* ─── 0.7.02 — Mode switcher (Zero-PII ↔ Full) ────────────── */}
+              <div className="px-5 md:px-7 pt-5" role="radiogroup" aria-label={t('legalModeSwitchLabel')}>
+                <p className="text-xs text-muted-foreground mb-2.5">{t('legalModeSwitchLabel')}</p>
+                <div className="flex flex-wrap gap-2">
+                  {([
+                    { key: 'zero-pii' as const, label: t('legalModeZeroPii') },
+                    { key: 'full' as const, label: t('legalModeFull') },
+                  ]).map((m) => (
+                    <button
+                      key={m.key}
+                      role="radio"
+                      aria-checked={legalMode === m.key}
+                      onClick={() => { setLegalMode(m.key); setAgreementIdx(0); }}
+                      className={`px-3.5 h-9 rounded-full text-xs font-medium border transition-colors ${
+                        legalMode === m.key
+                          ? 'bg-teal-600 text-white border-teal-600 hover:bg-teal-700 dark:bg-teal-500 dark:hover:bg-teal-600'
+                          : 'bg-background text-muted-foreground hover:text-foreground hover:border-teal-300 dark:hover:border-teal-700'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11px] text-muted-foreground/80 mt-2">{t('legalModeCurrentHint')}</p>
               </div>
 
               {/* Agreement tabs (terms page only) */}

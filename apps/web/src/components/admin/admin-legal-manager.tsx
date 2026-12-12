@@ -129,7 +129,10 @@ export function AdminLegalManager() {
   const [loading, setLoading] = useState(true);
 
   // ── tabs ──
-  const [tab, setTab] = useState<'docs' | 'ledger' | 'privacy'>('docs');
+  // 0.7.02 — Privacy (PDP mode + operator identity) is the FIRST tab and the
+  // default view: this is where the Personal Data Protection toggle lives and
+  // the user-reported discoverability issue is fixed by landing on it.
+  const [tab, setTab] = useState<'docs' | 'ledger' | 'privacy'>('privacy');
 
   // ── read dialog ──
   const [readDoc, setReadDoc] = useState<LegalDocument | null>(null);
@@ -236,6 +239,15 @@ export function AdminLegalManager() {
         return t('adminLegalDocCustomer');
       case 'PRIVACY_POLICY':
         return t('adminLegalDocPrivacy');
+      // 0.7.02 — Full-mode twins (Zero-PII set + Full set per the legal pack)
+      case 'AGREEMENT_AGENCY_OWNER_FULL':
+        return t('adminLegalDocOwnerFull');
+      case 'AGREEMENT_STAFF_FULL':
+        return t('adminLegalDocStaffFull');
+      case 'AGREEMENT_CUSTOMER_FULL':
+        return t('adminLegalDocCustomerFull');
+      case 'PRIVACY_POLICY_FULL':
+        return t('adminLegalDocPrivacyFull');
       default:
         return docType;
     }
@@ -591,9 +603,10 @@ export function AdminLegalManager() {
 
       <Tabs value={tab} onValueChange={handleTabChange} className="w-full">
         <TabsList>
+          {/* 0.7.02 — Privacy FIRST (PDP toggle + operator legal identity) */}
+          <TabsTrigger value="privacy">{t('pdpModeTitle')}</TabsTrigger>
           <TabsTrigger value="docs">{t('adminLegalTabDocs')}</TabsTrigger>
           <TabsTrigger value="ledger">{t('adminLegalTabLedger')}</TabsTrigger>
-          <TabsTrigger value="privacy">{t('pdpModeTitle')}</TabsTrigger>
         </TabsList>
 
         {/* ── PRIVACY TAB (0.7.00): PDP mode toggle + operator legal identity ── */}
@@ -1040,13 +1053,21 @@ function PdpModeCard({ t }: { t: TFn }) {
 // ─── 0.7.00 — Operator legal identity (dynamic legal-document data) ─────────
 const OPERATOR_FIELDS = [
   { key: 'name', labelKey: 'operatorLegalName' },
+  { key: 'legalStatus', labelKey: 'operatorLegalStatus' },
   { key: 'nif', labelKey: 'operatorNif' },
   { key: 'rc', labelKey: 'operatorRc' },
   { key: 'autoEntrepreneur', labelKey: 'operatorAutoEntrepreneur' },
+  { key: 'rib', labelKey: 'operatorRib' },
   { key: 'address', labelKey: 'operatorAddress' },
   { key: 'email', labelKey: 'operatorEmail' },
   { key: 'phone', labelKey: 'operatorPhone' },
+  { key: 'dpoName', labelKey: 'operatorDpoName' },
+  { key: 'dpoEmail', labelKey: 'operatorDpoEmail' },
   { key: 'dpo', labelKey: 'operatorDpo' },
+  { key: 'hostingProvider', labelKey: 'operatorHostingProvider' },
+  { key: 'hostingCountry', labelKey: 'operatorHostingCountry' },
+  { key: 'anpdpRef', labelKey: 'operatorAnpdpRef' },
+  { key: 'communicationProviders', labelKey: 'operatorCommunicationProviders' },
 ] as const;
 
 function OperatorIdentityCard({ t }: { t: TFn }) {

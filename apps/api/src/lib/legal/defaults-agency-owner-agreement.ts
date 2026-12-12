@@ -1,44 +1,18 @@
 // ─── Legal document defaults (master English text) ──────────────────────────
-// Agency Owner (business) agreement. Version 2.0 master (0.7.00 refresh)
-// crafted against Algerian law: Law 18-07 as amended by Law 25-11 of 2025,
-// Law 18-05 (e-commerce), Law 09-03 (consumer protection), Law 15-04,
-// Civil Code and Commercial Code. Arabic/French translations live in
-// ./ar-defaults.ts and ./fr-defaults.ts (merged by ./index.ts).
-//
-// OPERATOR DYNAMIC DATA: {{...}} placeholders are resolved at serve time
-// from the server-stored operator identity — changes apply automatically.
+// 0.7.02 — Agency Owner Agreement — ANONYMOUS GUEST MODE (Zero-PII), section
+// 1.3 of the uploaded comprehensive legal pack, page 12. Transcribed from the
+// pack; operator data stays dynamic via {{...}} placeholders.
 
 import type { LegalDocDefault } from './defaults-customer-agreement'
 
 export const agencyOwnerAgreementDefault: LegalDocDefault = {
   docType: 'AGREEMENT_AGENCY_OWNER',
-  title: 'Blasti Agency Owner Agreement (Business Terms of Service)',
-  content: `This commercial contract ("Agreement") is concluded between the registered business or institution ("Agency") and the Operator of Blasti (legal details published on blastidz.online). Governed by Algerian law (Law 18-07/25-11, Law 18-05, Law 09-03, Law 15-04, Civil Code, and Commercial Code).
+  title: 'Blasti Agency Owner Agreement — Anonymous Guest Mode (Zero-PII)',
+  content: `Version: {{DOCUMENT_VERSION}} | Last Updated: {{LAST_UPDATED_DATE}} | Operator: {{OPERATOR_LEGAL_NAME}} — Card/RC: {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — Bank account (RIB): {{OPERATOR_RIB}} — NIF: {{OPERATOR_NIF}} — Address: {{OPERATOR_ADDRESS}} — Email: {{OPERATOR_EMAIL}} — Phone: {{OPERATOR_PHONE}}
 
-OPERATOR IDENTIFICATION (LEGAL NOTICE)
-The Operator of the Platform is: {{OPERATOR_LEGAL_NAME}} — NIF: {{OPERATOR_NIF}} — Commercial Register (RC): {{OPERATOR_RC}} — Auto-entrepreneur card: {{OPERATOR_AUTO_ENTREPRENEUR}} — Registered address: {{OPERATOR_ADDRESS}} — Contact: {{OPERATOR_EMAIL}}. These identifiers are maintained on the Platform servers and are updated automatically in this document whenever they change.
+1–2. Eligibility & Zero-PII Rules: The Agency warrants legal registration in Algeria (RC, professional license, artisan or auto-entrepreneur card, NIF/NIS) and provides tax records locally in Algeria for invoicing only. Public profiles are restricted to trade name, hours, and DZD tariffs; entering customer personal names, phones, or medical data is prohibited. Staff accounts must remain strictly functional.
 
-1. ELIGIBILITY
-You warrant that you are legally constituted in Algeria (RC, professional license, or auto-entrepreneur card, plus NIF/NIS where applicable) and authorized to bind the Agency.
+3–4. E-Commerce, Subscriptions & Invoicing: Compliance with Laws 18-05 (excluding Arts. 3 & 5 prohibited activities) and 09-03. DZD subscriptions paid via CIB/EDAHABIA (Chargily) or local transfer renew manually (no auto-debit); app-store subscriptions follow store rules. Local Algerian invoicing complies with Executive Decrees 05-468 and 19-89.
 
-2. SERVICES & STAFF ACCOUNTS
-You administer your branches and Staff sub-accounts, ensure Staff accept the Staff Agreement and Privacy Policy, and remain fully liable for all acts performed through Staff accounts.
-
-3. E-COMMERCE & CONSUMER DUTIES (LAWS 18-05 & 09-03)
-Your public profile (DZD tariffs, hours, services) must be truthful. When selling online, you act as the legal "e-supplier" responsible for pre-contractual disclosures, electronic invoicing (Executive Decree 19-89), and consumer rights, excluding prohibited activities under Articles 3 and 5 of Law No. 18-05.
-
-4. SUBSCRIPTIONS & TAXES
-Billed in DZD via certified providers (CIB / EDAHABIA via Chargily on the web, or app-store billing where applicable). Auto-renews unless cancelled prior to renewal. Each party handles its own tax obligations.
-
-5. DEVICES & LOCAL NETWORK
-You are solely responsible for physical security, OS updates, local network isolation, and pairing tokens of connected devices (PCs, kiosks, TVs, printers).
-
-6. CUSTOMER DATA & ANPDP
-The Agency acts as an independent Data Controller for its Customers and undertakes full compliance with Law 18-07/25-11 (ANPDP filings, DPO where required, minimal data on TV displays, no unauthorized marketing export).
-
-7. IP, INDEMNITY & LIABILITY
-Limited subscription-term license. You indemnify Blasti against third-party claims arising from your services or legal breaches. Except for intentional misconduct or gross negligence, Blasti's annual aggregate liability is capped at subscription fees paid over the preceding 12 months, excluding indirect damages.
-
-8. TERMINATION & EXPORT
-Suspension permitted for non-payment after notice or material breach. Upon termination, the Agency has thirty (30) days to export core operational data. Governed by Algerian law and competent Algerian courts.`,
+5–6. Devices, Liability & Termination: The Agency secures local devices and displays ticket numbers only on TV screens. Blasti's annual liability is capped at fees paid over the preceding 12 months (excluding gross negligence). 30-day statistics export upon termination. Governed by Algerian law and courts.`,
 }

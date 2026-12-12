@@ -106,7 +106,9 @@ export function PdpReOnboardingGate() {
 
   const openProfile = () => {
     dismiss();
-    if (user?.role === 'CUSTOMER') setView('profile-customer');
+    // 0.7.02 — fix: the customer profile view is 'customer-profile' in the
+    // view registry ('profile-customer' never existed and failed type-check).
+    if (user?.role === 'CUSTOMER') setView('customer-profile');
     else setView('agency-settings');
   };
 

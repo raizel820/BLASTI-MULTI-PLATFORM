@@ -407,7 +407,17 @@ export type TranslationKeys = ArTranslationKeys
   | 'pdpReOnboardGoProfile' | 'pdpReOnboardLater'
   | 'operatorIdentityTitle' | 'operatorIdentityDesc' | 'operatorLegalName'
   | 'operatorNif' | 'operatorRc' | 'operatorAutoEntrepreneur' | 'operatorAddress'
-  | 'operatorEmail' | 'operatorPhone' | 'operatorDpo' | 'operatorIdentitySaved';
+  | 'operatorEmail' | 'operatorPhone' | 'operatorDpo' | 'operatorIdentitySaved'
+  // 0.7.02 — legal pack upgrade: PDP dashboard card, mode switcher, new
+  // operator identity fields, Full-mode document labels
+  | 'pdpDashboardCardDesc' | 'pdpDashboardManage' | 'pdpModeActiveBadge'
+  | 'legalModeZeroPii' | 'legalModeFull' | 'legalModeSwitchLabel' | 'legalModeCurrentHint'
+  | 'adminLegalDocPrivacyFull' | 'adminLegalDocCustomerFull'
+  | 'adminLegalDocOwnerFull' | 'adminLegalDocStaffFull'
+  | 'operatorLegalStatus' | 'operatorRib'
+  | 'operatorDpoName' | 'operatorDpoEmail'
+  | 'operatorHostingProvider' | 'operatorHostingCountry'
+  | 'operatorAnpdpRef' | 'operatorCommunicationProviders';
 
 export type Language = 'ar' | 'fr' | 'en';
 

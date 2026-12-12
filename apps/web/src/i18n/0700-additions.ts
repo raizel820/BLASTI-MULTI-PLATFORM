@@ -32,6 +32,19 @@ const I18N_ADDITIONS_0700 = {
   pdpModeInactive: 'الوضع غير مفعّل|Mode inactif|Mode inactive',
   pdpModeDisableWarn: 'عند التعطيل: يتلقى جميع المستخدمين إشعاراً وحوار موافقة على شروط الوضع الطبيعي، ثم حواراً لإكمال معلوماتهم الناقصة قبل المتابعة.|À la désactivation : tous les utilisateurs reçoivent une notification et une boîte de consentement aux conditions du mode normal, puis une boîte pour compléter leurs informations manquantes.|On disable: all users receive a notification and a consent dialog for the normal-mode terms, then a dialog to complete their missing information.',
   pdpModeToggleSaved: 'تم حفظ حالة الوضع|État du mode enregistré|Mode state saved',
+  pdpDashboardCardDesc: 'الوضع الحالي لمنصّة بلاصتي: نمط الضيف المجهول (Zero-PII) أو الوضع الشامل. يُدار من قسم Legal & Agreements.|Mode actuel de la plateforme Blasti : Invité Anonyme (Zero-PII) ou Mode Complet. Géré depuis Legal & Agreements.|Blasti\u2019s current platform mode: Anonymous Guest (Zero-PII) or Full Mode. Managed under Legal & Agreements.',
+  pdpDashboardManage: 'فتح وضع حماية البيانات|Ouvrir le mode de protection|Open Data Protection Mode',
+  pdpModeActiveBadge: 'Zero-PII مفعّل|Zero-PII actif|Zero-PII active',
+
+  // ─── 0.7.02 — Legal document mode switcher (public pages) ──
+  adminLegalDocPrivacyFull: 'سياسة الخصوصية — الوضع الشامل|Politique de confidentialité — Mode Complet|Privacy Policy — Full Mode',
+  adminLegalDocCustomerFull: 'اتفاقية الزبون — الوضع الشامل|Contrat Client — Mode Complet|Customer Agreement — Full Mode',
+  adminLegalDocOwnerFull: 'اتفاقية صاحب الوكالة — الوضع الشامل|Contrat Propriétaire — Mode Complet|Agency Owner Agreement — Full Mode',
+  adminLegalDocStaffFull: 'اتفاقية الموظف — الوضع الشامل|Accord Staff — Mode Complet|Staff Agreement — Full Mode',
+  legalModeZeroPii: 'نمط الضيف المجهول (Zero-PII)|Mode Invité Anonyme (Zero-PII)|Anonymous Guest Mode (Zero-PII)',
+  legalModeFull: 'الوضع الشامل (Full Mode)|Mode Complet (Full Mode)|Full Standard Mode (Full Mode)',
+  legalModeSwitchLabel: 'اختر وثائق الوضع|Choisir le jeu de documents du mode|Choose the mode document set',
+  legalModeCurrentHint: 'الوضع الحالي للمنصة محدَّد تلقائياً — يمكنك استعراض الوثيقتين.|Le mode actuel de la plateforme est présélectionné — les deux jeux restent consultables.|The platform\u2019s current mode is preselected — both sets stay viewable.',
 
   // ─── PDP Mode — registration (customer minimal form) ──
   pdpRegisterNote: 'وضع حماية البيانات مفعّل: يلزم اسم المستخدم وكلمة المرور والولاية والبلدية فقط — دون أي معلومات شخصية أخرى.|Mode de protection des données actif : nom d\u2019utilisateur, mot de passe, wilaya et commune uniquement — aucune autre information personnelle.|Data Protection Mode is active: only a username, password, wilaya and commune are required — no other personal information.',
@@ -48,15 +61,23 @@ const I18N_ADDITIONS_0700 = {
 
   // ─── Operator legal identity (dynamic legal-document data) ──
   operatorIdentityTitle: 'هوية المشغّل القانونية|Identité légale de l\u2019opérateur|Operator legal identity',
-  operatorIdentityDesc: 'تُدرج هذه المعلومات ديناميكياً في سياسة الخصوصية واتفاقيات المستخدم (الاسم القانوني، رقم التعريف الجبائي، السجل التجاري، بطاقة المقاول الذاتي، العنوان، الاتصال، مندوب حماية المعطيات) — أي تغيير هنا يظهر فوراً في كل الوثائق دون إعادة نشر.|Ces informations sont interpolées dynamiquement dans la Politique de confidentialité et les Contrats d\u2019utilisation (nom légal, NIF, RC, carte auto-entrepreneur, adresse, contact, DPO) — toute modification ici apparaît immédiatement dans tous les documents, sans republication.|These details are interpolated dynamically into the Privacy Policy and User Agreements (legal name, NIF, RC, auto-entrepreneur card, address, contact, DPO) — any change here appears in every document immediately, without republishing.',
+  operatorIdentityDesc: 'تُدرج هذه المعلومات ديناميكياً في سياسة الخصوصية واتفاقيات المستخدم (الاسم القانوني، رقم التعريف الجبائي، السجل التجاري، بطاقة المقاول الذاتي، الحساب البنكي، العنوان، الاتصال، الهاتف، مندوب حماية المعطيات) — أي تغيير هنا يظهر فوراً في كل الوثائق دون إعادة نشر.|Ces informations sont interpolées dynamiquement dans la Politique de confidentialité et les Contrats d\u2019utilisation (nom légal, NIF, RC, carte auto-entrepreneur, RIB, adresse, contact, téléphone, DPO) — toute modification ici apparaît immédiatement dans tous les documents, sans republication.|These details are interpolated dynamically into the Privacy Policy and User Agreements (legal name, NIF, RC, auto-entrepreneur card, RIB, address, contact, phone, DPO) — any change here appears in every document immediately, without republishing.',
   operatorLegalName: 'الاسم القانوني للمشغّل|Raison sociale|Operator legal name',
   operatorNif: 'رقم التعريف الجبائي (NIF)|NIF|Tax ID (NIF)',
   operatorRc: 'رقم السجل التجاري (RC)|Registre de commerce (RC)|Commercial register (RC)',
   operatorAutoEntrepreneur: 'بطاقة المقاول الذاتي|Carte auto-entrepreneur|Auto-entrepreneur card',
+  operatorRib: 'الحساب البنكي (RIB)|Relevé d\u2019identité bancaire (RIB)|Bank account (RIB)',
   operatorAddress: 'العنوان|Adresse|Address',
   operatorEmail: 'البريد الرسمي|E-mail officiel|Official email',
   operatorPhone: 'الهاتف الرسمي|Téléphone officiel|Official phone',
-  operatorDpo: 'مندوب حماية المعطيات (DPO)|Délégué à la protection des données (DPO)|Data Protection Officer (DPO)',
+  operatorDpo: 'مندوب حماية المعطيات (DPO) — تواصل موحّد|Délégué à la protection des données (DPO) — contact hérité|Data Protection Officer (DPO) — legacy contact',
+  operatorLegalStatus: 'الصفة القانونية (مقاول ذاتي / EURL / SARL)|Statut juridique (auto-entrepreneur / EURL / SARL)|Legal status (auto-entrepreneur / EURL / SARL)',
+  operatorDpoName: 'اسم مندوب حماية المعطيات|Nom du DPO|Data Protection Officer name',
+  operatorDpoEmail: 'بريد مندوب حماية المعطيات|Email du DPO|Data Protection Officer email',
+  operatorHostingProvider: 'مزوّد الاستضافة|Hébergeur|Hosting provider',
+  operatorHostingCountry: 'بلد الاستضافة|Pays d\u2019hébergement|Hosting country',
+  operatorAnpdpRef: 'مرجع ANPDP (الترخيص/الإيداع)|Référence ANPDP (autorisation/dépôt)|ANPDP reference (filing/authorization)',
+  operatorCommunicationProviders: 'مزوّدو الاتصالات (SMS/بريد OTP)|Prestataires de communication (SMS/email OTP)|Communications providers (SMS/email OTP)',
   operatorIdentitySaved: 'تم حفظ هوية المشغّل — كل الوثائق تعرض القيم الجديدة فوراً|Identité enregistrée — tous les documents affichent les nouvelles valeurs immédiatement|Operator identity saved — every document now renders the new values',
 } as const;
 

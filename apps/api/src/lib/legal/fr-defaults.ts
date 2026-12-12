@@ -1,9 +1,10 @@
 // ─── Legal document defaults (French) ───────────────────────────────────────
-// Complete French translations of the four master documents in ./defaults-*.ts
-// Version 3.0 / 2.0 masters (0.7.00 refresh) — transcribed from the operator's
-// approved French legal source. Keyed by docType; merged by ./index.ts
-// (titleFr / contentFr). {{...}} placeholders are resolved at serve time from
-// the server-stored operator identity (Admin → Legal & Agreements).
+// 0.7.02 — EIGHT French documents transcribed from the uploaded comprehensive
+// legal pack (Pack Juridique Complet — Partie II : Version Française): the
+// Anonymous Guest (Zero-PII) set (1.1–1.4) and the Full-mode set (2.1–2.4).
+// Keyed by docType; merged by ./index.ts (titleFr/contentFr). {{...}}
+// placeholders are resolved at serve time from the server-stored operator
+// identity (Admin → Legal & Agreements).
 
 export interface LegalDocDefaultFr {
   title: string
@@ -11,155 +12,111 @@ export interface LegalDocDefaultFr {
 }
 
 export const legalDefaultsFr: Record<string, LegalDocDefaultFr> = {
+  // ── 1.2 Conditions d'Utilisation Client — Mode Invité Anonyme (Zero-PII) ──
   AGREEMENT_CUSTOMER: {
-    title: 'Conditions Générales d\'Utilisation Client — Blasti',
-    content: `Le présent contrat électronique (« Contrat ») lie le Client (« vous ») à l'Opérateur de Blasti (mentions légales publiées sur blastidz.online). En créant un compte ou en utilisant la Plateforme, vous acceptez ce Contrat et la Politique de confidentialité. Il est régi par le droit algérien (Loi 18-07/25-11, Loi 18-05, Loi 09-03, Loi 15-04 et Code civil).
+    title: "Conditions d'Utilisation Client — Mode Invité Anonyme (Zero-PII)",
+    content: `Version : {{DOCUMENT_VERSION}} | Mise à jour : {{LAST_UPDATED_DATE}} | Opérateur : {{OPERATOR_LEGAL_NAME}} — Carte/RC : {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — RIB : {{OPERATOR_RIB}} — NIF : {{OPERATOR_NIF}} — Adresse : {{OPERATOR_ADDRESS}} — Email : {{OPERATOR_EMAIL}} — Tél : {{OPERATOR_PHONE}}
 
-IDENTIFICATION DE L'OPÉRATEUR (MENTIONS LÉGALES)
-L'Opérateur de la Plateforme est : {{OPERATOR_LEGAL_NAME}} — NIF : {{OPERATOR_NIF}} — Registre de commerce (RC) : {{OPERATOR_RC}} — Carte auto-entrepreneur : {{OPERATOR_AUTO_ENTREPRENEUR}} — Adresse : {{OPERATOR_ADDRESS}} — Contact : {{OPERATOR_EMAIL}}. Ces identifiants sont conservés sur les serveurs de la Plateforme et mis à jour automatiquement dans le présent document à chaque modification.
+Art. 1 (Mode Invité) : La réservation de tickets est gratuite en mode invité anonyme sans création de compte. Le ticket est conservé localement sur votre appareil. La capacité juridique (ou accord parental pour les mineurs) est requise.
 
-1. Éligibilité et Compte
-Vous devez disposer de la capacité juridique (consentement du tuteur légal pour les mineurs) et fournir des informations exactes. Un seul compte par personne ; vous êtes responsable de vos identifiants.
+Art. 2 (Intermédiaire Technique) : Blasti fournit uniquement un logiciel de gestion de files d'attente. Le contrat de prestation est conclu directement avec l'Agence, seule responsable de la qualité, des tarifs et des obligations de la Loi n° 09-03.
 
-2. Intermédiaire technique
-Blasti fournit uniquement un outil logiciel de gestion de files d'attente. Le contrat de prestation est conclu directement entre vous et l'Agence, seule responsable de la qualité, des tarifs et des obligations de la Loi 09-03.
+Art. 3 (Tickets et Attente) : Les temps d'attente sont estimatifs. L'Agence peut annuler le tour en cas d'absence ou exiger une confirmation de présence par scan QR.
 
-3. Tickets et Absences
-Les temps d'attente sont estimatifs. Les absences répétées injustifiées (no-shows) peuvent entraîner des restrictions de réservation par l'Agence.
+Art. 4 (Conduite Interdite) : Sont strictement interdits : les réservations abusives ou automatisées (bots), la revente de tickets, la saisie de données personnelles ou médicales, et toute atteinte à la sécurité ou ingénierie inverse. Blasti peut bloquer techniquement et immédiatement les abus.
 
-4. Paiements et Rétractation
-Les prix sont affichés en Dinars Algériens (DZD). Les paiements électroniques s'effectuent via des prestataires agréés (CIB / EDAHABIA via Chargily) sans stockage de carte par Blasti. Les remboursements et le droit de rétractation légal (Lois 18-05 et 09-03) s'exercent auprès du fournisseur concerné.
+Art. 5 (Preuve et Responsabilité) : Les acceptations électroniques ont force probante (Lois 18-05 et 15-04). Propriété intellectuelle réservée à Blasti. Responsabilité limitée au dommage direct prouvé, sans préjudice de la Loi 09-03.
 
-5. Preuve électronique
-Conformément aux Lois 18-05 et 15-04, les acceptations et notifications électroniques ont la même force probante que l'écrit papier.
-
-6. Usage interdit
-Sont interdits : fausses identités, réservations automatisées ou de mauvaise foi, revente de tickets, contournement de sécurité, ingénierie inverse et tout acte contraire à la loi ou à l'ordre public.
-
-7. Propriété intellectuelle, Responsabilité et Force majeure
-Tous les droits sur la Plateforme appartiennent à Blasti (licence personnelle non commerciale). La responsabilité de Blasti est limitée aux dommages directs prouvés (hors actes des Agences et force majeure), sans préjudice des règles impératives de la Loi 09-03.
-
-8. Résiliation et Juridiction
-Suppression de compte possible à tout moment dans l'application ou sur blastidz.online. Droit algérien applicable ; tribunaux algériens compétents à défaut de règlement amiable (sous réserve des règles de compétence consommateur de la Loi 09-03).`,
+Art. 6 (Droit et Juridiction) : Les présentes sont régies par le droit algérien ; les tribunaux algériens sont compétents.`,
   },
 
+  // ── 1.3 Contrat Propriétaire d'Agence — Mode Invité Anonyme (Zero-PII) ──
   AGREEMENT_AGENCY_OWNER: {
-    title: 'Conditions Générales — Propriétaire d\'Agence (Professionnels) — Blasti',
-    content: `Ce contrat commercial (« Contrat ») lie l'entreprise ou institution enregistrée (« l'Agence ») à l'Opérateur de Blasti (mentions légales sur blastidz.online). Il est régi par le droit algérien (Loi 18-07/25-11, Loi 18-05, Loi 09-03, Loi 15-04, Code civil et Code de commerce).
+    title: "Contrat Propriétaire d'Agence — Mode Invité Anonyme (Zero-PII)",
+    content: `Version : {{DOCUMENT_VERSION}} | Mise à jour : {{LAST_UPDATED_DATE}} | Opérateur : {{OPERATOR_LEGAL_NAME}} — Carte/RC : {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — RIB : {{OPERATOR_RIB}} — NIF : {{OPERATOR_NIF}} — Adresse : {{OPERATOR_ADDRESS}} — Email : {{OPERATOR_EMAIL}} — Tél : {{OPERATOR_PHONE}}
 
-IDENTIFICATION DE L'OPÉRATEUR (MENTIONS LÉGALES)
-L'Opérateur de la Plateforme est : {{OPERATOR_LEGAL_NAME}} — NIF : {{OPERATOR_NIF}} — Registre de commerce (RC) : {{OPERATOR_RC}} — Carte auto-entrepreneur : {{OPERATOR_AUTO_ENTREPRENEUR}} — Adresse : {{OPERATOR_ADDRESS}} — Contact : {{OPERATOR_EMAIL}}. Ces identifiants sont conservés sur les serveurs de la Plateforme et mis à jour automatiquement dans le présent document à chaque modification.
+Art. 1–2 (Éligibilité et Règles Zero-PII) : L'Agence garantit son immatriculation légale en Algérie (RC, agrément, carte d'artisan ou d'auto-entrepreneur, NIF/NIS) et transmet ses pièces fiscales localement en Algérie pour facturation. Le profil public se limite au nom commercial, horaires et tarifs DZD ; il est interdit de saisir des noms personnels, téléphones ou données médicales de clients. Les comptes du personnel sont strictement fonctionnels.
 
-1. Éligibilité
-Vous garantissez être légalement constitué en Algérie (RC, agrément ou carte auto-entrepreneur, NIF/NIS le cas échéant) et habilité à engager l'Agence.
+Art. 3 (E-Commerce et Protection du Consommateur) : Respect des Lois 18-05 (exclusion des Art. 3 et 5) et 09-03 ; exactitude des informations publiées.
 
-2. Services et Comptes Personnel
-Vous administrez vos succursales et comptes Staff, veillez à leur acceptation du Contrat Personnel et de la Politique de confidentialité, et demeurez pleinement responsable de leurs actes.
+Art. 4 (Abonnements et Facturation) : Abonnements en DZD via CIB/EDAHABIA (Chargily) ou virement local (renouvellement manuel sans prélèvement automatique), ou via stores mobiles selon leurs règles. Facturation locale conforme aux Décrets exécutifs 05-468 et 19-89 ; chaque partie supporte ses propres impôts.
 
-3. Obligations e-commerce (Lois 18-05 et 09-03)
-Votre profil public (tarifs en DZD, horaires, services) doit être exact. Pour toute vente en ligne, vous êtes le « e-fournisseur » légal responsable de l'information précontractuelle, de la facturation électronique (Décret exécutif 19-89) et des droits des consommateurs, à l'exclusion de toute activité prohibée (Articles 3 et 5 de la Loi 18-05).
+Art. 5 (Équipements) : L'Agence sécurise ses équipements locaux, son appairage et l'isolement de son réseau, et n'affiche que les numéros de tickets sur les écrans d'attente.
 
-4. Abonnements et Fiscalité
-Facturation en DZD via prestataires agréés (CIB / EDAHABIA via Chargily sur le web, ou facturation de boutique d'applications le cas échéant). Renouvellement automatique sauf résiliation préalable. Chaque partie assume ses obligations fiscales.
-
-5. Équipements et Réseau local
-Vous êtes responsable de la sécurité physique, des mises à jour, de l'isolation du réseau local et des jetons d'appairage de vos appareils (PC, bornes, TV, imprimantes).
-
-6. Données Clients et ANPDP
-L'Agence agit en responsable de traitement indépendant pour ses clients et s'engage à respecter la Loi 18-07/25-11 (déclarations ANPDP, DPO si requis, minimisation sur écrans TV, interdiction de réutilisation commerciale non autorisée).
-
-7. Propriété intellectuelle, Indemnisation et Responsabilité
-Licence limitée à la durée de l'abonnement. Vous indemnisez Blasti contre tout recours lié à vos services ou manquements légaux. Sauf faute intentionnelle ou lourde, la responsabilité annuelle cumulée de Blasti est plafonnée aux frais d'abonnement payés au cours des 12 derniers mois, à l'exclusion des dommages indirects.
-
-8. Résiliation et Export
-Suspension possible en cas d'impayé après mise en demeure ou de manquement grave. Délai de trente (30) jours après résiliation pour exporter vos données opérationnelles. Droit et tribunaux algériens compétents.`,
+Art. 6 (Responsabilité et Résiliation) : L'Agence indemnise Blasti de tout manquement légal imputable. Plafond annuel de responsabilité de Blasti fixé aux frais payés sur 12 mois (hors faute lourde). Délai de 30 jours pour exporter les statistiques en fin de contrat. Droit et tribunaux algériens.`,
   },
 
+  // ── 1.4 Accord Utilisateur Personnel (Staff) — Mode Invité Anonyme (Zero-PII) ──
   AGREEMENT_STAFF: {
-    title: 'Contrat Utilisateur Personnel (Staff) — Blasti',
-    content: `Ce contrat (« Contrat ») régit l'utilisation d'un sous-compte Staff sur Blasti par l'employé ou représentant autorisé (« Utilisateur Staff »), conclu avec l'Opérateur de Blasti (blastidz.online). Il est régi par le droit algérien (Loi 18-07/25-11, Loi 18-05, Loi 15-04 et Code civil).
+    title: 'Accord Utilisateur Personnel (Staff) — Mode Invité Anonyme (Zero-PII)',
+    content: `Version : {{DOCUMENT_VERSION}} | Mise à jour : {{LAST_UPDATED_DATE}} | Opérateur : {{OPERATOR_LEGAL_NAME}} — NIF : {{OPERATOR_NIF}} — Email : {{OPERATOR_EMAIL}} — Tél : {{OPERATOR_PHONE}}
 
-IDENTIFICATION DE L'OPÉRATEUR (MENTIONS LÉGALES)
-L'Opérateur de la Plateforme est : {{OPERATOR_LEGAL_NAME}} — NIF : {{OPERATOR_NIF}} — Registre de commerce (RC) : {{OPERATOR_RC}} — Carte auto-entrepreneur : {{OPERATOR_AUTO_ENTREPRENEUR}} — Adresse : {{OPERATOR_ADDRESS}} — Contact : {{OPERATOR_EMAIL}}. Ces identifiants sont conservés sur les serveurs de la Plateforme et mis à jour automatiquement dans le présent document à chaque modification.
+Art. 1–2 (Compte Fonctionnel et Relation de Travail) : Compte créé par le Propriétaire d'Agence avec identifiant fonctionnel et mot de passe uniquement, sans données personnelles ni OTP. Ne constitue pas un contrat de travail (régi exclusivement par la Loi n° 90-11) ; Blasti n'en est pas partie.
 
-1. Compte personnel
-Créé et administré par le Propriétaire d'Agence. Strictement personnel : interdiction de partager les identifiants ou codes OTP ; signalement immédiat de toute compromission.
+Art. 3 (Interdictions, Confidentialité) : Interdiction de saisir des données personnelles/médicales de clients, de falsifier les tickets ou d'utiliser le compte après fin de fonction. Confidentialité stricte survivant à la désactivation.
 
-2. Absence de contrat de travail
-Ce Contrat porte uniquement sur l'accès logiciel et ne modifie ni ne remplace votre contrat de travail, régi exclusivement par la Loi n° 90-11 du 21 avril 1990. Blasti est tiers à la relation de travail.
-
-3. Conduite interdite
-Interdiction d'accéder à des données hors permissions, de falsifier ou supprimer des tickets/dossiers de mauvaise foi, de maltraiter les clients, d'exporter/capturer les données clients hors fonctions, de porter atteinte à la sécurité ou d'utiliser le compte après la fin de vos fonctions.
-
-4. Confidentialité et Données personnelles
-Obligation stricte de confidentialité sur les données clients et d'agence, survivant à la désactivation du compte. Respect impératif de la Loi 18-07/25-11 et transmission immédiate des demandes clients au Propriétaire d'Agence.
-
-5. Suspension, Responsabilité et Juridiction
-Désactivation possible à tout moment par l'Agence ou Blasti. Responsabilité limitée au Code civil en cas de faute intentionnelle ou lourde. Litiges liés au compte soumis au droit et aux tribunaux algériens (litiges du travail exclus).`,
+Art. 4 (Désactivation et Juridiction) : Désactivation possible à tout moment. Responsabilité selon le Code civil algérien ; tribunaux algériens compétents (hors litiges du travail).`,
   },
 
+  // ── 1.1 Politique de Confidentialité — Mode Invité Anonyme (Zero-PII) ──
   PRIVACY_POLICY: {
-    title: 'Politique de Confidentialité de Blasti',
-    content: `La présente Politique de confidentialité (« Politique ») explique comment l'opérateur de la plateforme Blasti (« Blasti », « nous », « l'Opérateur ») collecte, traite, conserve et protège les données à caractère personnel des utilisateurs du site blastidz.online, des applications mobiles, des applications de bureau et des équipements connectés (ensemble, la « Plateforme ») : Clients, Propriétaires d'agences et Utilisateurs personnels (Staff).
+    title: 'Politique de Confidentialité — Mode Invité Anonyme (Zero-PII)',
+    content: `Version : {{DOCUMENT_VERSION}} | Mise à jour : {{LAST_UPDATED_DATE}} | Opérateur : {{OPERATOR_LEGAL_NAME}} ({{OPERATOR_LEGAL_STATUS}}) — Carte/RC : {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — RIB : {{OPERATOR_RIB}} — NIF : {{OPERATOR_NIF}} — Adresse : {{OPERATOR_ADDRESS}} — Email : {{OPERATOR_EMAIL}} — Tél : {{OPERATOR_PHONE}} — DPO : {{DPO_NAME}} ({{DPO_EMAIL}})
 
-Elle est établie conformément à la législation de la République Algérienne Démocratique et Populaire, notamment la Loi n° 18-07 du 10 juin 2018 relative à la protection des personnes physiques dans le traitement des données à caractère personnel, modifiée et complétée par la Loi n° 25-11 de 2025, la Loi n° 18-05 du 10 mai 2018 relative au commerce électronique, la Loi n° 09-03 du 25 février 2009 relative à la protection du consommateur et à la répression des fraudes, la Loi n° 15-04 du 1er février 2015 relative à la signature et à la certification électroniques, et le Décret présidentiel n° 20-05 du 20 janvier 2020 relatif à la sécurité des systèmes d'information.
+1. Champ d'application et Privacy by Design : La présente politique régit le fonctionnement de Blasti (blastidz.online) en mode Invité Anonyme (Zero-PII), conçu selon le principe de minimisation de la Loi n° 18-07 modifiée par la Loi n° 25-11, la Loi n° 18-05 et le Décret présidentiel n° 20-05. Aucune donnée personnelle de client ou d'employé n'est collectée ou stockée sur les serveurs d'exploitation.
 
-IDENTIFICATION DE L'OPÉRATEUR (MENTIONS LÉGALES)
-Le responsable du traitement est : {{OPERATOR_LEGAL_NAME}} — NIF : {{OPERATOR_NIF}} — Registre de commerce (RC) : {{OPERATOR_RC}} — Carte auto-entrepreneur : {{OPERATOR_AUTO_ENTREPRENEUR}} — Adresse : {{OPERATOR_ADDRESS}} — Contact : {{OPERATOR_EMAIL}} — Délégué à la protection des données (DPO) : {{DPO_CONTACT}}. Ces identifiants sont conservés sur les serveurs de la Plateforme et mis à jour automatiquement dans le présent document à chaque modification.
+2. Données non collectées (Engagement Zero-PII) : Noms, prénoms, numéros de téléphone, emails, photos, comptes clients, codes OTP, données de santé sensibles (Art. 18), journaux d'adresses IP persistants, traceurs publicitaires et identités personnelles des employés ne sont ni collectés ni stockés sur les serveurs d'exploitation.
 
-1. Responsable du traitement et Délégué à la protection des données (DPO)
-Le responsable du traitement est l'Opérateur de la Plateforme Blasti, dont l'identité légale complète, les numéros d'immatriculation (RC / Auto-entrepreneur, NIF), l'adresse, les coordonnées de support et le contact du Délégué à la protection des données (DPO) sont publiés dans les mentions légales sur blastidz.online.
+3. Données techniques et commerciales limitées : Seules sont traitées : (a) les numéros de tickets anonymes stockés localement sur l'appareil du client ; (b) les informations commerciales publiques des agences (nom commercial, horaires, services, identifiant technique et mot de passe haché) ; (c) les comptes fonctionnels générés pour le personnel (ex. guichet_1) ; (d) la diffusion temps réel anonyme (WebSocket) du numéro appelé ; (e) une protection anti-spam éphémère en mémoire vive (RAM) sans stockage d'IP ; (f) les données de facturation fiscale des agences (Décret exécutif 05-468), conservées et traitées exclusivement en local en Algérie hors serveur d'exploitation.
 
-Blasti effectue les déclarations et demandes d'autorisation préalable auprès de l'Autorité Nationale de Protection des Données à caractère Personnel (ANPDP), tient un registre des activités de traitement et réalise des analyses d'impact (AIPD) lorsque requis. Pour les traitements opérés par une Agence sur les données de ses clients dans le cadre de ses prestations, l'Agence agit en qualité de responsable de traitement indépendant (voir Section 7).
+4. Interdiction et Hébergement : Toute saisie de données personnelles ou médicales dans un champ libre est interdite et immédiatement supprimée. Les serveurs chez {{HOSTING_PROVIDER_NAME}} ({{HOSTING_COUNTRY}}) n'hébergent que des données techniques/commerciales non personnelles, sans transfert transfrontalier de données personnelles (Art. 44). Le passage au Mode Complet est subordonné aux formalités préalables auprès de l'ANPDP.
 
-2. Catégories de données collectées
-Selon votre profil et votre utilisation de la Plateforme, nous collectons :
-- Informations personnelles et compte : nom complet, nom d'utilisateur, adresse e-mail, numéro de téléphone mobile, mot de passe (stocké sous forme de hachage irréversible), adresse physique (agences ou optionnelle pour les clients), wilaya et commune, langue et identifiant utilisateur.
-- Localisation : position géographique approximative (wilaya/commune ou localisation approximative de l'appareil si autorisée) pour afficher les agences à proximité.
-- Photos et médias : photo de profil ou photos d'établissement téléversées volontairement.
-- Vérification et sécurité : codes à usage unique (OTP) envoyés par SMS, WhatsApp ou e-mail, statuts de livraison, journaux d'authentification et adresses IP lors d'événements de sécurité.
-- Tickets et activité dans l'application : tickets, réservations, services choisis, guichets, horodatages, annulations, absences (no-shows), historique de visites, avis/notes, favoris, historique de recherche dans l'application et interactions utilisateur avec l'application.
-- Données financières et historique d'achat : abonnements, historique d'achat, identifiants de facturation et références de transactions traitées via des prestataires algériens agréés (CIB / EDAHABIA via Chargily). Blasti ne collecte ni ne stocke jamais les numéros complets de cartes bancaires ni les codes secrets.
-- Performances de l'application et identifiants d'appareil : identifiants d'appareils (jetons de notifications push FCM, jetons d'appairage pour bornes, PC, écrans TV, imprimantes), version de l'application, journaux de plantage (crash logs), données de diagnostic et autres indicateurs de performance.
-- Données d'agence et du personnel : informations légales de l'agence, succursales, horaires, statistiques, rôles, permissions et journaux d'activité du personnel.
+5. Conservation, Sécurité et Droits : Les tickets invités sont purgés chaque nuit ; les factures locales sont conservées 10 ans en Algérie. Sécurité assurée par TLS et hachage (Art. 38). Les droits d'accès, rectification, effacement et opposition (Art. 32–36) relatifs au dossier local de facturation s'exercent via {{DPO_EMAIL}} (réponse sous 30 jours), avec droit de réclamation auprès de l'ANPDP et notification de violation sous 5 jours (Loi 25-11).`,
+  },
 
-3. Finalités et bases légales
-Vos données sont traitées uniquement pour des finalités déterminées, explicites et légitimes :
-1. Création, authentification et sécurité du compte : exécution du contrat et consentement explicite.
-2. Gestion des files d'attente et réservations : émission de tickets, suivi en temps réel et notifications de service (exécution du contrat).
-3. Paiements et facturation : gestion des abonnements et obligations comptables et fiscales algériennes.
-4. Diagnostic, performance et amélioration : analyse des plantages, diagnostics et statistiques agrégées (intérêt légitime).
-5. Sécurité et lutte contre la fraude : protection de la Plateforme et obligations légales.
-6. Prospection commerciale (optionnelle) : uniquement sur consentement préalable, distinct et révocable (Article 37 de la Loi 18-07 et Articles 30-31 de la Loi 18-05).
+  // ── 2.2 Conditions d'Utilisation Client — Mode Complet (Full Mode) ──
+  AGREEMENT_CUSTOMER_FULL: {
+    title: "Conditions d'Utilisation Client — Mode Complet (Full Mode)",
+    content: `Version : {{DOCUMENT_VERSION}} | Mise à jour : {{LAST_UPDATED_DATE}} | Opérateur : {{OPERATOR_LEGAL_NAME}} — Carte/RC : {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — RIB : {{OPERATOR_RIB}} — NIF : {{OPERATOR_NIF}} — Adresse : {{OPERATOR_ADDRESS}} — Email : {{OPERATOR_EMAIL}} — Tél : {{OPERATOR_PHONE}}
 
-4. Consentement
-Lors de la création du compte, votre consentement libre, spécifique et éclairé est recueilli via une case à cocher obligatoire et horodaté (version, date) à titre de preuve conformément à la Loi 18-07. Lorsque le Mode de protection des données personnelles est actif, les adresses IP ne sont pas enregistrées avec les preuves de consentement ni les événements de sécurité (voir Section 9).
+Art. 1–3 (Compte, Intermédiaire et Tickets) : Capacité juridique (accord parental pour mineurs), un compte par personne, protection des identifiants/OTP. Blasti est un intermédiaire technique ; l'Agence assume seule les obligations de la Loi 09-03. Temps d'attente estimatifs ; restrictions possibles en cas de no-shows répétés. Interdiction absolue d'inscrire des données médicales ou de tiers dans les avis.
 
-5. Partage des données
-Nous ne vendons pas vos données personnelles. Elles sont partagées uniquement avec : (a) l'Agence auprès de laquelle vous prenez un ticket ; (b) les prestataires de paiement agréés (Chargily, CIB / EDAHABIA) ; (c) les prestataires techniques (SMS, WhatsApp, e-mail, notifications push, hébergement) liés par des clauses strictes de confidentialité ; (d) les autorités publiques compétentes sur réquisition légale.
+Art. 4–8 (Paiements, Preuve, Conduite et Résiliation) : Paiements éventuels en DZD via Chargily (CIB/EDAHABIA) ; droits de rétractation et remboursement (Lois 18-05 et 09-03) exercés auprès du fournisseur concerné. Preuve électronique (Loi 15-04). Interdiction des faux comptes, bots et revente. Responsabilité limitée au dommage direct prouvé. Suppression de compte possible à tout moment ; droit et tribunaux algériens.`,
+  },
 
-6. Transferts internationaux
-Conformément à l'Article 44 de la Loi 18-07 (modifiée par la Loi 25-11), aucun transfert hors d'Algérie n'a lieu sans niveau de protection adéquat, autorisation préalable de l'ANPDP ou exception légale, toujours assorti de garanties appropriées.
+  // ── 2.3 Contrat Propriétaire d'Agence avec Annexe Sous-Traitance — Mode Complet ──
+  AGREEMENT_AGENCY_OWNER_FULL: {
+    title: "Contrat Propriétaire d'Agence avec Annexe Sous-Traitance — Mode Complet (Full Mode)",
+    content: `Version : {{DOCUMENT_VERSION}} | Mise à jour : {{LAST_UPDATED_DATE}} | Opérateur : {{OPERATOR_LEGAL_NAME}} — Carte/RC : {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — RIB : {{OPERATOR_RIB}} — NIF : {{OPERATOR_NIF}} — Adresse : {{OPERATOR_ADDRESS}} — Email : {{OPERATOR_EMAIL}} — Tél : {{OPERATOR_PHONE}}
 
-7. Responsabilité des Agences
-Chaque Agence est responsable de traitement indépendant pour la gestion de sa clientèle et l'affichage sur ses écrans en salle, et s'engage à respecter la Loi 18-07/25-11, incluant la minimisation des données sur les écrans publics.
+Art. 1–5 (Éligibilité, Personnel, E-Commerce, Abonnements et Équipements) : L'Agence garantit sa légalité en Algérie, gère ses comptes Staff, respecte les Lois 18-05 (hors activités prohibées Art. 3 et 5) et 09-03, et sécurise ses équipements locaux. Abonnements DZD via Chargily (renouvellement manuel CIB/EDAHABIA) ou stores mobiles ; facturation conforme aux Décrets 05-468 et 19-89.
 
-8. Durées de conservation
-- Compte : durée d'activité du compte, puis suppression ou anonymisation (sauf obligation légale).
-- Codes OTP : quelques minutes ; journaux d'envoi jusqu'à 12 mois.
-- Tickets, activité et recherches : jusqu'à 24 mois après la dernière activité, sauf suppression anticipée demandée.
-- Facturation et paiements : durée légale commerciale et fiscale algérienne (jusqu'à 10 ans).
-- Journaux de sécurité/plantages et preuves de consentement : jusqu'à 12 mois pour la sécurité/plantages ; jusqu'à 10 ans pour les preuves de consentement.
+Art. 6 (Protection des Données et Sous-Traitance — Art. 38) : L'Agence est Responsable indépendant du traitement de ses clients (déclarations ANPDP, DPO si requis, affichage minimal TV). En qualité de Sous-traitant (Art. 38), Blasti s'engage à traiter les données uniquement sur instruction documentée de l'Agence, appliquer la sécurité de l'Art. 38 et du Décret 20-05, assister l'Agence pour les droits des clients et notifier sans délai toute violation pour permettre le signalement ANPDP sous 5 jours.
 
-9. Sécurité et notification des violations
-Nous appliquons des mesures techniques et organisationnelles conformes à l'Article 38 de la Loi 18-07 : chiffrement en transit (HTTPS/TLS), hachage des mots de passe, contrôle d'accès, sauvegardes et audits. En cas de violation de données présentant un risque pour vos droits, Blasti notifie l'ANPDP dans un délai maximal de cinq (5) jours ainsi que les personnes concernées, conformément à la Loi 25-11. Lorsque l'Opérateur active le Mode de protection des données personnelles, l'enregistrement des adresses IP est suspendu sur toute la Plateforme et seuls les indicateurs techniques strictement nécessaires sont conservés.
+Art. 7–8 (Responsabilité et Export) : Indemnisation mutuelle en cas de manquement ; plafond annuel de responsabilité de Blasti limité aux frais des 12 derniers mois (hors faute lourde). Exportation des données sous 30 jours après résiliation. Droit et tribunaux algériens.`,
+  },
 
-10. Vos droits et suppression de compte
-Conformément aux Articles 34 à 36 de la Loi 18-07, vous disposez gratuitement des droits d'information, d'accès, de rectification, d'effacement et d'opposition.
-- Suppression de compte : vous pouvez supprimer votre compte et vos données à tout moment depuis Paramètres du profil > Supprimer le compte dans l'application, ou via la page dédiée sur blastidz.online.
-- Délai de réponse maximal : un (1) mois. Vous pouvez également saisir l'ANPDP (anpdp.dz).
+  // ── 2.4 Accord Utilisateur Personnel (Staff) — Mode Complet (Full Mode) ──
+  AGREEMENT_STAFF_FULL: {
+    title: 'Accord Utilisateur Personnel (Staff) — Mode Complet (Full Mode)',
+    content: `Version : {{DOCUMENT_VERSION}} | Mise à jour : {{LAST_UPDATED_DATE}} | Opérateur : {{OPERATOR_LEGAL_NAME}} — NIF : {{OPERATOR_NIF}} — Email : {{OPERATOR_EMAIL}} — Tél : {{OPERATOR_PHONE}}
 
-11. Mineurs, Cookies et Modifications
-La Plateforme n'est pas destinée aux mineurs non accompagnés (consentement parental requis selon l'Article 7 de la Loi 18-07). Seuls des cookies/éléments locaux strictement techniques sont utilisés (aucun traceur publicitaire). Les modifications substantielles sont notifiées dans la Plateforme. Contact : canaux officiels sur blastidz.online.`,
+Art. 1–2 (Compte et Contrat de Travail) : Compte strictement personnel géré par le Propriétaire d'Agence ; ne jamais partager identifiants ou OTP. Ne constitue pas un contrat de travail (Loi n° 90-11).
+
+Art. 3–5 (Interdictions, Confidentialité et Juridiction) : Interdiction d'accès non autorisé, falsification, capture d'écran/export de données clients ou saisie de données de santé non autorisées. Confidentialité stricte survivant à la désactivation et transmission immédiate des demandes de droits au Propriétaire d'Agence. Désactivation à tout moment ; Code civil et tribunaux algériens (hors litiges du travail).`,
+  },
+
+  // ── 2.1 Politique de Confidentialité — Mode Complet (Full Mode) ──
+  PRIVACY_POLICY_FULL: {
+    title: 'Politique de Confidentialité — Mode Complet (Full Mode)',
+    content: `Version : {{DOCUMENT_VERSION}} | Mise à jour : {{LAST_UPDATED_DATE}} | Référence ANPDP : {{ANPDP_REF_NUMBER}} | Opérateur : {{OPERATOR_LEGAL_NAME}} ({{OPERATOR_LEGAL_STATUS}}) — Carte/RC : {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — RIB : {{OPERATOR_RIB}} — NIF : {{OPERATOR_NIF}} — Adresse : {{OPERATOR_ADDRESS}} — Email : {{OPERATOR_EMAIL}} — Tél : {{OPERATOR_PHONE}} — DPO : {{DPO_NAME}} ({{DPO_EMAIL}})
+
+1. Cadre légal et rôles : Conforme à la Loi n° 18-07 modifiée par la Loi n° 25-11, aux Lois 18-05, 09-03, 15-04 et au Décret présidentiel 20-05. Blasti agit comme Responsable de traitement pour la plateforme et la facturation, et comme Sous-traitant (Art. 38) pour les traitements effectués par l'Agence sur ses clients.
+
+2. Données collectées et finalités : Données d'identité et compte (nom, téléphone, email, mot de passe haché, wilaya/commune), codes OTP, historique des tickets et no-shows, avis (hors données médicales interdites), références de paiement via Chargily (CIB/EDAHABIA, sans stockage de carte), logs de sécurité/IP, et données d'agences et du personnel. Bases légales (Art. 7) : exécution du contrat, obligations légales, intérêt légitime sécuritaire et consentement exprès enregistré (document, version, date, IP). Marketing uniquement sur consentement séparé (Art. 37).
+
+3. Partage et Transferts Internationaux (Art. 44 et 45) : Aucune vente de données. Partage limité à l'Agence, Chargily, aux prestataires de communication ({{COMMUNICATION_PROVIDERS}}), à l'hébergeur ({{HOSTING_PROVIDER_NAME}} en {{HOSTING_COUNTRY}}) et aux autorités légales. Conformément à l'Art. 44, aucun transfert vers un pays étranger n'a lieu sans autorisation préalable de l'ANPDP et niveau de protection suffisant (ou exception légale expresse de l'Art. 45), sous la référence {{ANPDP_REF_NUMBER}}.
+
+4. Conservation, Sécurité et Droits : Comptes pendant leur durée active ; logs OTP et sécurité jusqu'à 12 mois ; historique de files jusqu'à 24 mois ; factures et preuves de consentement jusqu'à 10 ans. Sécurité conforme à l'Art. 38 (TLS, registre des traitements et des violations, notification ANPDP sous 5 jours selon la Loi 25-11). Droits d'accès, rectification, effacement et opposition exercés via {{DPO_EMAIL}} (réponse sous 30 jours) et réclamation auprès de l'ANPDP. Protection des mineurs et cookies strictement techniques.`,
   },
 }

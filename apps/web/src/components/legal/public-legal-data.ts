@@ -30,10 +30,26 @@ export const DOC_TYPE_LABEL_KEY: Record<string, TranslationKeys> = {
   AGREEMENT_AGENCY_OWNER: 'adminLegalDocOwner',
   AGREEMENT_STAFF: 'adminLegalDocStaff',
   PRIVACY_POLICY: 'privacyPolicy',
+  // 0.7.02 — Full-mode twins (the platform publishes BOTH sets per the pack)
+  AGREEMENT_CUSTOMER_FULL: 'adminLegalDocCustomerFull',
+  AGREEMENT_AGENCY_OWNER_FULL: 'adminLegalDocOwnerFull',
+  AGREEMENT_STAFF_FULL: 'adminLegalDocStaffFull',
+  PRIVACY_POLICY_FULL: 'adminLegalDocPrivacyFull',
 };
 
-/** The three user-agreement document types, in display order. */
+/** The three user-agreement document types, in display order (Zero-PII set). */
 export const AGREEMENT_DOC_TYPES = ['AGREEMENT_CUSTOMER', 'AGREEMENT_AGENCY_OWNER', 'AGREEMENT_STAFF'];
+
+/** 0.7.02 — the Full-mode twins, in the same display order. */
+export const AGREEMENT_DOC_TYPES_FULL = ['AGREEMENT_CUSTOMER_FULL', 'AGREEMENT_AGENCY_OWNER_FULL', 'AGREEMENT_STAFF_FULL'];
+
+/** 0.7.02 — base docType → its Full-mode twin. */
+export const DOC_TYPE_FULL_TWIN: Record<string, string> = {
+  AGREEMENT_CUSTOMER: 'AGREEMENT_CUSTOMER_FULL',
+  AGREEMENT_AGENCY_OWNER: 'AGREEMENT_AGENCY_OWNER_FULL',
+  AGREEMENT_STAFF: 'AGREEMENT_STAFF_FULL',
+  PRIVACY_POLICY: 'PRIVACY_POLICY_FULL',
+};
 
 const publicLegalCache = new Map<string, PublicLegalDocument[]>();
 
