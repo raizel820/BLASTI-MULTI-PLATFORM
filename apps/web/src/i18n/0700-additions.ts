@@ -64,6 +64,7 @@ const I18N_ADDITIONS_0700 = {
   operatorIdentityDesc: 'تُدرج هذه المعلومات ديناميكياً في سياسة الخصوصية واتفاقيات المستخدم (الاسم القانوني، رقم التعريف الجبائي، السجل التجاري، بطاقة المقاول الذاتي، الحساب البنكي، العنوان، الاتصال، الهاتف، مندوب حماية المعطيات) — أي تغيير هنا يظهر فوراً في كل الوثائق دون إعادة نشر.|Ces informations sont interpolées dynamiquement dans la Politique de confidentialité et les Contrats d\u2019utilisation (nom légal, NIF, RC, carte auto-entrepreneur, RIB, adresse, contact, téléphone, DPO) — toute modification ici apparaît immédiatement dans tous les documents, sans republication.|These details are interpolated dynamically into the Privacy Policy and User Agreements (legal name, NIF, RC, auto-entrepreneur card, RIB, address, contact, phone, DPO) — any change here appears in every document immediately, without republishing.',
   operatorLegalName: 'الاسم القانوني للمشغّل|Raison sociale|Operator legal name',
   operatorNif: 'رقم التعريف الجبائي (NIF)|NIF|Tax ID (NIF)',
+  operatorNis: 'رقم التعريف الإحصائي (NIS)|Numéro statistique (NIS)|Statistical ID (NIS)',
   operatorRc: 'رقم السجل التجاري (RC)|Registre de commerce (RC)|Commercial register (RC)',
   operatorAutoEntrepreneur: 'بطاقة المقاول الذاتي|Carte auto-entrepreneur|Auto-entrepreneur card',
   operatorRib: 'الحساب البنكي (RIB)|Relevé d\u2019identité bancaire (RIB)|Bank account (RIB)',
@@ -78,6 +79,9 @@ const I18N_ADDITIONS_0700 = {
   operatorHostingCountry: 'بلد الاستضافة|Pays d\u2019hébergement|Hosting country',
   operatorAnpdpRef: 'مرجع ANPDP (الترخيص/الإيداع)|Référence ANPDP (autorisation/dépôt)|ANPDP reference (filing/authorization)',
   operatorCommunicationProviders: 'مزوّدو الاتصالات (SMS/بريد OTP)|Prestataires de communication (SMS/email OTP)|Communications providers (SMS/email OTP)',
+  // 0.7.03 — ONE shared source between the Billing Manager's Legal tab and
+  // the Legal & Agreements console (legal.operator.* on the server).
+  billingLegalSharedSource: 'هذه المعلومات تتبع نفس المصدر المشترك مع قسم الشؤون القانونية (المشغّل القانوني على الخادم) — أي تعديل هنا يظهر فوراً في القسم القانوني ووثائق الخصوصية/الاتفاقيات وعلى كل فاتورة، والعكس صحيح.|Ces informations suivent la même source partagée que la section Affaires juridiques (identité de l\u2019opérateur côté serveur) — toute modification ici apparaît immédiatement dans la section juridique, les documents (confidentialité/contrats) et sur chaque facture, et inversement.|These details follow the same shared source as the Legal Affairs section (the server-side operator identity) — any change here appears immediately in the Legal console, in the privacy/agreement documents and on every invoice, and vice versa.',
   operatorIdentitySaved: 'تم حفظ هوية المشغّل — كل الوثائق تعرض القيم الجديدة فوراً|Identité enregistrée — tous les documents affichent les nouvelles valeurs immédiatement|Operator identity saved — every document now renders the new values',
 } as const;
 

@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { recordSyncChange, resolveAgencyIdForUser } from '../lib/sync-helpers'
 import { ensureInvoiceForSmsPurchase } from '../lib/billing-invoices'
 import { appendTxEvent } from '../lib/tx-log'
+import { smsPurchasePendingCopy } from '../lib/notification-copy'
 
 const app = new Hono()
 
@@ -64,13 +65,12 @@ app.post('/purchase', async (c) => {
       },
     })
 
-    // Notify user that purchase is pending approval
+    // Notify user that purchase is pending approval (0.7.04 — trilingual)
     await db.notification.create({
       data: {
         userId,
         type: 'SMS_PURCHASE_PENDING',
-        title: 'SMS Purchase Pending',
-        message: `Your purchase of ${pack.quantity} SMS credits (${pack.price} DA) is pending payment verification. Credits will be added once approved.`,
+        ...smsPurchasePendingCopy(pack.quantity, pack.price),
       },
     })
 

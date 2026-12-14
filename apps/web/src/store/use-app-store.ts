@@ -498,6 +498,14 @@ export function isHashChangeSuppressed(): boolean {
 
 export function updateHashForView(view: ViewName): void {
   if (typeof window === 'undefined') return;
+  // 0.7.03 — the SPA hash machinery owns the URL ONLY at the SPA root ('/').
+  // The public legal pages now live at REAL filesystem routes
+  // (/legal/privacy, /legal/terms, /legal/delete-account) and the auth
+  // provider + store boot run on EVERY route (root layout). Writing the
+  // '#/…' tail onto those clean addresses would pollute the shareable,
+  // no-fragment legal URLs the platform publishes — so hash sync is a
+  // no-op anywhere except the root path.
+  if (window.location.pathname !== '/' && window.location.pathname !== '') return;
   let hash = viewHashMap[view] || '#/';
   // Billing 0.6.53 — the public verification landing carries its token in
   // the hash tail (#/invoice/verify/<token>). setView() rewrites the hash on

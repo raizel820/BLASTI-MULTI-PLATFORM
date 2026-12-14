@@ -1,6 +1,6 @@
 {
   "name": "blasti-multiplatform",
-  "version": "0.7.02",
+  "version": "0.7.04",
   "private": true,
   "workspaces": [
     "apps/*",

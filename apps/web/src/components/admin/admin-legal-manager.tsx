@@ -57,6 +57,7 @@ import {
   Eye,
   FileText,
   History,
+  Landmark,
   Link2,
   Loader2,
   Pencil,
@@ -161,7 +162,7 @@ export function AdminLegalManager() {
   const [ledgerLoading, setLedgerLoading] = useState(false);
   const [ledgerLoaded, setLedgerLoaded] = useState(false);
   // Public-page share links (Legal & Agreements is the ONLY discovery surface
-  // for the unlisted account-deletion page — #/legal/delete-account).
+  // for the unlisted account-deletion page — /legal/delete-account).
   const [copiedLink, setCopiedLink] = useState<string | null>(null);
 
   // ── data loading ──
@@ -435,21 +436,23 @@ export function AdminLegalManager() {
 
   // ── Public-page share links ──
   // Legal & Agreements is the ONLY discovery surface for the unlisted
-  // account-deletion page (#/legal/delete-account): its permanent URL is
+  // account-deletion page (/legal/delete-account): its permanent URL is
   // copied/shared from here when a user (or the Play Console Data Safety
   // form) needs it. Privacy/terms are also listed here for convenience.
-  const publicLegalLinks: Array<{ key: string; hash: string; label: string; unlisted?: boolean }> = [
-    { key: 'privacy', hash: '#/legal/privacy', label: t('privacyPolicy') },
-    { key: 'terms', hash: '#/legal/terms', label: t('legalUserAgreement') },
-    { key: 'delete-account', hash: '#/legal/delete-account', label: t('deleteAccount'), unlisted: true },
+  // 0.7.03 — the links are the CLEAN filesystem routes (no # fragment),
+  // identical to what the home-page footer quick-jump buttons open.
+  const publicLegalLinks: Array<{ key: string; path: string; label: string; unlisted?: boolean }> = [
+    { key: 'privacy', path: '/legal/privacy', label: t('privacyPolicy') },
+    { key: 'terms', path: '/legal/terms', label: t('legalUserAgreement') },
+    { key: 'delete-account', path: '/legal/delete-account', label: t('deleteAccount'), unlisted: true },
   ];
 
-  const fullLinkUrl = (hash: string): string =>
-    `${window.location.origin}${window.location.pathname}${hash}`;
+  const fullLinkUrl = (path: string): string =>
+    `${window.location.origin}${path}`;
 
-  const copyPublicLink = async (key: string, hash: string) => {
+  const copyPublicLink = async (key: string, path: string) => {
     try {
-      const url = fullLinkUrl(hash);
+      const url = fullLinkUrl(path);
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(url);
       } else {
@@ -568,7 +571,7 @@ export function AdminLegalManager() {
                     className="text-xs text-muted-foreground font-mono truncate mt-0.5"
                     dir="ltr"
                   >
-                    {fullLinkUrl(l.hash)}
+                    {fullLinkUrl(l.path)}
                   </p>
                 </div>
               </div>
@@ -576,7 +579,7 @@ export function AdminLegalManager() {
                 <Button
                   size="sm"
                   variant="outline"
-                  onClick={() => copyPublicLink(l.key, l.hash)}
+                  onClick={() => copyPublicLink(l.key, l.path)}
                   className="gap-1.5"
                 >
                   {copiedLink === l.key ? (
@@ -589,7 +592,7 @@ export function AdminLegalManager() {
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => window.open(fullLinkUrl(l.hash), '_blank')}
+                  onClick={() => window.open(fullLinkUrl(l.path), '_blank')}
                   className="gap-1.5"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
@@ -1055,6 +1058,7 @@ const OPERATOR_FIELDS = [
   { key: 'name', labelKey: 'operatorLegalName' },
   { key: 'legalStatus', labelKey: 'operatorLegalStatus' },
   { key: 'nif', labelKey: 'operatorNif' },
+  { key: 'nis', labelKey: 'operatorNis' },
   { key: 'rc', labelKey: 'operatorRc' },
   { key: 'autoEntrepreneur', labelKey: 'operatorAutoEntrepreneur' },
   { key: 'rib', labelKey: 'operatorRib' },
@@ -1113,6 +1117,16 @@ function OperatorIdentityCard({ t }: { t: TFn }) {
       </CardHeader>
       <CardContent className="space-y-4">
         <p className="text-xs leading-6 text-muted-foreground">{t('operatorIdentityDesc')}</p>
+        {/* 0.7.03 — shared-source note: the Billing Manager's Legal tab edits
+            the SAME operator identity (invoice issuer block), so both admin
+            consoles always show one truth. */}
+        <div
+          role="note"
+          className="flex items-start gap-3 rounded-xl border border-emerald-200/60 dark:border-emerald-900/50 bg-emerald-50/60 dark:bg-emerald-950/30 p-3.5"
+        >
+          <Landmark className="h-4 w-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+          <p className="text-xs leading-6 text-muted-foreground">{t('billingLegalSharedSource')}</p>
+        </div>
         <div className="grid gap-3 md:grid-cols-2">
           {OPERATOR_FIELDS.map((f) => (
             <div key={f.key} className="space-y-1.5">

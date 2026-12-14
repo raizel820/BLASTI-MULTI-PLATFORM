@@ -13,6 +13,7 @@ import { etaForJoin } from '../lib/eta-engine'
 import type { ETAResult } from '../lib/eta-calculator'
 import { z } from 'zod'
 import { recordSyncChange, recordSyncChangeNow } from '../lib/sync-helpers'
+import { tri } from '../lib/notification-copy'
 // Task 2-a — reservation-state mutations invalidate the cached public GETs
 // that expose reservation-derived numbers (/api/stats, /api/agencies
 // waitingCount). Mutations themselves are never cached (GET-only layers).
@@ -25,6 +26,15 @@ import { assertOperational, checkPlanBenefit, planLimitResponse, resolveAgencyPl
 // Task 4-a — authoritative queue mutations land in the unified queue event
 // stream (appendQueueEvent never throws; additive logging only).
 import { appendQueueEvent } from '../lib/queue-event-log'
+import {
+  queueCancelledSelfCopy,
+  queueCalledCopy,
+  queueCompletedCopy,
+  queueCancelledAgencyCopy,
+  queueNoShowCopy,
+  queueServingCopy,
+  queueTimeToggleCopy,
+} from '../lib/notification-copy'
 
 const app = new Hono()
 
@@ -727,7 +737,7 @@ app.delete('/cancel-active', async (c) => {
     } catch { /* capture must never fail the business write */ }
 
     await db.notification.create({
-      data: { userId, type: 'CANCELLED', title: 'Queue Cancelled', message: `Your reservation ${updated.displayNumber} has been cancelled.` },
+      data: { userId, type: 'CANCELLED', ...queueCancelledSelfCopy(updated.displayNumber) },
     })
 
     emitReservationEvent('reservation:cancelled', updated.agencyId, userId, { reservationId: updated.id, displayNumber: updated.displayNumber, agencyId: updated.agencyId })
@@ -1543,21 +1553,23 @@ app.put('/:id/status', async (c) => {
 
     if (reservation.userId) {
       const notificationType = `QUEUE_${status}` as const
-      const titleMap: Record<string, string> = { CALLED: 'Your Turn!', COMPLETED: 'Service Completed', CANCELLED: 'Reservation Cancelled', NO_SHOW: 'Missed Your Turn', SERVING: 'Being Served' }
       // r21-7 — the CALLED text gains the counter pointer ONLY when a counter
-      // is known: "اذهب إلى الشباك: X".
+      // is known. 0.7.04 — trilingual copy (ar|fr|en, see notification-copy.ts).
       const counterLabel = reservation.counter?.name || (reservation.counter ? `#${reservation.counter.number}` : null)
-      const messageMap: Record<string, string> = {
-        CALLED: `Please proceed to ${reservation.agency.name} - ${reservation.service.name}. Your ticket: ${reservation.displayNumber}`
-          + (counterLabel ? ` اذهب إلى الشباك: ${counterLabel}` : ''),
-        COMPLETED: `Your visit at ${reservation.agency.name} has been completed.`,
-        CANCELLED: `Your reservation ${reservation.displayNumber} at ${reservation.agency.name} has been cancelled.`,
-        NO_SHOW: `You missed your turn for ticket ${reservation.displayNumber} at ${reservation.agency.name}.`,
-        SERVING: `You are now being served at ${reservation.agency.name} - ${reservation.service.name}.`,
+      const copyMap: Record<string, { title: string; message: string }> = {
+        CALLED: queueCalledCopy(reservation.agency.name, reservation.service.name, reservation.displayNumber, counterLabel),
+        COMPLETED: queueCompletedCopy(reservation.agency.name),
+        CANCELLED: queueCancelledAgencyCopy(reservation.displayNumber, reservation.agency.name),
+        NO_SHOW: queueNoShowCopy(reservation.displayNumber, reservation.agency.name),
+        SERVING: queueServingCopy(reservation.agency.name, reservation.service.name),
+      }
+      const fallbackCopy = {
+        title: tri('تحديث الحجز', 'Mise à jour de la réservation', 'Reservation Update'),
+        message: tri('تمّ تحديث حالة حجزك.', 'Le statut de votre réservation a été mis à jour.', 'Your reservation status has been updated.'),
       }
 
       await db.notification.create({
-        data: { userId: reservation.userId, type: notificationType, title: titleMap[status] || 'Reservation Update', message: messageMap[status] || 'Your reservation status has been updated.' },
+        data: { userId: reservation.userId, type: notificationType, ...(copyMap[status] || fallbackCopy) },
       })
     }
 
@@ -1689,8 +1701,7 @@ app.post('/:id/toggle-fixed-time', async (c) => {
         data: {
           userId: reservation.userId,
           type: 'QUEUE_TIME_TOGGLE',
-          title: fixedTimeEnabled ? 'Fixed Time Enabled' : 'Fixed Time Disabled',
-          message: fixedTimeEnabled ? `Your turn will not come before ${reservation.preferredTime}` : 'Your reservation will follow normal queue order',
+          ...queueTimeToggleCopy(fixedTimeEnabled, reservation.preferredTime),
         },
       })
     }

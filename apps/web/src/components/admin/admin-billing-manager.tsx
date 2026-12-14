@@ -247,7 +247,11 @@ export function AdminBillingManager() {
           />
         </TabsContent>
 
-        {/* ── Tab 3: BLASTI legal identity (issuer block on every document) ── */}
+        {/* ── Tab 3: BLASTI legal identity (issuer block on every document) ──
+            0.7.03 — SHARED SOURCE: this editor and the Legal & Agreements
+            console (Admin → Legal & Agreements) read/write the SAME server
+            store (legal.operator.*), so the issuer block on invoices and the
+            operator identity in the legal documents can never diverge. */}
         <TabsContent value="legal" className="mt-0">
           <Card>
             <CardHeader>
@@ -260,6 +264,16 @@ export function AdminBillingManager() {
               </CardDescription>
             </CardHeader>
             <CardContent>
+              {/* Shared-source note — the same identity powers the Legal
+                  & Agreements console, the public legal documents and every
+                  invoice issuer block. */}
+              <div
+                role="note"
+                className="mb-5 flex items-start gap-3 rounded-xl border border-emerald-200/60 dark:border-emerald-900/50 bg-emerald-50/60 dark:bg-emerald-950/30 p-3.5"
+              >
+                <Landmark className="h-4 w-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                <p className="text-xs leading-6 text-muted-foreground">{t('billingLegalSharedSource')}</p>
+              </div>
               {loadingLegal ? (
                 // Centered spinner while the server record is loading
                 <div className="flex items-center justify-center py-12" role="status" aria-live="polite">

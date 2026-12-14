@@ -18,10 +18,23 @@
 
 import { db } from '@blasti/db'
 import { randomBytes } from 'crypto'
-import { getConfigByCategory, setConfig } from './config-manager'
+import { getConfig, getConfigByCategory, setConfig } from './config-manager'
+import { getOperatorLegalInfo, OPERATOR_NAME_FALLBACK, type OperatorLegalInfo } from './legal-server'
 import { resolveAgencyIdForUser } from './sync-helpers'
 
-// ─── Legal info (BLASTI issuer) — SystemSetting category ───────────────────
+// ─── Legal info (BLASTI issuer) — ONE shared source: the operator identity ──
+// 0.7.03 UNIFICATION: the invoice issuer block and the public legal documents
+// now read the SAME server store — the operator legal identity edited in
+// Admin → Legal & Agreements (Config keys legal.operator.*, incl. the new
+// legal.operator.nis). The Billing Manager's Legal tab saves through this
+// module into those SAME keys, so a change made in either console shows up
+// in the other immediately, and on every invoice/receipt + legal document.
+//
+// Legacy bridge: deployments that only ever filled the pre-0.7.03 billing
+// keys (blasti_legal_*, category billing_legal) keep those values as a
+// PER-FIELD fallback whenever the operator key is unset — nothing regresses,
+// and the first save from either console migrates the value into the shared
+// store for good.
 
 export const LEGAL_SETTINGS_CATEGORY = 'billing_legal'
 
@@ -53,6 +66,7 @@ const DEFAULT_LEGAL: BlastiLegalInfo = {
   servicePhone: '',
 }
 
+/** LEGACY keys (pre-0.7.03) — read-only fallback for the migration window. */
 const LEGAL_KEYS: Record<keyof BlastiLegalInfo, string> = {
   name: 'blasti_legal_name',
   address: 'blasti_legal_address',
@@ -64,26 +78,108 @@ const LEGAL_KEYS: Record<keyof BlastiLegalInfo, string> = {
   servicePhone: 'blasti_legal_service_phone',
 }
 
-export async function getBlastiLegalInfo(): Promise<BlastiLegalInfo> {
-  const values = await getConfigByCategory(LEGAL_SETTINGS_CATEGORY)
-  const result = { ...DEFAULT_LEGAL }
-  for (const k of Object.keys(LEGAL_KEYS) as (keyof BlastiLegalInfo)[]) {
-    const raw = values[LEGAL_KEYS[k]]
-    if (raw !== undefined && raw !== null && raw !== '') result[k] = raw
-  }
-  return result
+/** The operator-identity em dash = "unset" sentinel from legal-server. */
+const OPERATOR_UNSET = '—'
+
+/** Operator value → plain string, or null when never configured. The brand
+ * fallback name counts as unset so invoices keep their own 'BLASTI' default
+ * (and the legacy name key) until the operator name is really configured. */
+function operatorValue(raw: string | undefined): string | null {
+  if (typeof raw !== 'string') return null
+  const v = raw.trim()
+  if (!v || v === OPERATOR_UNSET || v === OPERATOR_NAME_FALLBACK) return null
+  return v
 }
 
-export async function saveBlastiLegalInfo(info: Partial<BlastiLegalInfo>): Promise<BlastiLegalInfo> {
-  for (const k of Object.keys(LEGAL_KEYS) as (keyof BlastiLegalInfo)[]) {
-    const value = info[k]
-    if (value === undefined) continue
-    await setConfig(LEGAL_KEYS[k], String(value ?? ''), {
-      category: LEGAL_SETTINGS_CATEGORY,
-      description: `BLASTI legal info: ${k} (shown on invoices/receipts)`,
-      valueType: 'string',
-    })
+export async function getBlastiLegalInfo(): Promise<BlastiLegalInfo> {
+  // ONE source: the operator legal identity (Legal & Agreements console).
+  let operator: OperatorLegalInfo | null = null
+  try {
+    operator = await getOperatorLegalInfo()
+  } catch (error) {
+    console.error('[billing] operator identity read failed (legacy fallback):', error instanceof Error ? error.message : error)
   }
+
+  // LEGACY bridge: pre-0.7.03 billing-only values, read per field.
+  let legacy: Record<string, string> = {}
+  try {
+    legacy = await getConfigByCategory(LEGAL_SETTINGS_CATEGORY)
+  } catch { /* no legacy rows — fine */ }
+  const legacyValue = (key: string): string | null => {
+    const raw = legacy[key]
+    return typeof raw === 'string' && raw.trim() !== '' ? raw : null
+  }
+  const pick = (field: keyof OperatorLegalInfo, legacyField: keyof BlastiLegalInfo): string =>
+    operatorValue(operator?.[field]) ?? legacyValue(LEGAL_KEYS[legacyField]) ?? ''
+
+  const isAuto = Boolean(operatorValue(operator?.autoEntrepreneur))
+  const hasRc = Boolean(operatorValue(operator?.rc))
+
+  return {
+    name: pick('name', 'name') || DEFAULT_LEGAL.name,
+    address: pick('address', 'address'),
+    nif: pick('nif', 'nif'),
+    nis: pick('nis', 'nis'),
+    rib: pick('rib', 'rib'),
+    rc: operatorValue(operator?.autoEntrepreneur)
+      ?? operatorValue(operator?.rc)
+      ?? legacyValue(LEGAL_KEYS.rc)
+      ?? '',
+    rcType: isAuto ? 'AUTO_ENTREPRENEUR' : hasRc ? 'RC' : (legacyValue(LEGAL_KEYS.rcType) ?? 'RC'),
+    servicePhone: pick('phone', 'servicePhone'),
+  }
+}
+
+/** Operator-store save metadata — identical to the Legal & Agreements POST
+ * /api/legal-documents/operator handler, so both consoles write rows that
+ * look exactly the same in the system_settings table. */
+const OPERATOR_SAVE_META = {
+  category: 'legal',
+  description: 'Operator legal identity (dynamic legal-document + invoice data)',
+  valueType: 'string',
+} as const
+
+export async function saveBlastiLegalInfo(info: Partial<BlastiLegalInfo>): Promise<BlastiLegalInfo> {
+  // Direct 1:1 fields — written straight into the operator identity keys.
+  const direct: Array<[keyof BlastiLegalInfo, string, keyof BlastiLegalInfo]> = [
+    ['name', 'legal.operator.name', 'name'],
+    ['address', 'legal.operator.address', 'address'],
+    ['nif', 'legal.operator.nif', 'nif'],
+    ['nis', 'legal.operator.nis', 'nis'],
+    ['rib', 'legal.operator.rib', 'rib'],
+    ['servicePhone', 'legal.operator.phone', 'servicePhone'],
+  ]
+  for (const [field, configKey, legacyField] of direct) {
+    if (info[field] === undefined) continue
+    await setConfig(configKey, String(info[field] ?? '').trim(), OPERATOR_SAVE_META)
+    // Mirror into the legacy key ONLY while it is still empty: deployments
+    // from before the unification see no regression even if some code path
+    // (or an older API replica) still reads the legacy row.
+    const existingLegacy = await getConfig(LEGAL_KEYS[legacyField])
+    if (!existingLegacy) {
+      await setConfig(LEGAL_KEYS[legacyField], String(info[field] ?? ''), {
+        category: LEGAL_SETTINGS_CATEGORY,
+        description: `BLASTI legal info: ${legacyField} (shown on invoices/receipts)`,
+        valueType: 'string',
+      })
+    }
+  }
+
+  // rc/rcType — the operator profile is RC **or** auto-entrepreneur (one
+  // number + one legal form). rcType selects the operator-store holder and
+  // CLEARS the counterpart so the two consoles can never disagree.
+  if (info.rc !== undefined || info.rcType !== undefined) {
+    const isAuto = String(info.rcType ?? 'RC').trim().toUpperCase() === 'AUTO_ENTREPRENEUR'
+    const rcValue = String(info.rc ?? '').trim()
+    if (isAuto) {
+      await setConfig('legal.operator.autoEntrepreneur', rcValue, OPERATOR_SAVE_META)
+      await setConfig('legal.operator.rc', '', OPERATOR_SAVE_META)
+    } else {
+      await setConfig('legal.operator.rc', rcValue, OPERATOR_SAVE_META)
+      await setConfig('legal.operator.autoEntrepreneur', '', OPERATOR_SAVE_META)
+    }
+  }
+
   return getBlastiLegalInfo()
 }
 

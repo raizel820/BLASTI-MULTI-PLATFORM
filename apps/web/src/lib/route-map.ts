@@ -61,9 +61,11 @@ export const viewToUrl: Record<ViewName, string> = {
   // 0.6.148 — public category landing pages (hash-only view, no filesystem
   // route): the slug rides the hash tail (#/category/lawyers).
   'category-landing': '/category',
-  // Public legal pages (hash-only view, no filesystem route): the doc kind
-  // rides the hash tail (#/legal/privacy, #/legal/terms).
-  'public-legal': '/legal',
+  // Public legal pages — 0.7.03: REAL filesystem routes exist now
+  // (/legal/privacy, /legal/terms, /legal/delete-account — no # fragment).
+  // This URL map records the canonical path for the view; the doc kind
+  // rides the route segment when navigated from the filesystem.
+  'public-legal': '/legal/privacy',
   // 0.6.159 — modern design showcase page (hash-only view, reached ONLY
   // through the home header's Explore dropdown).
   'landing-new': '/landing-new',

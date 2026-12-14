@@ -23,6 +23,7 @@ const OPERATOR_CONFIG_KEYS = {
   name: 'legal.operator.name',
   legalStatus: 'legal.operator.legalStatus',
   nif: 'legal.operator.nif',
+  nis: 'legal.operator.nis',
   rc: 'legal.operator.rc',
   autoEntrepreneur: 'legal.operator.autoEntrepreneur',
   rib: 'legal.operator.rib',
@@ -42,6 +43,7 @@ export interface OperatorLegalInfo {
   name: string
   legalStatus: string
   nif: string
+  nis: string
   rc: string
   autoEntrepreneur: string
   rib: string
@@ -62,11 +64,17 @@ export interface OperatorLegalInfo {
 /** Fallback when a value was never configured (documents show an em dash). */
 const OPERATOR_UNSET = '—'
 
+/** Brand-domain fallback used for `name` when never configured — the billing
+ * issuer block treats this exact value as "unset" so its own DEFAULT ('BLASTI')
+ * and the legacy keys keep precedence for invoices (0.7.03 unification). */
+export const OPERATOR_NAME_FALLBACK = 'Blasti (blastidz.online)'
+
 export async function getOperatorLegalInfo(): Promise<OperatorLegalInfo> {
   const out: OperatorLegalInfo = {
     name: OPERATOR_UNSET,
     legalStatus: OPERATOR_UNSET,
     nif: OPERATOR_UNSET,
+    nis: OPERATOR_UNSET,
     rc: OPERATOR_UNSET,
     autoEntrepreneur: OPERATOR_UNSET,
     rib: OPERATOR_UNSET,
@@ -91,7 +99,7 @@ export async function getOperatorLegalInfo(): Promise<OperatorLegalInfo> {
     }
     // Sensible default: the operator name falls back to the platform brand
     // domain identity when never configured, so the notice is never empty.
-    if (out.name === OPERATOR_UNSET) out.name = 'Blasti (blastidz.online)'
+    if (out.name === OPERATOR_UNSET) out.name = OPERATOR_NAME_FALLBACK
     // 0.7.02 — PDF variable {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}}: the combined
     // card-or-register number. The auto-entrepreneur card wins when both are
     // set (the operator profile is either one or the other).
@@ -118,6 +126,7 @@ export function interpolateLegalContent(content: string, info: OperatorLegalInfo
     .replace(/\{\{OPERATOR_LEGAL_STATUS\}\}/g, info.legalStatus)
     .replace(/\{\{OPERATOR_AUTO_ENTREPRENEUR_OR_RC\}\}/g, info.autoEntrepreneurOrRc)
     .replace(/\{\{OPERATOR_NIF\}\}/g, info.nif)
+    .replace(/\{\{OPERATOR_NIS\}\}/g, info.nis)
     .replace(/\{\{OPERATOR_RC\}\}/g, info.rc)
     .replace(/\{\{OPERATOR_AUTO_ENTREPRENEUR\}\}/g, info.autoEntrepreneur)
     .replace(/\{\{OPERATOR_RIB\}\}/g, info.rib)

@@ -417,7 +417,9 @@ export type TranslationKeys = ArTranslationKeys
   | 'operatorLegalStatus' | 'operatorRib'
   | 'operatorDpoName' | 'operatorDpoEmail'
   | 'operatorHostingProvider' | 'operatorHostingCountry'
-  | 'operatorAnpdpRef' | 'operatorCommunicationProviders';
+  | 'operatorAnpdpRef' | 'operatorCommunicationProviders'
+  // 0.7.03 — shared-source legal identity (Billing ↔ Legal Affairs) + NIS
+  | 'operatorNis' | 'billingLegalSharedSource';
 
 export type Language = 'ar' | 'fr' | 'en';
 

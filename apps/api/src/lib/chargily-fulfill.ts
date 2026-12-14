@@ -26,6 +26,7 @@ import { db } from '@blasti/db'
 import { recordSyncChange, resolveAgencyIdForUser } from './sync-helpers'
 import { ensureInvoiceForTransaction, ensureInvoiceForSmsPurchase } from './billing-invoices'
 import { appendTxEvent } from './tx-log'
+import { smsPurchaseConfirmedCopy, smsPurchaseFailedCopy } from './notification-copy'
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -420,8 +421,7 @@ export async function fulfillCheckoutPaid(
           data: {
             userId: smsPurchase.userId,
             type: 'SMS_PURCHASED',
-            title: 'SMS Credits Added',
-            message: `Your purchase of ${smsPurchase.quantity} SMS credits was confirmed by Chargily and added to your account.`,
+            ...smsPurchaseConfirmedCopy(smsPurchase.quantity),
           },
         })
         if (userAgencyId) {
@@ -671,8 +671,7 @@ export async function fulfillCheckoutFailed(
         data: {
           userId: smsPurchase.userId,
           type: 'SMS_PURCHASE_FAILED',
-          title: 'SMS Purchase Failed',
-          message: `Your payment of ${smsPurchase.price} DA for ${smsPurchase.quantity} SMS credits was not completed. No charges were made.`,
+          ...smsPurchaseFailedCopy(smsPurchase.price, smsPurchase.quantity),
         },
       })
 

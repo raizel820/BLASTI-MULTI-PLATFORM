@@ -31,6 +31,7 @@ import { useLanguage } from '@/hooks/use-language';
 import { isRTL } from '@/i18n';
 import { useNotifications } from '@/hooks/use-notifications';
 import { NotificationBell } from '@/components/shared/notification-bell';
+import { localizeNotificationTitle, localizeNotificationBody } from '@/lib/notification-copy';
 import type { Notification } from '@/hooks/use-notifications';
 import {
   Bell,
@@ -683,11 +684,11 @@ export function NotificationCenter({ className, userId }: NotificationCenterProp
                                 <div className="flex-1 min-w-0">
                                   <div className="flex items-center gap-2 mb-0.5">
                                     <p className={`text-sm truncate ${!notif.read ? 'font-bold text-foreground' : 'font-medium text-foreground/80'}`}>
-                                      {notif.title}
+                                      {localizeNotificationTitle(notif.title, lang)}
                                     </p>
                                     <StatusDot type={notif.type} read={notif.read} />
                                   </div>
-                                  <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">{notif.body}</p>
+                                  <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">{localizeNotificationBody(notif.body, lang)}</p>
                                   <div className="flex items-center gap-2 mt-1.5">
                                     <p className="text-[10px] text-muted-foreground/70 tabular-nums">
                                       {formatTimeAgo(notif.time, lang)}

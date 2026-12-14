@@ -23,6 +23,7 @@ import { requireAuth, requireAdmin, requireResourceOwnership, authErrorResponse,
 import { validateBody } from '../lib/validations'
 import { verifyAgencyOwnership } from '../lib/auth'
 import { emitAdminEvent, emitNotificationEvent } from '../lib/realtime-emit'
+import { ticketNewCopy, ticketRepliedCopy, ticketStatusCopy } from '../lib/notification-copy'
 
 const app = new Hono()
 
@@ -98,13 +99,13 @@ async function notifyAdmins(ticketId: string, subject: string, categoryName: str
       select: { id: true },
     })
     if (admins.length === 0) return
-    const title = `New ${categoryName.toLowerCase()} ticket`
-    const message = `${requesterName}: ${subject}`
+    // 0.7.04 — trilingual title; message stays raw free text (name: subject).
+    const { title: triTitle, message } = ticketNewCopy(categoryName, requesterName, subject)
     await db.notification.createMany({
       data: admins.map(a => ({
         userId: a.id,
         type: 'TICKET_NEW',
-        title,
+        title: triTitle,
         message,
         entityId: ticketId,
       })),
@@ -360,17 +361,17 @@ app.patch('/admin/:id', async (c) => {
     const updated = await db.supportTicket.update({ where: { id }, data, include: ticketInclude })
 
     // Notify the ticket owner (app notification persists; realtime fires live).
-    const notifyTitle = reply !== undefined ? 'Support replied to your ticket' : 'Ticket status updated'
-    const notifyMessage = reply !== undefined
-      ? reply.slice(0, 200)
-      : `Your ticket "${ticket.subject}" is now ${updated.status}`
+    // 0.7.04 — trilingual copy; the admin reply text itself stays free text.
+    const notifyCopy = reply !== undefined
+      ? ticketRepliedCopy(reply.slice(0, 200))
+      : ticketStatusCopy(ticket.subject, updated.status)
     try {
       await db.notification.create({
         data: {
           userId: ticket.userId,
           type: reply !== undefined ? 'TICKET_REPLY' : 'TICKET_STATUS',
-          title: notifyTitle,
-          message: notifyMessage,
+          title: notifyCopy.title,
+          message: notifyCopy.message,
           entityId: ticket.id,
         },
       })

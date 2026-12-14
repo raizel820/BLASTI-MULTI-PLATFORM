@@ -1,6 +1,6 @@
 {
   "name": "@blasti/mobile",
-  "version": "0.7.02",
+  "version": "0.7.04",
   "private": true,
   "scripts": {
     "dev": "echo 'Run bun run dev:web and then cap:sync'",

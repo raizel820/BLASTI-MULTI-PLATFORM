@@ -25,6 +25,7 @@ import { useResumeRefresh } from '@/lib/resume-refresh';
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useAppStore } from '@/store/use-app-store';
 import { useLanguage } from '@/hooks/use-language';
+import { localizeNotificationTitle, localizeNotificationBody } from '@/lib/notification-copy';
 import { useRealtime } from '@/hooks/use-realtime';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -119,6 +120,7 @@ function NotificationRow({
   config,
   relativeTime,
   t,
+  lang,
   onMarkRead,
   onDelete,
   actionLoading,
@@ -128,6 +130,7 @@ function NotificationRow({
   config: ReturnType<typeof getNotificationConfig>;
   relativeTime: string;
   t: (key: TranslationKeys, params?: Record<string, string>) => string;
+  lang: string;
   onMarkRead: (id: string) => void;
   onDelete: (id: string) => void;
   actionLoading: string | null;
@@ -177,7 +180,7 @@ function NotificationRow({
           className={`w-full flex items-start gap-3 p-3 text-start transition-colors ${
             !notif.isRead ? 'hover:bg-emerald-50/40 dark:hover:bg-emerald-900/10' : 'hover:bg-muted/40'
           }`}
-          aria-label={!notif.isRead ? t('markAsRead') : notif.title}
+          aria-label={!notif.isRead ? t('markAsRead') : localizeNotificationTitle(notif.title, lang)}
         >
           {/* Type icon + unread dot */}
           <span className={`relative h-9 w-9 rounded-xl ${config.iconBg} flex items-center justify-center flex-shrink-0`}>
@@ -195,7 +198,7 @@ function NotificationRow({
           <span className="flex-1 min-w-0">
             <span className="flex items-center gap-1.5">
               <span className={`text-[13px] font-semibold leading-tight truncate ${!notif.isRead ? 'text-foreground' : 'text-muted-foreground'}`}>
-                {notif.title}
+                {localizeNotificationTitle(notif.title, lang)}
               </span>
               {!notif.isRead && (
                 <span className="text-[9px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-100 dark:bg-emerald-900/30 px-1.5 py-0.5 rounded-full flex-shrink-0">
@@ -204,7 +207,7 @@ function NotificationRow({
               )}
             </span>
             <span className={`block text-xs leading-relaxed line-clamp-2 mt-0.5 ${!notif.isRead ? 'text-muted-foreground' : 'text-muted-foreground/70'}`}>
-              {notif.message}
+              {localizeNotificationBody(notif.message, lang)}
             </span>
             <span className="flex items-center gap-2 mt-1">
               <span className="text-[10px] text-muted-foreground/60 flex items-center gap-1">
@@ -673,6 +676,7 @@ export function CustomerNotifications() {
                             config={config}
                             relativeTime={getRelativeTime(notif.createdAt)}
                             t={t}
+                            lang={lang}
                             onMarkRead={handleMarkRead}
                             onDelete={handleDelete}
                             actionLoading={actionLoading}

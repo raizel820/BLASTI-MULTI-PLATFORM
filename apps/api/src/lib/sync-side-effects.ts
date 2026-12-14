@@ -39,6 +39,15 @@
  * like the direct routes (which never await them either).
  */
 
+// 0.7.04 — trilingual Notification rows (ar|fr|en) come from ONE builder
+// module shared with the direct routes (single source of copy).
+import {
+  queueCalledSyncCopy,
+  reservationCancelledByAgencyCopy,
+  reservationCompletedCopy,
+  reservationNoShowCopy,
+} from './notification-copy'
+
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 /** Reservation statuses that drive customer/agency-facing side effects. */
@@ -264,31 +273,28 @@ async function sendDeviceTurnCallPush(db: any, agencyId: string, userId: string,
  * other device via the change feed, exactly like route-created rows.
  */
 function notificationRowFor(action: string, displayNumber: string, agencyName: string): { type: string; title: string; message: string } {
+  // 0.7.04 — trilingual copy (ar|fr|en) — see notification-copy.ts.
   if (action === 'call') {
     return {
       type: 'QUEUE_CALLED',
-      title: 'Queue Called',
-      message: `Your number ${displayNumber} has been called. Please proceed.`,
+      ...queueCalledSyncCopy(displayNumber),
     }
   }
   if (action === 'cancel') {
     return {
       type: 'CANCELLED',
-      title: 'Reservation Cancelled by Agency',
-      message: `Your reservation #${displayNumber} at ${agencyName} has been cancelled by the agency.`,
+      ...reservationCancelledByAgencyCopy(displayNumber, agencyName),
     }
   }
   if (action === 'complete') {
     return {
       type: 'COMPLETED',
-      title: 'Service Completed',
-      message: `Your reservation #${displayNumber} at ${agencyName} has been marked as completed. Thank you for your visit!`,
+      ...reservationCompletedCopy(displayNumber, agencyName),
     }
   }
   return {
     type: 'NO_SHOW',
-    title: 'Marked as No-Show',
-    message: `Your reservation #${displayNumber} at ${agencyName} has been marked as no-show. Please contact the agency if this is an error.`,
+    ...reservationNoShowCopy(displayNumber, agencyName),
   }
 }
 

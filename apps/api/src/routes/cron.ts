@@ -3,6 +3,7 @@ import { Hono } from 'hono'
 import { db } from '@blasti/db'
 import { normalizeDzPhone, getSmsTemplate, sendSms } from '../lib/sms-service'
 import { recordSyncChange } from '../lib/sync-helpers'
+import { noShowWarningCopy, turnApproachingCopy, offlineReservationExpiredCopy } from '../lib/notification-copy'
 import { emitNotificationEvent } from '../lib/realtime-emit'
 import { sendTurnApproachingPush } from '../lib/notification-router'
 import { getCheckoutStatus, expireCheckout } from '../lib/chargily-service'
@@ -101,8 +102,7 @@ app.get('/auto-skip', async (c) => {
             data: {
               userId: reservation.userId,
               type: 'NO_SHOW_WARNING',
-              title: 'You Were Skipped',
-              message: `Your ticket ${reservation.displayNumber} at ${agencyName} was skipped because you did not respond within ${NO_SHOW_SKIP_MINUTES} minutes. You can still reclaim your position if you arrive soon.`,
+              ...noShowWarningCopy(reservation.displayNumber, agencyName, NO_SHOW_SKIP_MINUTES),
             },
           })
           await recordSyncChange({ tx, agencyId: reservation.agencyId, model: 'Notification', recordId: notif.id, operation: 'create' })
@@ -191,8 +191,7 @@ app.get('/check-reminders', async (c) => {
               data: {
                 userId: reservation.userId,
                 type: 'TURN_APPROACHING',
-                title: 'Your Turn is Approaching',
-                message: `Your ticket ${reservation.displayNumber} at ${agencyName} is coming up soon. ${peopleAhead === 0 ? 'You are next!' : `Approximately ${peopleAhead} ahead of you.`}`,
+                ...turnApproachingCopy(reservation.displayNumber, agencyName, peopleAhead),
               },
             })
             await recordSyncChange({ tx, agencyId: reservation.agencyId, model: 'Notification', recordId: notif.id, operation: 'create' })
@@ -448,8 +447,7 @@ app.post('/sweep-offline', async (c) => {
             data: {
               userId: reservation.userId,
               type: 'RESERVATION_CANCELLED',
-              title: 'Offline Reservation Expired',
-              message: `Your offline reservation at ${agencyName} could not be synced within 24 hours and has been cancelled. Please try booking again when you have internet access.`,
+              ...offlineReservationExpiredCopy(agencyName),
             },
           })
           await recordSyncChange({ tx, agencyId: reservation.agencyId, model: 'Notification', recordId: notif.id, operation: 'create' })

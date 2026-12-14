@@ -23,8 +23,9 @@ import { Card, CardContent } from '@/components/ui/card';
 import { DownloadSection } from '@/components/platform/download-section';
 // 0.6.161 — public Privacy Policy & User Agreements section (fed by the
 // public /api/legal-documents endpoint). Reworked: the footer Legal column
-// now NAVIGATES to the dedicated public legal pages (#/legal/privacy,
-// #/legal/terms) instead of opening the old in-section dialog.
+// now NAVIGATES to the dedicated public legal pages at their CLEAN URLs
+// (/legal/privacy, /legal/terms — no # fragment; 0.7.03) instead of opening
+// the old in-section dialog.
 import { PublicLegalSection } from '@/components/legal/public-legal-section';
 // Download CTA with the REAL published installers (OS picker dropdown)
 import { DownloadAppButton } from '@/components/platform/download-app-button';
@@ -395,13 +396,10 @@ export function LandingClassic() {
     setView('landing-new');
   }, [setView]);
 
-  // Public legal pages — hash FIRST so the kind survives setView's
-  // updateHashForView tail guard, then the view switch renders
-  // PublicLegalPage, which reads the kind from the hash.
-  const openLegalPage = useCallback((kind: 'privacy' | 'terms') => {
-    window.location.hash = `#/legal/${kind}`;
-    setView('public-legal');
-  }, [setView]);
+  // Public legal pages — 0.7.03: the footer legal column uses REAL anchors
+  // pointing at the clean filesystem routes (/legal/privacy, /legal/terms —
+  // no # fragment), so the quick-jump button lands on a shareable URL that
+  // works the same for anonymous visitors and open sessions alike.
 
   const features = [
     { icon: Clock, titleKey: 'feature1Title' as const, descKey: 'feature1Desc' as const },
@@ -1607,22 +1605,22 @@ export function LandingClassic() {
                   <p className="text-xs text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer transition-colors">{t('language')}</p>
                 </div>
               </div>
-              {/* Legal column — navigates to the dedicated public legal pages */}
+              {/* Legal column — clean links to the dedicated public legal pages */}
               <div className="col-span-2 md:col-span-1">
                 <h4 className="text-xs font-semibold text-foreground mb-3 uppercase tracking-wider">{t('publicLegalSectionLabel')}</h4>
                 <div className="space-y-2">
-                  <p
-                    onClick={() => openLegalPage('privacy')}
-                    className="text-xs text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer transition-colors"
+                  <a
+                    href="/legal/privacy"
+                    className="block text-xs text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer transition-colors"
                   >
                     {t('privacyPolicy')}
-                  </p>
-                  <p
-                    onClick={() => openLegalPage('terms')}
-                    className="text-xs text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer transition-colors"
+                  </a>
+                  <a
+                    href="/legal/terms"
+                    className="block text-xs text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer transition-colors"
                   >
                     {t('legalUserAgreement')}
-                  </p>
+                  </a>
                 </div>
               </div>
             </div>

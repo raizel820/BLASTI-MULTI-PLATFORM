@@ -1,9 +1,19 @@
 'use client'
 /**
  * PublicLegalPage — the dedicated PUBLIC pages for the Privacy Policy, the
- * User Agreements (#/legal/privacy, #/legal/terms) AND the account-deletion
- * instructions (#/legal/delete-account), reached from the home page's legal
+ * User Agreements (/legal/privacy, /legal/terms) AND the account-deletion
+ * instructions (/legal/delete-account), reached from the home page's legal
  * section and footer links.
+ *
+ * 0.7.03 — DUAL ROUTING MODES. The pages are reachable through:
+ *   1. CLEAN PATH URLs (no #): the Next.js App Router filesystem routes
+ *      /legal/privacy, /legal/terms, /legal/delete-account render this
+ *      component with the `pathKind` prop — shareable direct links that
+ *      work for anonymous visitors AND signed-in users alike.
+ *   2. HASH TAILS (#/legal/privacy …): the in-SPA deep links kept for the
+ *      native shells (Capacitor/Electron) and legacy bookmarks. Without the
+ *      prop the component reads the kind from the hash tail exactly as
+ *      before.
  *
  * The delete-account page is the exception: it is INTENTIONALLY NOT listed
  * on the home page — its permanent URL is managed and shared from the
@@ -14,10 +24,12 @@
  *
  * Public + role-agnostic like category-landing: anonymous visitors AND
  * signed-in users both get the same full-screen reader — no app shell, its
- * own header, sticky footer (min-h-dvh flex flex-col + mt-auto). The
- * document kind rides the hash tail so every page has its own deep link;
- * switching kinds re-reads the hash (hashchange listener), so the in-page
- * switcher, the footer links and the browser back button all stay in sync.
+ * own header, sticky footer (min-h-dvh flex flex-col + mt-auto). Every page
+ * has its own deep link: in path mode the kind comes from the filesystem
+ * route (switching kinds = real URL navigation via the Next router, the
+ * browser back button stays in sync); in hash mode the kind rides the hash
+ * tail (hashchange listener) so the in-page switcher, the footer links and
+ * browser back/forward all stay in sync.
  *
  * Privacy/Terms render the ACTIVE localized versions served by the public
  * GET /api/legal-documents endpoint — exactly the versions recorded in the
@@ -27,6 +39,7 @@
  * breaks the app.
  */
 import { useCallback, useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   useAppStore,
   updateDocumentDirection,
@@ -440,20 +453,29 @@ function DeleteAccountFlowPanel({
   );
 }
 
-export function PublicLegalPage() {
+export function PublicLegalPage({ pathKind }: { pathKind?: PublicLegalKind | null } = {}) {
   const { t, lang } = useLanguage();
   const setView = useAppStore((s) => s.setView);
+  const router = useRouter();
 
-  // Document kind — the single source of truth is the hash tail. The
-  // hashchange listener keeps the page in sync with in-page switches, the
-  // footer links and browser back/forward alike.
-  const [kind, setKind] = useState<PublicLegalKind>('privacy');
+  // 0.7.03 — path mode (filesystem /legal/<kind> routes) vs hash mode
+  // (in-SPA #/legal/<kind> tails kept for the native shells). In path mode
+  // the kind is OWNED by the route (remount per navigation), so the
+  // hashchange listener must not run — there is no hash to listen to.
+  const pathMode = typeof pathKind === 'string';
+
+  // Document kind — hash mode: the single source of truth is the hash tail;
+  // the hashchange listener keeps the page in sync with in-page switches,
+  // the footer links and browser back/forward alike. Path mode: seeded from
+  // the route param once (each /legal/<kind> URL mounts its own instance).
+  const [kind, setKind] = useState<PublicLegalKind>(pathKind ?? 'privacy');
   useEffect(() => {
+    if (pathMode) return;
     const syncKind = () => setKind(parseLegalKindFromHash(window.location.hash) ?? 'privacy');
     syncKind();
     window.addEventListener('hashchange', syncKind);
     return () => window.removeEventListener('hashchange', syncKind);
-  }, []);
+  }, [pathMode]);
 
   // Documents — per-language cache shared with the home page teaser section.
   // Skipped entirely for the delete-account page: its content is static and
@@ -534,26 +556,38 @@ export function PublicLegalPage() {
     return key ? t(key) : doc.docType;
   };
 
-  // Switch document kind: hash FIRST (so the tail survives setView's
-  // updateHashForView guard), then the view switch — same pattern as the
-  // category landings.
+  // Switch document kind. Path mode: navigate the REAL /legal/<kind> URL
+  // (clean shareable address, browser history stays in sync, no #).
+  // Hash mode: hash FIRST (so the tail survives setView's updateHashForView
+  // guard), then the view switch — same pattern as the category landings.
   const openKind = useCallback((next: PublicLegalKind) => {
+    if (pathMode) {
+      router.push(`/legal/${next}`);
+      return;
+    }
     window.location.hash = `#/legal/${next}`;
     setKind(next);
     setView('public-legal');
-  }, [setView]);
+  }, [pathMode, router, setView]);
 
-  // Back to home: signed-in visitors return to their role's dashboard; a
+  // Back to home. Path mode: navigate to '/' — the SPA boots there, restores
+  // an open session and lands in the role's own dashboard (so a signed-in
+  // visitor reading /legal/privacy returns straight to their app).
+  // Hash mode: signed-in visitors return to their role's dashboard; a
   // first-time (anonymous) visitor returns to the marketing landing page.
   // (forbidLandingInNative inside setView reroutes 'landing' to the sign-in
   // screen on the native shells automatically.)
   const goHome = useCallback(() => {
+    if (pathMode) {
+      router.push('/');
+      return;
+    }
     const user = useAppStore.getState().user;
     if (user?.role === 'SUPER_ADMIN') return setView('admin-dashboard');
     if (user?.role === 'AGENCY_OWNER' || user?.role === 'AGENCY_STAFF') return setView('agency-dashboard');
     if (user?.role === 'CUSTOMER') return setView('customer-home');
     setView('landing');
-  }, [setView]);
+  }, [pathMode, router, setView]);
 
   const BackIcon = isRTL(lang) ? ArrowRight : ArrowLeft;
   const contentArabic = isArabicContent(activeDoc?.content);

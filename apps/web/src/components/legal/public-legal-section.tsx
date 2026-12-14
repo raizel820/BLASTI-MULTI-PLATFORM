@@ -10,17 +10,15 @@
  *
  * Two cards: the Privacy Policy and the User Agreements (Customer /
  * Agency Owner / Staff). Every entry NAVIGATES to the dedicated public
- * legal pages (#/legal/privacy, #/legal/terms) — the full-screen readers
- * with their own deep links (see public-legal-page.tsx) — instead of the
- * old in-section dialog.
+ * legal pages at their CLEAN URLs (/legal/privacy, /legal/terms — no #
+ * fragment; 0.7.03) — the full-screen readers with their own deep links
+ * (see public-legal-page.tsx) — instead of the old in-section dialog.
  *
  * Failure-tolerant by design: the landing page must NEVER break because
  * the API is unreachable — the section degrades to a quiet retry row.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { useAppStore } from '@/store/use-app-store';
 import { useLanguage } from '@/hooks/use-language';
-import type { PublicLegalKind } from '@/store/use-app-store';
 import {
   fetchPublicLegalDocs,
   formatLegalDate,
@@ -36,7 +34,6 @@ import { AlertCircle, FileText, RefreshCw, Scale, Shield } from 'lucide-react';
 
 export function PublicLegalSection() {
   const { t, lang } = useLanguage();
-  const setView = useAppStore((s) => s.setView);
 
   const [docs, setDocs] = useState<PublicLegalDocument[]>([]);
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -58,13 +55,9 @@ export function PublicLegalSection() {
     loadDocs();
   }, [loadDocs]);
 
-  // Open the dedicated public legal page: hash FIRST so the kind survives
-  // setView's updateHashForView tail guard, then the view switch — same
-  // pattern as the category landings.
-  const openLegalPage = useCallback((kind: PublicLegalKind) => {
-    window.location.hash = `#/legal/${kind}`;
-    setView('public-legal');
-  }, [setView]);
+  // 0.7.03 — the teaser cards navigate the CLEAN public URLs via real
+  // anchors (see the JSX below): /legal/privacy and /legal/terms, no #
+  // fragment, shareable and reachable with or without an open session.
 
   const privacyDoc = docs.find((d) => d.docType === 'PRIVACY_POLICY') ?? null;
   const agreementDocs = AGREEMENT_DOC_TYPES
@@ -167,11 +160,13 @@ export function PublicLegalSection() {
                       {t('publicLegalPrivacyDesc')}
                     </p>
                     <Button
-                      onClick={() => openLegalPage('privacy')}
+                      asChild
                       className="w-full gap-2 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white border-0"
                     >
-                      <FileText className="h-4 w-4" />
-                      {t('publicLegalRead')}
+                      <a href="/legal/privacy">
+                        <FileText className="h-4 w-4" />
+                        {t('publicLegalRead')}
+                      </a>
                     </Button>
                   </CardContent>
                 </Card>
@@ -199,9 +194,9 @@ export function PublicLegalSection() {
                     </div>
                     <div className="space-y-2 flex-1 mb-4">
                       {agreementDocs.map((doc) => (
-                        <button
+                        <a
                           key={doc.docType}
-                          onClick={() => openLegalPage('terms')}
+                          href="/legal/terms"
                           className="w-full flex items-center justify-between gap-3 rounded-xl border border-emerald-100 dark:border-emerald-900/40 bg-emerald-50/60 dark:bg-emerald-950/30 px-4 py-3 text-start hover:bg-emerald-100/70 dark:hover:bg-emerald-900/40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
                         >
                           <span className="min-w-0 flex-1">
@@ -212,7 +207,7 @@ export function PublicLegalSection() {
                             </span>
                           </span>
                           <FileText className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                        </button>
+                        </a>
                       ))}
                     </div>
                   </CardContent>
