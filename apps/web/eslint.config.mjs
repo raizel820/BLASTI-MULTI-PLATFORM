@@ -48,7 +48,10 @@ const eslintConfig = [...nextCoreWebVitals, ...nextTypescript, {
     "no-useless-escape": "off",
   },
 }, {
-  ignores: ["node_modules/**", ".next/**", "out/**", "build/**", "next-env.d.ts", "examples/**", "skills", "public/**"]
+  // 0.7.05 — .next-export is the static-export copy produced when the mobile
+  // release pipeline runs the export with NEXT_DIST_DIR (copied to out/ after
+  // the build) — minified output, never hand-written code, always ignored.
+  ignores: ["node_modules/**", ".next/**", ".next-export/**", "out/**", "build/**", "next-env.d.ts", "examples/**", "skills", "public/**"]
 }];
 
 export default eslintConfig;

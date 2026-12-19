@@ -95,6 +95,21 @@ public class MainActivity extends BridgeActivity {
         //    picks it up while building the WebView runtime.
         registerPlugin(BlastiNativeStatus.class);
 
+        // 2b) 0.7.05 — EDITION-SPECIFIC PLUGINS. BlastiFlavorPlugins exists in
+        //     BOTH flavor source sets with the same entry point:
+        //       direct → registers BlastiUpdateInstaller (server-delivered
+        //                update engine: DownloadManager download, package
+        //                installer, BLSTDLT1 delta patcher) — the website
+        //                APK/desktop distribution only.
+        //       play   → registers NOTHING: the Google Play AAB ships no
+        //                self-update engine and its merged manifest carries
+        //                no REQUEST_INSTALL_PACKAGES permission (Play policy:
+        //                code ABSENT from the bundle, not disabled). The
+        //                play web export's update modules are build-time
+        //                stubs (next.config.ts PLAY_EDITION_ALIASES), so no
+        //                JS ever calls the plugin that does not exist here.
+        BlastiFlavorPlugins.register(this);
+
         super.onCreate(savedInstanceState);
 
         // 3) Defensive Firebase initialization:

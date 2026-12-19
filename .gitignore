@@ -167,3 +167,19 @@ delivery/
 # clones auto-download it from Maven Central on first AAB→APK conversion
 # (apps/api/src/lib/aab-convert.ts).
 apps/api/tools/
+
+# 0.7.05 — play-edition export build performed with NEXT_DIST_DIR: the static
+# export lands here and is copied to out/ by the build runner (gitignored copy).
+.next-export/
+
+# sandbox session backups (not app files)
+.env-skeleton-bak
+.git-skeleton-bak/
+
+# android local gradle build artifacts (local builds; VPS builds use CI paths)
+apps/mobile/android/app/build/
+apps/mobile/android/.gradle/
+apps/mobile/android/local.properties
+apps/mobile/android/.idea/
+keeper.log
+pg-boot.log

@@ -572,10 +572,18 @@ async function runBuildJob(job: BuildJob): Promise<void> {
     // syncs versionName/versionCode from apps/mobile/package.json, verifies
     // the baked edition marker (refuses a mismatch), and reports the active
     // signing key. The SAME signingConfig applies to both passes.
+    // 0.7.05 — BLASTI_EDITION MUST reach the gradle runner: the direct/play
+    // product flavors made every task flavor-qualified and gradle.js maps the
+    // legacy name (bundleRelease/assembleRelease) to bundlePlayRelease /
+    // assembleDirectRelease using THIS env var. Missing it would default to
+    // direct and the edition↔flavor guard would (correctly) refuse the build.
     if (signingSource === 'uploaded' && signingEnv.BLASTI_KEYSTORE_PASSWORD) {
       pushLog(job, '[security] uploaded-key passwords decrypted in memory → Gradle env for this process only (never written back to disk in plaintext).')
     }
-    const gradle = await runStep(job, 'gradle', [bunBin(), path.join(root, 'scripts', 'gradle.js'), gradleTask], androidDir, signingEnv)
+    const gradle = await runStep(job, 'gradle', [bunBin(), path.join(root, 'scripts', 'gradle.js'), gradleTask], androidDir, {
+      ...signingEnv,
+      BLASTI_EDITION: edition,
+    })
     if (gradle.code !== 0) throw new Error(`Gradle ${gradleTask} failed (pass ${pass}, edition ${edition}, exit ${gradle.code}) — see the build log.`)
   }
 

@@ -105,6 +105,8 @@ const PLAY_EDITION_ALIASES: Record<string, string> = BLASTI_EDITION === "play"
       // Turbopack resolveAlias values are PROJECT-ROOT-RELATIVE requests
       // (apps/web is the project root) — absolute FS paths are NOT valid
       // alias targets there.
+      //
+      // ─── PAYMENTS (0.6.171) ───
       "@/lib/chargily-checkout": "./src/lib/play-edition-stubs/chargily-checkout.ts",
       "@/lib/payment-settle-watcher": "./src/lib/play-edition-stubs/payment-settle-watcher.ts",
       "@/lib/payment-deep-link": "./src/lib/play-edition-stubs/payment-deep-link.ts",
@@ -112,6 +114,22 @@ const PLAY_EDITION_ALIASES: Record<string, string> = BLASTI_EDITION === "play"
       "@/components/shared/checkout/payment-methods": "./src/lib/play-edition-stubs/payment-methods.tsx",
       "@/components/customer/profile/sms-purchase-dialog": "./src/lib/play-edition-stubs/sms-purchase-dialog.tsx",
       "@/components/shared/payment-result": "./src/lib/play-edition-stubs/payment-result.tsx",
+      //
+      // ─── SERVER-DELIVERED APP UPDATES (0.7.05) ───
+      // Google Play forbids an app from carrying its own update channel
+      // (this is exactly the "push delta updates" code the Play AAB must not
+      // contain). The whole pipeline drops out of the module graph: the
+      // /api/app-builds checker, the pushed `update:available` ingestion, the
+      // DownloadManager polling + install prompts, the update settings card,
+      // and the self-hosted installer download surfaces (landing download
+      // section / header CTA — promoting out-of-Play installs is equally
+      // policy-hostile).
+      "@/store/use-app-update-store": "./src/lib/play-edition-stubs/use-app-update-store.ts",
+      "@/lib/app-update-settings": "./src/lib/play-edition-stubs/app-update-settings.ts",
+      "@/components/shared/app-update-manager": "./src/lib/play-edition-stubs/app-update-manager.tsx",
+      "@/components/shared/app-update-settings-card": "./src/lib/play-edition-stubs/app-update-settings-card.tsx",
+      "@/components/platform/download-section": "./src/lib/play-edition-stubs/download-section.tsx",
+      "@/components/platform/download-app-button": "./src/lib/play-edition-stubs/download-app-button.tsx",
     }
   : {};
 

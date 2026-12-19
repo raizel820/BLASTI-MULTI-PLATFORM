@@ -6,7 +6,8 @@
  * One state machine for BOTH native shells:
  *   • Electron (desktop) → main-process IPC: checkForUpdates / downloadUpdate
  *     (progress events) / installUpdate (quit + silent NSIS install)
- *   • Capacitor (Android) → BlastiNativeStatus plugin: getAppInfo (real
+ *   • Capacitor (Android) → BlastiUpdateInstaller plugin (registered only in
+ *     the DIRECT flavor native shell): getAppInfo via BlastiNativeStatus (real
  *     versionName) / getNetworkInfo (Wi-Fi) / downloadUpdate (system
  *     DownloadManager, polled) / installUpdate (package-installer intent)
  *   • Plain web → no self-update (the VPS serves the latest web bundle);
@@ -153,7 +154,10 @@ interface ElectronUpdatesAPI {
   onUpdateAvailable?: (cb: (payload: PushPayload) => void) => void;
 }
 
-interface UpdateProgressEvent {
+/** 0.7.05 — exported so the play-edition build stub can satisfy the exact
+ *  state contract (the alias in next.config.ts redirects this module, but the
+ *  STUB still type-imports these shapes for API compatibility). */
+export interface UpdateProgressEvent {
   status: 'downloading' | 'downloaded' | 'error';
   percent?: number;
   receivedBytes?: number;
@@ -164,7 +168,8 @@ interface UpdateProgressEvent {
   stage?: string;
 }
 
-interface PushPayload {
+/** 0.7.05 — exported for the play-edition build stub (see UpdateProgressEvent). */
+export interface PushPayload {
   version?: string;
   currentVersion?: string;
   isMandatory?: boolean;
@@ -337,7 +342,12 @@ function capacitor(): CapacitorGlobal | null {
 }
 
 function plugin(): NonNullable<CapacitorGlobal['Plugins']>[string] | null {
-  return capacitor()?.Plugins?.BlastiNativeStatus ?? null;
+  // 0.7.05 — the Android update engine moved out of BlastiNativeStatus into
+  // BlastiUpdateInstaller, a Capacitor plugin that exists ONLY in the direct
+  // Gradle flavor (apps/mobile android app/src/direct/java/…). On the play
+  // edition this whole module is aliased to a stub, so this selector is never
+  // even shipped there; on direct builds the plugin is always registered.
+  return capacitor()?.Plugins?.BlastiUpdateInstaller ?? null;
 }
 
 function currentShell(): Shell {

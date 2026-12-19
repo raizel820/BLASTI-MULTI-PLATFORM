@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- DIRECT-EDITION ONLY manifest additions (0.7.05).
+
+     This manifest is merged ONLY for the `direct` product flavor — the
+     website-distributed APK / desktop pair, whose update delivery is
+     self-hosted (Admin → Public App Settings pushes APK/delta updates; the
+     app downloads via DownloadManager and installs via the system package
+     installer).
+
+     The `play` flavor (the Google Play AAB) does NOT include this file, so
+     its merged manifest carries NO REQUEST_INSTALL_PACKAGES — Google Play
+     only shows the sensitive-permission declaration questionnaire
+     ("What functions does your app provide?" / "Why do you need
+     REQUEST_INSTALL_PACKAGES?") for builds that carry the permission, and
+     the matching Java engine (BlastiUpdateInstaller) is likewise absent from
+     the play source set. One distribution = one permission set. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- In-app update delivery (direct flavor ONLY): install the APK
+         downloaded from the BLASTI cloud (Public App Settings pusher).
+         Android 8+ shows its own "allow from this source" consent screen
+         on first install. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+</manifest>

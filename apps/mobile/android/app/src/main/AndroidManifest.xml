@@ -142,8 +142,16 @@
     <!-- Push/local notifications (required on Android 13+ / API 33) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- In-app update delivery: install the APK downloaded from the BLASTI
-         cloud (Public App Settings pusher). Android 8+ shows its own
-         "allow from this source" consent screen on first install. -->
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 0.7.05 — REQUEST_INSTALL_PACKAGES was REMOVED from the shared main
+         manifest on purpose (Google Play policy). It is now declared ONLY in
+         app/src/direct/AndroidManifest.xml, so the DIRECT flavor (website APK
+         / desktop distribution — the self-hosted update delivery) keeps it,
+         while the PLAY flavor (Google Play AAB) merges a manifest WITHOUT it:
+         Google's permission declaration questionnaire ("What functions does
+         your app provide? / Why do you need REQUEST_INSTALL_PACKAGES?") is
+         only shown for builds that carry the permission — a Play AAB without
+         the permission in its merged manifest needs no declaration at all.
+         The matching Java-side update engine (BlastiUpdateInstaller) lives
+         only in the direct flavor source set; MainActivity registers it via
+         BlastiFlavorPlugins (no-op on the play flavor). -->
 </manifest>

@@ -101,6 +101,7 @@ def stableKeystoreExists = stableKeystoreFile.exists()
 def webBundleMarker = file('src/main/assets/public/blasti-edition.json')
 def webBundleMarkerText = ''
 def webBundleIsProduction = false
+def webBundleEdition = ''
 if (webBundleMarker.exists()) {
     try {
         def marker = new JsonSlurper().parseText(webBundleMarker.text)
@@ -108,6 +109,7 @@ if (webBundleMarker.exists()) {
         def markerVersion = marker?.version ? marker.version.toString() : '?'
         def markerApiUrl = marker?.apiUrl ? marker.apiUrl.toString() : ''
         webBundleIsProduction = (marker?.mobileRelease == true) && (marker?.serverDiscoveryLocked == true)
+        webBundleEdition = marker?.edition ? marker.edition.toString() : ''
         webBundleMarkerText = "edition=${markerEdition} version=${markerVersion}${markerApiUrl ? " api=${markerApiUrl}" : ''}"
     } catch (Exception ignored) {
         logger.warn("blasti-edition.json in the web bundle is unreadable — treated as a DEV bundle (${ignored.message})")
@@ -117,7 +119,15 @@ def allowDevWebBundle = String.valueOf(
     project.findProperty('blasti.allowDevWebBundle') ?: System.getenv('BLASTI_ALLOW_DEV_WEBBUNDLE') ?: ''
 ).toLowerCase() in ['1', 'true']
 
-tasks.matching { it.name in ['assembleRelease', 'bundleRelease'] }.configureEach {
+// 0.7.05 — the edition guards below became FLAVOR-AWARE: with the direct/play
+// product flavors, release task names are flavor-qualified (bundlePlayRelease,
+// assembleDirectRelease, …) and each flavor REQUIRES its own web export:
+//   play   → marker edition 'play'   (payments + updates stubbed out)
+//   direct → marker edition 'direct' (full edition)
+// A mismatched pair is refused BEFORE compiling — silently shipping a
+// payments-enabled AAB to Play or an update-less APK to the website is the
+// failure mode this guard exists to prevent.
+tasks.matching { it.name ==~ /(assemble|bundle).*Release/ }.configureEach {
     doFirst {
         if (!webBundleMarker.exists()) {
             throw new GradleException(
@@ -132,13 +142,28 @@ tasks.matching { it.name in ['assembleRelease', 'bundleRelease'] }.configureEach
                 "(escape hatch if you really want a dev-flavored release: -Pblasti.allowDevWebBundle=true)"
             )
         }
-        logger.lifecycle("Web bundle verified: PRODUCTION flavor (${webBundleMarkerText}).")
+        // 0.7.05 — edition ↔ flavor pairing (bundlePlayRelease wants 'play',
+        // assembleDirectRelease wants 'direct'; legacy unflavored names only
+        // warn — they no longer exist with the flavors enabled).
+        def taskEdition = name.contains('Play') ? 'play' : (name.contains('Direct') ? 'direct' : null)
+        if (taskEdition != null && webBundleEdition != taskEdition && !allowDevWebBundle) {
+            throw new GradleException(
+                "EDITION FLAVOR MISMATCH — ${name} builds the '${taskEdition}' edition native shell, but the synced web bundle is the '${webBundleEdition ?: '?'}' edition (${webBundleMarkerText}). " +
+                "The two can never mix: play = Google Play AAB (payments + self-update engine ABSENT), direct = website APK/desktop (full edition). " +
+                "Fix in one command, then build again:  bun run build:mobile   with  BLASTI_EDITION=${taskEdition}  (the npm scripts mobile:aab:release / mobile:apk:release do exactly this)."
+            )
+        }
+        logger.lifecycle("Web bundle verified: PRODUCTION flavor (${webBundleMarkerText}) for the ${taskEdition ?: 'unflavored'} ${name.contains('bundle') ? 'AAB' : 'APK'} build.")
     }
 }
-tasks.matching { it.name in ['assembleDebug', 'bundleDebug'] }.configureEach {
+tasks.matching { it.name ==~ /(assemble|bundle).*Debug/ }.configureEach {
     doFirst {
         if (!webBundleIsProduction) {
             logger.warn("WEB BUNDLE IS A DEV FLAVOR (${webBundleMarkerText ?: 'no blasti-edition.json marker'}) — continuing the DEBUG build (emulator/dev workflow). Release builds REFUSE this bundle: run 'bun run build:mobile' to bake the production server config first.")
+        }
+        def taskEdition = name.contains('Play') ? 'play' : (name.contains('Direct') ? 'direct' : null)
+        if (taskEdition != null && webBundleEdition != taskEdition) {
+            logger.warn("EDITION FLAVOR MISMATCH (debug only, continuing): ${name} is the '${taskEdition}' edition shell but the web bundle is '${webBundleEdition ?: '?'}'.")
         }
     }
 }
@@ -150,8 +175,8 @@ android {
         applicationId "com.blasti.dz"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 7004
-        versionName "0.7.04"
+        versionCode 7005
+        versionName "0.7.05"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -159,6 +184,40 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+
+    // ─── EDITION FLAVORS (0.7.05 — Google Play policy: code EXCLUDED, not hidden) ─
+    // One applicationId, two native shells — the flavor decides what is COMPILED
+    // into the artifact:
+    //
+    //   direct → the website APK / desktop distribution. Compiles
+    //            src/direct/java/…/BlastiUpdateInstaller (DownloadManager
+    //            download → package installer → BLSTDLT1 delta patcher) and
+    //            merges src/direct/AndroidManifest.xml with the
+    //            REQUEST_INSTALL_PACKAGES permission. The web export it wraps
+    //            must be the 'direct' edition (payments enabled).
+    //
+    //   play   → the Google Play AAB. Compiles NO update engine
+    //            (BlastiFlavorPlugins.register is a no-op from
+    //            src/play/java/…) and merges a manifest WITHOUT the install
+    //            permission, so Google's sensitive-permission questionnaire
+    //            never applies. The web export it wraps must be the 'play'
+    //            edition (payment + update modules aliased to stubs in
+    //            next.config.ts — the code is not in the JS bundle either).
+    //
+    // Task names are flavor-qualified: bundlePlayRelease (the Play AAB),
+    // assembleDirectRelease (the website APK), … scripts/gradle.js maps the
+    // legacy names (bundleRelease/assembleRelease) to the flavor tasks using
+    // BLASTI_EDITION, so every existing caller keeps working.
+    flavorDimensions "edition"
+    productFlavors {
+        direct {
+            dimension "edition"
+        }
+        play {
+            dimension "edition"
+        }
+    }
+
     signingConfigs {
         if (stableKeystoreExists) {
             blastiStable {
@@ -218,8 +277,14 @@ android {
             }
         }
         release {
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            // 0.7.05 — R8 ON so every release build emits outputs/mapping/<variant>/mapping.txt
+            // (Play Console: "App Bundle has no deobfuscation file" warning on 7004). The
+            // rules file runs R8 in pass-through mode (-dontshrink/-dontoptimize/-dontobfuscate)
+            // so bytecode is byte-for-byte equivalent to the unminified build — zero behavioral
+            // risk — while the mapping artifact still uploads. Gradual shrink/obfuscate can be
+            // enabled per-release after device testing.
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             // Priority: uploaded key (admin UI) > CI env > stable keystore.
             if (uploadedSigningConfigured) {
                 signingConfig signingConfigs.blastiUploaded

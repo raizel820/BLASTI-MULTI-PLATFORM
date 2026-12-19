@@ -147,6 +147,29 @@ const ROOT = path.resolve(__dirname, '..');
 const androidDir = path.join(ROOT, 'apps', 'mobile', 'android');
 const isWindows = process.platform === 'win32';
 
+// ─── EDITION FLAVOR MAPPING (0.7.05) ────────────────────────────────────────
+// app/build.gradle now declares the direct/play product flavors (dimension
+// "edition"), so every assemble*/bundle* task is flavor-qualified:
+//   bundlePlayRelease       → the Google Play AAB   (no update engine, no
+//                             REQUEST_INSTALL_PACKAGES, payments stubbed)
+//   assembleDirectRelease   → the website APK       (full edition + update
+//                             engine + install permission)
+// Every existing caller (npm scripts, the server-side builder in
+// apps/api/src/routes/app-builds.ts, CI) still passes the LEGACY task names
+// (bundleRelease / assembleRelease / …); the flavor comes from BLASTI_EDITION
+// (the same env the web export ran with) and this runner maps the names for
+// the Gradle invocation only — all internal gates/reporting below keep using
+// the legacy names in `args`.
+const gradleFlavor = String(process.env.BLASTI_EDITION || '').trim().toLowerCase() === 'play'
+  ? 'play'
+  : 'direct';
+const gradleFlavorPascal = gradleFlavor === 'play' ? 'Play' : 'Direct';
+function flavorizeGradleTask(task) {
+  const m = /^(assemble|bundle)(Debug|Release)$/.exec(String(task));
+  return m ? `${m[1]}${gradleFlavorPascal}${m[2]}` : task;
+}
+const gradleTasks = args.map(flavorizeGradleTask);
+
 function log(msg) { console.log(`[gradle] ${msg}`); }
 function warn(msg) { console.warn(`[gradle] ${msg}`); }
 function die(msg) {
@@ -658,7 +681,10 @@ function unsignedReleaseAllowed() {
 }
 
 function reportBundle(variant, version) {
-  const outDir = path.join(androidDir, 'app', 'build', 'outputs', 'bundle', variant);
+  // 0.7.05 — flavor-qualified bundle output. Gradle's AAB output folder is
+  // app/build/outputs/bundle/<flavor><Variant> with the flavor name
+  // camelCased lowercase-first: playRelease / directRelease.
+  const outDir = path.join(androidDir, 'app', 'build', 'outputs', 'bundle', `${gradleFlavor}${variant === 'debug' ? 'Debug' : 'Release'}`);
   const bundles = findArtifacts(outDir, '.aab', []);
   if (bundles.length === 0) {
     warn(`Build succeeded but no ${variant} AAB was found under ${outDir}`);
@@ -726,7 +752,8 @@ function reportBundle(variant, version) {
 }
 
 function reportVariant(variant, version) {
-  const outDir = path.join(androidDir, 'app', 'build', 'outputs', 'apk', variant);
+  // 0.7.05 — flavor-qualified APK output: app/build/outputs/apk/<flavor>/<variant>/
+  const outDir = path.join(androidDir, 'app', 'build', 'outputs', 'apk', gradleFlavor, variant);
   const apks = findApks(outDir, []);
   if (apks.length === 0) {
     warn(`Build succeeded but no ${variant} APK was found under ${outDir}`);
@@ -1861,9 +1888,12 @@ verifyUploadedKeystore(javaHome);
 // 0.6.138 — ARM64 hosts: make Google's x86_64-only AAPT2 runnable BEFORE
 // Gradle starts (native aarch64 binary → OS binfmt → qemu-user wrapper).
 const aapt2Override = resolveAapt2OverrideForHost(javaHome, sdkDir);
-const gradleArgs = aapt2Override
-  ? [`-Pandroid.aapt2FromMavenOverride=${aapt2Override}`, ...args]
-  : args;
+// 0.7.05 — flavorize the legacy task names (bundleRelease → bundlePlayRelease
+// when BLASTI_EDITION=play, assembleRelease → assembleDirectRelease otherwise).
+const gradleArgs = [
+  ...(aapt2Override ? [`-Pandroid.aapt2FromMavenOverride=${aapt2Override}`] : []),
+  ...gradleTasks,
+];
 
 console.log(`[gradle] cd ${androidDir}`);
 console.log(`[gradle] ${isWindows ? 'gradlew.bat' : './gradlew'} ${gradleArgs.join(' ')}`);
