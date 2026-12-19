@@ -110,6 +110,15 @@ const PLAY_EDITION_ALIASES: Record<string, string> = BLASTI_EDITION === "play"
       "@/lib/chargily-checkout": "./src/lib/play-edition-stubs/chargily-checkout.ts",
       "@/lib/payment-settle-watcher": "./src/lib/play-edition-stubs/payment-settle-watcher.ts",
       "@/lib/payment-deep-link": "./src/lib/play-edition-stubs/payment-deep-link.ts",
+      // 0.7.07 — COMPLETE payment exclusion (Play policy): the Chargily
+      // settlement toast component is mounted ONCE from client-boot-hardening
+      // (the always-mounted boot path) — without this alias the real
+      // payment:*/Chargily socket-listening code shipped in every Play AAB
+      // even though nothing could ever settle. The return-view resolver is
+      // aliased too: its real consumers are already stubbed, this closes the
+      // door on any future importer resurrecting it.
+      "@/lib/payment-realtime": "./src/lib/play-edition-stubs/payment-realtime.tsx",
+      "@/lib/payment-return-view": "./src/lib/play-edition-stubs/payment-return-view.ts",
       "@/components/agency/subscriptions/checkout-dialog": "./src/lib/play-edition-stubs/checkout-dialog.tsx",
       "@/components/shared/checkout/payment-methods": "./src/lib/play-edition-stubs/payment-methods.tsx",
       "@/components/customer/profile/sms-purchase-dialog": "./src/lib/play-edition-stubs/sms-purchase-dialog.tsx",

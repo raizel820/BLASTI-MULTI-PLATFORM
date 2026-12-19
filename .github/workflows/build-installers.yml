@@ -399,6 +399,21 @@ jobs:
           cp -f BLASTI-v*-release.aab installer/mobile-release/aab/
           ls -lh installer/mobile-release/aab
 
+      # 0.7.07 — GOOGLE PLAY COMPLIANCE GATE (defense in depth): gradle.js
+      # already self-verifies the play AAB after the build (scripts/
+      # verify-play-bundle.mjs); this explicit step re-runs the same
+      # whole-archive scan so a violation is a FIRST-CLASS, visible CI failure
+      # with its own red step — never discovered in Play Console days later:
+      #   • merged manifest must NOT declare REQUEST_INSTALL_PACKAGES
+      #     (Play Console rejects the release / demands the sensitive-permission
+      #     declaration questionnaire)
+      #   • no payment-engine code (Chargily checkout/settle/deep-link —
+      #     play-edition stubs must have replaced every real module)
+      #   • no client self-update engine (/api/app-versions/check — updates of
+      #     Play-distributed apps are managed by Google Play itself)
+      - name: Verify Play AAB compliance — no REQUEST_INSTALL_PACKAGES, no payments, no self-update
+        run: node scripts/verify-play-bundle.mjs --aab installer/mobile-release/aab/*.aab
+
       - name: Upload Play bundle artifact (unsigned)
         uses: actions/upload-artifact@v4
         with:

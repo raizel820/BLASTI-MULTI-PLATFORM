@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- PLAY-EDITION MANIFEST GUARANTEE (0.7.07).
+
+     The Google Play AAB must NEVER carry REQUEST_INSTALL_PACKAGES — not from
+     our own manifests (the permission lives only in src/direct/, see
+     PERMISSIONS.md) and not from ANY dependency: the manifest merger combines
+     every library AAR's AndroidManifest.xml into the final merged manifest,
+     so a single Capacitor plugin (or any future dependency) that declares
+     this permission would silently reintroduce it into the Play bundle and
+     Google Play Console would reject the release again.
+
+     tools:node="remove" makes the merger FORCIBLY strip the permission from
+     the merged manifest of every play-flavor variant (bundlePlayDebug /
+     bundlePlayRelease — the AAB builds), no matter which source declared it.
+     The direct flavor (website APK) is unaffected and keeps its own
+     src/direct/AndroidManifest.xml declaration for self-hosted updates. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission
+        android:name="android.permission.REQUEST_INSTALL_PACKAGES"
+        tools:node="remove" />
+</manifest>

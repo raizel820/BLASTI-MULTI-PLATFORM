@@ -754,6 +754,33 @@ function reportBundle(variant, version) {
     warn(`Could not copy AAB to the repo root (${err.message}) — using the original path.`);
   }
 
+  // 0.7.07 — GOOGLE PLAY COMPLIANCE GATE (play flavor only): the produced AAB
+  // is scanned BEFORE it is registered/distributed. A play bundle carrying
+  // REQUEST_INSTALL_PACKAGES (own manifest regression or a dependency that
+  // declares it) or real payment/self-update engine code (a missed play
+  // stub alias) FAILS the build right here instead of at Google Play Console
+  // days later. The verifier is dependency-free (minimal zip reader).
+  if (gradleFlavor === 'play') {
+    console.log('');
+    console.log('  Google Play compliance gate (verify-play-bundle)…');
+    const verify = spawnSync(
+      process.execPath,
+      [path.join(ROOT, 'scripts', 'verify-play-bundle.mjs'), '--aab', finalPath],
+      { stdio: 'inherit' },
+    );
+    if (verify.status !== 0) {
+      verificationFailed = true;
+      console.error('  Play-compliance verifier FAILED — treat this AAB as non-distributable.');
+      if (variant === 'release' || variant === 'debug') {
+        // The artifact is NOT registered into the storage bucket below
+        // (verificationFailed guard) and gradle.js exits non-zero.
+        console.error('  Fix the play edition exclusions and rebuild — see scripts/verify-play-bundle.mjs.');
+      }
+    } else {
+      console.log('  Play-compliance verifier passed.');
+    }
+  }
+
   // 0.6.144 — make the bundle visible in the admin Storage Manager +
   // Installers tab (the CLI build path never wrote into the storage bucket).
   // A release bundle that FAILED signature/key verification is NOT registered

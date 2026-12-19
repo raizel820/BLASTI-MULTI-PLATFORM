@@ -6,14 +6,39 @@ the permission sets intentionally differ — one distribution, one permission se
 | Flavor | Distribution | Install permission | Manifest merged |
 |---|---|---|---|
 | `direct` | Website APK / desktop pair (self-hosted update delivery) | `REQUEST_INSTALL_PACKAGES` YES | `src/main` + `src/direct/AndroidManifest.xml` |
-| `play` | Google Play AAB | `REQUEST_INSTALL_PACKAGES` NO | `src/main` only |
+| `play` | Google Play AAB | `REQUEST_INSTALL_PACKAGES` NO — **force-removed** | `src/main` + `src/play/AndroidManifest.xml` |
+
+**0.7.07 — FORCE-STRIP GUARANTEE.** The Android manifest merger combines the
+flavor manifest with the manifests of EVERY dependency (Capacitor plugins,
+library AARs), so a single dependency declaring `REQUEST_INSTALL_PACKAGES`
+would silently reintroduce it into the Play bundle. `src/play/AndroidManifest.xml`
+declares the permission with `tools:node="remove"`, which makes the merger
+STRIP it from every play-flavor variant no matter which source declared it.
+The play AAB therefore cannot carry the permission even if a future commit or
+plugin adds one.
+
+**0.7.07 — COMPLIANCE GATE.** `scripts/verify-play-bundle.mjs` scans the built
+AAB (every zip entry inflated and byte-scanned) and FAILS the build if:
+
+- `REQUEST_INSTALL_PACKAGES` appears anywhere (merged manifest, dex strings,
+  resources, assets), or
+- any real payment-engine literal ships (`/api/payment/create-checkout`,
+  `/api/payment/checkout/`, `blasti://payment/result`), or
+- the client self-update engine ships (`/api/app-versions/check` — updates of
+  Play-distributed apps are managed by Google Play itself).
+
+It runs automatically: after every play-flavor Gradle build (gradle.js →
+`reportBundle`) and as an explicit GitHub Actions step in
+`.github/workflows/build-installers.yml` (job `mobile-release-aab`).
 
 The Java-side update engine (`BlastiUpdateInstaller` — DownloadManager
 download, package-installer intent, BLSTDLT1 delta patcher) lives ONLY in
 `app/src/direct/java/` and is registered by `BlastiFlavorPlugins` (a no-op on
 the play flavor). The play web export additionally aliases every
 update/download/payment JS module to a stub (`apps/web/next.config.ts →
-PLAY_EDITION_ALIASES`), so nothing update- or payment-related exists in the
+PLAY_EDITION_ALIASES` — 0.7.07 extended it with `payment-realtime` (the
+Chargily settlement toasts mounted once from client-boot-hardening) and
+`payment-return-view`), so nothing update- or payment-related exists in the
 Play bundle at all.
 
 ## Configured Permissions (shared main manifest — both flavors)
@@ -44,6 +69,8 @@ Play bundle at all.
 - `USE_FULL_SCREEN_INTENT` requires user permission on Android 14+ (API 34)
 - If Google Play Console ever shows the "What functions does your app
   provide? / Why do you need REQUEST_INSTALL_PACKAGES?" declaration form, the
-  uploaded AAB still contains the permission — rebuild with
-  `bun run mobile:aab:release` (which runs the play flavor + play web export)
-  and verify: the merged play manifest has no install permission.
+  uploaded AAB still contains the permission. Since 0.7.07 that should be
+  impossible (force-strip + verifier), so it would mean the uploaded file is
+  an OLD bundle: rebuild with `bun run mobile:aab:release` (play flavor +
+  play web export), let `scripts/verify-play-bundle.mjs` pass, and upload the
+  fresh bundle — then clear the stale declaration in Play Console.
