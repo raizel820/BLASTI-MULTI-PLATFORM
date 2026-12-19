@@ -407,11 +407,15 @@ jobs:
       #   • merged manifest must NOT declare REQUEST_INSTALL_PACKAGES
       #     (Play Console rejects the release / demands the sensitive-permission
       #     declaration questionnaire)
+      #   • merged manifest must NOT declare the ADVERTISING ID
+      #     (com.google.android.gms.permission.AD_ID — merged in by
+      #     firebase-analytics; trips Play's Android-13 Advertising-ID
+      #     declaration, which the no-ads app answers NO)
       #   • no payment-engine code (Chargily checkout/settle/deep-link —
       #     play-edition stubs must have replaced every real module)
       #   • no client self-update engine (/api/app-versions/check — updates of
       #     Play-distributed apps are managed by Google Play itself)
-      - name: Verify Play AAB compliance — no REQUEST_INSTALL_PACKAGES, no payments, no self-update
+      - name: Verify Play AAB compliance — no REQUEST_INSTALL_PACKAGES, no AD_ID, no payments, no self-update
         run: node scripts/verify-play-bundle.mjs --aab installer/mobile-release/aab/*.aab
 
       - name: Upload Play bundle artifact (unsigned)

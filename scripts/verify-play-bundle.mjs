@@ -30,6 +30,14 @@
  *      and scanned byte-wise for:
  *        • REQUEST_INSTALL_PACKAGES            — the permission, in the merged
  *          manifest (protobuf) or anywhere else (dex strings, resources).
+ *        • ADVERTISING ID (manifest only)      — com.google.android.gms.permission.AD_ID
+ *          + the Privacy-Sandbox ACCESS_ADSERVICES_* pair, in the merged
+ *          manifest. Manifest-scoped BY DESIGN: firebase-analytics bytecode
+ *          legitimately contains the string as a runtime permission CHECK,
+ *          but only the manifest DECLARATION trips Play Console's
+ *          "Does your app use an advertising ID?" declaration — a no-ads
+ *          app must answer NO and strip the manifest entry (play flavor
+ *          tools:node="remove").
  *        • payment-engine string literals that exist ONLY in the real
  *          (non-stubbed) payment modules — minified build output keeps string
  *          literals, so a stub regression or a missed alias shows up here:
@@ -56,6 +64,24 @@ import path from 'path';
 // ─── Compliance needles ─────────────────────────────────────────────────────
 
 const PERMISSION_NEEDLE = 'REQUEST_INSTALL_PACKAGES';
+
+// MANIFEST-ONLY needles (see the header: ad-ID strings also live in
+// firebase-analytics bytecode as runtime checks — scanning dex would be a
+// false positive; only the merged-manifest DECLARATION matters to Play).
+const MANIFEST_AD_NEEDLES = [
+  {
+    needle: 'com.google.android.gms.permission.AD_ID',
+    why: 'merged manifest declares the ADVERTISING ID (com.google.android.gms.permission.AD_ID — merged in by firebase-analytics). A no-ads app must answer "No" to Play\'s Advertising-ID declaration AND strip this entry (play flavor tools:node="remove")',
+  },
+  {
+    needle: 'ACCESS_ADSERVICES_AD_ID',
+    why: 'merged manifest declares ACCESS_ADSERVICES_AD_ID (Privacy Sandbox ad-services) — not applicable to the no-ads Play edition',
+  },
+  {
+    needle: 'ACCESS_ADSERVICES_ATTRIBUTION',
+    why: 'merged manifest declares ACCESS_ADSERVICES_ATTRIBUTION (Privacy Sandbox ad-services) — not applicable to the no-ads Play edition',
+  },
+];
 
 const MARKERS = [
   {
@@ -148,10 +174,11 @@ function verifyAab(aabPath) {
   if (manifestName) {
     const hits = scanBuffer(entryContent(manifestName), [
       { needle: PERMISSION_NEEDLE, why: 'merged manifest declares REQUEST_INSTALL_PACKAGES' },
+      ...MANIFEST_AD_NEEDLES,
     ]);
     for (const h of hits) violations.push({ where: `${aabPath} :: ${manifestName.name}`, ...h });
     if (hits.length === 0) {
-      console.log(`  merged manifest (${manifestName.name}): NO ${PERMISSION_NEEDLE} — OK`);
+      console.log(`  merged manifest (${manifestName.name}): NO ${PERMISSION_NEEDLE}, NO advertising ID (AD_ID / AdServices) — OK`);
     }
   } else {
     console.error('  merged manifest (base/manifest/AndroidManifest.xml) NOT found in the bundle — failing.');
@@ -260,6 +287,7 @@ if (violations.length > 0) {
 console.log('');
 console.log('  ✅ GOOGLE PLAY COMPLIANCE VERIFIED');
 console.log('     • no REQUEST_INSTALL_PACKAGES anywhere in the bundle');
+console.log('     • no advertising ID in the manifest (AD_ID / AdServices — "No" declaration)');
 console.log('     • no payment-engine code (chargily checkout / settle / deep link)');
 console.log('     • no client self-update engine (updates are Google-Play-managed)');
 console.log('');

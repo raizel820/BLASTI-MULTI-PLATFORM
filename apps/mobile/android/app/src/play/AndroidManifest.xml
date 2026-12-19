@@ -1,23 +1,49 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- PLAY-EDITION MANIFEST GUARANTEE (0.7.07).
 
-     The Google Play AAB must NEVER carry REQUEST_INSTALL_PACKAGES — not from
-     our own manifests (the permission lives only in src/direct/, see
-     PERMISSIONS.md) and not from ANY dependency: the manifest merger combines
-     every library AAR's AndroidManifest.xml into the final merged manifest,
-     so a single Capacitor plugin (or any future dependency) that declares
-     this permission would silently reintroduce it into the Play bundle and
-     Google Play Console would reject the release again.
+     The Google Play AAB must NEVER carry policy-sensitive ad/install
+     permissions — not from our own manifests (REQUEST_INSTALL_PACKAGES lives
+     only in src/direct/, see PERMISSIONS.md) and not from ANY dependency:
+     the manifest merger combines every library AAR's AndroidManifest.xml
+     into the final merged manifest, so a single dependency (e.g.
+     firebase-analytics, which merges com.google.android.gms.permission.AD_ID
+     from its own AAR manifest) would silently reintroduce them into the Play
+     bundle and Google Play Console would block the release (sensitive
+     permission questionnaire / Advertising-ID declaration).
 
-     tools:node="remove" makes the merger FORCIBLY strip the permission from
+     tools:node="remove" makes the merger FORCIBLY strip each permission from
      the merged manifest of every play-flavor variant (bundlePlayDebug /
-     bundlePlayRelease — the AAB builds), no matter which source declared it.
-     The direct flavor (website APK) is unaffected and keeps its own
-     src/direct/AndroidManifest.xml declaration for self-hosted updates. -->
+     bundlePlayRelease — the AAB builds), no matter which source declared it:
+
+       • REQUEST_INSTALL_PACKAGES            — sideload install ladder; Play
+         apps must not self-install APKs (updates are Google-Play-managed).
+       • com.google.android.gms.permission.AD_ID — the advertising ID,
+         merged in by firebase-analytics. BLASTI shows no ads and does no
+         ad attribution, so the Play Console "Does your app use an
+         advertising ID?" declaration is answered NO; without this removal
+         the merged manifest would contradict that answer and Play blocks
+         the release. Analytics keeps working (it reports zeros for the ad
+         ID instead of crashing).
+       • ACCESS_ADSERVICES_AD_ID / ACCESS_ADSERVICES_ATTRIBUTION — Privacy
+         Sandbox (AdServices) ad permissions merged alongside the ad ID;
+         a no-ads app participates in no ad-services APIs.
+
+     The direct flavor (website APK) is unaffected: it keeps the install
+     permission for self-hosted updates and the ad ID for full-fidelity
+     analytics outside Play's declaration scope. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission
         android:name="android.permission.REQUEST_INSTALL_PACKAGES"
+        tools:node="remove" />
+    <uses-permission
+        android:name="com.google.android.gms.permission.AD_ID"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.ACCESS_ADSERVICES_AD_ID"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.ACCESS_ADSERVICES_ATTRIBUTION"
         tools:node="remove" />
 </manifest>

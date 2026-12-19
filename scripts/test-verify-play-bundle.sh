@@ -31,9 +31,23 @@ mkdir -p sneaky/base/manifest sneaky/base/dex
 cp good_manifest.xml sneaky/base/manifest/AndroidManifest.xml
 printf 'classes.dex\x00android.permission.REQUEST_INSTALL_PACKAGES\x00' > sneaky/base/dex/classes.dex
 
+# A manifest that declares the advertising ID (firebase-analytics merger
+# regression — the Play Console Advertising-ID declaration blocker).
+cat > adid_manifest.xml <<'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<manifest package="com.blasti.dz">
+  <uses-permission android:name="com.google.android.gms.permission.AD_ID"/>
+  <application/>
+</manifest>
+EOF
+
+mkdir -p adid/base/manifest adid/base/assets/public
+cp adid_manifest.xml adid/base/manifest/AndroidManifest.xml
+echo "window.__BLASTI_OK__=1" > adid/base/assets/public/index.js
+
 python3 - <<'PY'
 import zipfile, os
-for name in ("good", "bad", "sneaky"):
+for name in ("good", "bad", "sneaky", "adid"):
     with zipfile.ZipFile(f"{name}.aab", "w", zipfile.ZIP_DEFLATED) as z:
         for root, _, files in os.walk(name):
             for f in files:
@@ -50,3 +64,6 @@ node /home/z/my-project/scripts/verify-play-bundle.mjs --aab bad.aab; echo "exit
 echo
 echo "=== [3] sneaky AAB (permission hidden in dex) → expect FAIL (exit 1) ==="
 node /home/z/my-project/scripts/verify-play-bundle.mjs --aab sneaky.aab; echo "exit=$?"
+echo
+echo "=== [4] AD_ID AAB (advertising ID in manifest) → expect FAIL (exit 1) ==="
+node /home/z/my-project/scripts/verify-play-bundle.mjs --aab adid.aab; echo "exit=$?"

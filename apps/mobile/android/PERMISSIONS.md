@@ -3,10 +3,10 @@
 Since **0.7.05** the app ships as TWO Gradle flavors (`edition` dimension) and
 the permission sets intentionally differ — one distribution, one permission set:
 
-| Flavor | Distribution | Install permission | Manifest merged |
-|---|---|---|---|
-| `direct` | Website APK / desktop pair (self-hosted update delivery) | `REQUEST_INSTALL_PACKAGES` YES | `src/main` + `src/direct/AndroidManifest.xml` |
-| `play` | Google Play AAB | `REQUEST_INSTALL_PACKAGES` NO — **force-removed** | `src/main` + `src/play/AndroidManifest.xml` |
+| Flavor | Distribution | Install permission | Ad ID | Manifest merged |
+|---|---|---|---|---|
+| `direct` | Website APK / desktop pair (self-hosted update delivery) | `REQUEST_INSTALL_PACKAGES` YES | `com.google.android.gms.permission.AD_ID` YES (full-fidelity analytics) | `src/main` + `src/direct/AndroidManifest.xml` |
+| `play` | Google Play AAB | `REQUEST_INSTALL_PACKAGES` NO — **force-removed** | `AD_ID` + `ACCESS_ADSERVICES_*` NO — **force-removed** | `src/main` + `src/play/AndroidManifest.xml` |
 
 **0.7.07 — FORCE-STRIP GUARANTEE.** The Android manifest merger combines the
 flavor manifest with the manifests of EVERY dependency (Capacitor plugins,
@@ -17,11 +17,29 @@ STRIP it from every play-flavor variant no matter which source declared it.
 The play AAB therefore cannot carry the permission even if a future commit or
 plugin adds one.
 
+**0.7.07 — ADVERTISING ID (com.google.android.gms.permission.AD_ID).**
+`firebase-analytics` (a direct `build.gradle` dependency) merges the ad-ID
+permission from its own AAR manifest, so every historically built bundle
+carried it and Play Console's Android-13 "Does your app use an advertising
+ID?" declaration could only be answered YES. BLASTI shows no ads and does no
+ad attribution — the play flavor now force-strips `AD_ID` AND the
+Privacy-Sandbox pair (`ACCESS_ADSERVICES_AD_ID`,
+`ACCESS_ADSERVICES_ATTRIBUTION`) the same way. Analytics keeps working (it
+reports a zero string for the ad ID instead of the identifier — Google's
+documented behavior). Play Console declaration: answer **NO** (لا).
+The direct flavor keeps `AD_ID` for full-fidelity analytics (no Play
+declaration applies to the website APK).
+
 **0.7.07 — COMPLIANCE GATE.** `scripts/verify-play-bundle.mjs` scans the built
 AAB (every zip entry inflated and byte-scanned) and FAILS the build if:
 
 - `REQUEST_INSTALL_PACKAGES` appears anywhere (merged manifest, dex strings,
   resources, assets), or
+- the merged manifest declares the advertising ID
+  (`com.google.android.gms.permission.AD_ID`) or either Privacy-Sandbox
+  permission (`ACCESS_ADSERVICES_AD_ID`, `ACCESS_ADSERVICES_ATTRIBUTION`) —
+  manifest-scoped by design (the string also lives inside firebase-analytics
+  bytecode as a runtime permission check, which is NOT a violation), or
 - any real payment-engine literal ships (`/api/payment/create-checkout`,
   `/api/payment/checkout/`, `blasti://payment/result`), or
 - the client self-update engine ships (`/api/app-versions/check` — updates of
@@ -60,6 +78,8 @@ Play bundle at all.
 | Permission | Flavor | Purpose |
 |---|---|---|
 | `REQUEST_INSTALL_PACKAGES` | `direct` only | Install the update APK downloaded from the BLASTI cloud (Admin → Public App Settings pusher). Google Play's sensitive-permission declaration questionnaire only applies to builds that carry this permission — the Play AAB must never include it. |
+| `com.google.android.gms.permission.AD_ID` | `direct` only | Advertising ID — merged in by `firebase-analytics`; kept in the direct edition for full-fidelity analytics. Force-removed from the play edition (no ads, no ad attribution → Play Console Advertising-ID declaration answered NO). |
+| `ACCESS_ADSERVICES_AD_ID` / `ACCESS_ADSERVICES_ATTRIBUTION` | `direct` only | Privacy Sandbox (AdServices) permissions merged alongside the ad ID; force-removed from the play edition. |
 
 ## Important Notes
 
