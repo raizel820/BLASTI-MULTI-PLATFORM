@@ -160,15 +160,47 @@ const isWindows = process.platform === 'win32';
 // (the same env the web export ran with) and this runner maps the names for
 // the Gradle invocation only — all internal gates/reporting below keep using
 // the legacy names in `args`.
-const gradleFlavor = String(process.env.BLASTI_EDITION || '').trim().toLowerCase() === 'play'
-  ? 'play'
-  : 'direct';
+//
+// 0.7.06 FLAVOR-RESOLUTION HARDENING (the CI AAB failure — "EDITION FLAVOR
+// MISMATCH … bundleDirectRelease … but the synced web bundle is the 'play'
+// edition"): `cross-env BLASTI_EDITION=play` in the npm scripts prefixed ONLY
+// the web-export command in the `&&` chain — by the time
+// `node scripts/gradle.js bundleRelease` ran, the env var was GONE and the
+// runner silently fell back to the direct flavor → bundleDirectRelease → the
+// Gradle-side guard refused AFTER 4m20s of compiling. Resolution is now:
+//   1. BLASTI_EDITION env (explicit — wins),
+//   2. the baked export marker apps/web/out/blasti-edition.json (what the
+//      last web export actually produced — the safest fallback, because the
+//      flavor MUST match the synced web bundle),
+//   3. 'direct' (legacy default when neither exists).
+// Plus a FAIL-FAST conflict check: when the env and the export marker
+// disagree on an edition-critical task, die HERE (before JDK/SDK detection
+// and before Gradle burns minutes on a build the guard will refuse anyway).
+const envEdition = String(process.env.BLASTI_EDITION || '').trim().toLowerCase();
+const exportEdition = readExportEdition();
+const gradleFlavor = (envEdition === 'play' || envEdition === 'direct')
+  ? envEdition
+  : (exportEdition || 'direct');
+const gradleFlavorSource = (envEdition === 'play' || envEdition === 'direct')
+  ? 'BLASTI_EDITION env'
+  : (exportEdition ? 'apps/web/out/blasti-edition.json (the current export)' : 'legacy default (no BLASTI_EDITION, no export marker)');
 const gradleFlavorPascal = gradleFlavor === 'play' ? 'Play' : 'Direct';
 function flavorizeGradleTask(task) {
   const m = /^(assemble|bundle)(Debug|Release)$/.exec(String(task));
   return m ? `${m[1]}${gradleFlavorPascal}${m[2]}` : task;
 }
 const gradleTasks = args.map(flavorizeGradleTask);
+log(`Edition flavor: ${gradleFlavor} (from ${gradleFlavorSource}) → ${gradleTasks.join(', ')}`);
+
+// Fail fast on env ↔ export disagreements (release-grade tasks only —
+// assembleDebug stays unconstrained, matching verifyExportEdition below).
+const editionCriticalTask = args.find((t) => ['bundleRelease', 'bundleDebug', 'assembleRelease'].includes(String(t)));
+if (envEdition && exportEdition && envEdition !== exportEdition && editionCriticalTask) {
+  die(
+    `EDITION CONFLICT — BLASTI_EDITION=${envEdition}, but the current web export (apps/web/out/blasti-edition.json) is the "${exportEdition}" edition, and "${editionCriticalTask}" refuses mismatched pairs.\n` +
+    `  Fix: re-run the full npm script (mobile:aab:release / mobile:apk:release / build:android:aab / build:android:release) so the export and the Gradle task are produced from the same BLASTI_EDITION.`
+  );
+}
 
 function log(msg) { console.log(`[gradle] ${msg}`); }
 function warn(msg) { console.warn(`[gradle] ${msg}`); }

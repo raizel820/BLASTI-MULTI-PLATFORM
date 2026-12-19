@@ -286,6 +286,8 @@ jobs:
         env:
           NEXT_TELEMETRY_DISABLED: '1'
           BLASTI_MOBILE_BUILD: '1'
+          # 0.7.06 — the flavor must reach scripts/gradle.js (see the AAB step).
+          BLASTI_EDITION: 'direct'
 
       - name: Collect APK into installer/mobile/
         run: |
@@ -385,6 +387,11 @@ jobs:
         env:
           NEXT_TELEMETRY_DISABLED: '1'
           BLASTI_ALLOW_UNSIGNED_RELEASE: '1'
+          # 0.7.06 — belt & suspenders: the flavor must reach scripts/gradle.js
+          # even if the npm script's `&&` chain ever drops it again (the mobile
+          # scripts now pass it themselves + gradle.js falls back to the export
+          # marker, so a mismatch can no longer silently build bundleDirectRelease).
+          BLASTI_EDITION: 'play'
 
       - name: Collect unsigned Play AAB
         run: |
@@ -472,6 +479,8 @@ jobs:
         env:
           NEXT_TELEMETRY_DISABLED: '1'
           BLASTI_ALLOW_UNSIGNED_RELEASE: '1'
+          # 0.7.06 — see the AAB step above: the flavor must reach gradle.js.
+          BLASTI_EDITION: 'direct'
 
       - name: Collect unsigned release APK
         run: |
