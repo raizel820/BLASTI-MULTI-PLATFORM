@@ -58,12 +58,12 @@ export const SERVER_APP_UPDATES_ENABLED: boolean = BLASTI_EDITION !== 'play';
 
 /**
  * Uniform, policy-safe refusal message thrown by guarded payment functions.
- * Deliberately names the OTHER distributions in plain text (no links, no
- * buttons, no URLs) — Google Play forbids CTAs that route users out of the
- * app to pay, not informational text.
+ * Strictly NEUTRAL (0.7.10 Play compliance re-audit): names no other
+ * distribution, no links, no buttons, no URLs — Google Play forbids ANY text
+ * that steers users outside the app to pay, even plain-text mentions.
  */
 export const PAYMENTS_DISABLED_MESSAGE =
-  'Payments are not available in this version of the app. To pay for a plan or top up SMS, use the BLASTI web app, the desktop app, or the release APK from the BLASTI website.';
+  'Payments are not available in this version of the app.';
 
 /** Throws when in-app payments are disabled — defense-in-depth for any UI a
  *  future change might add without consulting IN_APP_PAYMENTS_ENABLED. */

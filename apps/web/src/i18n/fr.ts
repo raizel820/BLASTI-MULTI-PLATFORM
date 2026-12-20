@@ -1244,7 +1244,7 @@ const fr: Record<TranslationKeys, string> = {
   stepReview: 'Vérifier et soumettre',
   goToPayment: "S'abonner maintenant",
   paymentsUnavailablePlay: 'Paiements indisponibles dans cette version',
-  paymentsUnavailablePlayDesc: "Les paiements intégrés sont désactivés dans l'édition Google Play de BLASTI. Pour payer un abonnement ou recharger des SMS, utilisez l'application web BLASTI, l'application de bureau ou l'APK du site web BLASTI.",
+  paymentsUnavailablePlayDesc: "Les paiements intégrés ne sont pas disponibles dans cette version de l'application.",
   mostValue: 'Meilleur rapport',
   planComparison: 'Comparaison des forfaits',
   maxQueues: 'Files max',

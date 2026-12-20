@@ -20,6 +20,7 @@
 import { db } from '@blasti/db'
 import {
   assembleEngine,
+  baselineMinutes,
   buildComponents,
   type DurationStatsSnapshot,
   type EtaEngineConfig,
@@ -29,7 +30,7 @@ import {
   type TicketEtaPrediction,
 } from '@blasti/eta-core'
 import { calculateETA, filterGhostTickets, filterImmediateServiceWindow } from './eta-calculator'
-import { loadServiceStats, loadStaffStats } from './duration-stats'
+import { loadServiceStatsBatch, loadStaffStatsBatch } from './duration-stats'
 import { isCallableNow, scheduledReason, todayLocalDateString } from './queue-waiting'
 
 // ─── Per-agency state_version (§6.2 monotonic guard) ────────────────────────
@@ -79,6 +80,10 @@ export interface AgencyEtaResult {
   tickets: Record<string, TicketEtaPrediction>
   /** True when the legacy fallback produced the result. */
   degraded: boolean
+  /** E6 — queue is paused: predictions classify every start as spillover. */
+  paused?: boolean
+  /** E14 — waiting tickets beyond the 600-row cap that were NOT simulated. */
+  truncatedWaiting?: number
 }
 
 // ─── Engine-clock helpers (minutes since midnight, Africa/Algiers-pinned) ──
@@ -133,10 +138,11 @@ async function computeAgencyEtaInner(
   const now = new Date()
   const nowMin = minuteOfDayAlgiers(now)
 
-  const [agency, services, counters, queueSettings] = await Promise.all([
+  const [agency, services, counters, queueSettings, waitingTotal] = await Promise.all([
     db.agency.findUnique({
       where: { id: agencyId },
-      select: { id: true, averageServiceTime: true, isQueueOpen: true },
+      // E7 — workingHoursEnd lives on the AGENCY model (both schemas).
+      select: { id: true, averageServiceTime: true, isQueueOpen: true, workingHoursEnd: true },
     }),
     db.service.findMany({
       where: { agencyId, isActive: true },
@@ -154,6 +160,8 @@ async function computeAgencyEtaInner(
       },
     }),
     db.queueSettings.findFirst({ where: { agencyId }, select: { isPaused: true } }),
+    // E14 — the honest truncation signal: how many WAITING rows exist in total.
+    db.reservation.count({ where: { agencyId, status: 'WAITING' } }),
   ])
   if (!agency) throw new Error('AGENCY_NOT_FOUND')
 
@@ -182,38 +190,75 @@ async function computeAgencyEtaInner(
 
   const isPaused = queueSettings?.isPaused ?? false
 
+  // ── Learned stats FIRST (E11 batch loads, E9 speed factors need them) ──
+  const servicesForEngine = options.serviceId
+    ? services.filter((s) => s.id === options.serviceId)
+    : services
+  const serviceStats: Record<string, DurationStatsSnapshot> = await loadServiceStatsBatch(
+    agencyId,
+    servicesForEngine.map((s) => s.id),
+  )
+  let staffStats: Record<string, DurationStatsSnapshot> = {}
+  if (Object.keys(serviceStats).length > 0) {
+    try {
+      staffStats = await loadStaffStatsBatch(agencyId, servicesForEngine.map((s) => s.id))
+    } catch { /* tier 1 optional */ }
+  }
+
+  // E6 fix — a PAUSED queue gets NO predictions at all (not "normal-looking"
+  // numbers): the payload carries paused: true and empty prediction sets so
+  // clients show the paused state honestly. Skips the simulation entirely.
+  if (isPaused) {
+    return {
+      agencyId,
+      stateVersion,
+      predictionSource: 'cloud_deterministic_fallback',
+      generatedAt: now.toISOString(),
+      services: [],
+      tickets: {},
+      degraded: false,
+      paused: true,
+      truncatedWaiting: Math.max(0, waitingTotal - 600),
+    }
+  }
+
   // ── Counters → SimCounter (fresh-heartbeat only: phantom protection) ──
   const activeCounters = counters.filter(
     (c) => (c.controlHeartbeatAt && c.controlHeartbeatAt >= graceDate) ||
            (c.staffId && c.occupiedAt && c.occupiedAt >= graceDate),
   )
   const activeReservationIds = new Set(activeRows.map((r) => r.id))
-  const simCounters: SimCounter[] = activeCounters.map((c) => ({
-    id: c.id,
-    serviceIds: c.counterServices.map((b) => b.serviceId),
-    status: c.currentReservationId && activeReservationIds.has(c.currentReservationId)
-      ? 'BUSY'
-      : 'AVAILABLE',
-    speedFactor: 1,
-  }))
+  const simCounters: SimCounter[] = activeCounters.map((c) => {
+    // E9 fix — staff speed factors are LEARNED, not pinned to 1: the staff
+    // EWMA vs the service EWMA ratio (clamped 0.7–1.4) makes the collected
+    // staff-tier data affect per-ticket predictions for the first time.
+    let speedFactor = 1
+    if (c.staffId) {
+      const ratios: number[] = []
+      for (const b of c.counterServices) {
+        const staffSnap = staffStats[`${b.serviceId}:${c.staffId}`]
+        const svcSnap = serviceStats[b.serviceId]
+        if (!staffSnap || !svcSnap) continue
+        const staffBase = baselineMinutes(staffSnap)
+        const svcBase = baselineMinutes(svcSnap)
+        if (staffBase > 0 && svcBase > 0) ratios.push(svcBase / staffBase)
+      }
+      if (ratios.length > 0) {
+        const mean = ratios.reduce((a, v) => a + v, 0) / ratios.length
+        speedFactor = Math.min(1.4, Math.max(0.7, mean))
+      }
+    }
+    return {
+      id: c.id,
+      serviceIds: c.counterServices.map((b) => b.serviceId),
+      status: c.currentReservationId && activeReservationIds.has(c.currentReservationId)
+        ? 'BUSY'
+        : 'AVAILABLE',
+      speedFactor,
+    }
+  })
 
   // ── Per-service stats + duration ladder ──
-  const serviceStats: Record<string, DurationStatsSnapshot> = {}
-  let staffStats: Record<string, DurationStatsSnapshot> = {}
-  const servicesForEngine = options.serviceId
-    ? services.filter((s) => s.id === options.serviceId)
-    : services
-  for (const svc of servicesForEngine) {
-    const stats = await loadServiceStats(agencyId, svc.id)
-    if (stats && stats.sampleCount > 0) serviceStats[svc.id] = stats
-  }
-  if (Object.keys(serviceStats).length > 0) {
-    try {
-      const staff = await loadStaffStatsAll(agencyId, servicesForEngine.map((s) => s.id))
-      staffStats = staff
-    } catch { /* tier 1 optional */ }
-  }
-
   const serviceDefaults: Record<string, number | null> = {}
   for (const svc of services) serviceDefaults[svc.id] = svc.durationMinutes
 
@@ -295,12 +340,28 @@ async function computeAgencyEtaInner(
   const scopeServiceIds = new Set(relevantComponent ? relevantComponent.serviceIds : servicesForEngine.map((s) => s.id))
   const scopeCounterIds = new Set(relevantComponent ? relevantComponent.counterIds : simCounters.map((c) => c.id))
 
+  // E7 fix — the feasibility contract activates: the operating-day closing
+  // minute comes from the agency working hours (schema field, previously
+  // never wired into the engine path).
+  const closingAtMin = parseHhMm(agency.workingHoursEnd)
+
+  // E6 fix — a PAUSED queue no longer predicts normally: no ticket may START
+  // now, so every prediction classifies honestly as spillover (the existing
+  // cutoff contract does the semantics).
+  const startCutoffMin = isPaused ? nowMin : closingAtMin
+
+  // E13 — slot context rides the ENGINE clock: Algiers weekday via the fixed
+  // +60min shift (UTC+1 year-round).
+  const algiersWeekday = new Date(now.getTime() + 60 * 60 * 1000).getUTCDay()
+  const weekend = algiersWeekday === 5 || algiersWeekday === 6
+
   const simInput = {
     nowMin,
     tickets: todayTickets.filter((t) => scopeServiceIds.has(t.serviceId)),
     counters: simCounters.filter((c) => scopeCounterIds.has(c.id)),
-    closingAtMin: null, // wired when agencies expose working-hours cutoffs
-    startCutoffMin: null,
+    closingAtMin,
+    startCutoffMin,
+    weekend,
     config,
   }
 
@@ -344,16 +405,18 @@ async function computeAgencyEtaInner(
     services: outServices,
     tickets: result.tickets,
     degraded: false,
+    paused: isPaused,
+    // E14 — silent truncation becomes a visible signal.
+    truncatedWaiting: Math.max(0, waitingTotal - 600),
   }
 }
 
-/** Load staff-tier snapshots across several services (bounded). */
-async function loadStaffStatsAll(agencyId: string, serviceIds: string[]): Promise<Record<string, DurationStatsSnapshot>> {
-  const merged: Record<string, DurationStatsSnapshot> = {}
-  for (const sid of serviceIds.slice(0, 30)) {
-    Object.assign(merged, await loadStaffStats(agencyId, sid))
-  }
-  return merged
+/** Parse "HH:MM" ("17:00") → minutes since midnight; null when malformed. */
+function parseHhMm(value: string | null | undefined): number | null {
+  if (!value) return null
+  const [h, m] = String(value).split(':').map(Number)
+  if (Number.isNaN(h) || Number.isNaN(m)) return null
+  return (h % 24) * 60 + m
 }
 
 // ─── Legacy fallback (never throws) ─────────────────────────────────────────
@@ -508,7 +571,7 @@ export async function etaForJoin(
     peopleAhead: waitingCount,
     avgServiceTimeSeconds: Math.round(avgMinutes * 60),
     lastUpdated: new Date(),
-    isPaused: false,
+    isPaused: eta.paused ?? false,
   }
 }
 

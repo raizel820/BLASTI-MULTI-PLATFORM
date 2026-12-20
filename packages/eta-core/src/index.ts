@@ -22,11 +22,11 @@ import type {
 } from './types'
 import type { SimulationInput } from './simulate'
 import {
+  baselineMinutes,
   cleanSamples,
-  estimateMinutes,
   estimateWithLadder,
   medianOf,
-  slotKeyFor,
+  slotMultiplier,
 } from './stats'
 import {
   attachStatsToProvider,
@@ -35,7 +35,7 @@ import {
   predictNewJoiner,
   runSimulation,
 } from './simulate'
-import { recordObservation, slotMultiplier } from './stats'
+import { recordObservation, slotKeyFor } from './stats'
 import type { TicketEtaPrediction } from './types'
 
 // ─── Tier 5: full engine assembly ────────────────────────────────────────────
@@ -62,6 +62,14 @@ export interface AssembledEngine {
   run: (input: SimulationInput) => SimulationResult
   /** Wait prediction for a NEW ticket appended at `serviceId`'s tail. */
   predictJoiner: (input: SimulationInput, serviceId: string) => TicketEtaPrediction | null
+  /**
+   * Batch "join now" for EVERY listed service in ONE simulation run — one
+   * virtual joiner per service appended simultaneously, then each joiner's
+   * prediction extracted. Matches a world where one walk-in per service
+   * appears at the same minute (the ground truth the year validation
+   * probes), and costs ONE run instead of N.
+   */
+  predictJoiners: (input: SimulationInput, serviceIds: string[]) => Map<string, TicketEtaPrediction | null>
 }
 
 /**
@@ -107,16 +115,19 @@ export function assembleEngine(
     // Tier 1 — staff-specific (best-matching staff snapshot; the caller picks
     // the relevant staffId and passes `staffStats[`${sid}:${staffId}`]` merges
     // externally — here we blend ALL staff snapshots for the service).
+    // E1 fix — SLOT-FREE baselines: estimateMinutes re-applies m_slot, and the
+    // final multiply below applies the service m_slot once — using it here
+    // squared the multiplier on warm tiers (up to 4× at busy day-parts).
     for (const [key, stats] of Object.entries(tiers.staffStats ?? {})) {
       if (!key.startsWith(`${sid}:`)) continue
-      const est = estimateMinutes(stats, now, config)
+      const est = baselineMinutes(stats)
       if (est > 0) ladder.push({ avgMinutes: est, sampleCount: stats.sampleCount, name: `staff:${key}` })
     }
 
-    // Tier 2 — service + agency.
+    // Tier 2 — service + agency (slot-free baseline, see E1 above).
     const svcStats = tiers.serviceStats[sid]
     if (svcStats) {
-      const est = estimateMinutes(svcStats, now, config)
+      const est = baselineMinutes(svcStats)
       if (est > 0) ladder.push({ avgMinutes: est, sampleCount: svcStats.sampleCount, name: 'service' })
     }
 
@@ -136,9 +147,10 @@ export function assembleEngine(
     tierByService[sid] = blended
     const svcStatsForSlot = svcStats ?? null
     const mSlot = svcStatsForSlot ? slotMultiplier(svcStatsForSlot, now) : 1
-    // The ladder blend is slot-free when built from EWMA (already
-    // de-seasonalized); re-apply m_slot from the service's OWN learned slots
-    // so the prediction reflects the current day-part.
+    // The ladder blend is now genuinely slot-free (E1 fix — every tier above
+    // is built from de-seasonalized baselines); apply m_slot from the
+    // service's OWN learned slots EXACTLY ONCE so the prediction reflects the
+    // current day-part.
     estimateByService[sid] = Math.round(blended.avgMinutes * mSlot * 10) / 10
   }
 
@@ -154,6 +166,32 @@ export function assembleEngine(
     run: (input: SimulationInput) => runSimulation(input, durationOf),
     predictJoiner: (input: SimulationInput, serviceId: string): TicketEtaPrediction | null =>
       predictNewJoiner(input, durationOf, serviceId),
+    predictJoiners: (
+      input: SimulationInput,
+      serviceIds: string[],
+    ): Map<string, TicketEtaPrediction | null> => {
+      const maxByService = new Map<string, number>()
+      for (const sid of serviceIds) {
+        const max = input.tickets
+          .filter((t) => t.serviceId === sid)
+          .reduce((m, t) => Math.max(m, t.queueNumber), 0)
+        maxByService.set(sid, max)
+      }
+      const joiners: SimTicket[] = serviceIds.map((sid) => ({
+        id: `__joiner__${sid}`,
+        serviceId: sid,
+        queueNumber: (maxByService.get(sid) ?? 0) + 1,
+        priorityBase: 0,
+        priorityCap: 3,
+        agingRatePerMin: 0.01,
+        waitedMinutes: 0,
+        attendanceProb: 1,
+      }))
+      const result = runSimulation({ ...input, tickets: [...input.tickets, ...joiners] }, durationOf)
+      const out = new Map<string, TicketEtaPrediction | null>()
+      for (const sid of serviceIds) out.set(sid, result.tickets[`__joiner__${sid}`] ?? null)
+      return out
+    },
   }
 }
 

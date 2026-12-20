@@ -1281,7 +1281,7 @@ const en: Record<TranslationKeys, string> = {
   stepReview: 'Review & Submit',
   goToPayment: 'Subscribe Now',
   paymentsUnavailablePlay: 'Payments unavailable in this version',
-  paymentsUnavailablePlayDesc: 'In-app payments are disabled in the Google Play edition of BLASTI. To pay for a plan or top up SMS, use the BLASTI web app, the desktop app, or the release APK from the BLASTI website.',
+  paymentsUnavailablePlayDesc: 'In-app payments are not available in this version of the app.',
   mostValue: 'Most Value',
   planComparison: 'Plan Comparison',
   maxQueues: 'Max Queues',

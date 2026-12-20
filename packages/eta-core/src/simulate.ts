@@ -23,10 +23,11 @@ import {
   percentileSorted,
 } from './types'
 import {
+  baselineMinutes,
   cleanSamples,
   conditionalRemainingMinutes,
-  estimateMinutes,
-  slotMultiplier,
+  slotKeyFrom,
+  slotMultiplierForKey,
 } from './stats'
 
 // ─── Deterministic RNG (mulberry32) ─────────────────────────────────────────
@@ -165,8 +166,17 @@ export interface DurationProvider {
    * Return a service-duration sample in minutes for the given service at the
    * given engine clock minute. `iterationIndex`/`iterationCount` enable
    * stratified sampling; deterministic mode returns the point estimate.
+   * `weekend` — the operating-day Fri/Sat flag (E13: the slot context comes
+   * from the ENGINE clock, never the host locale).
    */
-  (serviceId: string, atMin: number, iterationIndex: number, iterationCount: number, rng: () => number): number
+  (
+    serviceId: string,
+    atMin: number,
+    iterationIndex: number,
+    iterationCount: number,
+    rng: () => number,
+    weekend?: boolean,
+  ): number
 }
 
 /**
@@ -181,15 +191,19 @@ export function makeDurationProvider(
   config: EtaEngineConfig = {},
 ): DurationProvider {
   const alpha = config.alpha ?? DEFAULT_ENGINE_CONFIG.alpha
-  return (serviceId, atMin, iterationIndex, iterationCount, rng) => {
+  return (serviceId, atMin, iterationIndex, iterationCount, rng, weekend = false) => {
     const stats = statsByService[serviceId]
     const point = estimateByService[serviceId] > 0
       ? estimateByService[serviceId]
       : DEFAULT_FALLBACK_MINUTES
     if (config.mode === 'deterministic') return point
 
-    const day = new Date(2000, 0, 1, Math.floor(atMin / 60) % 24, Math.floor(atMin % 60))
-    const mSlot = stats ? slotMultiplier(stats, day) : 1
+    // E13 fix — the slot context is derived from the ENGINE clock minute
+    // (minuteOfDay + operating-day weekend flag), never from a host-local
+    // Date reconstruction (the old code rebuilt a 2000-01-01 Date, which was
+    // a SATURDAY — every draw silently looked up weekend slot keys that the
+    // learning path had never written).
+    const mSlot = stats ? slotMultiplierForKey(stats, slotKeyFrom(atMin, weekend)) : 1
 
     const buffer = stats ? cleanSamples(stats, config) : []
     if (buffer.length >= 8) {
@@ -238,6 +252,7 @@ function simulatePass(
   rng: () => number,
   iterationIndex: number,
   iterationCount: number,
+  weekend: boolean,
 ): Map<string, IterationTicketResult> {
   const results = new Map<string, IterationTicketResult>()
 
@@ -250,14 +265,11 @@ function simulatePass(
     }))
   const readyById = new Map(ready.map((r) => [r.counter.id, r]))
 
-  // Call order: effective priority DESC, then queueNumber ASC, then arrival.
-  const ordered = [...tickets].sort((a, b) => {
-    const pa = effectivePriority(a)
-    const pb = effectivePriority(b)
-    if (pb !== pa) return pb - pa
-    if (a.queueNumber !== b.queueNumber) return a.queueNumber - b.queueNumber
-    return a.waitedMinutes - b.waitedMinutes
-  })
+  // NOTE (E11): tickets arrive PRE-SORTED by effective priority — the order
+  // is invariant across Monte-Carlo iterations (waitedMinutes is static
+  // input), so sorting once per run in runSimulation is mathematically
+  // identical and saves an O(N log N) sort per iteration.
+  const ordered = tickets
 
   for (const ticket of ordered) {
     // §4.2 Bernoulli attendance — ONLY unconfirmed remote reservations carry
@@ -310,16 +322,36 @@ function simulatePass(
 
     // Duration: active services use conditional survival (§3.2); waiting
     // tickets draw a fresh service duration.
+    // E3 fix — the ring buffer holds SLOT-NORMALIZED durations while
+    // activeElapsedMin is REAL minutes. Convert elapsed into norm units with
+    // the CURRENT slot multiplier, run the survival in norm units against a
+    // norm-unit d̂ (baselineMinutes), and scale the result back — both paths
+    // (survivors and overrun fallback) now return REAL minutes.
     const durationMin = ticket.activeElapsedMin !== undefined
-      ? conditionalRemainingMinutes(
-          probeCleanBuffer(durationOf, ticket.serviceId, config),
-          ticket.activeElapsedMin,
-          pointEstimateFor(durationOf, ticket.serviceId, startAtMin),
-          config,
-          rng,
-          config.mode === 'deterministic',
-        )
-      : durationOf(ticket.serviceId, startAtMin, iterationIndex, iterationCount, rng) *
+      ? (() => {
+          const stats = probeStats(durationOf, ticket.serviceId)
+          if (!stats) {
+            return conditionalRemainingMinutes(
+              [],
+              ticket.activeElapsedMin,
+              DEFAULT_FALLBACK_MINUTES,
+              config,
+              rng,
+              config.mode === 'deterministic',
+            )
+          }
+          const mSlot = slotMultiplierForKey(stats, slotKeyFrom(startAtMin, weekend))
+          const remNorm = conditionalRemainingMinutes(
+            cleanSamples(stats, config),
+            ticket.activeElapsedMin / mSlot,
+            baselineMinutes(stats),
+            config,
+            rng,
+            config.mode === 'deterministic',
+          )
+          return remNorm * mSlot
+        })()
+      : durationOf(ticket.serviceId, startAtMin, iterationIndex, iterationCount, rng, weekend) *
         chosen.counter.speedFactor
 
     const buffer = ticket.suppressBuffer || config.suppressTurnaroundBuffer
@@ -341,23 +373,14 @@ function simulatePass(
 }
 
 // The duration provider encapsulates stats; for conditional survival we need
-// the MAD-clean buffer + point estimate. Adapter hooks (kept module-private):
-function probeCleanBuffer(
+// the full snapshot (MAD-clean buffer + slot multiplier + norm baseline).
+// Adapter hook (kept module-private):
+function probeStats(
   durationOf: DurationProvider,
   serviceId: string,
-  config: EtaEngineConfig,
-): number[] {
+): import('./types').DurationStatsSnapshot | null {
   const carrier = (durationOf as unknown as { __stats?: Record<string, import('./types').DurationStatsSnapshot> }).__stats
-  const stats = carrier?.[serviceId]
-  return stats ? cleanSamples(stats, config) : []
-}
-function pointEstimateFor(durationOf: DurationProvider, serviceId: string, atMin: number): number {
-  const carrier = (durationOf as unknown as { __estimate?: Record<string, number> }).__estimate
-  if (carrier) {
-    const point = carrier[serviceId]
-    if (point > 0) return point
-  }
-  return DEFAULT_FALLBACK_MINUTES
+  return carrier?.[serviceId] ?? null
 }
 // ─── §5 Monte-Carlo wrapper + feasibility contract ──────────────────────────
 
@@ -369,6 +392,13 @@ export interface SimulationInput {
   closingAtMin?: number | null
   /** Start cutoff — no new ticket may start after this minute (null = none). */
   startCutoffMin?: number | null
+  /**
+   * E13 — operating-day Fri/Sat flag for the slot context. The engine clock
+   * (minute-of-day) has no calendar date; the caller (which owns the real
+   * instant) supplies the flag so slot lookups hit the keys the learning
+   * path actually wrote. Defaults to false (weekday).
+   */
+  weekend?: boolean
   config?: EtaEngineConfig
 }
 
@@ -386,6 +416,18 @@ export function runSimulation(
   const iterations = deterministic ? 1 : clamp(Math.round(config.iterations), 20, 200)
   const closingAtMin = input.closingAtMin ?? null
   const startCutoffMin = input.startCutoffMin ?? (closingAtMin !== null ? closingAtMin : null)
+  const weekend = input.weekend ?? false
+
+  // E11 — sort ONCE per run: effective priority depends only on static input
+  // fields (waitedMinutes), so the call order is identical in every
+  // Monte-Carlo iteration.
+  const orderedTickets = [...input.tickets].sort((a, b) => {
+    const pa = effectivePriority(a)
+    const pb = effectivePriority(b)
+    if (pb !== pa) return pb - pa
+    if (a.queueNumber !== b.queueNumber) return a.queueNumber - b.queueNumber
+    return a.waitedMinutes - b.waitedMinutes
+  })
 
   const perIteration: Array<Map<string, IterationTicketResult>> = []
   const baseSeed = config.seed ?? (Date.now() & 0xffffffff)
@@ -394,7 +436,7 @@ export function runSimulation(
     const rng = mulberry32(baseSeed + i * 7919)
     perIteration.push(
       simulatePass(
-        input.tickets,
+        orderedTickets,
         input.counters,
         input.nowMin,
         closingAtMin,
@@ -404,6 +446,7 @@ export function runSimulation(
         rng,
         i,
         iterations,
+        weekend,
       ),
     )
   }
@@ -509,6 +552,12 @@ function servedQuality(ticketCount: number, counterCount: number, iterations: nu
  * Append a virtual ticket to `serviceId`'s tail and return its prediction —
  * the per-service "estimated wait if you join NOW" number every client
  * surface shows. Returns null when the component had no live counters.
+ *
+ * E11 — the re-run is scoped to the joiner's CONNECTED COMPONENT (its
+ * services' tickets + their counters) instead of the whole agency. Service↔
+ * counter components never interact in the DES, so the joiner's prediction
+ * is mathematically identical — a 20-service agency pays ~1/Ncomp of the
+ * previous cost per joiner.
  */
 export function predictNewJoiner(
   input: SimulationInput,
@@ -529,7 +578,25 @@ export function predictNewJoiner(
     waitedMinutes: 0,
     attendanceProb: 1,
   }
-  const result = runSimulation({ ...input, tickets: [...input.tickets, virtual] }, durationOf)
+
+  // Scope to the joiner's connected component (identity-preserving).
+  const serviceIds = new Set<string>(input.tickets.map((t) => t.serviceId))
+  serviceIds.add(serviceId)
+  const components = buildComponents([...serviceIds].map((id) => ({ id })), input.counters)
+  const component =
+    components.find((c) => c.serviceIds.includes(serviceId)) ??
+    { serviceIds: [serviceId], counterIds: input.counters.map((c) => c.id) }
+  const compTicketSet = new Set(component.serviceIds)
+  const compCounterSet = new Set(component.counterIds)
+
+  const result = runSimulation(
+    {
+      ...input,
+      tickets: [...input.tickets.filter((t) => compTicketSet.has(t.serviceId)), virtual],
+      counters: input.counters.filter((c) => compCounterSet.has(c.id)),
+    },
+    durationOf,
+  )
   return result.tickets[virtualId] ?? null
 }
 

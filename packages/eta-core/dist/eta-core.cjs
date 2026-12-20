@@ -39,7 +39,9 @@ var __export = (target, all) => {
 // src/index.ts
 var exports_src = {};
 __export(exports_src, {
+  slotMultiplierForKey: () => slotMultiplierForKey,
   slotMultiplier: () => slotMultiplier,
+  slotKeyFrom: () => slotKeyFrom,
   slotKeyFor: () => slotKeyFor,
   slotForMinuteOfDay: () => slotForMinuteOfDay,
   shrinkageBlend: () => shrinkageBlend,
@@ -62,6 +64,7 @@ __export(exports_src, {
   cleanSamples: () => cleanSamples,
   clamp: () => clamp,
   buildComponents: () => buildComponents,
+  baselineMinutes: () => baselineMinutes,
   attachStatsToProvider: () => attachStatsToProvider,
   assembleEngine: () => assembleEngine,
   EMPTY_DURATION_STATS: () => EMPTY_DURATION_STATS,
@@ -162,14 +165,25 @@ function slotForMinuteOfDay(minuteOfDay) {
     return "evening";
   return "night";
 }
-function slotKeyFor(date) {
-  const minuteOfDay = date.getHours() * 60 + date.getMinutes();
-  const day = date.getDay();
+function slotKeyFor(date, minuteOfDayOverride, tzOffsetMinutes = 60) {
+  let minuteOfDay;
+  let day;
+  if (minuteOfDayOverride !== undefined) {
+    minuteOfDay = (Math.floor(minuteOfDayOverride) % 1440 + 1440) % 1440;
+    const shifted = new Date(date.getTime() + tzOffsetMinutes * 60000);
+    day = shifted.getUTCDay();
+  } else {
+    minuteOfDay = date.getHours() * 60 + date.getMinutes();
+    day = date.getDay();
+  }
   const weekend = day === 5 || day === 6;
   return `${slotForMinuteOfDay(minuteOfDay)}-${weekend ? "weekend" : "weekday"}`;
 }
-function slotMultiplier(stats, at) {
-  const key = slotKeyFor(at);
+function slotKeyFrom(minuteOfDay, weekend) {
+  const norm = (Math.floor(minuteOfDay) % 1440 + 1440) % 1440;
+  return `${slotForMinuteOfDay(norm)}-${weekend ? "weekend" : "weekday"}`;
+}
+function slotMultiplierForKey(stats, key) {
   let totalCount = 0;
   let totalSum = 0;
   for (const stat of Object.values(stats.slotStats)) {
@@ -189,6 +203,10 @@ function slotMultiplier(stats, at) {
   const raw = slot.sumMinutes / slot.count / overallMean;
   return clamp(raw, 0.5, 2);
 }
+function slotMultiplier(stats, at, minuteOfDayOverride) {
+  const key = slotKeyFor(at, minuteOfDayOverride);
+  return slotMultiplierForKey(stats, key);
+}
 function updateLogEwma(prevMean, prevStd, sampleMinutes, alpha) {
   const ln = Math.log(Math.max(sampleMinutes, 0.01));
   if (prevMean <= 0 || !Number.isFinite(prevMean)) {
@@ -199,10 +217,11 @@ function updateLogEwma(prevMean, prevStd, sampleMinutes, alpha) {
   const variance = alpha * (ln - mean) * (ln - mean) + (1 - alpha) * prevVar;
   return { mean, std: Math.sqrt(Math.max(variance, 0)) };
 }
-function recordObservation(stats, durationMinutes, observedAt, config = {}) {
+var SLOT_DECAY = 0.96;
+function recordObservation(stats, durationMinutes, observedAt, config = {}, observedAtMinuteOfDay) {
   const alpha = config.alpha ?? 0.25;
   const ringSize = config.ringSize ?? 60;
-  const mSlot = slotMultiplier(stats, observedAt);
+  const mSlot = slotMultiplier(stats, observedAt, observedAtMinuteOfDay);
   const dNorm = durationMinutes / mSlot;
   const nextRing = [...stats.ringBuffer, dNorm].slice(-ringSize);
   const flags = madOutlierFlags(nextRing, config);
@@ -210,11 +229,20 @@ function recordObservation(stats, durationMinutes, observedAt, config = {}) {
   const isOutlier = flags[flags.length - 1] === true;
   const nextEwma = isOutlier ? stats.ewmaMeanMinutes : stats.ewmaMeanMinutes > 0 && stats.sampleCount > 0 ? alpha * dNorm + (1 - alpha) * stats.ewmaMeanMinutes : dNorm;
   const log = isOutlier ? { mean: stats.logMean, std: stats.logStd } : updateLogEwma(stats.logMean, stats.logStd, dNorm, alpha);
-  const key = slotKeyFor(observedAt);
-  const prevSlot = stats.slotStats[key] ?? { count: 0, sumMinutes: 0 };
-  const nextSlotStats = {
-    ...stats.slotStats,
-    [key]: { count: prevSlot.count + 1, sumMinutes: prevSlot.sumMinutes + durationMinutes }
+  const nextSlotStats = {};
+  for (const [k, stat] of Object.entries(stats.slotStats)) {
+    if (!stat)
+      continue;
+    nextSlotStats[k] = {
+      count: stat.count * SLOT_DECAY,
+      sumMinutes: stat.sumMinutes * SLOT_DECAY
+    };
+  }
+  const key = slotKeyFor(observedAt, observedAtMinuteOfDay);
+  const prevSlot = nextSlotStats[key] ?? { count: 0, sumMinutes: 0 };
+  nextSlotStats[key] = {
+    count: prevSlot.count + 1,
+    sumMinutes: prevSlot.sumMinutes + durationMinutes
   };
   return {
     ewmaMeanMinutes: nextEwma,
@@ -227,11 +255,13 @@ function recordObservation(stats, durationMinutes, observedAt, config = {}) {
   };
 }
 function estimateMinutes(stats, at, config = {}) {
-  const mSlot = slotMultiplier(stats, at);
+  return baselineMinutes(stats) * slotMultiplier(stats, at);
+}
+function baselineMinutes(stats) {
   if (stats.ewmaMeanMinutes > 0)
-    return stats.ewmaMeanMinutes * mSlot;
+    return stats.ewmaMeanMinutes;
   if (stats.logMean > 0)
-    return Math.exp(stats.logMean + stats.logStd * stats.logStd / 2) * mSlot;
+    return Math.exp(stats.logMean + stats.logStd * stats.logStd / 2);
   return 0;
 }
 function shrinkageBlend(local, parent, config = {}) {
@@ -254,8 +284,16 @@ function estimateWithLadder(tiers, config = {}) {
   if (usable.length === 0)
     return { avgMinutes: 0, sampleCount: 0, name: "none" };
   let blended = usable[0];
+  const seenColdValues = [];
   for (let i = 1;i < usable.length; i++) {
-    blended = shrinkageBlend(blended, usable[i], config);
+    const tier = usable[i];
+    if (tier.sampleCount <= 0) {
+      const duplicate = seenColdValues.some((v) => Math.abs(v - tier.avgMinutes) < 0.000000001) || Math.abs(blended.avgMinutes - tier.avgMinutes) < 0.000000001;
+      if (duplicate)
+        continue;
+      seenColdValues.push(tier.avgMinutes);
+    }
+    blended = shrinkageBlend(blended, tier, config);
   }
   return blended;
 }
@@ -378,13 +416,12 @@ function leastVersatileCounter(ready) {
 }
 function makeDurationProvider(statsByService, estimateByService, config = {}) {
   const alpha = config.alpha ?? DEFAULT_ENGINE_CONFIG.alpha;
-  return (serviceId, atMin, iterationIndex, iterationCount, rng) => {
+  return (serviceId, atMin, iterationIndex, iterationCount, rng, weekend = false) => {
     const stats = statsByService[serviceId];
     const point = estimateByService[serviceId] > 0 ? estimateByService[serviceId] : DEFAULT_FALLBACK_MINUTES;
     if (config.mode === "deterministic")
       return point;
-    const day = new Date(2000, 0, 1, Math.floor(atMin / 60) % 24, Math.floor(atMin % 60));
-    const mSlot = stats ? slotMultiplier(stats, day) : 1;
+    const mSlot = stats ? slotMultiplierForKey(stats, slotKeyFrom(atMin, weekend)) : 1;
     const buffer = stats ? cleanSamples(stats, config) : [];
     if (buffer.length >= 8) {
       const base = (iterationIndex + rng()) / Math.max(1, iterationCount);
@@ -401,22 +438,14 @@ function makeDurationProvider(statsByService, estimateByService, config = {}) {
   };
 }
 var DEFAULT_FALLBACK_MINUTES = 10;
-function simulatePass(tickets, counters, nowMin, closingAtMin, startCutoffMin, durationOf, config, rng, iterationIndex, iterationCount) {
+function simulatePass(tickets, counters, nowMin, closingAtMin, startCutoffMin, durationOf, config, rng, iterationIndex, iterationCount, weekend) {
   const results = new Map;
   const ready = counters.filter((c) => c.status === "AVAILABLE" || c.status === "BUSY" && Number.isFinite(c.busyUntilMin ?? NaN)).map((c) => ({
     counter: c,
     freeAtMin: Math.max(nowMin, pushPastBreaks(c, c.busyUntilMin ?? nowMin))
   }));
   const readyById = new Map(ready.map((r) => [r.counter.id, r]));
-  const ordered = [...tickets].sort((a, b) => {
-    const pa = effectivePriority(a);
-    const pb = effectivePriority(b);
-    if (pb !== pa)
-      return pb - pa;
-    if (a.queueNumber !== b.queueNumber)
-      return a.queueNumber - b.queueNumber;
-    return a.waitedMinutes - b.waitedMinutes;
-  });
+  const ordered = tickets;
   for (const ticket of ordered) {
     if (ticket.attendanceProb < 1 && rng() > ticket.attendanceProb)
       continue;
@@ -441,7 +470,15 @@ function simulatePass(tickets, counters, nowMin, closingAtMin, startCutoffMin, d
       continue;
     }
     const startAtMin = Math.max(nowMin, arrivalFloor);
-    const durationMin = ticket.activeElapsedMin !== undefined ? conditionalRemainingMinutes(probeCleanBuffer(durationOf, ticket.serviceId, config), ticket.activeElapsedMin, pointEstimateFor(durationOf, ticket.serviceId, startAtMin), config, rng, config.mode === "deterministic") : durationOf(ticket.serviceId, startAtMin, iterationIndex, iterationCount, rng) * chosen.counter.speedFactor;
+    const durationMin = ticket.activeElapsedMin !== undefined ? (() => {
+      const stats = probeStats(durationOf, ticket.serviceId);
+      if (!stats) {
+        return conditionalRemainingMinutes([], ticket.activeElapsedMin, DEFAULT_FALLBACK_MINUTES, config, rng, config.mode === "deterministic");
+      }
+      const mSlot = slotMultiplierForKey(stats, slotKeyFrom(startAtMin, weekend));
+      const remNorm = conditionalRemainingMinutes(cleanSamples(stats, config), ticket.activeElapsedMin / mSlot, baselineMinutes(stats), config, rng, config.mode === "deterministic");
+      return remNorm * mSlot;
+    })() : durationOf(ticket.serviceId, startAtMin, iterationIndex, iterationCount, rng, weekend) * chosen.counter.speedFactor;
     const buffer = ticket.suppressBuffer || config.suppressTurnaroundBuffer ? 0 : config.turnaroundBufferMinutes;
     const completeAtMin = startAtMin + durationMin;
     chosen.freeAtMin = pushPastBreaks(chosen.counter, completeAtMin + buffer);
@@ -454,19 +491,9 @@ function simulatePass(tickets, counters, nowMin, closingAtMin, startCutoffMin, d
   }
   return results;
 }
-function probeCleanBuffer(durationOf, serviceId, config) {
+function probeStats(durationOf, serviceId) {
   const carrier = durationOf.__stats;
-  const stats = carrier?.[serviceId];
-  return stats ? cleanSamples(stats, config) : [];
-}
-function pointEstimateFor(durationOf, serviceId, atMin) {
-  const carrier = durationOf.__estimate;
-  if (carrier) {
-    const point = carrier[serviceId];
-    if (point > 0)
-      return point;
-  }
-  return DEFAULT_FALLBACK_MINUTES;
+  return carrier?.[serviceId] ?? null;
 }
 function runSimulation(input, durationOf) {
   const config = { ...DEFAULT_ENGINE_CONFIG, ...input.config ?? {} };
@@ -474,11 +501,21 @@ function runSimulation(input, durationOf) {
   const iterations = deterministic ? 1 : clamp(Math.round(config.iterations), 20, 200);
   const closingAtMin = input.closingAtMin ?? null;
   const startCutoffMin = input.startCutoffMin ?? (closingAtMin !== null ? closingAtMin : null);
+  const weekend = input.weekend ?? false;
+  const orderedTickets = [...input.tickets].sort((a, b) => {
+    const pa = effectivePriority(a);
+    const pb = effectivePriority(b);
+    if (pb !== pa)
+      return pb - pa;
+    if (a.queueNumber !== b.queueNumber)
+      return a.queueNumber - b.queueNumber;
+    return a.waitedMinutes - b.waitedMinutes;
+  });
   const perIteration = [];
   const baseSeed = config.seed ?? Date.now() & 4294967295;
   for (let i = 0;i < iterations; i++) {
     const rng = mulberry32(baseSeed + i * 7919);
-    perIteration.push(simulatePass(input.tickets, input.counters, input.nowMin, closingAtMin, startCutoffMin, durationOf, config, rng, i, iterations));
+    perIteration.push(simulatePass(orderedTickets, input.counters, input.nowMin, closingAtMin, startCutoffMin, durationOf, config, rng, i, iterations, weekend));
   }
   const ticketIds = new Set;
   for (const map of perIteration)
@@ -581,7 +618,17 @@ function predictNewJoiner(input, durationOf, serviceId) {
     waitedMinutes: 0,
     attendanceProb: 1
   };
-  const result = runSimulation({ ...input, tickets: [...input.tickets, virtual] }, durationOf);
+  const serviceIds = new Set(input.tickets.map((t) => t.serviceId));
+  serviceIds.add(serviceId);
+  const components = buildComponents([...serviceIds].map((id) => ({ id })), input.counters);
+  const component = components.find((c) => c.serviceIds.includes(serviceId)) ?? { serviceIds: [serviceId], counterIds: input.counters.map((c) => c.id) };
+  const compTicketSet = new Set(component.serviceIds);
+  const compCounterSet = new Set(component.counterIds);
+  const result = runSimulation({
+    ...input,
+    tickets: [...input.tickets.filter((t) => compTicketSet.has(t.serviceId)), virtual],
+    counters: input.counters.filter((c) => compCounterSet.has(c.id))
+  }, durationOf);
   return result.tickets[virtualId] ?? null;
 }
 function attachStatsToProvider(durationOf, statsByService, estimateByService) {
@@ -613,13 +660,13 @@ function assembleEngine(services, counters, tiers, now, config = {}) {
     for (const [key, stats2] of Object.entries(tiers.staffStats ?? {})) {
       if (!key.startsWith(`${sid}:`))
         continue;
-      const est = estimateMinutes(stats2, now, config);
+      const est = baselineMinutes(stats2);
       if (est > 0)
         ladder.push({ avgMinutes: est, sampleCount: stats2.sampleCount, name: `staff:${key}` });
     }
     const svcStats = tiers.serviceStats[sid];
     if (svcStats) {
-      const est = estimateMinutes(svcStats, now, config);
+      const est = baselineMinutes(svcStats);
       if (est > 0)
         ladder.push({ avgMinutes: est, sampleCount: svcStats.sampleCount, name: "service" });
     }
@@ -640,6 +687,28 @@ function assembleEngine(services, counters, tiers, now, config = {}) {
     estimateByService,
     tierByService,
     run: (input) => runSimulation(input, durationOf),
-    predictJoiner: (input, serviceId) => predictNewJoiner(input, durationOf, serviceId)
+    predictJoiner: (input, serviceId) => predictNewJoiner(input, durationOf, serviceId),
+    predictJoiners: (input, serviceIds) => {
+      const maxByService = new Map;
+      for (const sid of serviceIds) {
+        const max = input.tickets.filter((t) => t.serviceId === sid).reduce((m, t) => Math.max(m, t.queueNumber), 0);
+        maxByService.set(sid, max);
+      }
+      const joiners = serviceIds.map((sid) => ({
+        id: `__joiner__${sid}`,
+        serviceId: sid,
+        queueNumber: (maxByService.get(sid) ?? 0) + 1,
+        priorityBase: 0,
+        priorityCap: 3,
+        agingRatePerMin: 0.01,
+        waitedMinutes: 0,
+        attendanceProb: 1
+      }));
+      const result = runSimulation({ ...input, tickets: [...input.tickets, ...joiners] }, durationOf);
+      const out = new Map;
+      for (const sid of serviceIds)
+        out.set(sid, result.tickets[`__joiner__${sid}`] ?? null);
+      return out;
+    }
   };
 }

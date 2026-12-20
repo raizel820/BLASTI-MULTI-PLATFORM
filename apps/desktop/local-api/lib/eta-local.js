@@ -82,7 +82,9 @@ async function recordLocalCompletion(db, params) {
         agencyId, serviceId, tier.staffId,
       )
       const snapshot = rows && rows.length > 0 ? parseSnapshot(rows[0]) : core.EMPTY_DURATION_STATS
-      const next = core.recordObservation(snapshot, durationMinutes, observedAt)
+      // E13 — engine-clock minute-of-day rides along: slot learning never
+      // depends on the host timezone.
+      const next = core.recordObservation(snapshot, durationMinutes, observedAt, {}, minuteOfDayAlgiers(observedAt))
       const payload = {
         ewmaMeanMinutes: next.ewmaMeanMinutes,
         logMean: next.logMean,
@@ -93,26 +95,26 @@ async function recordLocalCompletion(db, params) {
         slotStats: JSON.stringify(next.slotStats),
         updatedAt: new Date().toISOString(),
       }
-      const existing = await db.$queryRawUnsafe(
-        'SELECT id FROM "ServiceDurationStats" WHERE "agencyId" = ? AND "serviceId" = ? AND "staffId" IS ? LIMIT 1',
-        agencyId, serviceId, tier.staffId,
+      // E12 fix — atomic upsert against the COALESCE expression unique key
+      // (matches the NULLS-conflict index from schema-init/migration v16):
+      // two concurrent completions can no longer double-create the row.
+      const id = 'sds_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
+      await db.$executeRawUnsafe(
+        `INSERT INTO "ServiceDurationStats" (id,"agencyId","serviceId","staffId","ewmaMeanMinutes","logMean","logStd","sampleCount","excludedCount","ringBuffer","slotStats","updatedAt")
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT("agencyId","serviceId",COALESCE("staffId",'')) DO UPDATE SET
+           "ewmaMeanMinutes"=excluded."ewmaMeanMinutes",
+           "logMean"=excluded."logMean",
+           "logStd"=excluded."logStd",
+           "sampleCount"=excluded."sampleCount",
+           "excludedCount"=excluded."excludedCount",
+           "ringBuffer"=excluded."ringBuffer",
+           "slotStats"=excluded."slotStats",
+           "updatedAt"=excluded."updatedAt"`,
+        id, agencyId, serviceId, tier.staffId || null, payload.ewmaMeanMinutes, payload.logMean,
+        payload.logStd, payload.sampleCount, payload.excludedCount, payload.ringBuffer,
+        payload.slotStats, payload.updatedAt,
       )
-      if (existing && existing.length > 0) {
-        await db.$executeRawUnsafe(
-          'UPDATE "ServiceDurationStats" SET "ewmaMeanMinutes"=?, "logMean"=?, "logStd"=?, "sampleCount"=?, "excludedCount"=?, "ringBuffer"=?, "slotStats"=?, "updatedAt"=? WHERE id = ?',
-          payload.ewmaMeanMinutes, payload.logMean, payload.logStd, payload.sampleCount,
-          payload.excludedCount, payload.ringBuffer, payload.slotStats, payload.updatedAt,
-          existing[0].id,
-        )
-      } else {
-        const id = 'sds_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
-        await db.$executeRawUnsafe(
-          'INSERT INTO "ServiceDurationStats" (id,"agencyId","serviceId","staffId","ewmaMeanMinutes","logMean","logStd","sampleCount","excludedCount","ringBuffer","slotStats","updatedAt") VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-          id, agencyId, serviceId, tier.staffId || null, payload.ewmaMeanMinutes, payload.logMean,
-          payload.logStd, payload.sampleCount, payload.excludedCount, payload.ringBuffer,
-          payload.slotStats, payload.updatedAt,
-        )
-      }
     }
   } catch (error) {
     console.warn('[ETA-LOCAL] recordLocalCompletion failed:', error && error.message ? error.message : error)
@@ -139,14 +141,16 @@ async function computeLocalEta(db, agencyId, options = {}) {
     const now = new Date()
     const nowMin = minuteOfDayAlgiers(now)
 
-    const [agency, services, counters, queueSettings] = await Promise.all([
-      db.agency.findUnique({ where: { id: agencyId }, select: { id: true, averageServiceTime: true } }),
+    const [agency, services, counters, queueSettings, waitingTotal] = await Promise.all([
+      db.agency.findUnique({ where: { id: agencyId }, select: { id: true, averageServiceTime: true, workingHoursEnd: true } }),
       db.service.findMany({ where: { agencyId, isActive: true }, select: { id: true, durationMinutes: true, priority: true } }),
       db.counter.findMany({
         where: { isActive: true, branch: { agencyId, isActive: true } },
         select: { id: true, staffId: true, occupiedAt: true, controlHeartbeatAt: true, currentReservationId: true, updatedAt: true },
       }),
       db.queueSettings.findFirst({ where: { agencyId }, select: { isPaused: true } }),
+      // E14 — the honest truncation signal.
+      db.reservation.count({ where: { agencyId, status: 'WAITING' } }),
     ])
     if (!agency) return { available: false, services: [], tickets: {}, degraded: true }
 
@@ -169,7 +173,11 @@ async function computeLocalEta(db, agencyId, options = {}) {
     const [waitingRows, activeRows] = await Promise.all([
       db.reservation.findMany({
         where: { agencyId, status: 'WAITING' },
-        select: { id: true, serviceId: true, queueNumber: true, priority: true, joinedAt: true, preferredTime: true, fixedTimeEnabled: true, reservedDate: true, skippedForNoShow: true },
+        // E5 fix — Reservation has NO priority column in the desktop schema:
+        // selecting it made Prisma throw on EVERY run and silently killed the
+        // offline engine (every ETA degraded to the naive fallback). Ticket
+        // priority rides Service.priority, exactly like the cloud engine.
+        select: { id: true, serviceId: true, queueNumber: true, joinedAt: true, preferredTime: true, fixedTimeEnabled: true, reservedDate: true, skippedForNoShow: true },
         take: 600,
       }),
       db.reservation.findMany({
@@ -180,15 +188,29 @@ async function computeLocalEta(db, agencyId, options = {}) {
     ])
 
     const isPaused = queueSettings ? queueSettings.isPaused : false
+
+    // E6 fix — a PAUSED queue gets NO predictions at all: paused: true with
+    // empty prediction sets, so clients show the paused state honestly.
+    if (isPaused) {
+      return {
+        available: true,
+        predictionSource: 'local_offline',
+        degraded: true,
+        stateVersion: 0,
+        generatedAt: now.toISOString(),
+        services: [],
+        tickets: {},
+        paused: true,
+        truncatedWaiting: Math.max(0, waitingTotal - 600),
+      }
+    }
     const isCallableNowLocal = makeIsCallableNowLocal()
 
+    // P2-10 parity — ticket priority rides Service.priority (E5).
+    const servicePriority = new Map()
+    for (const svc of services) servicePriority.set(svc.id, svc.priority || 0)
+
     const activeIds = new Set(activeRows.map((r) => r.id))
-    const simCounters = activeCounters.map((c) => ({
-      id: c.id,
-      serviceIds: bindingByCounter.get(c.id) || [],
-      status: c.currentReservationId && activeIds.has(c.currentReservationId) ? 'BUSY' : 'AVAILABLE',
-      speedFactor: 1,
-    }))
 
     // Per-service stats from the local mirror.
     const serviceStats = {}
@@ -202,6 +224,52 @@ async function computeLocalEta(db, agencyId, options = {}) {
       } catch { /* table may not exist yet — cold */ }
     }
 
+    // E9 — learn per-staff speed factors from the local mirror: staff EWMA vs
+    // service EWMA ratio (clamped 0.7–1.4). Also feeds tier 1 of the ladder.
+    const staffStats = {}
+    const staffIds = [...new Set(activeCounters.map((c) => c.staffId).filter(Boolean))]
+    if (staffIds.length > 0 && Object.keys(serviceStats).length > 0) {
+      try {
+        const placeholders = staffIds.map(() => '?').join(',')
+        const rows = await db.$queryRawUnsafe(
+          `SELECT "serviceId","staffId","ewmaMeanMinutes","logMean","logStd","sampleCount","excludedCount","ringBuffer","slotStats" FROM "ServiceDurationStats" WHERE "agencyId" = ? AND "staffId" IN (${placeholders})`,
+          agencyId, ...staffIds,
+        )
+        for (const row of rows || []) {
+          const snap = parseSnapshot(row)
+          if (snap.sampleCount > 0) staffStats[`${row.serviceId}:${row.staffId}`] = snap
+        }
+      } catch { /* staff tier optional */ }
+    }
+    const baselineOf = (snap) => {
+      if (!snap) return 0
+      if (snap.ewmaMeanMinutes > 0) return snap.ewmaMeanMinutes
+      if (snap.logMean > 0) return Math.exp(snap.logMean + (snap.logStd * snap.logStd) / 2)
+      return 0
+    }
+    const simCounters = activeCounters.map((c) => {
+      let speedFactor = 1
+      if (c.staffId) {
+        const ratios = []
+        for (const sid of bindingByCounter.get(c.id) || []) {
+          const staffBase = baselineOf(staffStats[`${sid}:${c.staffId}`])
+          const svcBase = baselineOf(serviceStats[sid])
+          if (staffBase > 0 && svcBase > 0) ratios.push(svcBase / staffBase)
+        }
+        if (ratios.length > 0) {
+          const mean = ratios.reduce((a, v) => a + v, 0) / ratios.length
+          speedFactor = Math.min(1.4, Math.max(0.7, mean))
+        }
+      }
+      return {
+        id: c.id,
+        serviceIds: bindingByCounter.get(c.id) || [],
+        status: c.currentReservationId && activeIds.has(c.currentReservationId) ? 'BUSY' : 'AVAILABLE',
+        speedFactor,
+      }
+    })
+
+    // Per-service defaults (owner-set durations).
     const serviceDefaults = {}
     for (const svc of services) serviceDefaults[svc.id] = svc.durationMinutes
 
@@ -210,7 +278,7 @@ async function computeLocalEta(db, agencyId, options = {}) {
       simCounters,
       {
         serviceStats,
-        staffStats: {},
+        staffStats,
         businessDefaultMinutes: agency.averageServiceTime || 10,
         serviceDefaultMinutes: serviceDefaults,
       },
@@ -233,7 +301,7 @@ async function computeLocalEta(db, agencyId, options = {}) {
         id: r.id,
         serviceId: r.serviceId,
         queueNumber: r.queueNumber,
-        priorityBase: r.priority || 0,
+        priorityBase: servicePriority.get(r.serviceId) || 0,
         priorityCap: 3,
         agingRatePerMin: 0.01,
         waitedMinutes: (now.getTime() - new Date(r.joinedAt).getTime()) / 60000,
@@ -266,13 +334,24 @@ async function computeLocalEta(db, agencyId, options = {}) {
       ? services.filter((s) => s.id === options.serviceId)
       : services
 
+    // E7 fix — closing cutoff from the AGENCY working hours (schema field,
+    // previously never wired into the engine path).
+    const closingAtMin = parseHhMm(agency.workingHoursEnd)
+
+    // E13 — slot context rides the engine clock: Algiers weekday (+60min
+    // fixed shift; UTC+1 year-round).
+    const algiersWeekday = new Date(now.getTime() + 60 * 60 * 1000).getUTCDay()
+    const weekend = algiersWeekday === 5 || algiersWeekday === 6
+
+    // The paused case already early-returned; the sim always runs unpaused.
     const simInput = {
       nowMin,
       tickets: simTickets,
       counters: simCounters,
-      closingAtMin: null,
-      startCutoffMin: null,
-      config: { mode: 'deterministic', ...(isPaused ? {} : {}) },
+      closingAtMin,
+      startCutoffMin: closingAtMin,
+      weekend,
+      config: { mode: 'deterministic' },
     }
 
     const result = engine.run(simInput)
@@ -308,11 +387,22 @@ async function computeLocalEta(db, agencyId, options = {}) {
       generatedAt: now.toISOString(),
       services: outServices,
       tickets: result.tickets,
+      paused: isPaused,
+      // E14 — silent truncation becomes a visible signal.
+      truncatedWaiting: Math.max(0, waitingTotal - 600),
     }
   } catch (error) {
     console.warn('[ETA-LOCAL] computeLocalEta failed:', error && error.message ? error.message : error)
     return { available: false, services: [], tickets: {}, degraded: true }
   }
+}
+
+/** Parse "HH:MM" ("17:00") → minutes since midnight; null when malformed. */
+function parseHhMm(value) {
+  if (!value) return null
+  const [h, m] = String(value).split(':').map(Number)
+  if (Number.isNaN(h) || Number.isNaN(m)) return null
+  return (h % 24) * 60 + m
 }
 
 /** Legacy closed-form fallback (mirrors the old device-board helper). */

@@ -95,20 +95,50 @@ export function slotForMinuteOfDay(minuteOfDay: number): TimeSlot {
   return 'night'
 }
 
-export function slotKeyFor(date: Date): SlotKey {
-  const minuteOfDay = date.getHours() * 60 + date.getMinutes()
-  const day = date.getDay() // 0 = Sunday
+/**
+ * slotKeyFor — E13 fix: the engine clock is pinned to Africa/Algiers while
+ * getHours() reads the HOST timezone, so on a UTC VPS the slot classification
+ * of boundary hours drifted by one hour. Callers that own an engine-clock
+ * minute-of-day pass it as the second argument; the weekday is then derived
+ * from the epoch shifted by the caller-supplied tz offset (Africa/Algiers is
+ * UTC+1 year-round, no DST). Without an override the behavior is unchanged
+ * (host-local — legacy callers).
+ */
+export function slotKeyFor(date: Date, minuteOfDayOverride?: number, tzOffsetMinutes = 60): SlotKey {
+  let minuteOfDay: number
+  let day: number
+  if (minuteOfDayOverride !== undefined) {
+    minuteOfDay = ((Math.floor(minuteOfDayOverride) % 1440) + 1440) % 1440
+    // Weekday of the ALGIERS wall clock: shift the epoch by the tz offset and
+    // read UTC fields — pure epoch math, no host-locale dependence.
+    const shifted = new Date(date.getTime() + tzOffsetMinutes * 60_000)
+    day = shifted.getUTCDay()
+  } else {
+    minuteOfDay = date.getHours() * 60 + date.getMinutes()
+    day = date.getDay() // 0 = Sunday
+  }
   const weekend = day === 5 || day === 6 // Fri/Sat — the product's market weekend
   return `${slotForMinuteOfDay(minuteOfDay)}-${weekend ? 'weekend' : 'weekday'}`
 }
 
 /**
- * Learned multiplier m_slot for the given instant: slot mean ÷ overall mean.
- * Insufficient data (< 8 slot observations or < 20 overall) → 1.0 (neutral).
- * Clamped to [0.5, 2.0] so a quiet slot can never halve/quad the estimate.
+ * E13 helper — build a slot key directly from ENGINE-clock inputs
+ * (minute-of-day + operating-day Fri/Sat flag) with ZERO dependence on the
+ * host locale. The simulation's draw path and conditional-remaining path use
+ * this; the learning path (recordObservation with real instants) keeps
+ * slotKeyFor.
  */
-export function slotMultiplier(stats: DurationStatsSnapshot, at: Date): number {
-  const key = slotKeyFor(at)
+export function slotKeyFrom(minuteOfDay: number, weekend: boolean): SlotKey {
+  const norm = ((Math.floor(minuteOfDay) % 1440) + 1440) % 1440
+  return `${slotForMinuteOfDay(norm)}-${weekend ? 'weekend' : 'weekday'}`
+}
+
+/**
+ * Raw slot ratio for a precomputed key: slot mean ÷ overall mean, with the
+ * same neutrality/clamp contract as slotMultiplier. (E13 companion of
+ * slotKeyFrom.)
+ */
+export function slotMultiplierForKey(stats: DurationStatsSnapshot, key: SlotKey): number {
   let totalCount = 0
   let totalSum = 0
   for (const stat of Object.values(stats.slotStats)) {
@@ -123,6 +153,21 @@ export function slotMultiplier(stats: DurationStatsSnapshot, at: Date): number {
   if (!slot || slot.count < 8) return 1
   const raw = slot.sumMinutes / slot.count / overallMean
   return clamp(raw, 0.5, 2.0)
+}
+
+/**
+ * Learned multiplier m_slot for the given instant: slot mean ÷ overall mean.
+ * Insufficient data (< 8 slot observations or < 20 overall) → 1.0 (neutral).
+ * Clamped to [0.5, 2.0] so a quiet slot can never halve/quad the estimate.
+ * (E13: optional engine-clock minute-of-day override — see slotKeyFor.)
+ */
+export function slotMultiplier(
+  stats: DurationStatsSnapshot,
+  at: Date,
+  minuteOfDayOverride?: number,
+): number {
+  const key = slotKeyFor(at, minuteOfDayOverride)
+  return slotMultiplierForKey(stats, key)
 }
 
 // ─── §2.2 De-seasonalized EWMA update ───────────────────────────────────────
@@ -145,21 +190,35 @@ function updateLogEwma(
 }
 
 /**
+ * E2 fix — exponential forgetting factor for the slot accumulators. Each new
+ * observation decays every slot's (count, sum) by this factor before the new
+ * sample is added, so a slot's learned mean tracks REGIME CHANGES with an
+ * effective window of ≈1/(1−DECAY) ≈ 25 observations instead of the all-time
+ * mean. Fractional counts are expected; the snapshot stays JSON-serializable
+ * and old (integer) snapshots decay into the same regime after a few records.
+ */
+const SLOT_DECAY = 0.96
+
+/**
  * Record ONE clean observed duration into the stats snapshot (immutable —
  * returns the next snapshot). Caller MUST apply hard bounds FIRST (§2.4
  * stage 1); this function applies stage 2 (MAD gate against the buffer),
  * then updates: ring buffer, de-seasonalized EWMA, log-space EWMA, slots.
+ * (E13: `observedAtMinuteOfDay` — when the caller owns an engine-clock
+ * minute-of-day (Africa/Algiers), pass it so slot learning never depends on
+ * the host timezone.)
  */
 export function recordObservation(
   stats: DurationStatsSnapshot,
   durationMinutes: number,
   observedAt: Date,
   config: EtaEngineConfig = {},
+  observedAtMinuteOfDay?: number,
 ): DurationStatsSnapshot {
   const alpha = config.alpha ?? 0.25
   const ringSize = config.ringSize ?? 60
 
-  const mSlot = slotMultiplier(stats, observedAt)
+  const mSlot = slotMultiplier(stats, observedAt, observedAtMinuteOfDay)
   const dNorm = durationMinutes / mSlot // de-seasonalize BEFORE the baseline EWMA
 
   const nextRing = [...stats.ringBuffer, dNorm].slice(-ringSize)
@@ -178,11 +237,21 @@ export function recordObservation(
     ? { mean: stats.logMean, std: stats.logStd }
     : updateLogEwma(stats.logMean, stats.logStd, dNorm, alpha)
 
-  const key = slotKeyFor(observedAt)
-  const prevSlot = stats.slotStats[key] ?? { count: 0, sumMinutes: 0 }
-  const nextSlotStats = {
-    ...stats.slotStats,
-    [key]: { count: prevSlot.count + 1, sumMinutes: prevSlot.sumMinutes + durationMinutes },
+  // E2 fix — decay ALL slot accumulators (exponential forgetting), then add
+  // the new observation to its slot.
+  const nextSlotStats: DurationStatsSnapshot['slotStats'] = {}
+  for (const [k, stat] of Object.entries(stats.slotStats)) {
+    if (!stat) continue
+    nextSlotStats[k] = {
+      count: stat.count * SLOT_DECAY,
+      sumMinutes: stat.sumMinutes * SLOT_DECAY,
+    }
+  }
+  const key = slotKeyFor(observedAt, observedAtMinuteOfDay)
+  const prevSlot = nextSlotStats[key] ?? { count: 0, sumMinutes: 0 }
+  nextSlotStats[key] = {
+    count: prevSlot.count + 1,
+    sumMinutes: prevSlot.sumMinutes + durationMinutes,
   }
 
   return {
@@ -207,9 +276,19 @@ export function estimateMinutes(
   at: Date,
   config: EtaEngineConfig = {},
 ): number {
-  const mSlot = slotMultiplier(stats, at)
-  if (stats.ewmaMeanMinutes > 0) return stats.ewmaMeanMinutes * mSlot
-  if (stats.logMean > 0) return Math.exp(stats.logMean + (stats.logStd * stats.logStd) / 2) * mSlot
+  return baselineMinutes(stats) * slotMultiplier(stats, at)
+}
+
+/**
+ * E1 fix — the SLOT-FREE point estimate: de-seasonalized EWMA baseline,
+ * log-space fallback, 0 when cold. The assembly ladder must be built from
+ * THIS (never estimateMinutes) so m_slot is applied exactly ONCE at the end
+ * of assembleEngine. Used by the simulation's conditional-remaining path as
+ * the norm-unit d̂ too.
+ */
+export function baselineMinutes(stats: DurationStatsSnapshot): number {
+  if (stats.ewmaMeanMinutes > 0) return stats.ewmaMeanMinutes
+  if (stats.logMean > 0) return Math.exp(stats.logMean + (stats.logStd * stats.logStd) / 2)
   return 0
 }
 
@@ -254,8 +333,23 @@ export function estimateWithLadder(
   const usable = tiers.filter((t) => t && (t.sampleCount > 0 || t.avgMinutes > 0))
   if (usable.length === 0) return { avgMinutes: 0, sampleCount: 0, name: 'none' }
   let blended = usable[0]
+  // E4 fix — duplicate-parent guard: cold parents (agency aggregate, business
+  // default) frequently carry the SAME value when a service has no learned
+  // stats. Blending the identical value once per tier re-applies the same
+  // shrinkage weight repeatedly (probe 4: 8 min @ n=3 measured 9.89 instead
+  // of the documented 9.54). A cold tier whose value was already contributed
+  // by an earlier tier is skipped; warm tiers always blend.
+  const seenColdValues: number[] = []
   for (let i = 1; i < usable.length; i++) {
-    blended = shrinkageBlend(blended, usable[i], config)
+    const tier = usable[i]
+    if (tier.sampleCount <= 0) {
+      const duplicate =
+        seenColdValues.some((v) => Math.abs(v - tier.avgMinutes) < 1e-9) ||
+        Math.abs(blended.avgMinutes - tier.avgMinutes) < 1e-9
+      if (duplicate) continue
+      seenColdValues.push(tier.avgMinutes)
+    }
+    blended = shrinkageBlend(blended, tier, config)
   }
   return blended
 }

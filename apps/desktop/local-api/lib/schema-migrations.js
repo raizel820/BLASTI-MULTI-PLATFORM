@@ -60,7 +60,7 @@ const path = require('path')
 // v12 = payment-settings transfer details (r21-6).
 // v13 = counter control (claim/heartbeat lease + control requests — r21-8).
 // v14 = per-device new-user onboarding state (0.6.129).
-const LOCAL_SCHEMA_VERSION = 15
+const LOCAL_SCHEMA_VERSION = 16
 
 /**
  * Incremental upgrade steps BETWEEN versions. Each step:
@@ -299,6 +299,22 @@ const MIGRATION_STEPS = [
       'ALTER TABLE "SubscriptionPlan" ADD COLUMN "dormantOperations" BOOLEAN NOT NULL DEFAULT false',
       'ALTER TABLE "SubscriptionPlan" ADD COLUMN "aiPostersPerMonth" INTEGER NOT NULL DEFAULT 10',
       'ALTER TABLE "SubscriptionPlan" ADD COLUMN "posterImageUploads" BOOLEAN NOT NULL DEFAULT false',
+    ],
+  },
+  {
+    // 0.7.10 — E12 fix: race-free ServiceDurationStats rows. The old recorder
+    // (findFirst → update-or-create) let two concurrent completions of the
+    // same (agency, service, staff) row double-create it, silently halving
+    // the engine's data. This migration dedupes existing rows (keeping the
+    // oldest) and adds the COALESCE expression unique index (SQLite counts
+    // NULLs as distinct, so the expression makes NULL-staffId rows conflict
+    // too). Mirrors the schema-init-sql.js DDL and the nullsNotDistinct
+    // unique key in the cloud Prisma schema.
+    version: 16,
+    name: 'ServiceDurationStats dedupe + unique key (E12 — 0.7.10)',
+    statements: [
+      'DELETE FROM "ServiceDurationStats" WHERE rowid NOT IN (SELECT MIN(rowid) FROM "ServiceDurationStats" GROUP BY "agencyId", "serviceId", COALESCE("staffId", \x27\x27))',
+      'CREATE UNIQUE INDEX IF NOT EXISTS "ServiceDurationStats_unique_key" ON "ServiceDurationStats"("agencyId", "serviceId", COALESCE("staffId", \x27\x27))',
     ],
   },
 ]

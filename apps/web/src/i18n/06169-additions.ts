@@ -38,7 +38,7 @@ const I18N_ADDITIONS_06169 = {
   noOtherPlans: 'لا توجد خطط أخرى متاحة حالياً.|Aucun autre plan disponible pour le moment.|No other plans are available right now.',
 
   // ─── 0.6.171 — play edition (Google Play) read-only payment note ──
-  playPaymentsNote: 'الاشتراك والدفع غير متاحين في هذه النسخة — استخدم تطبيق الويب أو تطبيق سطح المكتب أو ملف APK من موقع BLASTI.|L\u2019abonnement et le paiement ne sont pas disponibles dans cette version — utilisez l\u2019application web, l\u2019application de bureau ou l\u2019APK du site BLASTI.|Subscription and payment are not available in this version — use the BLASTI web app, desktop app, or the APK from the BLASTI website.',
+  playPaymentsNote: 'الاشتراك والدفع غير متاحين في هذه النسخة.|L\u2019abonnement et le paiement ne sont pas disponibles dans cette version.|Subscription and payment are not available in this version.',
 
   // ─── 0.6.171 — dedicated public legal pages (#/legal/privacy, #/legal/terms) ──
   publicLegalPageBackHome: 'العودة إلى الرئيسية|Retour à l\u2019accueil|Back to home',

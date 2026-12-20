@@ -385,6 +385,13 @@ CREATE TABLE "ServiceDurationStats" (
     "updatedAt" DATETIME NOT NULL
 );
 
+-- E12 fix (0.7.10) — race-free learner rows: ONE row per
+-- (agency, service, COALESCE(staffId,'')). The COALESCE expression index
+-- makes NULL-staffId service-level rows conflict too (SQLite treats NULLs
+-- as distinct in plain unique indexes), so the recorder's ON CONFLICT
+-- upsert can never double-create.
+CREATE UNIQUE INDEX IF NOT EXISTS "ServiceDurationStats_unique_key" ON "ServiceDurationStats"("agencyId", "serviceId", COALESCE("staffId", ''));
+
 -- CreateTable
 CREATE TABLE "QueueSettings" (
     "id" TEXT NOT NULL PRIMARY KEY,

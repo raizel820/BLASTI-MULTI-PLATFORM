@@ -835,7 +835,12 @@ model ServiceDurationStats {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
-  @@index([agencyId, serviceId, staffId])
+  // E12 fix — replaces the non-unique index: concurrent completions of the
+  // same (agency, service, staff) row used to double-create it (findFirst →
+  // both create). nullsNotDistinct (PG15+, embedded PG is 18) makes the
+  // NULL-staffId service-level rows conflict too, so the recorder's upsert is
+  // race-free end to end.
+  @@unique([agencyId, serviceId, staffId])
 }
 
 model Reservation {

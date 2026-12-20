@@ -25,6 +25,16 @@ import {
   type SlotStat,
 } from '@blasti/eta-core'
 
+/**
+ * E13 — engine-clock minute-of-day (Africa/Algiers is UTC+1 year-round, no
+ * DST, so a fixed +60min epoch shift is exact). Slot learning must never
+ * depend on the host timezone.
+ */
+function minuteOfDayAlgiers(now: Date): number {
+  const shifted = new Date(now.getTime() + 60 * 60 * 1000)
+  return shifted.getUTCHours() * 60 + shifted.getUTCMinutes()
+}
+
 function parseSnapshot(row: {
   ewmaMeanMinutes: number
   logMean: number
@@ -79,7 +89,9 @@ export async function recordServiceCompletion(params: {
       const snapshot = existing ? parseSnapshot(existing) : EMPTY_DURATION_STATS
 
       // recordObservation (eta-core) applies the MAD gate + EWMA updates.
-      const next = recordObservation(snapshot, durationMinutes, observedAt)
+      // E13: the engine-clock minute-of-day rides along so the slot learning
+      // is host-timezone-independent.
+      const next = recordObservation(snapshot, durationMinutes, observedAt, {}, minuteOfDayAlgiers(observedAt))
 
       const payload = {
         ewmaMeanMinutes: next.ewmaMeanMinutes,
@@ -90,10 +102,42 @@ export async function recordServiceCompletion(params: {
         ringBuffer: JSON.stringify(next.ringBuffer),
         slotStats: JSON.stringify(next.slotStats),
       }
-      if (existing) {
-        await db.serviceDurationStats.update({ where: { id: existing.id }, data: payload })
-      } else {
-        await db.serviceDurationStats.create({ data: { agencyId, serviceId, staffId: tier.staffId, ...payload } })
+      // E12 fix — atomic upsert against the compound unique key for the
+      // staff tier. The service-level tier (staffId NULL) rides the
+      // serialized find-first path because Prisma compound-unique wheres
+      // require non-null members; the DB-side NULLS NOT DISTINCT unique
+      // index (migration 20260101000000_eta_e12_sds_unique) closes the
+      // residual concurrent-create race for that tier.
+      try {
+        if (tier.staffId) {
+          await db.serviceDurationStats.upsert({
+            where: {
+              agencyId_serviceId_staffId: { agencyId, serviceId, staffId: tier.staffId },
+            },
+            update: payload,
+            create: { agencyId, serviceId, staffId: tier.staffId, ...payload },
+          })
+        } else {
+          const current = await db.serviceDurationStats.findFirst({
+            where: { agencyId, serviceId, staffId: null },
+          })
+          if (current) {
+            await db.serviceDurationStats.update({ where: { id: current.id }, data: payload })
+          } else {
+            await db.serviceDurationStats.create({ data: { agencyId, serviceId, staffId: null, ...payload } })
+          }
+        }
+      } catch {
+        // Defensive fallback (e.g. a pre-migration DB without the unique
+        // key): the old serialized path — still safe, just not atomic.
+        const current = await db.serviceDurationStats.findFirst({
+          where: { agencyId, serviceId, staffId: tier.staffId },
+        })
+        if (current) {
+          await db.serviceDurationStats.update({ where: { id: current.id }, data: payload })
+        } else {
+          await db.serviceDurationStats.create({ data: { agencyId, serviceId, staffId: tier.staffId, ...payload } })
+        }
       }
     }
   } catch (error) {
@@ -118,6 +162,28 @@ export async function loadServiceStats(
   }
 }
 
+/**
+ * E11 — batch variant: ONE findMany for every requested service instead of
+ * one query per service (the old loop cost ~N round trips per recompute).
+ */
+export async function loadServiceStatsBatch(
+  agencyId: string,
+  serviceIds: string[],
+): Promise<Record<string, DurationStatsSnapshot>> {
+  if (serviceIds.length === 0) return {}
+  const out: Record<string, DurationStatsSnapshot> = {}
+  try {
+    const rows = await db.serviceDurationStats.findMany({
+      where: { agencyId, serviceId: { in: serviceIds }, staffId: null },
+    })
+    for (const row of rows) {
+      const snap = parseSnapshot(row)
+      if (snap.sampleCount > 0) out[row.serviceId] = snap
+    }
+  } catch { /* cold */ }
+  return out
+}
+
 /** Load every staff sub-tier snapshot for one service. */
 export async function loadStaffStats(
   agencyId: string,
@@ -132,6 +198,29 @@ export async function loadStaffStats(
     for (const row of rows) {
       if (!row.staffId) continue
       out[`${serviceId}:${row.staffId}`] = parseSnapshot(row)
+    }
+  } catch { /* cold */ }
+  return out
+}
+
+/**
+ * E11 — batch variant: ONE findMany for ALL requested services instead of
+ * up to 30 sequential queries per recompute.
+ */
+export async function loadStaffStatsBatch(
+  agencyId: string,
+  serviceIds: string[],
+): Promise<Record<string, DurationStatsSnapshot>> {
+  if (serviceIds.length === 0) return {}
+  const out: Record<string, DurationStatsSnapshot> = {}
+  try {
+    const rows = await db.serviceDurationStats.findMany({
+      where: { agencyId, serviceId: { in: serviceIds }, staffId: { not: null } },
+      take: 500,
+    })
+    for (const row of rows) {
+      if (!row.staffId) continue
+      out[`${row.serviceId}:${row.staffId}`] = parseSnapshot(row)
     }
   } catch { /* cold */ }
   return out
