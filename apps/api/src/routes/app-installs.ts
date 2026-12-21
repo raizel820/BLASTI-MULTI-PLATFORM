@@ -53,6 +53,11 @@ const heartbeatSchema = z.object({
   platform: z.enum(PLATFORMS),
   fingerprint: z.string().min(8).max(128),
   version: z.string().min(1).max(50),
+  // 0.7.14 — optional identity refresh so devices that never re-register
+  // (or pre-0.7.14 rows with generic labels) still update model/os fields.
+  label: z.string().max(200).nullish(),
+  osName: z.string().max(100).nullish(),
+  osVersion: z.string().max(100).nullish(),
 })
 
 const createPushSchema = z.object({
@@ -260,7 +265,7 @@ app.post('/heartbeat', async (c) => {
     if (!parsed.success) {
       return c.json({ success: false, error: 'Invalid input', details: parsed.error.issues }, 400)
     }
-    const { platform, fingerprint, version } = parsed.data
+    const { platform, fingerprint, version, label, osName, osVersion } = parsed.data
 
     const existing = await db.appDevice.findUnique({
       where: { platform_fingerprint: { platform, fingerprint } },
@@ -273,6 +278,9 @@ app.post('/heartbeat', async (c) => {
         fingerprint,
         deviceId: `hb-${fingerprint.slice(0, 16)}`,
         version,
+        label: label ?? null,
+        osName: osName ?? null,
+        osVersion: osVersion ?? null,
       })
       const update = await buildUpdatePayload(platform, version, device.id)
       return c.json({ success: true, event, update })
@@ -283,9 +291,9 @@ app.post('/heartbeat', async (c) => {
       fingerprint,
       deviceId: existing.deviceId,
       version,
-      label: existing.label,
-      osName: existing.osName,
-      osVersion: existing.osVersion,
+      label: label ?? existing.label,
+      osName: osName ?? existing.osName,
+      osVersion: osVersion ?? existing.osVersion,
     })
     const update = await buildUpdatePayload(platform, version, device.id)
     return c.json({ success: true, event, update })

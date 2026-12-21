@@ -18,7 +18,8 @@ import { createSessionToken, getSessionUser, requireAuth, AuthError, REMEMBER_ME
 import { verifyPassword, hashPassword } from '../lib/password'
 import crypto from 'crypto'
 import { getConnInfo } from '@hono/node-server/conninfo'
-import { validateBody, loginSchema, registerSchema, forgotPasswordSchema, resetPasswordSchema } from '../lib/validations'
+import { validateBody, loginSchema, registerSchema, registerSchemaPdp, forgotPasswordSchema, resetPasswordSchema } from '../lib/validations'
+import type { z } from 'zod'
 // UID-0.6.14 — immutable per-user identifier ({TYPE}-{WILAYA}-{SEQ}).
 import { assignUidToUser } from '../lib/uid-generator'
 // Task 5-a (0.6.120) — proof-of-consent ledger (Law 18-07): every created
@@ -566,7 +567,18 @@ app.post('/register', async (c) => {
     } catch {
       return c.json({ success: false, error: 'Invalid JSON body' }, 400)
     }
-    const validation = validateBody(registerSchema, body)
+
+    // 0.7.12 FIX (P0) — the register contract is MODE-AWARE. Under the PDP
+    // mode a signup carries NO personal data, but the strict schema REQUIRES
+    // fullName/email/phone — a minimal PDP payload could never pass
+    // validation (400 "A valid email address is required" BEFORE the mode
+    // logic ever ran). Probe the mode from the RAW body first (the same
+    // role gate as below), then pick the schema: PDP → registerSchemaPdp
+    // (personal fields optional, values discarded), normal → registerSchema
+    // (unchanged strict contract).
+    const rawRole = (body as { role?: string } | null)?.role
+    const pdpActive = (rawRole === 'CUSTOMER' || rawRole === 'AGENCY_OWNER') && await isPdpModeEnabled()
+    const validation = validateBody(pdpActive ? registerSchemaPdp : registerSchema, body)
     if (validation.error) {
       return c.json(
         {
@@ -577,6 +589,12 @@ app.post('/register', async (c) => {
         validation.error.status,
       )
     }
+    // The schema CHOICE above guarantees the strict contract for non-PDP
+    // signups (fullName/email/phone REQUIRED); registerSchemaPdp relaxes
+    // exactly those three, and every downstream access is guarded by
+    // pdpActive / pdpCustomer / pdpOwner. One cast keeps the rest of the
+    // handler on the strict (non-PDP) types.
+    const regData = validation.data as z.infer<typeof registerSchema>
 
     // Validation passed — NOW the request is a real signup attempt: charge
     // the strict auth bucket before any DB write / OTP dispatch.
@@ -586,7 +604,7 @@ app.post('/register', async (c) => {
     // accepts SUPER_ADMIN, but refuse it HERE too in case a future schema
     // drift ever re-adds it. The only supported way to create a platform
     // admin is the DB seed (packages/db/prisma/seed.ts).
-    if ((validation.data as { role?: string }).role === 'SUPER_ADMIN') {
+    if ((regData.role as string) === 'SUPER_ADMIN') {
       return c.json({ success: false, error: 'Invalid role' }, 403)
     }
 
@@ -599,11 +617,9 @@ app.post('/register', async (c) => {
     //     name/email/phone is collected, no OTP channel exists.
     //   · The real name must never be usable as the username (server-side
     //     rule, not a UI courtesy).
-    const pdpRole = (validation.data as { role?: string }).role
-    const pdpActive = (pdpRole === 'CUSTOMER' || pdpRole === 'AGENCY_OWNER') && await isPdpModeEnabled()
     if (pdpActive) {
-      const pdpUsername = String((validation.data as { username?: string }).username || '').trim()
-      const suppliedName = String((validation.data as { fullName?: string }).fullName || '').trim()
+      const pdpUsername = String(regData.username || '').trim()
+      const suppliedName = String(regData.fullName || '').trim()
       const looksLikeRealName = /^[\p{L}]+[\s.]+[\p{L}]+/u.test(pdpUsername)
         || (suppliedName.length > 2 && pdpUsername.toLowerCase() === suppliedName.toLowerCase())
       if (looksLikeRealName) {
@@ -614,23 +630,37 @@ app.post('/register', async (c) => {
         }, 400)
       }
     }
-    const pdpCustomer = pdpActive && pdpRole === 'CUSTOMER'
-    const pdpOwner = pdpActive && pdpRole === 'AGENCY_OWNER'
+    // 0.7.12 — pdpCustomer/pdpOwner no longer branch anything here: under
+    // the mode BOTH roles store the owner-chosen username as the account
+    // identity and store NO personal contact data (see the create call).
 
-    const { username, fullName, password, email, phoneNumber, role, agencyCode } = validation.data
+    const { username, fullName, password, email, phoneNumber, role, agencyCode } = regData
+    // 0.7.12 FIX (P0) — normalizedEmail was declared INSIDE the !pdpActive
+    // uniqueness block below while the staged-creation path kept referencing
+    // it: EVERY normal-mode signup died with 500 "normalizedEmail is not
+    // defined". Declared at function scope now; under the PDP mode the raw
+    // email may be absent (the value is never stored there), hence the
+    // '' fallback.
+    const normalizedEmail = (email || '').trim().toLowerCase()
     // Task 5 — optional Algeria address (register form location selectors).
     // wilaya arrives as the canonical two-digit code (schema regex enforced);
     // padStart is defense in depth for unpadded '1'..'9' style clients. An
     // invalid/empty commune is dropped rather than stored.
-    const registerWilaya = validation.data.wilaya
-      ? (validation.data.wilaya.padStart(2, '0').match(/^(0[1-9]|[1-5][0-8])$/) ? validation.data.wilaya.padStart(2, '0') : undefined)
+    const registerWilaya = regData.wilaya
+      ? (regData.wilaya.padStart(2, '0').match(/^(0[1-9]|[1-5][0-8])$/) ? regData.wilaya.padStart(2, '0') : undefined)
       : undefined
-    const registerCommune = validation.data.commune?.trim() || undefined
+    const registerCommune = regData.commune?.trim() || undefined
     // Task 2-c — normalize on write: the avatar is stored as the canonical
     // RELATIVE /api/upload/file/... path (desktop-local absolute URLs and
     // request-origin absolute URLs are stripped to their path), so it stays
     // reachable from every device once the file-sync push delivers the blob.
-    const avatarUrl = normalizeRecordFileUrls({ avatarUrl: validation.data.avatarUrl }).avatarUrl
+    // 0.7.13 PDP HARDENING — a profile photo IS personal data (Law 18-07):
+    // under the mode the value is DISCARDED HERE, at the single normalization
+    // point, so neither the immediate-create row nor the staged pending row
+    // can ever persist it — even when a legacy/modified client still sends
+    // one (the mode is server-enforced, never merely UI-hidden). The web and
+    // mobile forms already omit the field under the mode (both roles).
+    const avatarUrl = pdpActive ? undefined : normalizeRecordFileUrls({ avatarUrl: regData.avatarUrl }).avatarUrl
 
     // 0.6.54 — resolve the staged-registration continuation token FIRST: a
     // user who went BACK from the OTP step to fix a typo (wrong email/phone)
@@ -638,8 +668,8 @@ app.post('/register', async (c) => {
     // collide with the uniqueness checks below.
     const normalizedUsername = username.trim()
     let ownPendingId: string | null = null
-    if (validation.data.pendingToken) {
-      const pendingId = await verifyPendingRegistrationToken(validation.data.pendingToken)
+    if (regData.pendingToken) {
+      const pendingId = await verifyPendingRegistrationToken(regData.pendingToken)
       if (pendingId) {
         const ownPending = await db.pendingRegistration.findUnique({
           where: { id: pendingId },
@@ -722,7 +752,6 @@ app.post('/register', async (c) => {
     // no email is collected (or stored) at all — the uniqueness machinery
     // below cannot run on a null identifier.
     if (!pdpActive) {
-    const normalizedEmail = email.trim().toLowerCase()
     const existingEmail = await db.user.findUnique({
       where: { email: normalizedEmail },
     })
@@ -797,7 +826,7 @@ app.post('/register', async (c) => {
 
     // Task 31-A: SUPER_ADMIN accounts are created pre-verified — they skip
     // the email/phone OTP flow entirely (see the early return below).
-    const isSuperAdmin = role === 'SUPER_ADMIN'
+    const isSuperAdmin = (role as string) === 'SUPER_ADMIN'
     // 0.6.54 — platform verification mode 'none' mandates NO OTP: the account
     // is created immediately. (Previously this mode returned
     // requiresVerification with zero codes issued — an unsignable dead end.)
@@ -818,10 +847,14 @@ app.post('/register', async (c) => {
       const user = await db.user.create({
         data: {
           username: normalizedUsername,
-          // 0.7.00 PDP — non-identifying placeholders only: customers get a
-          // neutral label; agency owners carry their COMMERCIAL handle (the
-          // username) — no natural-person name is stored.
-          fullName: pdpCustomer ? 'Customer' : pdpOwner ? normalizedUsername : fullName,
+          // 0.7.00 PDP — no natural-person name is stored under the mode.
+          // 0.7.12 FIX — the account identity is the OWNER-CHOSEN username
+          // (unique, real-name likeness rejected above, non-identifying by
+          // the mode's own rule). The old `fullName: 'Customer'` placeholder
+          // leaked a constant into every surface that renders
+          // fullName || username — ALL PDP accounts displayed "Customer"
+          // instead of the username their owner picked at signup.
+          fullName: pdpActive ? normalizedUsername : fullName,
           passwordHash,
           // 0.7.00 PDP — no personal email / phone collected at all.
           email: pdpActive ? null : normalizedEmail,

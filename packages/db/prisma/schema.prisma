@@ -2314,9 +2314,13 @@ model DelayedJob {
 /// Desktop pulls changes with sequence > lastPulledSequence (monotonic cursor).
 model SyncChange {
   id          String   @id @default(cuid())
-  /// Monotonic PER-AGENCY sequence, assigned application-side inside the
-  /// recording transaction (SQLite Prisma cannot autoincrement non-id fields).
-  /// The desktop's pull cursor is (agencyId, sequence).
+  /// 0.7.11 — س1-12 (audit doc fix): this is a GLOBAL monotonic sequence
+  /// (one Postgres sequence `sync_change_seq` shared by every agency), NOT
+  /// per-agency. It is assigned application-side inside the recording
+  /// transaction (SQLite Prisma cannot autoincrement non-id fields). The
+  /// desktop's pull cursor is still scoped (agencyId, sequence): each agency
+  /// consumes a sparse but strictly increasing subsequence, which is all the
+  /// pull contract needs.
   sequence    Int      @unique
   agencyId    String
   /// Prisma model name (e.g. "Reservation")

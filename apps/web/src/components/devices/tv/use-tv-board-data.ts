@@ -109,6 +109,11 @@ export type TvScreenLayout = 'TV_CLASSIC' | 'TV_COUNTERS' | 'TV_FOCUS' | 'TV_MIN
 
 const POLL_INTERVAL_MS = 5_000;
 const FRESH_WINDOW_MS = 15_000;
+// 0.7.11 — س3-08 (audit): failed polls now back off exponentially
+// (5s → 15s → 30s → 60s cap). Ten screens hammering a stopped master used to
+// produce 120 futile requests/minute; the first SUCCESS snaps the interval
+// straight back to 5s so a recovered master is followed immediately.
+const POLL_BACKOFF_STEPS_MS = [5_000, 15_000, 30_000, 60_000];
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -558,8 +563,8 @@ export function useTvBoardData({ agencyId: agencyIdProp, discoverLan = true, reg
   }, [deviceToken, startDeviceHeartbeat, fetchDeviceConfig, registerEnabled]);
 
   // ─── Queue-status polling ────────────────────────────────────────────────
-  const fetchStatus = useCallback(async () => {
-    if (!agencyId) return;
+  const fetchStatus = useCallback(async (): Promise<boolean> => {
+    if (!agencyId) return false;
     try {
       const headers: Record<string, string> = {};
       if (deviceToken) headers['Authorization'] = `Bearer ${deviceToken}`;
@@ -581,11 +586,14 @@ export function useTvBoardData({ agencyId: agencyIdProp, discoverLan = true, reg
         setStatus(data);
         setLastSuccessAt(Date.now());
         setFetchFailed(false);
+        return true;
       } else {
         setFetchFailed(true);
+        return false;
       }
     } catch {
       setFetchFailed(true);
+      return false;
     } finally {
       setLoading(false);
     }
@@ -594,8 +602,34 @@ export function useTvBoardData({ agencyId: agencyIdProp, discoverLan = true, reg
   useEffect(() => {
     if (!agencyId) return;
     fetchStatus();
-    const interval = setInterval(fetchStatus, POLL_INTERVAL_MS);
-    return () => clearInterval(interval);
+    // 0.7.11 — س3-08 (audit): self-scheduling poll chain with failure
+    // backoff. A fixed 5s interval kept a stopped master under a constant
+    // request storm and left the board on stale data without a full refresh
+    // after recovery; the chain backs off on failures and snaps back to the
+    // normal cadence on the first success.
+    let cancelled = false;
+    let backoffStep = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleNext = (delayMs: number) => {
+      if (cancelled) return;
+      timer = setTimeout(run, delayMs);
+    };
+    const run = async () => {
+      if (cancelled) return;
+      const ok = await fetchStatus();
+      if (ok) {
+        backoffStep = 0;
+        scheduleNext(POLL_INTERVAL_MS);
+      } else {
+        backoffStep = Math.min(backoffStep + 1, POLL_BACKOFF_STEPS_MS.length - 1);
+        scheduleNext(POLL_BACKOFF_STEPS_MS[backoffStep]);
+      }
+    };
+    run();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
   }, [agencyId, fetchStatus]);
 
   // ─── Realtime room joins + subscriptions ─────────────────────────────────

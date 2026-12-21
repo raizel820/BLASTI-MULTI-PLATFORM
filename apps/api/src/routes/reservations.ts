@@ -34,6 +34,10 @@ import {
   queueNoShowCopy,
   queueServingCopy,
   queueTimeToggleCopy,
+  queueJoinedCopy,
+  reclaimSuccessCopy,
+  queuePostponedCopy,
+  missedTurnRealtimeCopy,
 } from '../lib/notification-copy'
 
 const app = new Hono()
@@ -299,12 +303,14 @@ app.post('/', async (c) => {
       }
 
       const dateLabel = targetDate ? ` (${targetDate})` : ''
+      // 0.7.14 — trilingual copy (ar|fr|en) replaces the hardcoded English.
+      const joinedCopy = queueJoinedCopy(agency.name, service.name, displayNumber, dateLabel, estimatedWait)
       const notif = await tx.notification.create({
         data: {
           userId,
           type: 'QUEUE_JOINED',
-          title: 'Reservation Confirmed',
-          message: `Your ticket ${displayNumber} for ${agency.name} - ${service.name}${dateLabel}. Estimated wait: ${estimatedWait} minutes.`,
+          title: joinedCopy.title,
+          message: joinedCopy.message,
         },
       })
       await recordSyncChange({ tx, agencyId, model: 'Notification', recordId: notif.id, operation: 'create' })
@@ -328,7 +334,7 @@ app.post('/', async (c) => {
     emitQueueEvent('queue:joined', agencyId, { reservationId: reservation.id, displayNumber: reservation.displayNumber, userId, serviceId: resolvedServiceId, estimatedWait })
     emitKioskEvent(agencyId, { action: 'app-join', displayNumber: reservation.displayNumber, serviceId: resolvedServiceId })
     emitReservationEvent('reservation:created', agencyId, userId, { reservationId: reservation.id, displayNumber: reservation.displayNumber, serviceId: resolvedServiceId, estimatedWait })
-    emitNotificationEvent('notification:new', userId, { type: 'QUEUE_JOINED', title: 'Reservation Confirmed', message: `Your ticket ${reservation.displayNumber} for ${agency.name} - ${service.name}. Estimated wait: ${estimatedWait} minutes.` })
+    emitNotificationEvent('notification:new', userId, { type: 'QUEUE_JOINED', ...queueJoinedCopy(agency.name, service.name, reservation.displayNumber, '', estimatedWait) })
 
     // Task 4-a — customer online booking → queue event stream.
     appendQueueEvent({
@@ -652,12 +658,14 @@ app.post('/reclaim', async (c) => {
       await recordSyncChange({ tx, agencyId: reservation.agencyId, model: 'Reservation', recordId: reservation.id, operation: 'update' })
 
       if (reservation.userId) {
+        // 0.7.14 — trilingual copy (ar|fr|en).
+        const reclaimCopy = reclaimSuccessCopy(reservation.displayNumber, agencyName, newStatus === 'WAITING')
         const notif = await tx.notification.create({
           data: {
             userId: reservation.userId,
             type: 'RECLAIM_SUCCESS',
-            title: 'Position Reclaimed',
-            message: `Your ticket ${reservation.displayNumber} at ${agencyName} has been reclaimed. ${newStatus === 'WAITING' ? 'You have been placed back in the queue.' : 'You are now being served. Please proceed to the counter.'}`,
+            title: reclaimCopy.title,
+            message: reclaimCopy.message,
           },
         })
         await recordSyncChange({ tx, agencyId: reservation.agencyId, model: 'Notification', recordId: notif.id, operation: 'create' })
@@ -1114,12 +1122,14 @@ app.post('/:id/postpone', async (c) => {
       await recordSyncChange({ tx, agencyId: reservation.agencyId, model: 'Reservation', recordId: result.id, operation: 'update' })
 
       if (reservation.userId) {
+        // 0.7.14 — trilingual copy (ar|fr|en).
+        const postponedCopy = queuePostponedCopy(positions, newDisplayNumber)
         const notif = await tx.notification.create({
           data: {
             userId: reservation.userId,
             type: 'QUEUE_POSTPONED',
-            title: 'Turn Postponed',
-            message: `Your reservation has been postponed by ${positions} position(s). New queue number: ${newDisplayNumber}`,
+            title: postponedCopy.title,
+            message: postponedCopy.message,
           },
         })
         await recordSyncChange({ tx, agencyId: reservation.agencyId, model: 'Notification', recordId: notif.id, operation: 'create' })
@@ -1422,8 +1432,10 @@ app.post('/:id/cancel', async (c) => {
       await recordSyncChange({ tx, agencyId: reservation.agencyId, model: 'Reservation', recordId: id, operation: 'update' })
 
       if (reservation.userId) {
+        // 0.7.14 — trilingual copy (ar|fr|en) via the shared builder.
+        const cancelCopy = queueCancelledSelfCopy(reservation.displayNumber)
         const notif = await tx.notification.create({
-          data: { userId: reservation.userId, type: 'RESERVATION_CANCELLED', title: 'Reservation Cancelled', message: `Your reservation ${reservation.displayNumber} has been cancelled.` },
+          data: { userId: reservation.userId, type: 'RESERVATION_CANCELLED', title: cancelCopy.title, message: cancelCopy.message },
         })
         await recordSyncChange({ tx, agencyId: reservation.agencyId, model: 'Notification', recordId: notif.id, operation: 'create' })
       }
@@ -1613,7 +1625,8 @@ app.put('/:id/status', async (c) => {
         : null
       emitNotificationEvent('notification:your-turn', reservation.userId, { ticketNumber: reservation.displayNumber, agencyName: reservation.agency.name, userId: reservation.userId, reservationId: id, serviceName: reservation.service.name, counterId: calledCounterPayload?.id ?? null, counterName: calledCounterPayload?.name ?? null, counter: calledCounterPayload })
     } else if (reservation.userId && status === 'NO_SHOW') {
-      emitNotificationEvent('notification:new', reservation.userId, { message: `You missed your turn for ticket ${reservation.displayNumber}` })
+      const missedCopy = missedTurnRealtimeCopy(reservation.displayNumber)
+      emitNotificationEvent('notification:new', reservation.userId, { title: missedCopy.title, message: missedCopy.message })
     }
 
     if (['CALLED', 'COMPLETED', 'NO_SHOW', 'CANCELLED'].includes(status)) {

@@ -845,10 +845,13 @@ function pingHost(ip, timeoutMs = PING_TIMEOUT_MS) {
       // macOS: -W is milliseconds
       args = ['-c', '1', '-W', String(timeoutMs), ip]
     } else {
-      // Linux: -W is seconds (round up)
+      // Linux: -W is seconds. 0.7.11 — س3-10 (audit): the kill budget must
+      // cover the ping's own window (see scanner.ts fix — hosts answering in
+      // 0.9–1.0s were killed one step before their reply landed).
       args = ['-c', '1', '-W', String(Math.max(1, Math.ceil(timeoutMs / 1000))), ip]
     }
-    const child = spawn('ping', args, { timeout: timeoutMs + 500 })
+    const pingBudgetMs = Math.max(1500, Math.ceil(timeoutMs / 1000) * 1000 + 700)
+    const child = spawn('ping', args, { timeout: pingBudgetMs })
     let settled = false
     let stdout = ''
     try { child.stdout?.on('data', (d) => { stdout += String(d) }) } catch { /* ignore */ }
@@ -868,7 +871,7 @@ function pingHost(ip, timeoutMs = PING_TIMEOUT_MS) {
     child.on('error', () => done(false))
     child.on('close', (code) => done(code === 0))
     // Hard timeout in case ping itself hangs
-    setTimeout(() => done(false), timeoutMs + 800)
+    setTimeout(() => done(false), pingBudgetMs + 300)
   })
 }
 
@@ -1695,6 +1698,22 @@ function startBlastiMdnsAdvertiser(identity = {}) {
     })
     sock.bind(MDNS_PORT, () => {
       try { sock.setBroadcast(true) } catch { /* ignore */ }
+      // 0.7.11 — س3-12 (audit): join the multicast group on every IPv4
+      // interface — a bound-but-non-member socket never receives MULTICAST
+      // queries, so the responder answered only unicast probes made during
+      // its own scan (mDNS discovery of BLASTI instances was effectively
+      // dead). Cloud parity with the scanner.ts fix.
+      try {
+        const ifaces = os.networkInterfaces()
+        for (const list of Object.values(ifaces)) {
+          for (const iface of list || []) {
+            if (iface && iface.family === 'IPv4' && !iface.internal) {
+              try { sock.addMembership(MDNS_ADDR, iface.address) } catch { /* iface may not support IGMP */ }
+            }
+          }
+        }
+        try { sock.addMembership(MDNS_ADDR) } catch { /* ignore */ }
+      } catch { /* membership is best-effort — unicast probes still work */ }
     })
     blastiMdnsSocket = sock
     return true

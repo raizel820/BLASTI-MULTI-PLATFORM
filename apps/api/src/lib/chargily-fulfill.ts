@@ -26,7 +26,7 @@ import { db } from '@blasti/db'
 import { recordSyncChange, resolveAgencyIdForUser } from './sync-helpers'
 import { ensureInvoiceForTransaction, ensureInvoiceForSmsPurchase } from './billing-invoices'
 import { appendTxEvent } from './tx-log'
-import { smsPurchaseConfirmedCopy, smsPurchaseFailedCopy } from './notification-copy'
+import { smsPurchaseConfirmedCopy, smsPurchaseFailedCopy, paymentOutcomeCopy } from './notification-copy'
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -164,20 +164,8 @@ async function createTransactionSettlementNotification(params: {
   const planLabel = plan || (isHardware ? 'Hardware' : 'Subscription')
   const amountLabel = `${amount} DA`
 
-  const title = paid
-    ? 'Paiement confirmé — Payment confirmed'
-    : 'Paiement échoué — Payment failed'
-  const message = paid
-    ? isHardware
-      ? `Paiement de ${amountLabel} confirmé pour votre commande d'équipement (${planLabel}). / ` +
-        `Your payment of ${amountLabel} for your hardware order (${planLabel}) was confirmed.`
-      : `Paiement de ${amountLabel} confirmé (plan ${planLabel}) — votre abonnement est désormais actif. / ` +
-        `Your payment of ${amountLabel} for the ${planLabel} plan was confirmed and your subscription is now active.`
-    : isHardware
-      ? `Votre paiement de ${amountLabel} (commande d'équipement) n'a pas abouti — aucun montant n'a été débité. / ` +
-        `Your hardware payment of ${amountLabel} did not complete — no amount was charged.`
-      : `Votre paiement de ${amountLabel} (plan ${planLabel}) n'a pas abouti — aucun montant n'a été débité. / ` +
-        `Your payment of ${amountLabel} for the ${planLabel} plan did not complete — no amount was charged.`
+  // 0.7.14 — trilingual copy (ar|fr|en) replaces the old FR/EN-only strings.
+  const { title, message } = paymentOutcomeCopy(paid, isHardware, amountLabel, planLabel)
 
   await db.$transaction(async (tx) => {
     const notif = await tx.notification.create({

@@ -314,7 +314,11 @@ function findJoinRequest(deviceId) {
 // ─── Device tokens (user answer 3: per-device tokens) ────────────────────────
 
 function deviceHmac(payload) {
-  return createHmac('sha256', state.secret || 'blasti-lan-dev').update(payload).digest('hex')
+  // 0.7.11 — س3-14 (audit): the pre-init fallback used to be the hardcoded
+  // 'blasti-lan-dev'. `init()` persists a random secret first; before that
+  // we fall back to the per-installation random secret (never a constant
+  // shipped in the public source).
+  return createHmac('sha256', state.secret || require('./install-secrets').loadOrCreateInstallSecret()).update(payload).digest('hex')
 }
 
 function mintDeviceToken(deviceId) {

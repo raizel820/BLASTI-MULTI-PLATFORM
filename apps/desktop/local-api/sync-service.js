@@ -2005,7 +2005,13 @@ async function _applyPullChanges(db, cloudChanges, pageCtx) {
             // and Prisma's SQLite TEXT datetime format).
             var cloudMs = _recordTimeMs(local.updatedAt);
             var localMs = _recordTimeMs(existing.updatedAt);
-            if (cloudMs >= localMs) {
+            // 0.7.11 — س1-07 (audit): a TIE (cloudMs === localMs) used to
+            // resolve for the CLOUD (>=), pointlessly overwriting a local row
+            // whose offline push is still parked in the outbox. On an exact
+            // tie the LOCAL row is now kept — the parked mutation keeps its
+            // chance to land, and an identical-timestamp overwrite that adds
+            // nothing is avoided.
+            if (cloudMs > localMs) {
               // Task 46: exclude fallback-fabricated values from the UPDATE —
               // they are create-only (a drifted payload must never reset the
               // user's real category/customCode already stored locally).
@@ -2319,6 +2325,18 @@ async function _replayPendingMutations() {
           var pushJson = await response.json().catch(function() { return null; });
           var pushResult = pushJson && Array.isArray(pushJson.results) ? pushJson.results[0] : null;
           var pushStatus = pushResult && pushResult.status;
+          // ── 0.7.11 — س1-04 (audit): a legal push whose response body is
+          // missing / unexpected (non-JSON, or an EMPTY results array) used
+          // to fall through to the failure branch below and be classified
+          // 400 → permanent_failed. An offline edit could be silently lost
+          // even though the cloud may have applied it. An UNVERIFIABLE
+          // response is now a RETRYABLE transient (503) — the next cycle
+          // re-pushes; the duplicate guard makes that idempotent. ──
+          if (pushStatus === undefined) {
+            await _markMutationFailed(mutation.id, 'SYNC_PUSH unverifiable response (empty results) — retrying', 503);
+            failed++;
+            continue;
+          }
           if (pushStatus === 'applied' || pushStatus === 'duplicate') {
             await _markMutationCompleted(mutation.id);
             succeeded++;
@@ -2669,6 +2687,13 @@ function _setupSocket() {
         _lastPingAt = Date.now();
         console.log('[SyncService] Realtime socket connected:', _socketId);
         if (agencyId) _socket.emit('join:agency', agencyId);
+        // 0.7.11 — س2-15 (audit): the cloud broadcasts ORPHAN-device
+        // invalidation (delete of an unpaired row) into the literal 'system'
+        // room — the relay used to listen ONLY to the agency room, so the
+        // historic "deleted the orphan, the desktop kept it forever" gap
+        // stayed open until the next tombstone pull. Joining 'system' brings
+        // those events to the local relay instantly.
+        _socket.emit('join:room', 'system');
         // The socket connect is the STRONGEST cloud-reachability signal there
         // is: if the workspace is still NOT_INITIALIZED, wake the initializer
         // immediately (P0 deadlock breaker — no more waiting for a screen).
@@ -2790,6 +2815,50 @@ function _startWatchdog() {
 
 function _stopWatchdog() {
   if (_watchdogIntervalId) { clearInterval(_watchdogIntervalId); _watchdogIntervalId = null; }
+}
+
+// ─── 0.7.11 — س1-08 (audit): REAL connectivity-restored recovery ────────────
+// The historic `process.on('online')` listener never fired in the Electron
+// main process (worker_threads-only event), so coming back online after an
+// outage always waited for the next periodic cycle. This monitor polls the
+// cached reachability verdict every 15s and, on a false→true transition,
+// fires the same recovery the dead listener promised: immediate replay+pull,
+// then the record-level reconciliation push.
+var _connectivityIntervalId = null;
+var _connectivityLastOnline = null;
+var CONNECTIVITY_MONITOR_MS = 15_000;
+
+function _startConnectivityMonitor() {
+  if (_connectivityIntervalId) return;
+  _connectivityLastOnline = null;
+  _connectivityIntervalId = setInterval(function() {
+    try {
+      if (!_isStarted || !_authToken) return;
+      _isOnline().then(function (verdict) {
+        // Transition detection: OFFLINE (or unknown-at-startup) → ONLINE.
+        if (verdict === true && _connectivityLastOnline === false) {
+          console.log('[SyncService] Connectivity restored — triggering immediate replay+pull');
+          _incrementalPullCycle('connectivity-restored').catch(function(err) {
+            console.error('[SyncService] Connectivity-restored sync error:', err.message);
+          });
+          // After an offline period, also run the record-level reconciliation
+          // push (safety net for anything that missed the outbox).
+          setTimeout(function() {
+            reconcileRecords().catch(function(err) {
+              console.error('[SyncService] Post-restoration reconcile error:', err.message);
+            });
+          }, 5000);
+        }
+        _connectivityLastOnline = verdict;
+      }).catch(function () { /* probe never rejects — defensive */ });
+    } catch (e) {
+      console.warn('[SyncService] Connectivity monitor error (non-fatal):', e.message);
+    }
+  }, CONNECTIVITY_MONITOR_MS);
+}
+
+function _stopConnectivityMonitor() {
+  if (_connectivityIntervalId) { clearInterval(_connectivityIntervalId); _connectivityIntervalId = null; }
 }
 
 // ─── Sync Cycles ──────────────────────────────────────────────────────────────
@@ -3191,22 +3260,15 @@ async function startSync(config) {
 
   _scheduleNextFullReconcile();
 
-  _onlineListener = function() {
-    console.log('[SyncService] Network online - triggering sync');
-    // Connectivity restored: replay the outbox immediately, then pull.
-    _incrementalPullCycle('online-event').catch(function(err) {
-      console.error('[SyncService] Online-event sync error:', err.message);
-    });
-    // After an offline period, also run the record-level reconciliation push
-    // (safety net for anything that missed the outbox).
-    setTimeout(function() {
-      reconcileRecords().catch(function(err) {
-        console.error('[SyncService] Post-online reconcile error:', err.message);
-      });
-    }, 5000);
-  };
-  if (typeof process !== 'undefined' && process.on) {
-    process.on('online', _onlineListener);
+  _onlineListener = null; // superseded — see the connectivity monitor below
+  // ── 0.7.11 — س1-08 (audit): the connectivity-restored hook used to be
+  // `process.on('online')`, a worker_threads event that NEVER fires in the
+  // Electron main process — fast recovery actually depended entirely on the
+  // 8s periodic cycle. Replaced with a real monitor: a cheap (cached) probe
+  // every 15s that triggers replay+pull the moment connectivity flips from
+  // OFFLINE back to ONLINE. ──
+  if (_config.cloudBaseUrl && typeof _startConnectivityMonitor === 'function') {
+    _startConnectivityMonitor();
   }
 
   // Realtime socket (lazy — only when a cloud URL is configured).
@@ -3245,6 +3307,7 @@ function stopSync() {
     _onlineListener = null;
   }
   _stopWatchdog();
+  _stopConnectivityMonitor();
   _destroySocket();
   _isStarted = false;
   _isSyncing = false;
@@ -3288,25 +3351,65 @@ async function fullSyncNow() {
       result.errors.push('engine-not-started: incremental cycle triggered instead');
       return result;
     }
-    try {
-      var replay = await _replayPendingMutations();
-      result.replayed = (replay && replay.succeeded) || 0;
-    } catch (replayErr) {
-      result.errors.push('replay: ' + replayErr.message);
+    // ── 0.7.11 — س1-02 (audit): fullSyncNow used to bypass the _isSyncing
+    // gate, so "Sync now" clicked during an incremental cycle opened TWO
+    // parallel pipelines applying pages and advancing the cursor out of
+    // order (SQLite BUSY errors + cursor regressions). It now single-flights
+    // through the SAME gate the cycles use: an in-flight cycle is awaited
+    // (max 120s) instead of being raced. ──
+    if (_isSyncing) {
+      var waitedMs = 0;
+      while (_isSyncing && waitedMs < 120000) {
+        await new Promise(function (resolve) { setTimeout(resolve, 500); });
+        waitedMs += 500;
+      }
+      if (_isSyncing) {
+        result.errors.push('sync-busy: another cycle did not drain within 120s — full sync skipped, try again');
+        return result;
+      }
     }
+    _isSyncing = true;
+    _lastError = null;
+    emit({ type: 'sync-start', trigger: 'manual-full-now' });
     try {
-      var pull = await _pullFromCloud({ fullSync: true });
-      result.pulled = pull.applied;
-      result.deleted = pull.deleted;
-      result.conflicts = pull.conflicts;
-    } catch (pullErr) {
-      result.errors.push('pull: ' + pullErr.message);
-    }
-    try {
-      var reconcile = await reconcileRecords();
-      result.reconciled = reconcile.pushed;
-    } catch (recErr) {
-      result.errors.push('reconcile: ' + recErr.message);
+      try {
+        var replay = await _replayPendingMutations();
+        result.replayed = (replay && replay.succeeded) || 0;
+      } catch (replayErr) {
+        result.errors.push('replay: ' + replayErr.message);
+      }
+      try {
+        var pull = await _pullFromCloud({ fullSync: true });
+        result.pulled = pull.applied;
+        result.deleted = pull.deleted;
+        result.conflicts = pull.conflicts;
+      } catch (pullErr) {
+        result.errors.push('pull: ' + pullErr.message);
+      }
+      try {
+        var reconcile = await reconcileRecords();
+        result.reconciled = reconcile.pushed;
+        result.conflicts += (reconcile && reconcile.conflicts) || 0;
+      } catch (recErr) {
+        result.errors.push('reconcile: ' + recErr.message);
+      }
+      // Success on a manual full sync resets the failure backoff (parity
+      // with the cycles) and stamps the full-sync marker.
+      _resetBackoff();
+      _lastFullSyncAt = new Date();
+      await _setSyncMeta('lastFullSyncAt', _lastFullSyncAt.toISOString()).catch(function () {});
+    } finally {
+      _isSyncing = false;
+      emit({
+        type: result.errors.length ? 'sync-error' : 'sync-complete',
+        stats: { pulled: result.pulled, replayed: result.replayed, reconciled: result.reconciled, conflicts: result.conflicts },
+        full: true,
+        ...(result.errors.length ? { error: result.errors.join('; ') } : {}),
+      });
+      if (_pendingRealtimePull && _isStarted) {
+        _pendingRealtimePull = false;
+        _scheduleSocketPull(SOCKET_EVENT_DEBOUNCE_MS);
+      }
     }
     console.log('[SyncService] FULL SYNC NOW: replayed=' + result.replayed + ', pulled=' + result.pulled +
       ', deleted=' + result.deleted + ', conflicts=' + result.conflicts + ', reconciled=' + result.reconciled +
@@ -3314,6 +3417,7 @@ async function fullSyncNow() {
     return result;
   } catch (err) {
     result.errors.push('fatal: ' + err.message);
+    _isSyncing = false;
     return result;
   }
 }

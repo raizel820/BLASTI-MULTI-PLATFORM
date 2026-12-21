@@ -23,6 +23,8 @@ import { partitionWaiting, pickNextCallable, scheduledReason, todayLocalDateStri
 import { invalidateResponseCacheTag } from '../lib/response-cache'
 import { checkRateLimit, RateLimitError, QUEUE_RATE_LIMIT } from '../lib/rate-limit'
 import { getTodayStart, getTodayEnd } from '../lib/date-utils'
+// 0.7.14 — trilingual notification copy builders (ar|fr|en pipe format).
+import { reservationCancelledByAgencyCopy, reservationCompletedCopy, reservationNoShowCopy, queueStatusUpdatedCopy, reservationStatusRealtimeCopy } from '../lib/notification-copy'
 import { SETTLED_TRANSACTION_STATUSES } from '../lib/enums'
 import { computePeriodDiscount, computeUpgradeCredit } from '../lib/subscription-proration'
 import { hashPassword } from '../lib/password'
@@ -4162,6 +4164,19 @@ app.post('/queue/call-next', async (c) => {
       }, 409)
     }
 
+    // 0.7.11 — س1-09 (audit): the pause gate is enforced INSIDE the claim
+    // transaction; a pause committed between this route's pre-check and the
+    // claim now fails the claim instead of calling one ticket through.
+    if (!claim.ok && claim.kind === 'QUEUE_PAUSED') {
+      return c.json({
+        success: false,
+        error: 'Queue is paused',
+        waitingCount: queueWaitingCount,
+        callableCount: queueCallableCount,
+        scheduledCount: queueScheduledCount,
+      }, 400)
+    }
+
     // Task 2-a — this call changed reservation-state-derived numbers exposed
     // by the CACHED public GETs (/api/stats tag 'stats', /api/agencies tag
     // 'agencies' waitingCount). Invalidate them eagerly — a cached waiting
@@ -4936,21 +4951,22 @@ app.patch('/queue/:id', async (c) => {
         const agencyName = reservation.agency?.name || 'the agency'
         const number = reservation.displayNumber
 
-        const notificationData: { type: string; title: string; message: string } =
+        // 0.7.14 — trilingual copy (ar|fr|en) via the shared builders.
+        const statusCopy =
           action === 'cancel'
-            ? { type: 'CANCELLED', title: 'Reservation Cancelled by Agency', message: `Your reservation #${number} at ${agencyName} has been cancelled by the agency.` }
+            ? { type: 'CANCELLED', ...reservationCancelledByAgencyCopy(number, agencyName) }
             : action === 'complete'
-            ? { type: 'COMPLETED', title: 'Service Completed', message: `Your reservation #${number} at ${agencyName} has been marked as completed. Thank you for your visit!` }
+            ? { type: 'COMPLETED', ...reservationCompletedCopy(number, agencyName) }
             : action === 'no_show'
-            ? { type: 'NO_SHOW', title: 'Marked as No-Show', message: `Your reservation #${number} at ${agencyName} has been marked as no-show. Please contact the agency if this is an error.` }
-            : { type: 'STATUS_UPDATED', title: 'Queue Updated', message: `Your reservation #${number} at ${agencyName} has been updated.` }
+            ? { type: 'NO_SHOW', ...reservationNoShowCopy(number, agencyName) }
+            : { type: 'STATUS_UPDATED', ...queueStatusUpdatedCopy(number, agencyName) }
 
         const notif = await tx.notification.create({
           data: {
             userId: reservation.userId,
-            type: notificationData.type,
-            title: notificationData.title,
-            message: notificationData.message,
+            type: statusCopy.type,
+            title: statusCopy.title,
+            message: statusCopy.message,
           },
         })
         await recordSyncChange({ tx, agencyId: reservation.agencyId, model: 'Notification', recordId: notif.id, operation: 'create' })
@@ -5042,15 +5058,11 @@ app.patch('/queue/:id', async (c) => {
     })
     if (reservation.userId) {
       const agencyName = reservation.agency?.name || 'the agency'
-      const notifMessages: Record<string, string> = {
-        complete: `Your reservation #${reservation.displayNumber} at ${agencyName} has been completed.`,
-        no_show: `Your reservation #${reservation.displayNumber} at ${agencyName} was marked as no-show.`,
-        cancel: `Your reservation #${reservation.displayNumber} at ${agencyName} has been cancelled by the agency.`,
-      }
+      // 0.7.14 — trilingual realtime payload (ar|fr|en).
       emitNotificationEvent('notification:new', reservation.userId, {
         type: eventType,
         ticketNumber: reservation.displayNumber,
-        message: notifMessages[action] || `Your reservation #${reservation.displayNumber} has been updated.`,
+        message: reservationStatusRealtimeCopy(action, reservation.displayNumber, agencyName),
       })
     }
     emitKioskEvent(reservation.agencyId, {

@@ -270,6 +270,9 @@ export function DeviceKiosk() {
   // the LAN (beacon + UDP offers + socket rooms) while this loop retries the
   // cloud identity every 10s. Cleared on adoption / back / reset / unmount.
   const discoveryRegisterRetryRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // 0.7.11 — س2-02: backoff retry for DEVICE_IN_USE auto-register (the
+  // server withholds the token while a live connection owns the identity).
+  const registerRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // 0.6.112 — the retry loop must never yank the kiosk out of a later flow
   // step (accept → services): every exit path flips this off.
   const discoveryFlowActiveRef = useRef(false);
@@ -794,6 +797,17 @@ export function DeviceKiosk() {
             try { logDevice('device_removed_by_manager', 'auto-register blocked by the removed-device tombstone — saved branch code cleared', { deviceType: 'KIOSK', status: 'REMOVED' }, 'warn'); } catch { /* never block */ }
           }
           const regData = await regRes.json();
+          // 0.7.11 — س2-02: the server refuses to hand out the token while a
+          // live connection still owns this identity (DEVICE_IN_USE). Retry
+          // with backoff — after ~2.5 min of silence the stale row releases
+          // the token and this kiosk recovers automatically.
+          if (regData && regData.error === 'DEVICE_IN_USE' && !registerRetryRef.current) {
+            try { logDevice('device_register_in_use', 'token withheld — identity actively connected; retrying with backoff', { deviceType: 'KIOSK', status: 'PAIRING' }, 'warn'); } catch { /* never block */ }
+            registerRetryRef.current = setTimeout(() => {
+              registerRetryRef.current = null;
+              fetchAgency(code).catch(() => {});
+            }, 90_000);
+          }
           if (regData.success && regData.deviceToken) {
             setDeviceToken(regData.deviceToken);
             setDeviceId(regData.device.id);
@@ -1922,6 +1936,8 @@ export function DeviceKiosk() {
       if (discoveryPollRef.current) clearInterval(discoveryPollRef.current);
       // 0.6.112 — the silent background re-register loop dies with the screen.
       if (discoveryRegisterRetryRef.current) { clearInterval(discoveryRegisterRetryRef.current); discoveryRegisterRetryRef.current = null; }
+      // 0.7.11 — س2-02: the DEVICE_IN_USE backoff retry dies with the screen.
+      if (registerRetryRef.current) { clearTimeout(registerRetryRef.current); registerRetryRef.current = null; }
       discoveryFlowActiveRef.current = false;
     };
   }, []);

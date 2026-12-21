@@ -48,7 +48,11 @@ function parseJSON(str) {
 }
 
 function generatePairingCode() {
-  return crypto.randomBytes(2).toString('hex').toUpperCase()
+  // 0.7.11 — س3-13 (audit): the LOCAL pairing code was 4 hex chars
+  // (randomBytes(2) — 65,536 possibilities) while the 0.6.126 cloud fix
+  // already moved to 4 BYTES (8 hex). The local kiosk-auth route hands the
+  // device token on a code match — parity with the cloud strength now.
+  return crypto.randomBytes(4).toString('hex').toUpperCase()
 }
 
 function errorMessage(err) {
@@ -762,18 +766,35 @@ function registerDeviceBoardRoutes(app, ctx) {
   //     3. desktop shell → create the orphan on the spot
   // Public (device-surface route, like discover-register) — the offer only
   // CREATES a request; the device still has to accept it. Rate-limited per IP.
+  // 0.7.11 — س3-09 (audit): the map is bounded (stale entries pruned every
+  // window sweep) and the client-key reads X-Forwarded-For ONLY when the
+  // request came from loopback (the Electron renderer's own proxy) — on the
+  // direct LAN path a client-set XFF header must not fragment the limit key.
   const pairingOfferHits = new Map()
   const PAIRING_OFFER_LIMIT = 12
   const PAIRING_OFFER_WINDOW_MS = 60_000
+  const PAIRING_OFFER_MAX_KEYS = 5_000
+
+  function pairingOfferClientKey(c) {
+    const remoteIp = c.req.header('x-real-ip') || ''
+    const xff = c.req.header('x-forwarded-for') || ''
+    const isLoopback = remoteIp === '127.0.0.1' || remoteIp === '::1' || remoteIp === ''
+    return isLoopback && xff ? xff.split(',')[0].trim() || 'lan' : (remoteIp || 'lan')
+  }
+
+  function prunePairingOfferHits(now) {
+    if (pairingOfferHits.size <= PAIRING_OFFER_MAX_KEYS) return
+    for (const [key, entry] of pairingOfferHits) {
+      if (now - entry.windowStart > PAIRING_OFFER_WINDOW_MS) pairingOfferHits.delete(key)
+    }
+  }
 
   app.post('/api/agency-devices/public/pairing-offer', async (c) => {
     const db = getDb()
     if (!db) return c.json({ success: false, error: 'Local database not ready' }, 503)
     try {
       // ── Per-IP rate limit (simple, in-memory) ──
-      const clientIp = c.req.header('x-forwarded-for')?.split(',')[0]?.trim()
-        || c.req.header('x-real-ip')
-        || 'lan'
+      const clientIp = pairingOfferClientKey(c)
       const now = Date.now()
       const entry = pairingOfferHits.get(clientIp) || { count: 0, windowStart: now }
       if (now - entry.windowStart > PAIRING_OFFER_WINDOW_MS) {
@@ -782,6 +803,7 @@ function registerDeviceBoardRoutes(app, ctx) {
       }
       entry.count += 1
       pairingOfferHits.set(clientIp, entry)
+      prunePairingOfferHits(now)
       if (entry.count > PAIRING_OFFER_LIMIT) {
         return c.json({ success: false, error: 'Too many pairing offers — slow down' }, 429)
       }
@@ -803,10 +825,11 @@ function registerDeviceBoardRoutes(app, ctx) {
         try {
           device = await db.agencyDevice.findFirst({ where: { deviceFingerprint: fingerprint } })
         } catch { /* non-fatal */ }
-        // A manager-delivered offer is explicit consent to (re)pair — lift the
-        // deleted-device blocklist for this fingerprint (unless the row was
-        // already deleted AND the operator re-sent the request on purpose).
-        if (device && fingerprint) deviceTombstones.clearDeviceTombstone(fingerprint)
+        // 0.7.11 — س3-01 (audit): the PUBLIC offer route no longer lifts the
+        // deleted-device blocklist. Any LAN host could previously erase a
+        // manager's tombstone with one forged offer, resurrecting a device
+        // the operator had deliberately deleted. Tombstones now clear ONLY
+        // through the command-gated accept-pairing (operator-approved).
       }
       if (!device) {
         // Legacy fallback: the newest unpaired orphan heartbeat (≤90s) — the
@@ -828,7 +851,10 @@ function registerDeviceBoardRoutes(app, ctx) {
         // fingerprint rides the offer) — then the native dialog asks the
         // operator to accept.
         try {
-          if (fingerprint) deviceTombstones.clearDeviceTombstone(fingerprint)
+          // 0.7.11 — س3-01 (audit): tombstone lifting removed from the public
+          // route (see above). The shell row below also NO LONGER accepts a
+          // client-supplied deviceToken — the token is minted on this store
+          // so a forged offer can never plant an attacker-known credential.
           device = await db.agencyDevice.create({
             data: {
               name: typeof body.deviceName === 'string' && body.deviceName.trim()
@@ -837,9 +863,7 @@ function registerDeviceBoardRoutes(app, ctx) {
               type: 'APP',
               status: 'PAIRING',
               connectionType: 'LAN',
-              deviceToken: typeof body.deviceToken === 'string' && /^[0-9a-f]{64}$/i.test(body.deviceToken)
-                ? body.deviceToken
-                : crypto.randomBytes(32).toString('hex'),
+              deviceToken: crypto.randomBytes(32).toString('hex'),
               deviceFingerprint: fingerprint || null,
               offlineCapable: true,
               autoDiscovery: true,
@@ -880,15 +904,15 @@ function registerDeviceBoardRoutes(app, ctx) {
       // token yet it is adopted NOW (single canonical token across stores);
       // the device also receives it in the device-status payload so it uses
       // the same id after accept.
+      // 0.7.11 — س3-01 (audit): the offer body's deviceToken is no longer
+      // adopted onto the device ROW. The manager-minted token still rides
+      // INSIDE the PAIRING_REQUEST payload below, so the command-gated
+      // accept-pairing bootstrap can resolve the device (same protocol as
+      // the cloud), but a forged offer can no longer overwrite a stored
+      // credential before any operator approval.
       const managerToken = typeof body.deviceToken === 'string' && /^[0-9a-f]{64}$/i.test(body.deviceToken)
         ? body.deviceToken
         : null
-      if (managerToken && !device.deviceToken) {
-        try {
-          await db.agencyDevice.update({ where: { id: device.id }, data: { deviceToken: managerToken } })
-          device.deviceToken = managerToken
-        } catch { /* non-fatal */ }
-      }
       // 0.6.117 — DELIVERY-LEG DEDUPE: the manager now races the UDP :3082
       // offer and the LAN HTTP offer in parallel (plus a 3-datagram UDP
       // burst), and the desktop UDP receiver forwards every datagram into
@@ -1187,6 +1211,12 @@ function registerDeviceBoardRoutes(app, ctx) {
         recordPairingFailure(pairingCode)
         return c.json({ success: false, error: 'Device not found. Check pairing code.' }, 404)
       }
+      // 0.7.11 — س2-04 parity: a revoked (DISABLED) device never comes back
+      // through the local kiosk-auth either.
+      if (foundDevice.status === 'DISABLED') {
+        recordPairingFailure(pairingCode)
+        return c.json({ success: false, error: 'Device has been disabled by your agency admin.' }, 403)
+      }
       if (foundDevice.deviceToken !== deviceToken) {
         recordPairingFailure(pairingCode)
         return c.json({ success: false, error: 'Invalid device token. Contact your agency admin.' }, 401)
@@ -1466,12 +1496,70 @@ function registerDeviceBoardRoutes(app, ctx) {
     const db = getDb()
     if (!db) return c.json({ success: false, error: 'Local database not ready' }, 503)
     try {
-      const device = await requireDeviceAuth(db, c)
+      // 0.7.11 — س2-01 mirror + bootstrap auth (parity with the cloud fix):
+      // (a) a caller presenting the PAIRING_REQUEST command's own minted
+      //     deviceToken (delivered exclusively inside the pairing offer) IS
+      //     the intended device — resolved through the command when the row
+      //     still carries its locally-minted token;
+      // (b) commandId is MANDATORY and the bound agency comes from the
+      //     command payload, never from the request body. Before this fix
+      //     any authenticated device could self-bind to any mirrored agency
+      //     id it knew, bypassing the operator's Accept dialog entirely.
+      let device = await requireDeviceAuth(db, c)
+      const body = await c.req.json().catch(() => ({}))
+      const { commandId, agencyId: bodyAgencyId, branchId, fingerprint: acceptFingerprint } = body
+      let bootstrapToken = ''
+      if (!device && commandId) {
+        const authHeader = c.req.header('Authorization') || ''
+        const presented = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : ''
+        if (presented) {
+          const cmd = await db.deviceCommand.findFirst({
+            where: { id: commandId, type: 'PAIRING_REQUEST', status: 'PENDING' },
+          }).catch(() => null)
+          let minted = ''
+          if (cmd) {
+            try {
+              const payload = JSON.parse(cmd.payload || '{}')
+              if (typeof payload.deviceToken === 'string') minted = payload.deviceToken
+            } catch { /* payload parse — stay unauthenticated */ }
+          }
+          // Timing-safe compare — the presented token is a live credential.
+          if (cmd && minted && presented.length === minted.length) {
+            try {
+              if (crypto.timingSafeEqual(Buffer.from(presented), Buffer.from(minted))) {
+                device = await db.agencyDevice.findFirst({ where: { id: cmd.deviceId, status: { not: 'DISABLED' } } })
+                if (device) bootstrapToken = presented
+              }
+            } catch { /* length mismatch already guarded — stay unauthenticated */ }
+          }
+        }
+      }
       if (!device) return c.json({ success: false, error: 'Device not authenticated' }, 401)
 
-      const body = await c.req.json().catch(() => ({}))
-      const { commandId, agencyId, branchId } = body
-      if (!agencyId) return c.json({ success: false, error: 'agencyId is required' }, 400)
+      if (!commandId) {
+        return c.json({ success: false, error: 'commandId is required — pairing is completed only through a manager-issued PAIRING_REQUEST' }, 400)
+      }
+      const pairCommand = await db.deviceCommand.findFirst({
+        where: { id: commandId, deviceId: device.id, type: 'PAIRING_REQUEST' },
+      }).catch(() => null)
+      if (!pairCommand || pairCommand.status !== 'PENDING') {
+        return c.json({ success: false, error: 'Pairing request not found, already handled, or not pending' }, 403)
+      }
+      const pairCmdAge = Date.now() - new Date(pairCommand.createdAt).getTime()
+      if (pairCmdAge >= (pairCommand.ttl || 600) * 1000) {
+        await db.deviceCommand.updateMany({ where: { id: pairCommand.id, status: 'PENDING' }, data: { status: 'EXPIRED' } }).catch(() => {})
+        return c.json({ success: false, error: 'Pairing request expired — ask the manager to re-send it' }, 403)
+      }
+      let pairPayload = {}
+      try { pairPayload = JSON.parse(pairCommand.payload || '{}') } catch { /* malformed payload — fail closed */ }
+      const commandAgencyId = typeof pairPayload.agencyId === 'string' ? pairPayload.agencyId : ''
+      if (!commandAgencyId) {
+        return c.json({ success: false, error: 'Pairing request carries no agency binding' }, 403)
+      }
+      if (bodyAgencyId && bodyAgencyId !== commandAgencyId) {
+        return c.json({ success: false, error: 'agencyId does not match the manager-issued pairing request' }, 403)
+      }
+      const agencyId = commandAgencyId
 
       const agency = await db.agency.findUnique({
         where: { id: agencyId, isActive: true },
@@ -1496,6 +1584,18 @@ function registerDeviceBoardRoutes(app, ctx) {
         },
         select: DEVICE_SELECT,
       })
+
+      // 0.7.11 — CANONICAL TOKEN ADOPTION (safe now): the offer no longer
+      // plants body tokens, so a bootstrap-authenticated accept (presented
+      // token == command payload token == manager-minted) writes that token
+      // onto the row HERE — after the operator-approved, command-gated
+      // accept. Row, kiosk and manager stores converge on one credential.
+      if (bootstrapToken && device.deviceToken !== bootstrapToken) {
+        try {
+          await db.agencyDevice.update({ where: { id: device.id }, data: { deviceToken: bootstrapToken } })
+          device.deviceToken = bootstrapToken
+        } catch { /* non-fatal — read-back below still decides */ }
+      }
 
       // Mark the accepted request COMPLETED and every other pending one FAILED.
       if (commandId) {

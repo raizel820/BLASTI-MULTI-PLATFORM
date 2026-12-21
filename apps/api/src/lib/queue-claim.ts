@@ -48,6 +48,7 @@ import { recordServiceCompletion } from './duration-stats'
 // every call-next surface, so the claim lifecycle (claimed / contention /
 // failed) is logged here ONCE — callers only pass the acting identity.
 import { appendQueueEvent, type QueueEventIdentity } from './queue-event-log'
+import { queueCalledClaimCopy } from './notification-copy'
 
 export interface ClaimNextTicketParams {
   agencyId: string
@@ -76,6 +77,11 @@ export type ClaimNextTicketResult =
     }
   | { ok: false; kind: 'NO_CALLABLE'; counts: ClaimCounts }
   | { ok: false; kind: 'CONFLICT'; counts: ClaimCounts }
+  // 0.7.11 — س1-09 (audit): the queue-pause gate is now evaluated INSIDE the
+  // claim transaction (previously every route read isPaused before the
+  // transaction, so a pause landing between the read and the claim let one
+  // ticket through a momentarily-paused queue).
+  | { ok: false; kind: 'QUEUE_PAUSED'; counts: ClaimCounts }
 
 /**
  * Claim the next callable ticket as ONE atomic, retried transaction.
@@ -137,6 +143,20 @@ export async function claimNextTicketTx(
   params: ClaimNextTicketParams,
 ): Promise<ClaimNextTicketResult> {
   const { agencyId, counterId, serviceId, actorUserId } = params
+
+  // ── 0.7.11 — س1-09 (audit): the pause gate INSIDE the transaction ──
+  // Routes previously checked isPaused BEFORE calling this function, so a
+  // pause committed between that read and the claim let exactly one ticket
+  // through a momentarily-paused queue. Reading the setting here makes the
+  // pause atomic with the claim (an empty counts payload — no candidates
+  // were inspected).
+  const pauseSettings = (await (tx as any).queueSettings.findFirst({
+    where: { agencyId },
+    select: { isPaused: true },
+  })) as { isPaused: boolean } | null
+  if (pauseSettings?.isPaused) {
+    return { ok: false, kind: 'QUEUE_PAUSED' as const, counts: { waitingCount: 0, callableCount: 0, scheduledCount: 0 } }
+  }
 
   // ── Auto-complete the PREVIOUS customer for THIS counter only ──
   // Scoping to counterId keeps multiple receptions serving simultaneously.
@@ -377,13 +397,14 @@ export async function claimNextTicketTx(
     // claiming counter is known: "اذهب إلى الشباك: X".
     if (claimed.userId) {
       const counterLabel = claimed.counter?.name || (claimed.counter ? `#${claimed.counter.number}` : null)
+      // 0.7.14 — trilingual copy (ar|fr|en) with the counter pointer (r21-7).
+      const claimCopy = queueCalledClaimCopy(claimed.displayNumber, counterLabel)
       const notif = await (tx as any).notification.create({
         data: {
           userId: claimed.userId,
           type: 'QUEUE_CALLED',
-          title: 'Queue Called',
-          message: `Your number ${claimed.displayNumber} has been called. Please proceed.`
-            + (counterLabel ? ` اذهب إلى الشباك: ${counterLabel}` : ''),
+          title: claimCopy.title,
+          message: claimCopy.message,
         },
       })
       await recordSyncChange({ tx, agencyId, model: 'Notification', recordId: notif.id, operation: 'create' })

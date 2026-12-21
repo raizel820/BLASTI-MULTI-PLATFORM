@@ -327,9 +327,14 @@ export function RegisterForm() {
   const [role, setRole] = useState<UserRole>(isDesktopNative ? 'AGENCY_OWNER' : 'CUSTOMER');
 
   // 0.7.00 PDP MODE — the register form reads the platform flag (public GET
-  // /api/pdp-mode) and switches CUSTOMER signups to the minimal form:
+  // /api/pdp-mode) and switches signups to the minimal form:
   // username + password + wilaya + commune ONLY (no name/email/phone, no OTP
   // step — the server creates the account immediately under the mode).
+  // 0.7.13 FIX — the mode applies to AGENCY_OWNER signups too (the agency
+  // account carries COMMERCIAL identity only; the natural-person owner data
+  // is never collected). The old CUSTOMER-only condition kept showing the
+  // personal fields for agency owners while the server silently discarded
+  // the values.
   const [pdpModeEnabled, setPdpModeEnabled] = useState(false);
   useEffect(() => {
     let cancelled = false;
@@ -342,7 +347,7 @@ export function RegisterForm() {
     })();
     return () => { cancelled = true; };
   }, []);
-  const pdpCustomerActive = pdpModeEnabled && role === 'CUSTOMER';
+  const pdpSignupActive = pdpModeEnabled && (role === 'CUSTOMER' || role === 'AGENCY_OWNER');
   const [adminCode, setAdminCode] = useState('');
   // Task 5 — optional Algeria address: wilaya = two-digit official code,
   // commune = baladiya LATIN name (the canonical form the API stores).
@@ -461,7 +466,7 @@ export function RegisterForm() {
     // 0.7.00 PDP — under the Personal Data Protection Mode the email is NOT
     // collected at all (the server creates the account immediately, no OTP).
     const trimmedEmail = email.trim();
-    if (!pdpCustomerActive) {
+    if (!pdpSignupActive) {
       if (!trimmedEmail) {
         errors.email = emailCopy.required;
       } else if (!isValidEmail(trimmedEmail)) {
@@ -483,20 +488,20 @@ export function RegisterForm() {
 
     setFieldErrors(errors);
     return Object.keys(errors).length === 0;
-  }, [username, email, emailCopy, password, confirmPassword, usernameStatus, pdpCustomerActive, t]);
+  }, [username, email, emailCopy, password, confirmPassword, usernameStatus, pdpSignupActive, t]);
 
   // Validate step 2 fields
   const validateStep2 = useCallback((): boolean => {
     const errors: Record<string, string> = {};
 
     // 0.7.00 PDP — no real name is collected under the mode.
-    if (!pdpCustomerActive && !fullName.trim()) {
+    if (!pdpSignupActive && !fullName.trim()) {
       errors.fullName = t('fieldRequired' as any);
     }
 
     setFieldErrors(errors);
     return Object.keys(errors).length === 0;
-  }, [fullName, pdpCustomerActive, t]);
+  }, [fullName, pdpSignupActive, t]);
 
   // Clear field error when user types
   const clearFieldError = useCallback((field: string) => {
@@ -526,26 +531,33 @@ export function RegisterForm() {
     }
 
     // Task 22: email is required (it will be verified via OTP)
+    // 0.7.12 PDP FIX — under the mode NO personal field is collected: the
+    // email/fullName/phone requirements are skipped (the fields are hidden
+    // and the payload omits them — the server's PDP schema accepts exactly
+    // that). The old unconditional checks dead-ended every PDP signup with
+    // "email required" against a field that does not exist.
     const trimmedEmail = email.trim();
-    if (!trimmedEmail) {
-      errors.email = emailCopy.required;
-    } else if (!isValidEmail(trimmedEmail)) {
-      errors.email = emailCopy.invalid;
-    }
+    if (!pdpSignupActive) {
+      if (!trimmedEmail) {
+        errors.email = emailCopy.required;
+      } else if (!isValidEmail(trimmedEmail)) {
+        errors.email = emailCopy.invalid;
+      }
 
-    if (!fullName.trim()) {
-      errors.fullName = t('fieldRequired' as any);
-    }
+      if (!fullName.trim()) {
+        errors.fullName = t('fieldRequired' as any);
+      }
 
-    // 0.6.60 — validate the phone EXACTLY like the server (after the same
-    // normalization) BEFORE submitting: the request never fires with a bad
-    // number, so no 400, no wasted rate-limit window, and the error is
-    // unmissable (inline + toast).
-    const canonicalPhone = canonicalDZPhone(phoneNumber);
-    if (!phoneNumber.trim()) {
-      errors.phoneNumber = t('fieldRequired' as any);
-    } else if (!canonicalPhone || !isValidDZPhone(phoneNumber)) {
-      errors.phoneNumber = t('phoneInvalid' as any);
+      // 0.6.60 — validate the phone EXACTLY like the server (after the same
+      // normalization) BEFORE submitting: the request never fires with a bad
+      // number, so no 400, no wasted rate-limit window, and the error is
+      // unmissable (inline + toast).
+      const canonicalPhone = canonicalDZPhone(phoneNumber);
+      if (!phoneNumber.trim()) {
+        errors.phoneNumber = t('fieldRequired' as any);
+      } else if (!canonicalPhone || !isValidDZPhone(phoneNumber)) {
+        errors.phoneNumber = t('phoneInvalid' as any);
+      }
     }
 
     if (!password || password.length < 6) {
@@ -575,19 +587,25 @@ export function RegisterForm() {
       // flag rides along with the string fields.
       const body: Record<string, string | boolean> = {
         username: username.trim(),
-        fullName: fullName.trim(),
         password,
         role,
-        // Task 22: email is now a REQUIRED register field
-        email: trimmedEmail,
         // Law 18-07 consent gate — the server rejects the request unless
         // consent is explicit (gated above via the LegalConsentBlock).
         agreeTerms: true,
       };
 
-      // 0.6.60 — canonical form (see canonicalDZPhone above).
-      if (canonicalPhone) {
-        body.phoneNumber = canonicalPhone;
+      // 0.7.12 PDP FIX — the personal fields ride along ONLY in the normal
+      // mode. Under the mode the payload carries username + password + role
+      // + consent (+ optional wilaya/commune) and NOTHING else: the server
+      // discards any personal value, so the minimal form never sends one.
+      if (!pdpSignupActive) {
+        body.fullName = fullName.trim();
+        body.email = trimmedEmail;
+        // 0.6.60 — canonical form (see canonicalDZPhone above).
+        const canonicalPhone = canonicalDZPhone(phoneNumber);
+        if (canonicalPhone) {
+          body.phoneNumber = canonicalPhone;
+        }
       }
       // NOTE: no agency code here BY DESIGN — the agency (and its code) is
       // chosen ONLY in the create-agency wizard after registration. An extra
@@ -597,9 +615,13 @@ export function RegisterForm() {
       // preset submits its SHARED static path (presetAvatarPath — same bytes
       // served to everyone, no upload round-trip); unknown picks keep the
       // inline data URI (the API accepts ≤ 8KB ones for older clients).
-      const presetPath = selectedPreset ? presetAvatarPath(selectedPreset) : null;
-      const avatarValue = avatarUpload.url || uploadedAvatarUrlRef.current || presetPath || selectedPreset;
-      if (avatarValue) { body.avatarUrl = avatarValue; }
+      // 0.7.12 PDP — a profile photo is personal data: never sent under the
+      // mode (the picker is hidden — a stale in-flight upload is dropped).
+      if (!pdpSignupActive) {
+        const presetPath = selectedPreset ? presetAvatarPath(selectedPreset) : null;
+        const avatarValue = avatarUpload.url || uploadedAvatarUrlRef.current || presetPath || selectedPreset;
+        if (avatarValue) { body.avatarUrl = avatarValue; }
+      }
 
       // Task 5 — Algeria address selectors. When BOTH wilaya and commune are
       // chosen, the selection is handed to the create-agency wizard through
@@ -1070,6 +1092,10 @@ export function RegisterForm() {
                         {step === 1 && (
                           <div className="space-y-4 lg:space-y-5">
                             {/* Profile photo — upload OR preset icon (Task 23) */}
+                            {/* 0.7.12 PDP — a profile photo is personal data:
+                                the picker is hidden entirely under the mode
+                                (nothing personal is collected or sent). */}
+                            {!pdpSignupActive && (
                             <div className="space-y-2">
                               <div className="flex items-center justify-between">
                                 <Label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">{ui.profilePhoto}</Label>
@@ -1155,6 +1181,7 @@ export function RegisterForm() {
                                 </div>
                               </div>
                             </div>
+                            )}
 
                             {/* Role Selector with gradient active state */}
                             <div className="space-y-1.5">
@@ -1206,7 +1233,7 @@ export function RegisterForm() {
                             {/* Account fields — ONE input per line at all sizes
                                 (Task 31-A: two inputs per row looked cramped
                                 inside the desktop form card) */}
-                            {pdpCustomerActive && (
+                            {pdpSignupActive && (
                               <div className="rounded-xl border border-emerald-300/60 dark:border-emerald-800/60 bg-emerald-50/60 dark:bg-emerald-950/30 p-3 space-y-1">
                                 <p className="text-xs font-bold text-emerald-800 dark:text-emerald-300">{t('pdpRegisterNote')}</p>
                                 <p className="text-[11px] leading-5 text-muted-foreground">{t('pdpRegisterUsernameRule')}</p>
@@ -1262,7 +1289,7 @@ export function RegisterForm() {
                               {/* 0.7.00 PDP — hidden entirely under the mode: no email
                                   is collected at all (server creates the account
                                   immediately, no OTP step follows). */}
-                              {!pdpCustomerActive && (
+                              {!pdpSignupActive && (
                               <FloatingInput
                                 id="reg-email"
                                 label={t('email')}
@@ -1424,6 +1451,11 @@ export function RegisterForm() {
                         {/* Step 2: Profile — ONE input per line (Task 31-A) */}
                         {step === 2 && (
                           <div className="grid grid-cols-1 gap-4">
+                            {/* 0.7.12 PDP — no real name / phone is collected
+                                under the mode: both inputs stay hidden and the
+                                location selectors below remain. */}
+                            {!pdpSignupActive && (
+                            <>
                             <FloatingInput
                               id="reg-fullname"
                               label={t('fullName')}
@@ -1496,6 +1528,8 @@ export function RegisterForm() {
                                 )}
                               </AnimatePresence>
                             </div>
+                            </>
+                            )}
 
                             {/* Task 5 — Location (Algeria): optional wilaya +
                                 baladiya selectors, shown for BOTH roles. The
@@ -1577,6 +1611,11 @@ export function RegisterForm() {
                                     )}
                                   </div>
                                 </div>
+                                {/* 0.7.12 PDP — under the mode the review
+                                    shows the minimal signup only (no name /
+                                    email / phone rows). */}
+                                {!pdpSignupActive && (
+                                <>
                                 <div className="flex items-center justify-between text-sm">
                                   <span className="text-muted-foreground">{t('fullName')}</span>
                                   <span className="font-semibold text-foreground">{fullName}</span>
@@ -1585,6 +1624,8 @@ export function RegisterForm() {
                                   <span className="text-muted-foreground">{t('email')}</span>
                                   <span className="font-semibold text-foreground" dir="ltr">{email.trim()}</span>
                                 </div>
+                                </>
+                                )}
                                 {phoneNumber && (
                                   <div className="flex items-center justify-between text-sm">
                                     <span className="text-muted-foreground">{t('phoneNumber')}</span>

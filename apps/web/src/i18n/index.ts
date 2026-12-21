@@ -405,6 +405,10 @@ export type TranslationKeys = ArTranslationKeys
   | 'pdpReOnboardTitle' | 'pdpReOnboardBody' | 'pdpReOnboardAccept'
   | 'pdpReOnboardCompleteTitle' | 'pdpReOnboardCompleteBody'
   | 'pdpReOnboardGoProfile' | 'pdpReOnboardLater'
+  // 0.7.13 — re-onboarding inline missing-info form + OTP confirmation
+  | 'pdpOnboardFullNameLabel' | 'pdpOnboardFullNamePlaceholder' | 'pdpOnboardFullNameHint'
+  | 'pdpOnboardEmailLabel' | 'pdpOnboardPhoneLabel' | 'pdpOnboardSubmit'
+  | 'pdpOnboardVerifyTitle' | 'pdpOnboardVerifyBody' | 'pdpOnboardCodeFor' | 'pdpOnboardResend'
   | 'operatorIdentityTitle' | 'operatorIdentityDesc' | 'operatorLegalName'
   | 'operatorNif' | 'operatorRc' | 'operatorAutoEntrepreneur' | 'operatorAddress'
   | 'operatorEmail' | 'operatorPhone' | 'operatorDpo' | 'operatorIdentitySaved'

@@ -370,7 +370,7 @@ export function DevicesTab() {
                           {event.version ? `v${event.version}` : ''}
                         </span>
                       </div>
-                      <p className="text-xs text-muted-foreground truncate">{event.label || event.deviceId}</p>
+                      <p className="text-xs text-muted-foreground truncate">{event.label || '—'}</p>
                     </div>
                     <TooltipProvider>
                       <Tooltip>
@@ -489,8 +489,9 @@ export function DevicesTab() {
                       return (
                         <TableRow key={d.id}>
                           <TableCell className="max-w-[160px]">
-                            <span className="text-xs font-medium truncate block" title={d.deviceId}>
-                              {d.label || d.deviceId}
+                            <span className="text-xs font-medium truncate block" title={d.label || undefined}>
+                              {/* 0.7.14 — model name only; the private device ID is no longer shown */}
+                              {d.label || '—'}
                             </span>
                           </TableCell>
                           <TableCell>

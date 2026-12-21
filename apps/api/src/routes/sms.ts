@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { recordSyncChange, resolveAgencyIdForUser } from '../lib/sync-helpers'
 import { ensureInvoiceForSmsPurchase } from '../lib/billing-invoices'
 import { appendTxEvent } from '../lib/tx-log'
-import { smsPurchasePendingCopy } from '../lib/notification-copy'
+import { smsPurchasePendingCopy, smsPurchaseApprovedCopy, smsPurchaseRejectedCopy } from '../lib/notification-copy'
 
 const app = new Hono()
 
@@ -189,12 +189,14 @@ app.post('/approve/:id', async (c) => {
         await recordSyncChange({ tx, agencyId: userAgencyId, model: 'User', recordId: purchase.userId, operation: 'update' })
       }
 
+      // 0.7.14 — trilingual copy (ar|fr|en).
+      const approvedCopy = smsPurchaseApprovedCopy(purchase.quantity)
       const notif = await tx.notification.create({
         data: {
           userId: purchase.userId,
           type: 'SMS_PURCHASED',
-          title: 'SMS Credits Approved',
-          message: `Your purchase of ${purchase.quantity} SMS credits has been approved and added to your account.`,
+          title: approvedCopy.title,
+          message: approvedCopy.message,
         },
       })
       if (userAgencyId) {
@@ -264,12 +266,14 @@ app.post('/reject/:id', async (c) => {
         data: { status: 'REJECTED' },
       })
 
+      // 0.7.14 — trilingual copy (ar|fr|en).
+      const rejectedCopy = smsPurchaseRejectedCopy(purchase.quantity)
       const notif = await tx.notification.create({
         data: {
           userId: purchase.userId,
           type: 'SMS_PURCHASE_REJECTED',
-          title: 'SMS Purchase Rejected',
-          message: `Your purchase of ${purchase.quantity} SMS credits was not approved. Please contact support.`,
+          title: rejectedCopy.title,
+          message: rejectedCopy.message,
         },
       })
       if (userAgencyId) {

@@ -3,6 +3,7 @@ import { db } from '@blasti/db'
 import { requireAuth, requireResourceOwnership, requireAgencyAccess, requireAdmin, authErrorResponse } from '../lib/auth'
 import { validateBody, createReviewSchema, replyToReviewSchema } from '../lib/validations'
 import { emitNotificationEvent } from '../lib/realtime-emit'
+import { reviewReplyCopy } from '../lib/notification-copy'
 import { recordSyncChangeNow } from '../lib/sync-helpers'
 import { z } from 'zod'
 
@@ -216,7 +217,9 @@ app.post('/:id/reply', async (c) => {
     })
 
     if (updated.user?.id) {
-      emitNotificationEvent('notification:new', updated.user.id, { type: 'REVIEW_REPLY', title: 'Review Reply', message: 'The agency has replied to your review.', reviewId: id })
+      // 0.7.14 — trilingual realtime payload (ar|fr|en).
+      const replyCopy = reviewReplyCopy()
+      emitNotificationEvent('notification:new', updated.user.id, { type: 'REVIEW_REPLY', title: replyCopy.title, message: replyCopy.message, reviewId: id })
     }
 
     return c.json({ success: true, review: updated })

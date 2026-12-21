@@ -1657,7 +1657,12 @@ function assignSession(token, user, source) {
 // customer's token FULLY OFFLINE with plain Node crypto — no cloud hop, no
 // new dependency. Only accepts HS256 (algorithm-confusion safe, mirroring the
 // cloud's `algorithms: ['HS256']` guard) and a non-expired `exp`.
-const CLOUD_JWT_FALLBACK_SECRET = 'blast1-d3v-s3cr3t-k3y-f0r-d3v3l0pm3nt-0nly'
+// 0.7.11 — س3-14 (audit): the hardcoded development fallback secret is GONE.
+// When NEXTAUTH_SECRET is absent we now use a per-installation RANDOM secret
+// (persisted under <userData>/secrets.json) via lib/install-secrets — an
+// attacker who read the public source can no longer forge customer-session
+// JWTs offline.
+const { effectiveJwtSecret } = require('./lib/install-secrets')
 
 function verifyCustomerSessionJwtOffline(token) {
   try {
@@ -1666,7 +1671,7 @@ function verifyCustomerSessionJwtOffline(token) {
     const [h64, p64, s64] = parts
     const header = JSON.parse(Buffer.from(h64, 'base64url').toString('utf8'))
     if (!header || header.alg !== 'HS256') return null
-    const secret = Buffer.from(process.env.NEXTAUTH_SECRET || CLOUD_JWT_FALLBACK_SECRET, 'utf8')
+    const secret = Buffer.from(effectiveJwtSecret(), 'utf8')
     const expected = createHmac('sha256', secret).update(h64 + '.' + p64).digest('base64url')
     const a = Buffer.from(expected, 'utf8')
     const b = Buffer.from(String(s64), 'utf8')
@@ -2471,6 +2476,18 @@ async function markMutationConflict(id, error) {
       Date.now(), String(error || '').substring(0, 500), id
     )
     console.warn('[LocalAPI] Outbox mutation CONFLICT - needs reconciliation:', id)
+    // 0.7.11 — س1-07 (audit): the losing offline edit was parked silently
+    // (a diagnostic line only). Surface it in the support-visible queue
+    // event stream (same channel the pull-conflict vault uses) so the
+    // manager sees a parked mutation instead of discovering the loss later.
+    try {
+      require('./lib/queue-event').queueEvent(
+        'sync_conflict',
+        'Offline edit parked as CONFLICT (needs reconciliation) — outbox mutation ' + String(id).substring(0, 40),
+        { mutationId: id, error: String(error || '').substring(0, 200) },
+        'warn'
+      )
+    } catch { /* event stream is best-effort */ }
   } catch (e) {
     console.error('[LocalAPI] Failed to mark mutation conflict:', e.message)
   }
@@ -7639,7 +7656,7 @@ function createApp() {
           const [encodedPayload, signature] = String(t).split('.')
           if (!encodedPayload || !signature) return null
           const payloadStr = Buffer.from(encodedPayload, 'base64url').toString('utf8')
-          const secret = process.env.NEXTAUTH_SECRET || 'blast1-qr-dev-key'
+          const secret = effectiveJwtSecret()
           const expectedSig = createHmac('sha256', secret).update(payloadStr).digest('hex')
           const a = Buffer.from(expectedSig, 'utf8')
           const b = Buffer.from(signature, 'utf8')
@@ -12411,6 +12428,18 @@ function createApp() {
   // 401-revocation risk). The authoritative cloud pulls belong to the
   // SyncService; this endpoint answers a well-formed EMPTY page so the
   // renderer's cycle completes cleanly against the local-first source.
+  //
+  // ── 0.7.11 — س1-01 (audit fix): the permanent EMPTY page starved every
+  // LAN FOLLOWER (another staff PC, kiosk, staff browser) pulling v2 against
+  // this master — mirrors stayed stale except for the transient socket
+  // events. Now: when THIS master's SyncService holds a live cloud session
+  // AND the cloud is reachable, the route PROXIES the pull to the cloud
+  // with the master's own session token and answers with the cloud's real
+  // page (changes + safe cursor + hasMore) — followers feed for real, the
+  // master stays the single authenticated puller (no per-follower cloud
+  // sessions). When the cloud is unreachable (LAN-only mode) the well-formed
+  // empty page remains — the master IS the source of truth there and
+  // followers ride its socket events.
   app.post('/api/sync/pull', authMiddleware, async (c) => {
     try {
       let body = {}
@@ -12419,9 +12448,50 @@ function createApp() {
         ? Math.max(0, Math.floor(Number(body.sinceSequence)))
         : 0
       const agencyId = sessionUser?.agencyId || body?.agencyId || null
+
+      // Cloud-proxy leg (cloud reachable + live session).
+      let syncServiceStatus = null
+      try { syncServiceStatus = require('./sync-service').getStatus() } catch { /* sync engine absent */ }
+      const masterToken = (() => { try { return require('./sync-service').getAuthToken() } catch { return null } })()
+      const cloudOk = !!(syncServiceStatus && syncServiceStatus.cloudBaseUrl && syncServiceStatus.cloudProbeOk === true)
+      if (cloudOk && masterToken) {
+        try {
+          const proxyBody = { sinceSequence: since }
+          if (agencyId) proxyBody.agencyId = agencyId
+          const proxyRes = await cloudFetchWithRetry('/api/sync/pull', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + masterToken },
+            body: JSON.stringify(proxyBody),
+          }, { timeoutMs: 12000, attempts: 1 })
+          if (proxyRes.ok) {
+            const page = await proxyRes.json().catch(() => null)
+            if (page && page.success) {
+              if (Math.random() < 0.15) {
+                console.log('[LocalAPI] /api/sync/pull → CLOUD PROXY page (sinceSequence=' + since +
+                  ', rows=' + (Array.isArray(page.changes) ? page.changes.length : 0) + ', hasMore=' + !!page.hasMore + ')')
+              }
+              return c.json({
+                ...page,
+                source: 'cloud-proxy-via-master',
+              })
+            }
+          } else if (proxyRes.status === 401 || proxyRes.status === 403) {
+            // The master session was rejected mid-proxy — do NOT fail the
+            // follower; let it ride the empty-page leg (the SyncService's own
+            // auth flow will heal or lock the workspace).
+            console.warn('[LocalAPI] /api/sync/pull cloud-proxy got ' + proxyRes.status + ' — answering local-empty leg')
+          } else {
+            const errText = await proxyRes.text().catch(() => '')
+            console.warn('[LocalAPI] /api/sync/pull cloud-proxy failed (HTTP ' + proxyRes.status + '):', errText.substring(0, 200))
+          }
+        } catch (proxyErr) {
+          console.warn('[LocalAPI] /api/sync/pull cloud-proxy unreachable:', proxyErr && proxyErr.message)
+        }
+      }
+
       if (Math.random() < 0.15) { // log occasionally — a per-5-min cycle, but never spam
         console.log('[LocalAPI] /api/sync/pull (renderer cycle) → empty page answer (sinceSequence=' + since +
-          ', agency=' + (agencyId ? agencyId.slice(0, 8) + '…' : 'none') + ') — cloud pulls are owned by the desktop SyncService')
+          ', agency=' + (agencyId ? agencyId.slice(0, 8) + '…' : 'none') + ', cloud=' + (cloudOk ? 'reachable' : 'offline') + ')')
       }
       return c.json({
         success: true,
@@ -12431,8 +12501,10 @@ function createApp() {
         pageLastSequence: since,
         latestSequence: since,
         rows: [],
+        changes: [],
         hasMore: false,
         source: 'local-embedded-api',
+        ...(cloudOk ? {} : { cloudOffline: true }),
       })
     } catch (error) {
       console.error('[LocalAPI] /api/sync/pull error:', error)
@@ -13326,7 +13398,7 @@ function createApp() {
         customerId: reservation.walkInCustomerName || '',
         exp,
       })
-      const secret = process.env.NEXTAUTH_SECRET || 'blast1-qr-dev-key'
+      const secret = effectiveJwtSecret()
       const sig = createHmac('sha256', secret).update(payload).digest('hex')
       const token = Buffer.from(payload).toString('base64url') + '.' + sig
       await db.reservation.update({ where: { id: reservation.id }, data: { importToken: token } })

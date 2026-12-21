@@ -94,6 +94,8 @@ const MOBILE_REGISTER_COPY = {
     agencyNote: 'بعد التسجيل ستنشئ وكالتك وتعبّئ عنوانها في معالج الإعداد.',
     showPassword: 'إظهار كلمة المرور',
     hidePassword: 'إخفاء كلمة المرور',
+    pdpNote: 'وضع حماية البيانات مفعّل: يلزم اسم المستخدم وكلمة المرور والولاية والبلدية فقط — دون أي معلومات شخصية أخرى.',
+    pdpUsernameRule: 'لا يجوز استخدام اسمك الحقيقي كاسم مستخدم في هذا الوضع.',
   },
   en: {
     tagline: 'Your queue, in your pocket',
@@ -121,6 +123,8 @@ const MOBILE_REGISTER_COPY = {
     agencyNote: 'After registering you will create your agency and fill its address in the setup wizard.',
     showPassword: 'Show password',
     hidePassword: 'Hide password',
+    pdpNote: 'Data Protection Mode is active: only a username, password, wilaya and commune are required — no other personal information.',
+    pdpUsernameRule: 'Your real name cannot be used as the username in this mode.',
   },
 } as const;
 
@@ -220,6 +224,31 @@ export function MobileRegisterForm() {
   const [selectedPreset, setSelectedPreset] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [registrationSuccess, setRegistrationSuccess] = useState(false);
+
+  // 0.7.12 PDP MODE — the mobile form previously ignored the platform
+  // Personal Data Protection mode entirely: it kept showing AND requiring
+  // the personal fields (full name / email / phone) while the server was
+  // silently discarding them and storing the constant 'Customer' placeholder
+  // instead. The form now reads the public mode flag and switches signups to
+  // the minimal contract: username + password + wilaya + commune only (no
+  // personal field shown, none sent, no OTP step — the server creates the
+  // account immediately under the mode).
+  // 0.7.13 FIX — the mode applies to AGENCY_OWNER signups too (commercial
+  // identity only): the old CUSTOMER-only condition kept collecting the
+  // owner's personal fields for agency signups under the mode.
+  const [pdpModeEnabled, setPdpModeEnabled] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await apiFetch('/api/pdp-mode');
+        const data = await res.json();
+        if (!cancelled && data?.success) setPdpModeEnabled(!!data.enabled);
+      } catch { /* mode unreadable → normal form */ }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+  const pdpSignupActive = pdpModeEnabled && (role === 'CUSTOMER' || role === 'AGENCY_OWNER');
   const avatarInputRef = useRef<HTMLInputElement>(null);
   // Task 78 — the upload result is captured here the moment the request
   // settles (upload() resolves with the final state, before React state
@@ -344,9 +373,12 @@ export function MobileRegisterForm() {
     else if (username.trim().length < 3) errors.username = t('usernameMinLength');
     else if (usernameStatus === 'taken') errors.username = t('usernameTaken');
 
+    // 0.7.12 PDP — under the mode the email is NOT collected at all.
     const trimmedEmail = email.trim();
-    if (!trimmedEmail) errors.email = emailCopy.required;
-    else if (!EMAIL_REGEX.test(trimmedEmail)) errors.email = emailCopy.invalid;
+    if (!pdpSignupActive) {
+      if (!trimmedEmail) errors.email = emailCopy.required;
+      else if (!EMAIL_REGEX.test(trimmedEmail)) errors.email = emailCopy.invalid;
+    }
 
     if (!password) errors.password = t('fieldRequired' as any);
     else if (password.length < 6) errors.password = t('passwordMinLength');
@@ -356,14 +388,15 @@ export function MobileRegisterForm() {
 
     setFieldErrors(errors);
     return Object.keys(errors).length === 0;
-  }, [username, email, password, confirmPassword, usernameStatus, emailCopy, t]);
+  }, [username, email, password, confirmPassword, usernameStatus, emailCopy, pdpSignupActive, t]);
 
   const validateStep2 = useCallback((): boolean => {
     const errors: Record<string, string> = {};
-    if (!fullName.trim()) errors.fullName = t('fieldRequired' as any);
+    // 0.7.12 PDP — no real name is collected under the mode.
+    if (!pdpSignupActive && !fullName.trim()) errors.fullName = t('fieldRequired' as any);
     setFieldErrors(errors);
     return Object.keys(errors).length === 0;
-  }, [fullName, t]);
+  }, [fullName, pdpSignupActive, t]);
 
   const goToNext = () => {
     if (step === 1 && !validateStep1()) return;
@@ -390,17 +423,22 @@ export function MobileRegisterForm() {
     if (!username.trim() || username.trim().length < 3) errors.username = t('usernameMinLength');
     else if (usernameStatus === 'taken') errors.username = t('usernameTaken');
 
+    // 0.7.12 PDP — under the mode NO personal field is required: the
+    // email/fullName/phone checks are skipped entirely (fields hidden,
+    // payload omits them, the server accepts the minimal contract).
     const trimmedEmail = email.trim();
-    if (!trimmedEmail) errors.email = emailCopy.required;
-    else if (!EMAIL_REGEX.test(trimmedEmail)) errors.email = emailCopy.invalid;
+    if (!pdpSignupActive) {
+      if (!trimmedEmail) errors.email = emailCopy.required;
+      else if (!EMAIL_REGEX.test(trimmedEmail)) errors.email = emailCopy.invalid;
 
-    if (!fullName.trim()) errors.fullName = t('fieldRequired' as any);
+      if (!fullName.trim()) errors.fullName = t('fieldRequired' as any);
 
-    // 0.6.60 — validate the phone EXACTLY like the server (after the same
-    // normalization) BEFORE submitting.
-    const canonicalPhone = canonicalDZPhone(phoneNumber);
-    if (!phoneNumber.trim()) errors.phoneNumber = t('fieldRequired' as any);
-    else if (!canonicalPhone || !isValidDZPhone(phoneNumber)) errors.phoneNumber = t('phoneInvalid' as any);
+      // 0.6.60 — validate the phone EXACTLY like the server (after the same
+      // normalization) BEFORE submitting.
+      const canonicalPhone = canonicalDZPhone(phoneNumber);
+      if (!phoneNumber.trim()) errors.phoneNumber = t('fieldRequired' as any);
+      else if (!canonicalPhone || !isValidDZPhone(phoneNumber)) errors.phoneNumber = t('phoneInvalid' as any);
+    }
 
     if (!password || password.length < 6) errors.password = t('passwordMinLength');
     if (password !== confirmPassword) errors.confirmPassword = t('passwordMismatch');
@@ -423,25 +461,37 @@ export function MobileRegisterForm() {
       // flag rides along with the string fields.
       const body: Record<string, string | boolean> = {
         username: username.trim(),
-        fullName: fullName.trim(),
         password,
         role,
-        email: trimmedEmail,
         // Law 18-07 consent gate — the server rejects the request unless
         // consent is explicit (gated above via the LegalConsentBlock).
         agreeTerms: true,
       };
-      // 0.6.60 — send the CANONICAL 0XXXXXXXXX form (+213/00213/213/spaces/
-      // Arabic digits are all unified here AND on the server).
-      if (canonicalPhone) body.phoneNumber = canonicalPhone;
+
+      // 0.7.12 PDP — personal fields ride along ONLY in the normal mode.
+      // Under the mode the payload is the minimal contract (username +
+      // password + role + consent + optional location) — nothing personal
+      // is collected or sent.
+      if (!pdpSignupActive) {
+        body.fullName = fullName.trim();
+        body.email = trimmedEmail;
+        // 0.6.60 — send the CANONICAL 0XXXXXXXXX form (+213/00213/213/spaces/
+        // Arabic digits are all unified here AND on the server).
+        const canonicalPhone = canonicalDZPhone(phoneNumber);
+        if (canonicalPhone) body.phoneNumber = canonicalPhone;
+      }
       // Uploaded photo URL OR the picked preset icon. 0.6.38 — a preset
       // submits its SHARED static path (presetAvatarPath — same bytes served
       // to everyone, no upload round-trip); unknown picks keep the inline
       // data URI (the API accepts ≤ 8KB ones for older clients).
       // Computed here so the ref read stays outside render (Task 78).
-      const presetPath = selectedPreset ? presetAvatarPath(selectedPreset) : null;
-      const avatarValue = avatarUpload.url || uploadedAvatarUrlRef.current || presetPath || selectedPreset;
-      if (avatarValue) body.avatarUrl = avatarValue;
+      // 0.7.12 PDP — a profile photo is personal data: never sent under
+      // the mode (the picker is hidden — a stale in-flight upload drops).
+      if (!pdpSignupActive) {
+        const presetPath = selectedPreset ? presetAvatarPath(selectedPreset) : null;
+        const avatarValue = avatarUpload.url || uploadedAvatarUrlRef.current || presetPath || selectedPreset;
+        if (avatarValue) body.avatarUrl = avatarValue;
+      }
 
       // Algeria location: handed to the create-agency wizard for agency
       // accounts; persisted on the User row for customers.
@@ -676,6 +726,9 @@ export function MobileRegisterForm() {
                   className="space-y-4"
                 >
                   {/* Avatar picker */}
+                  {/* 0.7.12 PDP — a profile photo is personal data: the
+                      picker is hidden entirely under the mode. */}
+                  {!pdpSignupActive && (
                   <div className="space-y-2">
                     <div className="flex items-center justify-between px-0.5">
                       <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">{copy.profilePhoto}</p>
@@ -776,6 +829,7 @@ export function MobileRegisterForm() {
                       </div>
                     </div>
                   </div>
+                  )}
 
                   {/* Role selector — customer-first, both roles reachable */}
                   <div className="space-y-1.5">
@@ -816,6 +870,14 @@ export function MobileRegisterForm() {
 
                   {/* Fields */}
                   <div className="space-y-3.5">
+                    {/* 0.7.12 PDP — the mode notice (minimal contract + the
+                        real-name username rule). */}
+                    {pdpSignupActive && (
+                      <div className="rounded-xl border border-emerald-300/60 dark:border-emerald-800/60 bg-emerald-50/60 dark:bg-emerald-950/30 p-3 space-y-1">
+                        <p className="text-xs font-bold text-emerald-800 dark:text-emerald-300">{copy.pdpNote}</p>
+                        <p className="text-[11px] leading-5 text-muted-foreground">{copy.pdpUsernameRule}</p>
+                      </div>
+                    )}
                     <div className="space-y-1.5">
                       <label htmlFor="m-reg-username" className="text-xs font-semibold text-muted-foreground px-0.5">{t('username')}</label>
                       <div className="relative">
@@ -849,6 +911,8 @@ export function MobileRegisterForm() {
                       )}
                     </div>
 
+                    {/* 0.7.12 PDP — no email is collected under the mode. */}
+                    {!pdpSignupActive && (
                     <div className="space-y-1.5">
                       <label htmlFor="m-reg-email" className="text-xs font-semibold text-muted-foreground px-0.5">{t('email')}</label>
                       <Input
@@ -864,6 +928,7 @@ export function MobileRegisterForm() {
                       />
                       {fieldErrors.email && <p className="text-[11px] text-red-500 px-1">{fieldErrors.email}</p>}
                     </div>
+                    )}
 
                     <div className="space-y-1.5">
                       <label htmlFor="m-reg-password" className="text-xs font-semibold text-muted-foreground px-0.5">{t('password')}</label>
@@ -953,6 +1018,11 @@ export function MobileRegisterForm() {
                   transition={{ duration: 0.22 }}
                   className="space-y-3.5"
                 >
+                  {/* 0.7.12 PDP — no real name / phone is collected under the
+                      mode: both inputs stay hidden, the location selectors
+                      below remain. */}
+                  {!pdpSignupActive && (
+                  <>
                   <div className="space-y-1.5">
                     <label htmlFor="m-reg-fullname" className="text-xs font-semibold text-muted-foreground px-0.5">{t('fullName')}</label>
                     <Input
@@ -992,6 +1062,8 @@ export function MobileRegisterForm() {
                     </div>
                     {fieldErrors.phoneNumber && <p className="text-[11px] text-red-500 px-1">{fieldErrors.phoneNumber}</p>}
                   </div>
+                  </>
+                  )}
 
                   {/* Algeria location (optional) */}
                   <div className="space-y-1.5">
@@ -1046,8 +1118,9 @@ export function MobileRegisterForm() {
                     <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider">{copy.reviewInfo}</p>
                     {([
                       [t('username'), username],
-                      [t('fullName'), fullName],
-                      [t('email'), email.trim()],
+                      // 0.7.12 PDP — minimal review under the mode: no name /
+                      // email rows (phone stays conditional on being set).
+                      ...(pdpSignupActive ? [] : [[t('fullName'), fullName], [t('email'), email.trim()]] as [string, string][]),
                       ...(phoneNumber ? [[t('phoneNumber'), phoneNumber] as const] : []),
                       ...(role === 'CUSTOMER' && (wilayaCode || communeName) ? [[copy.locationLabel, composeLocationLabel(wilayaCode, communeName, lang) || communeName] as const] : []),
                       [t('selectRole'), role === 'CUSTOMER' ? t('loginAsCustomer') : t('loginAsAgency')],

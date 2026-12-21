@@ -54,6 +54,117 @@ export function queueCalledSyncCopy(displayNumber: string): { title: string; mes
   }
 }
 
+/** QUEUE_CALLED — claim route parity copy (optional counter pointer, r21-7). */
+export function queueCalledClaimCopy(displayNumber: string, counterLabel: string | null): { title: string; message: string } {
+  const counterAr = counterLabel ? ` اذهب إلى الشباك: ${counterLabel}` : ''
+  const counterFr = counterLabel ? ` Allez au guichet : ${counterLabel}` : ''
+  const counterEn = counterLabel ? ` Go to counter: ${counterLabel}` : ''
+  return {
+    title: tri('تمّ نداء تذكرتك', 'Votre ticket est appelé', 'Queue Called'),
+    message: tri(
+      `رقمك ${displayNumber} تمّ نداؤه. توجّه الآن.${counterAr}`,
+      `Votre numéro ${displayNumber} a été appelé. Veuillez avancer.${counterFr}`,
+      `Your number ${displayNumber} has been called. Please proceed.${counterEn}`,
+    ),
+  }
+}
+
+/** QUEUE_JOINED — ticket created / confirmed (direct route). */
+export function queueJoinedCopy(agencyName: string, serviceName: string, displayNumber: string, dateLabel: string, estimatedWait: number): { title: string; message: string } {
+  return {
+    title: tri('تمّ تأكيد الحجز', 'Réservation confirmée', 'Reservation Confirmed'),
+    message: tri(
+      `تذكرتك ${displayNumber} لـ ${agencyName} - ${serviceName}${dateLabel}. الانتظار المقدّر: ${estimatedWait} دقيقة.`,
+      `Votre ticket ${displayNumber} pour ${agencyName} - ${serviceName}${dateLabel}. Attente estimée : ${estimatedWait} minutes.`,
+      `Your ticket ${displayNumber} for ${agencyName} - ${serviceName}${dateLabel}. Estimated wait: ${estimatedWait} minutes.`,
+    ),
+  }
+}
+
+/** RECLAIM_SUCCESS — customer reclaimed a skipped position. */
+export function reclaimSuccessCopy(displayNumber: string, agencyName: string, waiting: boolean): { title: string; message: string } {
+  return {
+    title: tri('تمّ استعادة موقعك', 'Position récupérée', 'Position Reclaimed'),
+    message: waiting
+      ? tri(
+          `تمّت استعادة تذكرتك ${displayNumber} في ${agencyName}. تمّت إعادة وضعك في قائمة الانتظار.`,
+          `Votre ticket ${displayNumber} à ${agencyName} a été récupéré. Vous êtes replacé dans la file d\u2019attente.`,
+          `Your ticket ${displayNumber} at ${agencyName} has been reclaimed. You have been placed back in the queue.`,
+        )
+      : tri(
+          `تمّت استعادة تذكرتك ${displayNumber} في ${agencyName}. أنت قيد الخدمة الآن، توجّه إلى الشباك.`,
+          `Votre ticket ${displayNumber} à ${agencyName} a été récupéré. Vous êtes en cours de service. Veuillez vous présenter au guichet.`,
+          `Your ticket ${displayNumber} at ${agencyName} has been reclaimed. You are now being served. Please proceed to the counter.`,
+        ),
+  }
+}
+
+/** QUEUE_POSTPONED — customer postponed their turn. */
+export function queuePostponedCopy(positions: number, displayNumber: string): { title: string; message: string } {
+  return {
+    title: tri('تمّ تأجيل دورك', 'Votre tour a été reporté', 'Turn Postponed'),
+    message: tri(
+      `تمّ تأجيل حجزك بمقدار ${positions} مركز. رقمك الجديد في الطابور: ${displayNumber}`,
+      `Votre réservation a été reportée de ${positions} position(s). Nouveau numéro : ${displayNumber}`,
+      `Your reservation has been postponed by ${positions} position(s). New queue number: ${displayNumber}`,
+    ),
+  }
+}
+
+/** STATUS_UPDATED — generic queue action (serve/recall/…). */
+export function queueStatusUpdatedCopy(displayNumber: string, agencyName: string): { title: string; message: string } {
+  return {
+    title: tri('تمّ تحديث حجزك', 'Réservation mise à jour', 'Queue Updated'),
+    message: tri(
+      `تمّ تحديث حجزك #${displayNumber} في ${agencyName}.`,
+      `Votre réservation n°${displayNumber} à ${agencyName} a été mise à jour.`,
+      `Your reservation #${displayNumber} at ${agencyName} has been updated.`,
+    ),
+  }
+}
+
+/** Realtime status payload copy (notification:new events, not stored rows). */
+export function reservationStatusRealtimeCopy(action: string, displayNumber: string, agencyName: string): string {
+  if (action === 'complete') {
+    return tri(
+      `تمّت خدمة حجزك #${displayNumber} في ${agencyName}.`,
+      `Votre réservation n°${displayNumber} à ${agencyName} a été complétée.`,
+      `Your reservation #${displayNumber} at ${agencyName} has been completed.`,
+    )
+  }
+  if (action === 'no_show') {
+    return tri(
+      `تمّ وضع حجزك #${displayNumber} في ${agencyName} كـ"لم يحضر".`,
+      `Votre réservation n°${displayNumber} à ${agencyName} a été marquée comme absente.`,
+      `Your reservation #${displayNumber} at ${agencyName} was marked as no-show.`,
+    )
+  }
+  if (action === 'cancel') {
+    return tri(
+      `ألغت الوكالة حجزك #${displayNumber} في ${agencyName}.`,
+      `Votre réservation n°${displayNumber} à ${agencyName} a été annulée par l\u2019agence.`,
+      `Your reservation #${displayNumber} at ${agencyName} has been cancelled by the agency.`,
+    )
+  }
+  return tri(
+    `تمّ تحديث حجزك #${displayNumber}.`,
+    `Votre réservation n°${displayNumber} a été mise à jour.`,
+    `Your reservation #${displayNumber} has been updated.`,
+  )
+}
+
+/** Realtime missed-turn payload copy (status route — no agency name). */
+export function missedTurnRealtimeCopy(displayNumber: string): { title: string; message: string } {
+  return {
+    title: tri('فوّتَ دورك', 'Vous avez raté votre tour', 'Missed Your Turn'),
+    message: tri(
+      `فوّتَ تذكرتك ${displayNumber}.`,
+      `Vous avez raté votre tour pour le ticket ${displayNumber}.`,
+      `You missed your turn for ticket ${displayNumber}.`,
+    ),
+  }
+}
+
 /** QUEUE_COMPLETED — visit finished (direct route variant). */
 export function queueCompletedCopy(agencyName: string): { title: string; message: string } {
   return {
@@ -238,6 +349,30 @@ export function smsPurchaseConfirmedCopy(quantity: number): { title: string; mes
   }
 }
 
+/** SMS_PURCHASED — manual admin approval (legacy title: "SMS Credits Approved"). */
+export function smsPurchaseApprovedCopy(quantity: number): { title: string; message: string } {
+  return {
+    title: tri('تمّت الموافقة على رصيد SMS', 'Crédits SMS approuvés', 'SMS Credits Approved'),
+    message: tri(
+      `تمّت الموافقة على شرائك ${quantity} رصيد SMS وإضافتها إلى حسابك.`,
+      `Votre achat de ${quantity} crédits SMS a été approuvé et ajouté à votre compte.`,
+      `Your purchase of ${quantity} SMS credits has been approved and added to your account.`,
+    ),
+  }
+}
+
+/** SMS_PURCHASE_REJECTED — manual admin rejection. */
+export function smsPurchaseRejectedCopy(quantity: number): { title: string; message: string } {
+  return {
+    title: tri('تمّ رفض طلب رصيد SMS', 'Achat de crédits SMS rejeté', 'SMS Purchase Rejected'),
+    message: tri(
+      `لم تتمّ الموافقة على شرائك ${quantity} رصيد SMS. تواصل مع الدعم.`,
+      `Votre achat de ${quantity} crédits SMS n\u2019a pas été approuvé. Veuillez contacter le support.`,
+      `Your purchase of ${quantity} SMS credits was not approved. Please contact support.`,
+    ),
+  }
+}
+
 /** SMS_PURCHASE_FAILED — Chargily payment failed. */
 export function smsPurchaseFailedCopy(price: number, quantity: number): { title: string; message: string } {
   return {
@@ -247,6 +382,42 @@ export function smsPurchaseFailedCopy(price: number, quantity: number): { title:
       `Votre paiement de ${price} DA pour ${quantity} crédits SMS n\u2019a pas été finalisé. Aucun montant n\u2019a été débité.`,
       `Your payment of ${price} DA for ${quantity} SMS credits was not completed. No charges were made.`,
     ),
+  }
+}
+
+// ─── Payments (Chargily checkout) ─────────────────────────────────────────
+
+/** PAYMENT_COMPLETED / PAYMENT_FAILED — Chargily checkout outcome (0.7.04 parity). */
+export function paymentOutcomeCopy(paid: boolean, isHardware: boolean, amountLabel: string, planLabel: string): { title: string; message: string } {
+  if (paid) {
+    return {
+      title: tri('تمّ تأكيد الدفع', 'Paiement confirmé', 'Payment Confirmed'),
+      message: isHardware
+        ? tri(
+            `تمّ تأكيد دفع ${amountLabel} لطلبك للتجهيزات (${planLabel}).`,
+            `Paiement de ${amountLabel} confirmé pour votre commande d\u2019équipement (${planLabel}).`,
+            `Your payment of ${amountLabel} for your hardware order (${planLabel}) was confirmed.`,
+          )
+        : tri(
+            `تمّ تأكيد دفع ${amountLabel} (خطة ${planLabel}) — اشتراكك أصبح نشطاً الآن.`,
+            `Paiement de ${amountLabel} confirmé (plan ${planLabel}) — votre abonnement est désormais actif.`,
+            `Your payment of ${amountLabel} for the ${planLabel} plan was confirmed and your subscription is now active.`,
+          ),
+    }
+  }
+  return {
+    title: tri('فشل الدفع', 'Paiement échoué', 'Payment Failed'),
+    message: isHardware
+      ? tri(
+          `لم تكتمل عملية دفع ${amountLabel} (طلب تجهيزات) — لم يتم خصم أي مبلغ.`,
+          `Votre paiement de ${amountLabel} (commande d\u2019équipement) n\u2019a pas abouti — aucun montant n\u2019a été débité.`,
+          `Your hardware payment of ${amountLabel} did not complete — no amount was charged.`,
+        )
+      : tri(
+          `لم تكتمل عملية دفع ${amountLabel} (خطة ${planLabel}) — لم يتم خصم أي مبلغ.`,
+          `Votre paiement de ${amountLabel} (plan ${planLabel}) n\u2019a pas abouti — aucun montant n\u2019a été débité.`,
+          `Your payment of ${amountLabel} for the ${planLabel} plan did not complete — no amount was charged.`,
+        ),
   }
 }
 
@@ -277,6 +448,18 @@ export function ticketRepliedCopy(replyPreview: string): { title: string; messag
   return {
     title: tri('ردّ الدعم على تذكرتك', 'Le support a répondu à votre ticket', 'Support replied to your ticket'),
     message: replyPreview,
+  }
+}
+
+/** REVIEW_REPLY — agency replied to the customer's review (realtime payload). */
+export function reviewReplyCopy(): { title: string; message: string } {
+  return {
+    title: tri('ردّ الوكالة على تقييمك', 'L\u2019agence a répondu à votre avis', 'Review Reply'),
+    message: tri(
+      'أجابت الوكالة على تقييمك.',
+      'L\u2019agence a répondu à votre avis.',
+      'The agency has replied to your review.',
+    ),
   }
 }
 

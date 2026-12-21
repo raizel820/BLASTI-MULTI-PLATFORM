@@ -946,10 +946,15 @@ export function pingHost(ip: string, timeoutMs: number = PING_TIMEOUT_MS): Promi
       // macOS: -W is milliseconds
       args = ['-c', '1', '-W', String(timeoutMs), ip]
     } else {
-      // Linux: -W is seconds (round up)
+      // Linux: -W is seconds. 0.7.11 — س3-10 (audit): the spawn was killed at
+      // timeoutMs+500 (≈900ms) while `-W 1` allows the system a FULL second
+      // — hosts answering in 0.9–1.0s (loaded Wi-Fi) were killed one step
+      // before their reply landed and marked dead. The kill budget now
+      // covers the ping's own window with headroom (timeout window + 700ms).
       args = ['-c', '1', '-W', String(Math.max(1, Math.ceil(timeoutMs / 1000))), ip]
     }
-    const child = spawn('ping', args, { timeout: timeoutMs + 500 })
+    const pingBudgetMs = Math.max(1500, Math.ceil(timeoutMs / 1000) * 1000 + 700)
+    const child = spawn('ping', args, { timeout: pingBudgetMs })
     let settled = false
     const done = (ok: boolean) => {
       if (settled) return
@@ -960,7 +965,7 @@ export function pingHost(ip: string, timeoutMs: number = PING_TIMEOUT_MS): Promi
     child.on('error', () => done(false))
     child.on('close', (code) => done(code === 0))
     // Hard timeout in case ping itself hangs
-    setTimeout(() => done(false), timeoutMs + 800)
+    setTimeout(() => done(false), pingBudgetMs + 300)
   })
 }
 
@@ -1820,6 +1825,25 @@ export function startBlastiMdnsAdvertiser(identity: Partial<BlastiMdnsIdentity> 
     })
     sock.bind(MDNS_PORT, () => {
       try { sock.setBroadcast(true) } catch { /* ignore */ }
+      // 0.7.11 — س3-12 (audit): a bound-but-non-member socket never receives
+      // MULTICAST queries (the OS drops datagrams for group non-members) —
+      // the responder answered only unicast probes made during its own scan,
+      // so mDNS discovery of BLASTI instances was effectively dead. Join the
+      // multicast group on EVERY IPv4 interface (per-interface membership,
+      // best-effort) so multicast `_blasti-*` queries land here.
+      try {
+        const ifaces = os.networkInterfaces()
+        for (const list of Object.values(ifaces)) {
+          for (const iface of list || []) {
+            if (iface && iface.family === 'IPv4' && !iface.internal) {
+              try { sock.addMembership(MDNS_ADDR, iface.address) } catch { /* iface may not support IGMP */ }
+            }
+          }
+        }
+        // Default-route membership as the safety net when per-interface joins
+        // all failed (VPN/odd metric setups).
+        try { sock.addMembership(MDNS_ADDR) } catch { /* ignore */ }
+      } catch { /* membership is best-effort — unicast probes still work */ }
     })
     blastiMdnsSocket = sock
     return true
@@ -4674,9 +4698,20 @@ export async function runDiscoveryScan(
         blasti: prev.blasti || opts.blasti || BLASTI_API_PORTS.has(p),
       })
     }
-    // 1. TCP-sweep hits — the connect already succeeded, an HTTP fetch can win.
+    // 0.7.11 — س3-11 (audit): BLASTI API ports FIRST. The probe queue is
+    // capped (HTTP_PROBE_CAP) and used to spend the budget on generic TCP
+    // hits before reaching the BLASTI markers — on dense networks the
+    // /api/discover probes (the ONLY reliable identity source) were cut off
+    // entirely and devices shipped with no identity. Order is now:
+    // blasti-identified → tcp hits → advertised ports.
+    // 1. BLASTI API ports on every responsive host — the local API answers
+    //    /api/discover instantly and is the ONLY reliable BLASTI marker.
+    for (const ip of devicesByIp.keys()) {
+      for (const p of BLASTI_API_PORTS) addEvidence(ip, p, { blasti: true })
+    }
+    // 2. TCP-sweep hits — the connect already succeeded, an HTTP fetch can win.
     for (const hit of tcpHits) addEvidence(hit.ip, hit.port, { blasti: BLASTI_API_PORTS.has(hit.port) })
-    // 2. Ports advertised by mDNS / SSDP / beacon for that host.
+    // 3. Ports advertised by mDNS / SSDP / beacon for that host.
     for (const [ip, d] of devicesByIp) {
       if (d.port) addEvidence(ip, d.port)
       if (d.ssdpLocation) {
@@ -4687,11 +4722,6 @@ export async function runDiscoveryScan(
         const m = d.httpUrl.match(/:(\d+)/)
         if (m) addEvidence(ip, parseInt(m[1], 10))
       }
-    }
-    // 3. BLASTI API ports on every responsive host — the local API answers
-    //    /api/discover instantly and is the ONLY reliable BLASTI marker.
-    for (const ip of devicesByIp.keys()) {
-      for (const p of BLASTI_API_PORTS) addEvidence(ip, p, { blasti: true })
     }
 
     const probeQueue: Array<{ ip: string; port: number; tls: boolean; blasti: boolean }> = []

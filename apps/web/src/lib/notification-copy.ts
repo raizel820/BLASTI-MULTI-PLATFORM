@@ -62,6 +62,17 @@ const LEGACY_TITLES: Record<string, { ar: string; fr: string }> = {
   'SMS Purchase Failed': { ar: 'فشل شراء رصيد SMS', fr: 'Échec de l\u2019achat de crédits SMS' },
   'Support replied to your ticket': { ar: 'ردّ الدعم على تذكرتك', fr: 'Le support a répondu à votre ticket' },
   'Ticket status updated': { ar: 'تمّ تحديث حالة تذكرتك', fr: 'Statut du ticket mis à jour' },
+  // 0.7.14 — rows the server wrote in plain English before the trilingual
+  // conversion of every remaining call site.
+  'Reservation Confirmed': { ar: 'تمّ تأكيد الحجز', fr: 'Réservation confirmée' },
+  'Position Reclaimed': { ar: 'تمّ استعادة موقعك', fr: 'Position récupérée' },
+  'Turn Postponed': { ar: 'تمّ تأجيل دورك', fr: 'Votre tour a été reporté' },
+  'SMS Credits Approved': { ar: 'تمّت الموافقة على رصيد SMS', fr: 'Crédits SMS approuvés' },
+  'SMS Purchase Rejected': { ar: 'تمّ رفض طلب رصيد SMS', fr: 'Achat de crédits SMS rejeté' },
+  'Queue Updated': { ar: 'تمّ تحديث حجزك', fr: 'Réservation mise à jour' },
+  'Payment Confirmed': { ar: 'تمّ تأكيد الدفع', fr: 'Paiement confirmé' },
+  'Payment Failed': { ar: 'فشل الدفع', fr: 'Paiement échoué' },
+  'Review Reply': { ar: 'ردّ الوكالة على تقييمك', fr: 'L\u2019agence a répondu à votre avis' },
 };
 
 /** Legacy ticket category names inside `New {category} ticket` titles. */
@@ -244,6 +255,143 @@ const LEGACY_BODIES: LegacyBodyRule[] = [
       }
       const s = LEGACY_TICKET_STATUS[status];
       return `Votre ticket « ${subject} » est maintenant ${s ? s.fr : status}`;
+    },
+  },
+  // ── 0.7.14 additions — rows written before the trilingual conversion ──
+  {
+    // QUEUE_JOINED (optional " (date)" segment before the wait)
+    re: /^Your ticket (.+) for (.+) - (.+?)(?: \((.+)\))?\. Estimated wait: (.+) minutes\.$/,
+    build: (m, l) => {
+      const [, num, agency, service, date, wait] = m;
+      const dateSuffix = date ? ` (${date})` : '';
+      if (l === 'ar') return `تذكرتك ${num} لـ ${agency} - ${service}${dateSuffix}. الانتظار المقدّر: ${wait} دقيقة.`;
+      return `Votre ticket ${num} pour ${agency} - ${service}${dateSuffix}. Attente estimée : ${wait} minutes.`;
+    },
+  },
+  {
+    // RECLAIM_SUCCESS — placed back in the queue
+    re: /^Your ticket (.+) at (.+) has been reclaimed\. You have been placed back in the queue\.$/,
+    build: (m, l) =>
+      l === 'ar'
+        ? `تمّت استعادة تذكرتك ${m[1]} في ${m[2]}. تمّت إعادة وضعك في قائمة الانتظار.`
+        : `Votre ticket ${m[1]} à ${m[2]} a été récupéré. Vous êtes replacé dans la file d\u2019attente.`,
+  },
+  {
+    // RECLAIM_SUCCESS — being served
+    re: /^Your ticket (.+) at (.+) has been reclaimed\. You are now being served\. Please proceed to the counter\.$/,
+    build: (m, l) =>
+      l === 'ar'
+        ? `تمّت استعادة تذكرتك ${m[1]} في ${m[2]}. أنت قيد الخدمة الآن، توجّه إلى الشباك.`
+        : `Votre ticket ${m[1]} à ${m[2]} a été récupéré. Vous êtes en cours de service. Veuillez vous présenter au guichet.`,
+  },
+  {
+    // QUEUE_POSTPONED
+    re: /^Your reservation has been postponed by (.+) position\(s\)\. New queue number: (.+)$/,
+    build: (m, l) =>
+      l === 'ar'
+        ? `تمّ تأجيل حجزك بمقدار ${m[1]} مركز. رقمك الجديد في الطابور: ${m[2]}`
+        : `Votre réservation a été reportée de ${m[1]} position(s). Nouveau numéro : ${m[2]}`,
+  },
+  {
+    // SMS approved (manual admin path)
+    re: /^Your purchase of (.+) SMS credits has been approved and added to your account\.$/,
+    build: (m, l) =>
+      l === 'ar'
+        ? `تمّت الموافقة على شرائك ${m[1]} رصيد SMS وإضافتها إلى حسابك.`
+        : `Votre achat de ${m[1]} crédits SMS a été approuvé et ajouté à votre compte.`,
+  },
+  {
+    // SMS rejected (manual admin path)
+    re: /^Your purchase of (.+) SMS credits was not approved\. Please contact support\.$/,
+    build: (m, l) =>
+      l === 'ar'
+        ? `لم تتمّ الموافقة على شرائك ${m[1]} رصيد SMS. تواصل مع الدعم.`
+        : `Votre achat de ${m[1]} crédits SMS n\u2019a pas été approuvé. Veuillez contacter le support.`,
+  },
+  {
+    // STATUS_UPDATED ("Queue Updated")
+    re: /^Your reservation #(.+) at (.+) has been updated\.$/,
+    build: (m, l) =>
+      l === 'ar'
+        ? `تمّ تحديث حجزك #${m[1]} في ${m[2]}.`
+        : `Votre réservation n°${m[1]} à ${m[2]} a été mise à jour.`,
+  },
+  {
+    // realtime dispatched complete
+    re: /^Your reservation #(.+) at (.+) has been completed\.$/,
+    build: (m, l) =>
+      l === 'ar'
+        ? `تمّت خدمة حجزك #${m[1]} في ${m[2]}.`
+        : `Votre réservation n°${m[1]} à ${m[2]} a été complétée.`,
+  },
+  {
+    // realtime dispatched no-show
+    re: /^Your reservation #(.+) at (.+) was marked as no-show\.$/,
+    build: (m, l) =>
+      l === 'ar'
+        ? `تمّ وضع حجزك #${m[1]} في ${m[2]} كـ"لم يحضر".`
+        : `Votre réservation n°${m[1]} à ${m[2]} a été marquée comme absente.`,
+  },
+  {
+    // realtime generic update (no agency name)
+    re: /^Your reservation #(.+) has been updated\.$/,
+    build: (m, l) =>
+      l === 'ar'
+        ? `تمّ تحديث حجزك #${m[1]}.`
+        : `Votre réservation n°${m[1]} a été mise à jour.`,
+  },
+  {
+    // QUEUE_CALLED claim route with the Arabic counter suffix (legacy hybrid)
+    re: /^Your number (.+) has been called\. Please proceed\. اذهب إلى الشباك: (.+)$/,
+    build: (m, l) =>
+      l === 'ar'
+        ? `رقمك ${m[1]} تمّ نداؤه. توجّه الآن. اذهب إلى الشباك: ${m[2]}`
+        : `Votre numéro ${m[1]} a été appelé. Veuillez avancer. Allez au guichet : ${m[2]}`,
+  },
+  {
+    // realtime missed turn (status route — no agency name, no trailing period).
+    // [^.]+ keeps it from swallowing the " at <agency>." variant, which the
+    // earlier full rule (with agency) already matches first.
+    re: /^You missed your turn for ticket ([^.]+)$/,
+    build: (m, l) =>
+      l === 'ar'
+        ? `فوّتَ تذكرتك ${m[1]}.`
+        : `Vous avez raté votre tour pour le ticket ${m[1]}.`,
+  },
+  {
+    // Chargily confirmed — hardware (legacy FR/EN dual string)
+    re: /^Paiement de (.+) confirmé pour votre commande d'équipement \((.+)\)\. \/ Your payment of (.+) for your hardware order \((.+)\) was confirmed\.$/,
+    build: (m, l) => {
+      if (l === 'ar') return `تمّ تأكيد دفع ${m[1]} لطلبك للتجهيزات (${m[2]}).`;
+      if (l === 'fr') return `Paiement de ${m[1]} confirmé pour votre commande d'équipement (${m[2]}).`;
+      return `Your payment of ${m[3]} for your hardware order (${m[4]}) was confirmed.`;
+    },
+  },
+  {
+    // Chargily confirmed — subscription (legacy FR/EN dual string)
+    re: /^Paiement de (.+) confirmé \(plan (.+)\) — votre abonnement est désormais actif\. \/ Your payment of (.+) for the (.+) plan was confirmed and your subscription is now active\.$/,
+    build: (m, l) => {
+      if (l === 'ar') return `تمّ تأكيد دفع ${m[1]} (خطة ${m[2]}) — اشتراكك أصبح نشطاً الآن.`;
+      if (l === 'fr') return `Paiement de ${m[1]} confirmé (plan ${m[2]}) — votre abonnement est désormais actif.`;
+      return `Your payment of ${m[3]} for the ${m[4]} plan was confirmed and your subscription is now active.`;
+    },
+  },
+  {
+    // Chargily failed — hardware (legacy FR/EN dual string)
+    re: /^Votre paiement de (.+) \(commande d'équipement\) n'a pas abouti — aucun montant n'a été débité\. \/ Your hardware payment of (.+) did not complete — no amount was charged\.$/,
+    build: (m, l) => {
+      if (l === 'ar') return `لم تكتمل عملية دفع ${m[1]} (طلب تجهيزات) — لم يتم خصم أي مبلغ.`;
+      if (l === 'fr') return `Votre paiement de ${m[1]} (commande d'équipement) n'a pas abouti — aucun montant n'a été débité.`;
+      return `Your hardware payment of ${m[2]} did not complete — no amount was charged.`;
+    },
+  },
+  {
+    // Chargily failed — subscription (legacy FR/EN dual string)
+    re: /^Votre paiement de (.+) \(plan (.+)\) n'a pas abouti — aucun montant n'a été débité\. \/ Your payment of (.+) for the (.+) plan did not complete — no amount was charged\.$/,
+    build: (m, l) => {
+      if (l === 'ar') return `لم تكتمل عملية دفع ${m[1]} (خطة ${m[2]}) — لم يتم خصم أي مبلغ.`;
+      if (l === 'fr') return `Votre paiement de ${m[1]} (plan ${m[2]}) n'a pas abouti — aucun montant n'a été débité.`;
+      return `Your payment of ${m[3]} for the ${m[4]} plan did not complete — no amount was charged.`;
     },
   },
 ];

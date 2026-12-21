@@ -453,6 +453,12 @@ export function useRealtime(options?: UseRealtimeOptions) {
         // (poll tick, event handler, reconnect watcher) pulls REAL data.
         handleRealtimeCacheEvent('queue:updated')
         handleRealtimeCacheEvent('reservation:updated')
+        // 0.7.11 — س1-11 (audit): missed user notifications are now fetched
+        // on reconnect too — a customer whose "your turn" alert fired inside
+        // the outage no longer waits for a manual refresh to see it.
+        handleRealtimeCacheEvent('notification:new')
+        handleRealtimeCacheEvent('notification:turn-approaching')
+        handleRealtimeCacheEvent('notification:your-turn')
         // Disconnect LAN socket — cloud is back
         if (lanSocket) {
           lanSocket.disconnect()

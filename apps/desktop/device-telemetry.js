@@ -132,6 +132,40 @@ function devicePlatform() {
   }
 }
 
+/**
+ * 0.7.14 — friendly OS identity for the devices registry: the UI renders
+ * `${osName} ${osVersion}` so the desktop rows read "Windows 11",
+ * "macOS 14", "Linux 6.8" instead of "Windows_NT 10.0.22631".
+ */
+function friendlyOsIdentity() {
+  try {
+    const type = os.type();
+    const release = os.release() || '';
+    const major = parseInt(release.split('.')[0] || '0', 10);
+    if (type === 'Windows_NT') {
+      const build = parseInt(release.split('.')[2] || '0', 10);
+      const version = release.startsWith('10.0.') && build >= 22000 ? '11'
+        : release.startsWith('10.0.') ? '10'
+        : release.startsWith('6.3') ? '8.1'
+        : release.startsWith('6.2') ? '8'
+        : release.startsWith('6.1') ? '7'
+        : '';
+      return { osName: 'Windows', osVersion: version };
+    }
+    if (type === 'Darwin') {
+      // Darwin 20→Big Sur 11 … 25→macOS 26 (2025 release-train jump).
+      const darwinToMacos = { 20: '11', 21: '12', 22: '13', 23: '14', 24: '15', 25: '26' };
+      return { osName: 'macOS', osVersion: darwinToMacos[major] || '' };
+    }
+    if (type === 'Linux') {
+      return { osName: 'Linux', osVersion: (release.split('-')[0] || '').trim() };
+    }
+    return { osName: type, osVersion: release };
+  } catch {
+    return { osName: os.type(), osVersion: os.release() };
+  }
+}
+
 // ─── Cloud calls ─────────────────────────────────────────────────────────────
 
 async function postJson(base, urlPath, body, timeoutMs = 15000) {
@@ -164,14 +198,15 @@ async function checkIn(kind) {
   const identity = loadIdentity();
   const fingerprint = await computeFingerprint();
 
+  const osIdentity = friendlyOsIdentity();
   const payload = {
     platform: devicePlatform(),
     fingerprint,
     deviceId: identity.deviceId,
     version: app.getVersion(),
     label: os.hostname(),
-    osName: os.type(),
-    osVersion: os.release(),
+    osName: osIdentity.osName,
+    osVersion: osIdentity.osVersion,
   };
   const urlPath = kind === 'register' ? '/api/app-installs/register' : '/api/app-installs/heartbeat';
   const data = await postJson(base, urlPath, payload);

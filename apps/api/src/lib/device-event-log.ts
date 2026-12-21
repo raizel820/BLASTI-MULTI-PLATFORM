@@ -228,6 +228,36 @@ function trimDayFile(file: string): void {
   } catch { /* best-effort housekeeping */ }
 }
 
+// ── 0.7.11 — س2-09 (audit): UNBLOCKED writes + DAILY pruning ──
+// Previously appendDeviceEvent did a SYNCHRONOUS append (and, when a day
+// file crossed the cap, a synchronous read+rewrite of up to 20MB) directly
+// on the request hot path — under load the event loop stalled for seconds.
+// Writes now run through a serialized async chain (order preserved, event
+// loop never blocked), and day files older than DEVICE_LOG_RETENTION_DAYS
+// are deleted by a daily-throttled sweep (previously files accumulated
+// forever — the 64MB read budget of readDeviceEntries kept scanning a
+// growing directory).
+const DEVICE_LOG_RETENTION_DAYS = 30
+let deviceLogLastPruneAt = 0
+let deviceLogWriteChain: Promise<void> = Promise.resolve()
+
+function pruneOldDeviceLogFiles(): void {
+  const now = Date.now()
+  if (now - deviceLogLastPruneAt < 24 * 60 * 60 * 1000) return
+  deviceLogLastPruneAt = now
+  try {
+    const root = deviceLogRoot()
+    const cutoff = new Date(now - DEVICE_LOG_RETENTION_DAYS * 24 * 60 * 60 * 1000)
+    const cutoffDay = cutoff.toISOString().slice(0, 10)
+    const names = fs.readdirSync(root).filter((n) => /^\d{4}-\d{2}-\d{2}\.ndjson$/.test(n))
+    for (const name of names) {
+      if (name.slice(0, 10) < cutoffDay) {
+        try { fs.unlinkSync(path.join(root, name)) } catch { /* best-effort */ }
+      }
+    }
+  } catch { /* best-effort housekeeping */ }
+}
+
 /**
  * Server-side write. NEVER throws — device/pairing mutations must never
  * break because their log line could not be appended.
@@ -238,9 +268,17 @@ export function appendDeviceEvent(input: DeviceEventInput): void {
     let line = JSON.stringify(record)
     if (line.length > MAX_LINE_CHARS) line = line.slice(0, MAX_LINE_CHARS) // hard ceiling
     const file = deviceDayFile()
-    fs.mkdirSync(deviceLogRoot(), { recursive: true })
-    fs.appendFileSync(file, line + '\n', { encoding: 'utf8' })
-    trimDayFile(file)
+    // 0.7.11 — س2-09: serialized ASYNC append (order-preserving, non-blocking).
+    deviceLogWriteChain = deviceLogWriteChain
+      .then(async () => {
+        await fs.promises.mkdir(deviceLogRoot(), { recursive: true })
+        await fs.promises.appendFile(file, line + '\n', 'utf8')
+        trimDayFile(file)
+      })
+      .catch((err) => {
+        console.warn('[device-log] append failed:', err)
+      })
+    pruneOldDeviceLogFiles()
   } catch (err) {
     console.warn('[device-log] append failed:', err)
   }

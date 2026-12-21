@@ -58,6 +58,17 @@ const I18N_ADDITIONS_0700 = {
   pdpReOnboardCompleteBody: 'حسابك أُنشئ في وضع حماية البيانات فقط باسم المستخدم والولاية والبلدية. أكمل المعلومات الناقصة (الاسم، البريد، الهاتف) حسب نوع حسابك للمتابعة.|Votre compte a été créé en mode protection avec nom d\u2019utilisateur, wilaya et commune seulement. Complétez les informations manquantes (nom, e-mail, téléphone) selon votre type de compte.|Your account was created under the protection mode with only a username, wilaya and commune. Complete the missing information (name, email, phone) for your account type to continue.',
   pdpReOnboardGoProfile: 'فتح الملف الشخصي|Ouvrir le profil|Open profile',
   pdpReOnboardLater: 'لاحقاً|Plus tard|Later',
+  // 0.7.13 — inline missing-info form + OTP confirmation inside the gate
+  pdpOnboardFullNameLabel: 'الاسم الكامل الحقيقي|Votre vrai nom complet|Your real full name',
+  pdpOnboardFullNamePlaceholder: 'مثال: محمد أمين بن علي|Ex. : Mohamed Amine Ben Ali|e.g. Mohamed Amine Ben Ali',
+  pdpOnboardFullNameHint: 'حسابك يحمل حالياً اسم المستخدم الذي اخترته في وضع الحماية — أدخل اسمك الحقيقي الآن.|Votre compte porte actuellement le nom d\u2019utilisateur choisi en mode protection — saisissez votre vrai nom maintenant.|Your account currently carries the username chosen under the protection mode — enter your real name now.',
+  pdpOnboardEmailLabel: 'البريد الإلكتروني|Adresse e-mail|Email address',
+  pdpOnboardPhoneLabel: 'رقم الهاتف|Numéro de téléphone|Phone number',
+  pdpOnboardSubmit: 'حفظ ومتابعة|Enregistrer et continuer|Save and continue',
+  pdpOnboardVerifyTitle: 'تأكيد معلومات التواصل|Confirmez vos coordonnées|Confirm your contact details',
+  pdpOnboardVerifyBody: 'أرسلنا رمز تحقق إلى معلومات التواصل التي أضفتها، حسب إعدادات التحقق في المنصة. أدخل الرمز (أو الرمزين) لإكمال الحفظ.|Nous avons envoyé un code de vérification aux coordonnées ajoutées, selon les paramètres de vérification de la plateforme. Saisissez le(s) code(s) pour finaliser.|A verification code was sent to the contact details you added, per the platform verification settings. Enter the code(s) to finish saving.',
+  pdpOnboardCodeFor: 'رمز التحقق المرسل إلى {target}|Code envoyé à {target}|Code sent to {target}',
+  pdpOnboardResend: 'إعادة إرسال الرمز|Renvoyer le code|Resend code',
 
   // ─── Operator legal identity (dynamic legal-document data) ──
   operatorIdentityTitle: 'هوية المشغّل القانونية|Identité légale de l\u2019opérateur|Operator legal identity',

@@ -160,12 +160,25 @@ const FALLBACK_CREDENTIAL_FIELDS: Record<ProviderId, CredentialFieldSpec[]> = {
   ],
 };
 
+// 0.7.15 — mirrors the server registry's staticModels (the LIVE discovery
+// is the primary source; these are only the known-good fallback ids shown
+// when a provider's list endpoint is unreachable). GEMINI/CLAUDE/OPENAI
+// refreshed against the official catalogs on 2026-12-21 — the old entries
+// (gemini-2.5/2.0/1.5, gpt-4o/4.1, claude-4.x) are retired/shut down.
 const PROVIDER_STATIC_MODELS: Record<ProviderId, string[]> = {
   ZAI: ['glm-4.7-flash', 'glm-4.6', 'glm-4.5-flash', 'glm-4.5-air', 'glm-4-plus'],
-  GEMINI: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash', 'gemini-2.0-flash-lite', 'gemini-1.5-flash'],
-  CLAUDE: ['claude-sonnet-4-5', 'claude-opus-4-1', 'claude-haiku-4-5', 'claude-3-5-haiku-latest', 'claude-3-7-sonnet-latest'],
+  GEMINI: [
+    'gemini-4-hydrogen',
+    'gemini-4-neon',
+    'gemini-4-carbon',
+    'gemini-3.8-flash',
+    'gemini-3.6-flash',
+    'gemini-3.5-flash-lite',
+    'gemini-2.5-flash-lite',
+  ],
+  CLAUDE: ['claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-5-5'],
   DEEPSEEK: ['deepseek-chat', 'deepseek-reasoner'],
-  OPENAI: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1', 'o4-mini'],
+  OPENAI: ['gpt-6.2-sol', 'gpt-6.3-astra', 'gpt-6.1-terra', 'gpt-6-luna'],
   CLOUDFLARE: [
     '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
     '@cf/meta/llama-3.1-8b-instruct',
@@ -408,6 +421,11 @@ export function AdminAiServicesManager() {
           // the Account ID beside the token).
           extra: addExtra,
           baseUrl: addBaseUrl.trim() || undefined,
+          // 0.7.15 — the SELECTED TEST TARGET now travels with the test.
+          // Before, the body omitted it, so the server always re-picked the
+          // probe model itself (statics-first) and the admin's model choice
+          // was ignored — the probe stayed pinned on a retired id forever.
+          model: addModel.trim() || undefined,
         }),
       });
       const body = await res.json();
@@ -711,7 +729,15 @@ export function AdminAiServicesManager() {
                   </TableHeader>
                   <TableBody>
                     {keys.map((key) => {
-                      const modelOptions = key.modelEntries.length > 0 ? key.modelEntries : staticEntries(key.provider);
+                      const baseModelOptions = key.modelEntries.length > 0 ? key.modelEntries : staticEntries(key.provider);
+                      // 0.7.15 — keep the stored selection VISIBLE even when it is
+                      // no longer in the option list (stale discovered models):
+                      // a Select whose value is missing from its items renders
+                      // empty, which looked like "the model never changes".
+                      const modelOptions =
+                        key.model && !baseModelOptions.some((m) => m.id === key.model)
+                          ? [...baseModelOptions, { id: key.model, specialty: 'other' as ModelSpecialty }]
+                          : baseModelOptions;
                       const extraEntries = Object.entries(key.extra || {});
                       return (
                         <TableRow key={key.id}>
@@ -1063,37 +1089,11 @@ export function AdminAiServicesManager() {
               <p className="mt-1 text-[11px] text-muted-foreground">{t('aiManagerBaseUrlHint')}</p>
             </div>
 
-            {/* Test & discover */}
-            <div className="rounded-xl border p-3">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="w-full gap-2"
-                onClick={() => void runAddTest()}
-                disabled={addTesting || !addApiKey.trim()}
-              >
-                {addTesting ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
-                {addTesting ? t('aiManagerTestRunning') : t('aiManagerTestDiscover')}
-              </Button>
-
-              {addTestResult && (
-                <div className="mt-3 space-y-2">
-                  <div className={`flex items-start gap-2 rounded-lg px-3 py-2 text-xs ${addTestResult.ok ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300' : 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300'}`}>
-                    {addTestResult.ok ? <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" /> : <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />}
-                    <span className="break-all">{addTestResult.message}{addTestResult.chatMessage ? ` — ${addTestResult.chatMessage}` : ''}</span>
-                  </div>
-                  <p className="text-[11px] text-muted-foreground">
-                    {addTestResult.source === 'live'
-                      ? `${t('aiManagerModelsFound').replace('{n}', String(addTestResult.models.length))}`
-                      : t('aiManagerModelsStatic')}
-                  </p>
-                </div>
-              )}
-            </div>
-
-            {/* Model select — 0.6.156: specialty filter chips + search (the
-                Cloudflare catalog alone lists 100+ models). */}
+            {/* Model select — 0.7.15 MOVED ABOVE the test button: this select
+                IS the test target. Before, it sat under the test result, so
+                the admin only saw the model list after testing and could not
+                aim the probe at a specific model. 0.6.156: specialty filter
+                chips + search (the Cloudflare catalog alone lists 100+). */}
             <div className="space-y-2">
               <Label htmlFor="ai-add-model">{t('aiManagerModel')}</Label>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -1141,6 +1141,42 @@ export function AdminAiServicesManager() {
                   )}
                 </SelectContent>
               </Select>
+              <p className="text-[11px] text-muted-foreground">
+                {lang === 'ar'
+                  ? 'الموديل المستهدف للاختبار — يُستخدم في فحص الاتصال ويُحفظ كموديل افتراضي للمفتاح.'
+                  : lang === 'fr'
+                    ? 'Modèle cible du test — utilisé par la sonde de connectivité et enregistré comme modèle par défaut de la clé.'
+                    : 'Test target model — used by the connectivity probe and saved as the key default.'}
+              </p>
+            </div>
+
+            {/* Test & discover — honors the model selected above (0.7.15). */}
+            <div className="rounded-xl border p-3">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="w-full gap-2"
+                onClick={() => void runAddTest()}
+                disabled={addTesting || !addApiKey.trim()}
+              >
+                {addTesting ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
+                {addTesting ? t('aiManagerTestRunning') : t('aiManagerTestDiscover')}
+              </Button>
+
+              {addTestResult && (
+                <div className="mt-3 space-y-2">
+                  <div className={`flex items-start gap-2 rounded-lg px-3 py-2 text-xs ${addTestResult.ok ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300' : 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300'}`}>
+                    {addTestResult.ok ? <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" /> : <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />}
+                    <span className="break-all">{addTestResult.message}{addTestResult.chatMessage ? ` — ${addTestResult.chatMessage}` : ''}</span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    {addTestResult.source === 'live'
+                      ? `${t('aiManagerModelsFound').replace('{n}', String(addTestResult.models.length))}`
+                      : t('aiManagerModelsStatic')}
+                  </p>
+                </div>
+              )}
             </div>
           </div>
 

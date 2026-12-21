@@ -28,6 +28,7 @@ import {
   enforceRateLimit,
   KIOSK_RATE_LIMIT,
   KIOSK_READ_RATE_LIMIT,
+  PUBLIC_RATE_LIMIT,
   isRateLimitError,
   rateLimitErrorResponse,
   recordSuccessfulRequest,
@@ -120,6 +121,57 @@ const HEARTBEAT_MIN_INTERVAL = 10_000 // 10 seconds
 const pairAttemptLimits = new Map<string, { count: number; resetAt: number }>()
 const PAIR_MAX_ATTEMPTS = 5
 const PAIR_WINDOW_MS = 60_000
+
+// ── 0.7.11 — س2-07 (audit): FAILED device-auth rate limit ──
+// Every /device/* and /public/device-status request with a bad token paid a
+// full (indexed) DB lookup — an unauthenticated flood was a free DB-pressure
+// weapon with no limiter anywhere. A per-IP sliding window now fails the
+// lookup FAST (no DB) once an IP racks up more than 30 misses in 60s.
+// Successful auths do NOT clear the window (a valid token must not launder
+// an ongoing flood).
+const DEVICE_AUTH_FAIL_WINDOW_MS = 60_000
+const DEVICE_AUTH_FAIL_LIMIT = 30
+const deviceAuthFailures = new Map<string, { count: number; windowStart: number }>()
+
+function recordDeviceAuthFailure(ip: string): void {
+  const now = Date.now()
+  const entry = deviceAuthFailures.get(ip) || { count: 0, windowStart: now }
+  if (now - entry.windowStart > DEVICE_AUTH_FAIL_WINDOW_MS) {
+    entry.count = 0
+    entry.windowStart = now
+  }
+  entry.count += 1
+  deviceAuthFailures.set(ip, entry)
+}
+
+function deviceAuthBlocked(ip: string): boolean {
+  const entry = deviceAuthFailures.get(ip)
+  if (!entry) return false
+  if (Date.now() - entry.windowStart > DEVICE_AUTH_FAIL_WINDOW_MS) {
+    deviceAuthFailures.delete(ip)
+    return false
+  }
+  return entry.count > DEVICE_AUTH_FAIL_LIMIT
+}
+
+// ── 0.7.11 — س2-10 (audit): bounded in-memory rate-limit maps ──
+// heartbeatRateLimits / pairAttemptLimits grew forever (one entry per device
+// id ever seen). The watchdog sweep prunes stale entries every run — entries
+// not touched for a full hour are dropped.
+const RATE_MAP_PRUNE_AFTER_MS = 60 * 60 * 1000
+
+function pruneRateLimitMaps(): void {
+  const now = Date.now()
+  for (const [id, ts] of heartbeatRateLimits) {
+    if (now - ts > RATE_MAP_PRUNE_AFTER_MS) heartbeatRateLimits.delete(id)
+  }
+  for (const [id, entry] of pairAttemptLimits) {
+    if (now - entry.resetAt > RATE_MAP_PRUNE_AFTER_MS) pairAttemptLimits.delete(id)
+  }
+  for (const [ip, entry] of deviceAuthFailures) {
+    if (now - entry.windowStart > RATE_MAP_PRUNE_AFTER_MS) deviceAuthFailures.delete(ip)
+  }
+}
 
 // ─── Watchdog throttle (L1) ────────────────────────────────────────────────
 
@@ -307,10 +359,17 @@ async function requireDeviceAuth(c: Context) {
   const authHeader = c.req.header('Authorization')
   if (!authHeader?.startsWith('Bearer ')) return null
   const token = authHeader.slice(7)
+  // 0.7.11 — س2-07: a flooding IP (30+ failed lookups / 60s) skips the DB
+  // entirely — the routes answer their normal 401 without touching Postgres.
+  const clientIp = (c.req.header('x-forwarded-for') || '').split(',')[0]?.trim()
+    || c.req.header('x-real-ip')
+    || 'unknown'
+  if (deviceAuthBlocked(clientIp)) return null
   const device = await db.agencyDevice.findFirst({
     where: { deviceToken: token, status: { not: 'DISABLED' } },
     include: DEVICE_INCLUDE,
   })
+  if (!device) recordDeviceAuthFailure(clientIp)
   return device
 }
 
@@ -321,6 +380,13 @@ async function runHeartbeatWatchdog() {
   const staleThreshold = new Date(Date.now() - 90_000)
   // Grace period: don't mark devices offline if created within the last 120 seconds
   const graceThreshold = new Date(Date.now() - 120_000)
+
+  // ── 0.7.11 — س2-08 (audit): prune terminal DeviceCommand rows daily. ──
+  pruneOldDeviceCommands().catch(() => { /* pruning is best-effort */ })
+
+  // 0.7.11 — س2-10 (audit): prune the in-memory rate-limit maps in the same
+  // throttled sweep (never on the request hot path).
+  try { pruneRateLimitMaps() } catch { /* pruning is best-effort */ }
 
   // Mark stale ONLINE devices as OFFLINE (respecting grace period)
   // 0.6.123 — PRINTER rows are EXCLUDED from this blind sweep. Field fault
@@ -362,7 +428,7 @@ async function runHeartbeatWatchdog() {
           where: { id: p.id },
           data: { status: 'OFFLINE', statusChangedAt: new Date() },
         }).catch(() => null)
-        emitAgencyDeviceEvent('agency-device:updated', p.agencyId, { deviceId: p.id, deviceType: 'PRINTER', hostStale: true })
+        emitAgencyDeviceEvent('agency-device:updated', p.agencyId || 'system', { deviceId: p.id, deviceType: 'PRINTER', hostStale: true })
       }
     }
   } catch { /* printer pass is best-effort */ }
@@ -386,6 +452,48 @@ async function expireOldDeliveredCommands(deviceId: string) {
     },
     data: { status: 'EXPIRED' },
   })
+}
+
+// ── 0.7.11 — س2-08 (audit): DeviceCommand pruning ──
+// Terminal commands (COMPLETED / FAILED / EXPIRED) were NEVER deleted — the
+// table grew forever and every heartbeat re-serialized all PENDING rows.
+// A daily-throttled sweep inside the watchdog deletes terminal commands
+// older than 7 days (keeps the recent history for the device log viewers).
+let lastCommandPruneAt = 0
+async function pruneOldDeviceCommands() {
+  if (Date.now() - lastCommandPruneAt < 24 * 60 * 60 * 1000) return
+  lastCommandPruneAt = Date.now()
+  try {
+    const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
+    const deleted = await db.deviceCommand.deleteMany({
+      where: {
+        status: { in: ['COMPLETED', 'FAILED', 'EXPIRED'] },
+        createdAt: { lt: weekAgo },
+      },
+    })
+    if (deleted.count > 0) {
+      console.log('[DEVICE-COMMANDS] Pruned ' + deleted.count + ' terminal commands older than 7 days')
+    }
+  } catch (err) {
+    console.warn('[DEVICE-COMMANDS] Prune failed (non-fatal):', err instanceof Error ? err.message : err)
+    lastCommandPruneAt = Date.now() - 60 * 60 * 1000 // retry in 1h, not tomorrow
+  }
+}
+
+// ── 0.7.11 — س2-08 (audit): command EXECUTION dedup key ──
+// A device that crashes before acknowledging a command re-executes it after
+// reboot (every heartbeat re-delivered the PENDING row). The heartbeat
+// response now stamps each pending command with a stable dedupKey derived
+// from (deviceId, type, payload hash, createdAt) — device clients use it to
+// recognize and skip already-executed work (used by the desktop executor to
+// suppress duplicate CONFIG_UPDATE/REFRESH side effects).
+function commandDedupKey(deviceId: string, cmd: { type: string; payload?: string | null; createdAt: Date | string }): string {
+  const payload = typeof cmd.payload === 'string' ? cmd.payload : ''
+  const createdAt = new Date(cmd.createdAt).getTime()
+  return crypto.createHash('sha256')
+    .update(deviceId + '|' + cmd.type + '|' + payload + '|' + createdAt)
+    .digest('hex')
+    .slice(0, 32)
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -482,7 +590,27 @@ app.post('/public/register', async (c) => {
         : null
 
       if (existingDevice) {
-        // 3. Return existing device + deviceToken (re-generate if needed)
+        // ── 0.7.11 SECURITY (audit س2-02 + س2-04): never hand the LIVE token
+        // of an actively-connected device out of a PUBLIC endpoint. ──
+        // Previously `existingDevice.deviceToken` came back verbatim to
+        // anyone who knew the (public) agency code + the fingerprint, and
+        // fingerprints leak through public discovery surfaces — a full
+        // identity takeover of a RUNNING kiosk. Now:
+        //   • DISABLED rows (revoked by the manager) can never re-register;
+        //   • a device whose heartbeat is still FRESH (someone is actively
+        //     using this identity) gets NO token — the caller retries later;
+        //   • a STALE row (rebooted kiosk re-registering itself, ≥150s of
+        //     silence) still recovers its token — self-recovery preserved.
+        if (existingDevice.status === 'DISABLED') {
+          return { type: 'removed' as const }
+        }
+        const heartbeatFresh = existingDevice.lastHeartbeatAt
+          ? (Date.now() - new Date(existingDevice.lastHeartbeatAt).getTime()) < 150_000
+          : false
+        const onlineNow = existingDevice.status === 'ONLINE' && heartbeatFresh
+        if (onlineNow && existingDevice.deviceToken) {
+          return { type: 'in-use' as const, device: existingDevice }
+        }
         let token = existingDevice.deviceToken
         if (!token) {
           token = crypto.randomBytes(32).toString('hex')
@@ -531,6 +659,18 @@ app.post('/public/register', async (c) => {
 
     if (result.type === 'removed') {
       return c.json({ success: false, error: 'DEVICE_REMOVED_BY_MANAGER', removed: true }, 409)
+    }
+
+    // 0.7.11 — س2-02: the identity is actively connected elsewhere. The
+    // caller (a kiosk that lost its localStorage) retries with backoff —
+    // once the stale row proves nobody is live on it, the token returns.
+    if (result.type === 'in-use') {
+      return c.json({
+        success: false,
+        error: 'DEVICE_IN_USE',
+        reapprovalRequired: true,
+        device: { id: result.device.id, name: result.device.name, type: result.device.type, status: result.device.status },
+      }, 409)
     }
 
     if (result.type === 'existing') {
@@ -1205,6 +1345,25 @@ app.post('/public/kiosk-auth', async (c) => {
       return c.json({ success: false, error: 'Device not found. Check pairing code.' }, 404)
     }
 
+    // ── 0.7.11 SECURITY (audit س2-04): a revoked device can never come
+    // back through kiosk-auth. Previously the lookup had no status filter
+    // and DISABLED rows (whose pairingCode/deviceToken were not cleared on
+    // revoke) authenticated straight back to ONLINE. ──
+    if (foundDevice.status === 'DISABLED') {
+      if (clientIp) recordFailedRequest(clientIp)
+      appendDeviceEvent({
+        event: 'kiosk_auth_failed',
+        message: 'kiosk-auth rejected — device is DISABLED (revoked)',
+        level: 'warn',
+        deviceId: foundDevice.id,
+        deviceName: foundDevice.name,
+        deviceType: foundDevice.type,
+        agencyId: foundDevice.agencyId,
+        data: { reason: 'device_disabled' },
+      })
+      return c.json({ success: false, error: 'Device has been disabled by your agency admin.' }, 403)
+    }
+
     // Validate deviceToken matches
     if (foundDevice.deviceToken !== deviceToken) {
       if (clientIp) recordFailedRequest(clientIp)
@@ -1224,6 +1383,14 @@ app.post('/public/kiosk-auth', async (c) => {
     }
 
     clearPairingFailures(normalizedPairingCode)
+
+    // ── 0.7.11 — س2-16 (audit): an ORPHAN device (agencyId null) reached the
+    // agency check below and crashed on `null.isActive` → 500. Orphan rows
+    // carry no agency by definition — answer a clear 4xx instead.
+    if (!foundDevice.agencyId || !foundDevice.agency) {
+      if (clientIp) recordFailedRequest(clientIp)
+      return c.json({ success: false, error: 'Device is not paired with an agency yet — complete pairing first.' }, 409)
+    }
 
     // Check agency is active
     if (!foundDevice.agency.isActive) {
@@ -1647,7 +1814,13 @@ app.post('/device/heartbeat', async (c) => {
         success: true,
         deduped: true,
         retryAfter: retryAfterSec,
-        pendingCommands: activeCommands,
+        // 0.7.11 — س2-08 (audit): every pending command carries a stable
+        // dedupKey so a client that crashed before ACK can skip the work it
+        // already executed.
+        pendingCommands: activeCommands.map((cmd: { id: string; type: string; payload?: string | null; createdAt: Date | string }) => ({
+          ...cmd,
+          dedupKey: commandDedupKey(device.id, cmd),
+        })),
         device: { id: device.id, status: device.status },
       })
     }
@@ -1718,7 +1891,7 @@ app.post('/device/heartbeat', async (c) => {
               : { lastHeartbeatAt: touchNow },
           }).catch(() => null)
           if (bringOnline) {
-            emitAgencyDeviceEvent('agency-device:updated', device.agencyId, { deviceId: pr.id, deviceType: 'PRINTER', via: 'host-heartbeat' })
+            emitAgencyDeviceEvent('agency-device:updated', device.agencyId || 'system', { deviceId: pr.id, deviceType: 'PRINTER', via: 'host-heartbeat' })
           }
         }
       } catch { /* printer touch is best-effort */ }
@@ -1751,14 +1924,24 @@ app.post('/device/heartbeat', async (c) => {
     // ── Run heartbeat watchdog (L1: throttle to at most once per 30s) ──
     if (Date.now() - lastWatchdogRun > 30_000) {
       lastWatchdogRun = Date.now()
-      runHeartbeatWatchdog().catch(() => {})
+      runHeartbeatWatchdog().catch((err) => {
+        // 0.7.11 — س2-15 (audit): a silently-swallowed watchdog failure used
+        // to stop EVERY device from ever flipping OFFLINE with no trace.
+        console.warn('[HEARTBEAT] watchdog run failed:', err instanceof Error ? err.message : err)
+      })
     }
 
     // ── Return response (never include deviceToken) ──
     return c.json({
       success: true,
       device: updated,
-      pendingCommands: activeCommands,
+      // 0.7.11 — س2-08 (audit): stable per-command dedupKey (see the deduped
+      // early-return above) so a device that rebooted before ACK skips
+      // already-executed commands instead of re-running them.
+      pendingCommands: activeCommands.map((cmd: { id: string; type: string; payload?: string | null; createdAt: Date | string }) => ({
+        ...cmd,
+        dedupKey: commandDedupKey(device.id, cmd),
+      })),
     })
   } catch (error: unknown) {
     console.error('[DEVICE/HEARTBEAT]', error)
@@ -2039,11 +2222,44 @@ app.post('/device/accept-pairing', async (c) => {
       return c.json({ success: false, error: 'Device not authenticated' }, 401)
     }
 
-    const { commandId, agencyId, branchId } = body as { commandId?: string; agencyId?: string; branchId?: string }
+    const { commandId, agencyId: bodyAgencyId, branchId } = body as { commandId?: string; agencyId?: string; branchId?: string }
 
-    if (!agencyId) {
-      return c.json({ success: false, error: 'agencyId is required' }, 400)
+    // ── 0.7.11 SECURITY (audit س2-01): the binding agency must come from a
+    // LIVE manager-issued PAIRING_REQUEST, never from the request body. ──
+    // Previously any authenticated orphan device that knew a public agencyId
+    // could self-bind with a single request, fully bypassing manager
+    // approval. Now: commandId is mandatory; the command must be PENDING,
+    // within its TTL and addressed to THIS device; and the agency comes
+    // exclusively from the command payload (a body agencyId that disagrees
+    // is rejected outright).
+    if (!commandId) {
+      return c.json({ success: false, error: 'commandId is required — pairing is completed only through a manager-issued PAIRING_REQUEST' }, 400)
     }
+    const pairCommand = await db.deviceCommand.findFirst({
+      where: { id: commandId, deviceId: device.id, type: 'PAIRING_REQUEST' },
+    })
+    if (!pairCommand || pairCommand.status !== 'PENDING') {
+      return c.json({ success: false, error: 'Pairing request not found, already handled, or not pending' }, 403)
+    }
+    const pairCmdAge = Date.now() - new Date(pairCommand.createdAt).getTime()
+    if (pairCmdAge >= (pairCommand.ttl || 600) * 1000) {
+      await db.deviceCommand.updateMany({
+        where: { id: pairCommand.id, status: 'PENDING' },
+        data: { status: 'EXPIRED' },
+      }).catch(() => {})
+      return c.json({ success: false, error: 'Pairing request expired — ask the manager to re-send it' }, 403)
+    }
+    let pairPayload: Record<string, unknown> = {}
+    try { pairPayload = JSON.parse(pairCommand.payload || '{}') } catch { /* malformed payload — fail closed */ }
+    const commandAgencyId = typeof pairPayload.agencyId === 'string' ? pairPayload.agencyId : ''
+    if (!commandAgencyId) {
+      return c.json({ success: false, error: 'Pairing request carries no agency binding' }, 403)
+    }
+    if (bodyAgencyId && bodyAgencyId !== commandAgencyId) {
+      return c.json({ success: false, error: 'agencyId does not match the manager-issued pairing request' }, 403)
+    }
+    // The authoritative agencyId — from the manager's command, never the body.
+    const agencyId = commandAgencyId
 
     // Verify the agency exists
     const agency = await db.agency.findUnique({
@@ -2455,7 +2671,7 @@ app.post('/device/printer-default', async (c) => {
       where: { id: device.id },
       data: { printerConfig: JSON.stringify(nextCfg) },
     })
-    emitAgencyDeviceEvent('agency-device:updated', device.agencyId, { deviceId: device.id, deviceName: device.name })
+    emitAgencyDeviceEvent('agency-device:updated', device.agencyId || 'system', { deviceId: device.id, deviceName: device.name })
     appendDeviceEvent({
       event: 'kiosk_printer_default_set',
       message: printerId
@@ -3166,6 +3382,35 @@ app.patch('/:id', async (c) => {
       updateData.status = data.status
       updateData.statusChangedAt = new Date()
     }
+    // ── 0.7.11 SECURITY (audit س2-04): revoking a device must strip its
+    // credentials. Previously a DISABLED row kept its pairingCode +
+    // deviceToken, and the unfiltered kiosk-auth lookup brought the revoked
+    // device straight back ONLINE. ──
+    if (data.status === 'DISABLED' && existing.status !== 'DISABLED') {
+      updateData.pairingCode = null
+      updateData.deviceToken = null
+    }
+    // Re-enabling a stripped row mints fresh credentials so the kiosk can
+    // pair again through the normal code flow.
+    if (data.status !== undefined && data.status !== 'DISABLED' && existing.status === 'DISABLED') {
+      updateData.pairingCode = generatePairingCode()
+      updateData.deviceToken = crypto.randomBytes(32).toString('hex')
+    }
+    // ── 0.7.11 SECURITY (audit س2-11): a foreign branchId (another
+    // agency's branch) must never attach to this device. ──
+    let branchChanged = false
+    if (data.branchId !== undefined && data.branchId !== existing.branchId) {
+      if (data.branchId) {
+        const branch = await db.branch.findFirst({
+          where: { id: data.branchId, agencyId: user.agencyId },
+          select: { id: true },
+        })
+        if (!branch) {
+          return c.json({ success: false, error: 'Branch not found in this agency' }, 400)
+        }
+      }
+      branchChanged = true
+    }
     if (data.connectionType !== undefined) updateData.connectionType = data.connectionType
     if (data.ipAddress !== undefined) updateData.ipAddress = data.ipAddress
     if (data.port !== undefined) updateData.port = data.port
@@ -3183,6 +3428,25 @@ app.patch('/:id', async (c) => {
       data: updateData,
       select: DEVICE_SELECT,
     })
+
+    // ── 0.7.11 (audit س2-11): a branch change must reach the connected
+    // device. Queue a CONFIG_UPDATE command and force a reconnect so the
+    // device stops displaying its OLD branch's settings. ──
+    if (branchChanged && existing.status === 'ONLINE') {
+      await db.deviceCommand.create({
+        data: {
+          deviceId: existing.id,
+          type: 'CONFIG_UPDATE',
+          payload: JSON.stringify({
+            branchId: data.branchId ?? null,
+            screenLayout: data.screenLayout ?? undefined,
+            serviceFilter: data.serviceFilter ?? undefined,
+            reason: 'BRANCH_CHANGED',
+          }),
+          status: 'PENDING',
+        },
+      }).catch(() => {})
+    }
 
     // Auto-create CONFIG_UPDATE command if display settings or printer config
     // changed and the device is currently ONLINE
@@ -4193,8 +4457,31 @@ async function devicesResponseWithRegistry(
         .map((d) => d.ip)
         .filter(Boolean),
     )
+    // 0.7.11 — س3-06 (audit): ID-FIRST merge. The IP-only rule collapsed
+    // every peripheral registry row (printers are keyed at their HOST PC's
+    // address by design) into the host's scanner card — a newly registered
+    // printer made the PREVIOUS card vanish from the Device Manager.
+    // A scanner card that carries the registry row's own fingerprint IS the
+    // same physical device (collapse); an IP match alone is no longer
+    // sufficient for rows that carry a fingerprint.
+    const blastiFingerprints = new Set(
+      base.devices
+        .filter((d) => d.blastiMode || d.category === 'BLASTI')
+        .map((d) => {
+          const rec = d as unknown as Record<string, unknown>
+          const fp = rec.fingerprint || rec.instanceId || rec.uid
+          return typeof fp === 'string' && fp ? fp : null
+        })
+        .filter(Boolean),
+    )
     const registryCards = registryDevices
-      .filter((dev: { ipAddress?: string | null }) => !(dev.ipAddress && blastiIps.has(dev.ipAddress)))
+      .filter((dev: { ipAddress?: string | null; deviceFingerprint?: string | null }) => {
+        // id-first: the scanner already shows THIS device (fingerprint match).
+        if (dev.deviceFingerprint && blastiFingerprints.has(dev.deviceFingerprint)) return false
+        // IP fallback only for legacy rows without a fingerprint.
+        if (!dev.deviceFingerprint && dev.ipAddress && blastiIps.has(dev.ipAddress)) return false
+        return true
+      })
       // 0.6.124 — rows saved BEFORE the virtual-printer guard (a manager
       // could register "Send To OneNote 16" back then) must not resurface as
       // discovery cards; the register route now blocks new ones.
@@ -5738,12 +6025,21 @@ app.post('/discovery/default-printer', async (c) => {
 })
 
 // GET /discovery/default-printer — Get the default printer for the agency
-// (public-ish: kiosks + desktop apps query this without agency context)
+// 0.7.11 — س2-16 (audit): the bare ?agencyId= lookup used to return the
+// printer row (name/ip/port) to ANY unauthenticated caller. Devices and
+// staff ALWAYS hold a credential by the time they need it (kiosks get a
+// deviceToken at registration, desktops hold sessions) — so a lookup by
+// query param now REQUIRES a device token; staff sessions resolve their
+// own agency without the param.
 app.get('/discovery/default-printer', async (c) => {
   try {
-    // Allow lookup by agencyId query param (for kiosk/desktop apps) OR by auth
     let agencyId = c.req.query('agencyId')
-    if (!agencyId) {
+    if (agencyId) {
+      const device = await requireDeviceAuth(c)
+      if (!device || !device.agencyId || device.agencyId !== agencyId) {
+        return c.json({ success: false, error: 'Device token required and must match the requested agency' }, 401)
+      }
+    } else {
       try {
         const user = await requireAuth(c)
         agencyId = user.agencyId || undefined
@@ -5873,7 +6169,15 @@ app.post('/discovery/default-tv', async (c) => {
 app.get('/discovery/default-tv', async (c) => {
   try {
     let agencyId: string | undefined = c.req.query('agencyId')
-    if (!agencyId) {
+    // 0.7.11 — س2-16 (audit): same hardening as GET default-printer — the
+    // ?agencyId= lookup requires a matching device token; sessions resolve
+    // their own agency.
+    if (agencyId) {
+      const device = await requireDeviceAuth(c)
+      if (!device || !device.agencyId || device.agencyId !== agencyId) {
+        return c.json({ success: false, error: 'Device token required and must match the requested agency' }, 401)
+      }
+    } else {
       try {
         const user = await requireAuth(c)
         agencyId = user.agencyId || undefined

@@ -551,6 +551,119 @@ async function applyVerification(
   return status
 }
 
+// ─── 0.7.13 — PDP re-onboarding: add-a-contact confirmation ─────────────────
+
+export interface ContactApplyResult {
+  success: boolean
+  error?: string
+  remainingAttempts?: number
+  expired?: boolean
+  target?: string
+}
+
+/**
+ * Confirm an OTP issued for a contact the user is ADDING to their account
+ * (PDP re-onboarding). Unlike verifyCode() the contact value is NOT yet on
+ * the user row — it lives in the pending code row's `target` column, which
+ * is also the ONLY value this function will persist. That removes the whole
+ * class of "verify code A, save contact B" mismatches: what was proven is
+ * exactly what is stored.
+ *
+ * On success the pending row is consumed and the contact is written together
+ * with its verified flag ATOMICALLY (a concurrent duplicate grab of the same
+ * unique email/phone surfaces as CONTACT_TAKEN instead of a raw P2002).
+ *
+ * Dev bypass mirrors verifyCode(): the hardcoded bypass codes are accepted
+ * against the LATEST issued row for the purpose (its `target` is applied) —
+ * issueVerification() always persists a row, so a target always exists.
+ */
+export async function verifyAndApplyContactCode(opts: {
+  userId: string
+  channel: 'email' | 'phone'
+  code: string
+}): Promise<ContactApplyResult> {
+  const code = opts.code.trim()
+  const purpose: VerificationPurpose = opts.channel === 'email' ? 'EMAIL_VERIFY' : 'PHONE_VERIFY'
+
+  const record = await db.verificationCode.findFirst({
+    where: { userId: opts.userId, purpose, consumedAt: null },
+    orderBy: { createdAt: 'desc' },
+  })
+
+  const bypassMatch =
+    isDevMode() &&
+    (opts.channel === 'email'
+      ? code === DEV_BYPASS_CODES.EMAIL
+      : code === DEV_BYPASS_CODES.SMS || code === DEV_BYPASS_CODES.WHATSAPP)
+
+  if (bypassMatch) {
+    // The bypass code proves nothing about a specific row — apply the value
+    // of the most recent issuance for this purpose (any consumption state)
+    // and CONSUME that row: an applied contact must never leave a pending
+    // code behind, or the flow-done detection keeps reporting work to do.
+    const latest = record ??
+      await db.verificationCode.findFirst({
+        where: { userId: opts.userId, purpose },
+        orderBy: { createdAt: 'desc' },
+      })
+    if (!latest) return { success: false, error: 'NO_PENDING_CODE' }
+    if (!latest.consumedAt) {
+      await db.verificationCode.update({
+        where: { id: latest.id },
+        data: { consumedAt: new Date() },
+      })
+    }
+    return applyContact(opts.userId, opts.channel, latest.target)
+  }
+
+  if (!record) return { success: false, error: 'NO_PENDING_CODE' }
+  if (record.expiresAt.getTime() < Date.now()) {
+    return { success: false, error: 'CODE_EXPIRED', expired: true }
+  }
+  if (record.attempts >= record.maxAttempts) {
+    return { success: false, error: 'TOO_MANY_ATTEMPTS', remainingAttempts: 0 }
+  }
+  if (record.codeHash !== hashCode(code)) {
+    const updated = await db.verificationCode.update({
+      where: { id: record.id },
+      data: { attempts: { increment: 1 } },
+      select: { attempts: true, maxAttempts: true },
+    })
+    return {
+      success: false,
+      error: 'INVALID_CODE',
+      remainingAttempts: Math.max(0, updated.maxAttempts - updated.attempts),
+    }
+  }
+
+  await db.verificationCode.update({
+    where: { id: record.id },
+    data: { consumedAt: new Date() },
+  })
+  return applyContact(opts.userId, opts.channel, record.target)
+}
+
+async function applyContact(
+  userId: string,
+  channel: 'email' | 'phone',
+  target: string,
+): Promise<ContactApplyResult> {
+  try {
+    const data = channel === 'email'
+      ? { email: target, emailVerified: true }
+      : { phoneNumber: target, phoneVerified: true }
+    await db.user.update({ where: { id: userId }, data })
+    return { success: true, target }
+  } catch (error) {
+    // P2002 — the unique contact was claimed by another account between the
+    // uniqueness check at issue time and this confirmation.
+    if (typeof error === 'object' && error !== null && (error as { code?: string }).code === 'P2002') {
+      return { success: false, error: 'CONTACT_TAKEN' }
+    }
+    throw error
+  }
+}
+
 /**
  * After register/login with pending verification: issue OTPs for every
  * unverified channel. Returns per-channel results for the API response.

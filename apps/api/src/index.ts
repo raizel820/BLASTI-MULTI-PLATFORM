@@ -139,6 +139,7 @@ import { startSigningInboxWatcher } from './lib/release-signing'
 import { ensurePosterCatalogSeeded } from './lib/poster-catalog-seed'
 import { startBackupScheduler, stopBackupScheduler } from './workers/backup-scheduler'
 import { ensureCategoryDictionary } from './lib/ensure-category-dictionary'
+import { ensurePdpCustomerNames } from './lib/ensure-pdp-customer-names'
 // UID-0.6.14 — boot-time backfill: every account without a UID gets one
 // (legacy VPS users, freshly seeded users) each time the API (re)starts.
 import { ensureUserUids } from './lib/uid-generator'
@@ -2033,6 +2034,12 @@ httpServer.listen(PORT, HOST, async () => {
   // — the category GETs share the same memoized ensure if this races boot.
   ensureCategoryDictionary().catch((e) => {
     console.error('[CATEGORY-DICTIONARY-ENSURE] boot ensure failed:', e instanceof Error ? e.message : e)
+  })
+  // 0.7.12 — rewrite PDP-era customer rows that still carry the constant
+  // 'Customer' fullName placeholder back to their owner-chosen username
+  // (idempotent, guarded WHERE — see lib/ensure-pdp-customer-names.ts).
+  ensurePdpCustomerNames().catch((e) => {
+    console.error('[PDP-CUSTOMER-NAMES] boot repair failed:', e instanceof Error ? e.message : e)
   })
   // UID-0.6.14 — assign UIDs to accounts missing one (super admin excluded).
   // Monotonic counters make this idempotent and race-free; runs on every boot

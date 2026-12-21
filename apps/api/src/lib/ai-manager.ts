@@ -119,7 +119,24 @@ export const AI_PROVIDERS: Record<AiProviderId, ProviderSpec> = {
     id: 'GEMINI',
     defaultBase: 'https://generativelanguage.googleapis.com/v1beta',
     kind: 'gemini',
-    staticModels: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash', 'gemini-2.0-flash-lite', 'gemini-1.5-flash'],
+    // 0.7.15 — refreshed against the OFFICIAL Gemini models page
+    // (ai.google.dev/gemini-api/docs/models, checked 2026-12-21):
+    //   gemini-2.5-flash / gemini-2.5-pro  → DEPRECATED (auto-route only,
+    //     access limited to accounts that used them before)
+    //   gemini-2.0-flash / -lite, gemini-1.5-*  → SHUT DOWN
+    //   gemini-3-pro-preview                    → SHUT DOWN
+    // The old all-2.5 static list made every probe/auto default land on a
+    // retired id that no longer answers (the admin could not change the test
+    // target either — the UI never sent it). Current stable chat lineup:
+    staticModels: [
+      'gemini-4-hydrogen',
+      'gemini-4-neon',
+      'gemini-4-carbon',
+      'gemini-3.8-flash',
+      'gemini-3.6-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-2.5-flash-lite',
+    ],
     keyHint: 'Google AI Studio key (aistudio.google.com/apikey) — starts with "AIza".',
     credentialFields: [PRIMARY_KEY_FIELD],
   },
@@ -127,7 +144,10 @@ export const AI_PROVIDERS: Record<AiProviderId, ProviderSpec> = {
     id: 'CLAUDE',
     defaultBase: 'https://api.anthropic.com/v1',
     kind: 'anthropic',
-    staticModels: ['claude-sonnet-4-5', 'claude-opus-4-1', 'claude-haiku-4-5', 'claude-3-5-haiku-latest', 'claude-3-7-sonnet-latest'],
+    // 0.7.15 — the 4.x/3.x lineup aged out of the current catalog (checked
+    // 2026-12-21); the current generation is the 5.x family. Sonnet stays the
+    // first entry so probes and auto-defaults stay mid-tier, not Opus-priced.
+    staticModels: ['claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-5-5'],
     keyHint: 'Anthropic Console key (console.anthropic.com) — starts with "sk-ant-".',
     credentialFields: [PRIMARY_KEY_FIELD],
   },
@@ -143,7 +163,11 @@ export const AI_PROVIDERS: Record<AiProviderId, ProviderSpec> = {
     id: 'OPENAI',
     defaultBase: 'https://api.openai.com/v1',
     kind: 'openai-compatible',
-    staticModels: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1', 'o4-mini'],
+    // 0.7.15 — refreshed against the OFFICIAL OpenAI models page
+    // (developers.openai.com/api/docs/models, checked 2026-12-21): the
+    // gpt-4o/gpt-4.1/o4 family and the GPT-5/o3 snapshots are retired
+    // (last snapshots shut down 2026-12-11). Current chat lineup:
+    staticModels: ['gpt-6.2-sol', 'gpt-6.3-astra', 'gpt-6.1-terra', 'gpt-6-luna'],
     keyHint: 'OpenAI platform key (platform.openai.com) — starts with "sk-".',
     credentialFields: [PRIMARY_KEY_FIELD],
   },
@@ -885,25 +909,46 @@ export interface AiServiceRuntime {
 }
 
 function linkOf(
-  key: { id: string; label: string; provider: string; apiKeyEncrypted: string; extraEncrypted?: string | null; baseUrl: string | null; model: string | null } | null,
+  key: {
+    id: string
+    label: string
+    provider: string
+    apiKeyEncrypted: string
+    extraEncrypted?: string | null
+    baseUrl: string | null
+    model: string | null
+    discoveredModels?: string | null
+  } | null,
   model: string | null | undefined,
 ): AiServiceChainLink | null {
   if (!key) return null
   const provider = key.provider as AiProviderId
   if (!isAiProviderId(provider)) return null
-  // Model precedence, with the 0.6.154 foreign-id guard: the service's
-  // explicit model → the key's selected model → the provider's first static
-  // known-good id. A stale id from a DIFFERENT provider (e.g. glm-4.7-flash
-  // left on the service row when a Gemini key was bound) is skipped — it used
-  // to 404 every request and silently push real traffic to the fallback.
+  // Model precedence, with the 0.6.154 foreign-id guard AND the 0.7.15
+  // live-list guard: the service's explicit model → the key's selected model
+  // → the best model of the key's OWN discovered list → the provider's first
+  // static known-good id.
+  //
+  // 0.7.15 — two dead-end paths this closes:
+  //   1. A stale id from a DIFFERENT provider (glm-4.7-flash left on the
+  //      service row when a Gemini key was bound) — skipped since 0.6.154.
+  //   2. A RETIRED id that still looks native (gemini-2.5-flash pinned on the
+  //      service or key row) — when the key owns a discovered model list and
+  //      the stored id is no longer in it, it is skipped in favour of the
+  //      list, instead of 404-ing every call forever on a model the provider
+  //      shut down.
+  // Keys without a discovered list (custom gateways, never probed) keep the
+  // old trust-the-stored-id behaviour.
+  const entries = parseDiscoveredModelEntries(key.discoveredModels)
+  const known = new Set(entries.map((e) => e.id))
+  const trusted = (id: string): boolean => Boolean(id) && !isForeignModel(provider, id) && (known.size === 0 || known.has(id))
   const serviceModel = String(model || '').trim()
   const keyModel = String(key.model || '').trim()
-  const modelId =
-    !serviceModel || isForeignModel(provider, serviceModel)
-      ? !keyModel || isForeignModel(provider, keyModel)
-        ? AI_PROVIDERS[provider].staticModels[0]
-        : keyModel
-      : serviceModel
+  const modelId = trusted(serviceModel)
+    ? serviceModel
+    : trusted(keyModel)
+      ? keyModel
+      : pickProbeModel(provider, entries) || AI_PROVIDERS[provider].staticModels[0]
   return {
     keyId: key.id,
     keyLabel: key.label,
@@ -1062,7 +1107,7 @@ async function aiImageAttempt(input: {
     : provider === 'ZAI'
       ? 'cogview-3-flash'
       : provider === 'OPENAI'
-        ? 'gpt-image-1'
+        ? 'gpt-image-2.6-flare' // 0.7.15 — gpt-image-1 retired (official models page, 2026-12-21)
         : model
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), input.timeoutMs ?? 180_000)
@@ -1199,14 +1244,23 @@ export async function testStoredAiKey(keyId: string, model?: string | null): Pro
     baseUrl: key.baseUrl,
     model: model ?? key.model,
   })
+  const update: Record<string, unknown> = {
+    discoveredModels: JSON.stringify(result.models),
+    lastTestAt: new Date(),
+    lastTestOk: result.ok,
+    lastTestMessage: result.message + (result.chatMessage ? ` — ${result.chatMessage}` : ''),
+  }
+  // 0.7.15 — STALE-SELECTION SELF-HEAL: when the fresh LIVE list no longer
+  // contains the stored model id (provider retired it — gemini-2.5-flash,
+  // gpt-4o…), drop the selection so runtime re-picks a known-good model
+  // instead of calling the dead id forever. Static fallbacks never clear.
+  if (result.source === 'live' && result.models.length > 0 && String(key.model || '').trim()) {
+    const ids = new Set(result.models.map((m) => m.id))
+    if (!ids.has(String(key.model).trim())) update.model = null
+  }
   await db.aiApiKey.update({
     where: { id: keyId },
-    data: {
-      discoveredModels: JSON.stringify(result.models),
-      lastTestAt: new Date(),
-      lastTestOk: result.ok,
-      lastTestMessage: result.message + (result.chatMessage ? ` — ${result.chatMessage}` : ''),
-    },
+    data: update,
   })
   return { ...result, modelsSaved: true }
 }
@@ -1221,9 +1275,16 @@ export async function refreshStoredKeyModels(keyId: string): Promise<ModelDiscov
   const provider = key.provider as AiProviderId
   if (!isAiProviderId(provider)) throw new Error(`unknown provider: ${key.provider}`)
   const discovery = await listProviderModels(provider, decryptKey(key.apiKeyEncrypted), key.baseUrl, parseKeyExtra(key.extraEncrypted))
+  const data: Record<string, unknown> = { discoveredModels: JSON.stringify(discovery.models) }
+  // 0.7.15 — same stale-selection self-heal as testStoredAiKey: a LIVE list
+  // that dropped the stored id clears it (auto re-pick beats a retired id).
+  if (discovery.source === 'live' && discovery.models.length > 0 && String(key.model || '').trim()) {
+    const ids = new Set(discovery.models.map((m) => m.id))
+    if (!ids.has(String(key.model).trim())) data.model = null
+  }
   await db.aiApiKey.update({
     where: { id: keyId },
-    data: { discoveredModels: JSON.stringify(discovery.models) },
+    data,
   })
   return discovery
 }

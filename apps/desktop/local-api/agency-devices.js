@@ -489,7 +489,16 @@ scanDevices = loadDiscoveryCache().map(markCachedDevice)
           idx = scanDevices.findIndex((x) => x.id === d.id)
         }
         if (idx < 0 && d && d.ip && d.ip !== '127.0.0.1') {
-          idx = scanDevices.findIndex((x) => x.ip === d.ip)
+          // 0.7.11 — س3-06 (audit): an IP match must not let a PERIPHERAL
+          // card (printer / USB / cast — register-peripheral keys printer
+          // rows at the HOST's IP) hijack and overwrite the BLASTI host card
+          // sharing that address. Replace by IP only within the same
+          // identity class; otherwise append as its own card.
+          const existingCard = scanDevices.find((x) => x.ip === d.ip)
+          if (existingCard) {
+            const isBlastiCard = (card) => !!(card && (card.blastiMode || card.category === 'BLASTI' || card.service === 'blasti-local'))
+            if (isBlastiCard(d) === isBlastiCard(existingCard)) idx = scanDevices.indexOf(existingCard)
+          }
         }
         if (idx >= 0) scanDevices[idx] = d
         else scanDevices.push(d)

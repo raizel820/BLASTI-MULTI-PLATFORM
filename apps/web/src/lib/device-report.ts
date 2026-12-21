@@ -49,6 +49,75 @@ interface StableIdResult {
   appVersion?: string;
 }
 
+interface DeviceInfoShape {
+  name?: string;
+  model?: string;
+  manufacturer?: string;
+  operatingSystem?: string;
+  osVersion?: string;
+}
+
+interface DeviceIdentity {
+  label: string;
+  osName: string;
+  osVersion: string;
+}
+
+function defaultOsName(platform: string, operatingSystem?: string): string {
+  const os = (operatingSystem || '').toLowerCase();
+  if (os.startsWith('android')) return 'Android';
+  if (os.startsWith('ios')) return 'iOS';
+  return platform === 'ios' ? 'iOS' : 'Android';
+}
+
+/**
+ * 0.7.14 — human device identity for the devices registry: the device
+ * MODEL name ("Poco X6 Pro", "realme 7", …) + OS name/version. The
+ * native plugin already resolves the friendly name chain
+ * (ro.product.marketname → Settings device_name → Bluetooth →
+ * "Manufacturer Model"); @capacitor/device adds the OS version.
+ */
+async function getDeviceIdentity(platform: string): Promise<DeviceIdentity> {
+  // @capacitor/device — OS name/version (+ model/manufacturer fallback).
+  let info: DeviceInfoShape | null = null;
+  try {
+    const getInfo = getNativePlugin('Device')?.getInfo as
+      | (() => Promise<DeviceInfoShape>)
+      | undefined;
+    if (getInfo) info = await getInfo();
+  } catch { /* plugin unavailable */ }
+
+  const osName = defaultOsName(platform, info?.operatingSystem);
+  const osVersion = (info?.osVersion || '').trim();
+  const platformWord = platform === 'android' ? 'Android' : 'iOS';
+
+  // 1. Native plugin — owner/model friendly name chain.
+  try {
+    const getDeviceName = getNativePlugin('BlastiNativeStatus')?.getDeviceName as
+      | (() => Promise<{ name?: string; manufacturer?: string; model?: string }>)
+      | undefined;
+    if (getDeviceName) {
+      const res = await getDeviceName();
+      const label = (res?.name || '').trim();
+      if (label && label !== 'BLASTI App') {
+        return { label, osName, osVersion };
+      }
+    }
+  } catch { /* older shell without the method */ }
+
+  // 2. @capacitor/device — model code (+ manufacturer for readability).
+  const manufacturer = (info?.manufacturer || '').trim();
+  const model = (info?.model || '').trim();
+  const label = [manufacturer, model].filter(Boolean).join(' ')
+    || (info?.name || '').trim();
+
+  return {
+    label: label || `BLASTI ${platformWord}`,
+    osName,
+    osVersion,
+  };
+}
+
 async function sha256Hex(input: string): Promise<string> {
   try {
     const data = new TextEncoder().encode(input);
@@ -161,17 +230,24 @@ export async function reportDeviceInstall(kind: 'register' | 'heartbeat' = 'regi
     const base = await getNativeCloudUrl();
     if (!base) return;
 
-    const [{ id: stableId, appVersion }, uuid] = await Promise.all([getStableDeviceId(), Promise.resolve(getOrCreateInstallUuid())]);
+    const [{ id: stableId, appVersion }, uuid, identity] = await Promise.all([
+      getStableDeviceId(),
+      Promise.resolve(getOrCreateInstallUuid()),
+      getDeviceIdentity(platform),
+    ]);
     if (!stableId) return;
 
     const fingerprint = await sha256Hex(`${platform}:${stableId}`);
 
+    // 0.7.14 — real device model + OS name/version (no private identifiers).
     await postJson(base, '/api/app-installs/register', {
       platform,
       fingerprint,
       deviceId: uuid,
       version: appVersion || 'unknown',
-      label: `BLASTI ${platform === 'android' ? 'Android' : 'iOS'}`,
+      label: identity.label,
+      osName: identity.osName,
+      osVersion: identity.osVersion,
     });
   } catch {
     // telemetry must never break the app

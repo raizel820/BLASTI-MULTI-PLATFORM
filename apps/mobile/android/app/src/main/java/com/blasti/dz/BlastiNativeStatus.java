@@ -230,24 +230,42 @@ public class BlastiNativeStatus extends Plugin {
     //   3. The Bluetooth adapter name — commonly user-personalized.
     //   4. Build.MANUFACTURER + Build.MODEL — the brand default name
     //      (e.g. "Xiaomi 2311DRK48G"), title-cased for display.
+    // 0.7.14 — step 0 (ro.product.marketname) was added BEFORE the chain:
+    // the devices registry wants the hardware MODEL ("Poco X6 Pro",
+    // "Redmi Note 8") even when the owner renamed the phone.
     // NEVER a secret: display name only — safe to broadcast on the LAN.
     @PluginMethod
     public void getDeviceName(PluginCall call) {
         JSObject result = new JSObject();
         String name = "";
-        // 1 + 2 — the OS-level user-assigned name.
-        try {
-            android.content.Context ctx = getContext();
-            android.content.ContentResolver cr = ctx.getContentResolver();
-            String global = android.provider.Settings.Global.getString(cr, "device_name");
-            if (global != null && !global.trim().isEmpty()) {
-                name = global.trim();
-            } else {
-                String sys = android.provider.Settings.System.getString(cr, "device_name");
-                if (sys != null && !sys.trim().isEmpty()) name = sys.trim();
+        // 0 — 0.7.14: OEM marketing model name ("Poco X6 Pro", "Redmi Note 8").
+        // Checked FIRST because the devices registry wants the hardware
+        // model, while owners often rename their phone to a personal name.
+        // Xiaomi/Redmi/Poco expose ro.product.marketname (plus vendor/odm
+        // variants on some SKUs); brands without it fall through to the
+        // next steps unchanged.
+        String market = systemProperty(new String[]{
+            "ro.product.marketname",
+            "ro.product.vendor.marketname",
+            "ro.product.odm.marketname",
+            "ro.product.system.marketname",
+        });
+        if (!market.isEmpty()) name = market;
+        // 1 + 2 — the OS-level user-assigned name (only when step 0 missed).
+        if (name.isEmpty()) {
+            try {
+                android.content.Context ctx = getContext();
+                android.content.ContentResolver cr = ctx.getContentResolver();
+                String global = android.provider.Settings.Global.getString(cr, "device_name");
+                if (global != null && !global.trim().isEmpty()) {
+                    name = global.trim();
+                } else {
+                    String sys = android.provider.Settings.System.getString(cr, "device_name");
+                    if (sys != null && !sys.trim().isEmpty()) name = sys.trim();
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "getDeviceName: settings lookup failed", t);
             }
-        } catch (Throwable t) {
-            Log.w(TAG, "getDeviceName: settings lookup failed", t);
         }
         // 3 — Bluetooth name (user-personalized on many devices).
         if (name.isEmpty()) {
@@ -279,6 +297,23 @@ public class BlastiNativeStatus extends Plugin {
         result.put("manufacturer", manufacturer);
         result.put("model", model);
         call.resolve(result);
+    }
+
+    /** Read the first non-empty system property from the list (reflection). */
+    private static String systemProperty(String[] props) {
+        try {
+            Class<?> sp = Class.forName("android.os.SystemProperties");
+            java.lang.reflect.Method get = sp.getMethod("get", String.class);
+            for (String prop : props) {
+                try {
+                    String v = (String) get.invoke(null, prop);
+                    if (v != null && !v.trim().isEmpty()) return v.trim();
+                } catch (Throwable ignored) { }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "systemProperty lookup unavailable", t);
+        }
+        return "";
     }
 
     /** Title-case a brand/model segment ("XIAOMI" → "Xiaomi", "2311DRK48G" unchanged). */

@@ -176,6 +176,48 @@ export const registerSchema = z.object({
   commune: z.string().min(1).max(120).optional(),
 })
 
+// 0.7.12 — PDP-MODE register contract. When the platform Personal Data
+// Protection mode is ACTIVE, a signup carries NO personal data at all:
+// username + password (+ the optional wilaya/commune location, avatar,
+// agency code and staged token). The strict schema above REQUIRES
+// fullName/email/phone, so a minimal PDP payload could never pass
+// validation — the route picks THIS schema instead whenever the mode is
+// active for the registering role. The three personal fields become
+// OPTIONAL: minimal PDP clients omit them entirely, and any legacy client
+// that still sends them has the values DISCARDED by the route (the mode's
+// server-side rule — nothing personal is ever stored).
+export const registerSchemaPdp = registerSchema.extend({
+  fullName: z.string().min(1, 'Full name is required').max(100).optional(),
+  email: z.string().email('A valid email address is required').optional(),
+  phoneNumber: dzPhoneNumberSchema.optional(),
+})
+
+// 0.7.13 — PDP re-onboarding completion contract (POST /api/pdp-mode/
+// complete-profile). When the Personal Data Protection mode is DISABLED,
+// accounts created under it (no personal info at all) complete their missing
+// profile data: real full name and/or contact channels. Every field is
+// optional individually but at least ONE must be present; email/phone ride
+// the same canonicalization as registration (phone → canonical DZ form, so
+// the stored value matches the register contract exactly).
+export const pdpCompleteProfileSchema = z
+  .object({
+    fullName: z.string().trim().min(2, 'Full name is required').max(100).optional(),
+    email: z.string().trim().toLowerCase().email('A valid email address is required').max(200).optional(),
+    phoneNumber: dzPhoneNumberSchema.optional(),
+  })
+  .refine(
+    (v) => v.fullName !== undefined || v.email !== undefined || v.phoneNumber !== undefined,
+    { message: 'At least one field (fullName, email or phoneNumber) is required' },
+  )
+
+// 0.7.13 — the confirm step (POST /api/pdp-mode/complete-profile/confirm):
+// one channel + its OTP. The saved contact value comes from the pending
+// code row server-side, never from this body.
+export const pdpCompleteProfileConfirmSchema = z.object({
+  channel: z.enum(['email', 'phone']),
+  code: z.string().trim().min(4, 'Verification code is required').max(12),
+})
+
 export const changePasswordSchema = z.object({
   currentPassword: z.string().min(1, 'Current password is required'),
   newPassword: z.string().min(6, 'New password must be at least 6 characters').max(128),

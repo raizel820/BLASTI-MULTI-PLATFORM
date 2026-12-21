@@ -125,6 +125,12 @@ app.post('/call-next', async (c) => {
         // mid-transaction — the caller retries and claims the next ticket.
         return c.json({ success: false, error: 'Concurrent call detected. Please try again.', shouldRetry: true }, 409)
       }
+      // 0.7.11 — س1-09 (audit): the pause gate now also fires from INSIDE
+      // the claim transaction (a pause landing between this route's pre-check
+      // and the atomic claim can no longer call one ticket through).
+      if (claim.kind === 'QUEUE_PAUSED') {
+        return c.json({ success: false, error: 'Queue is paused' }, 400)
+      }
       // NO_CALLABLE — truthful counts with the canonical names, identical
       // meaning to the list/stats contract (lib/queue-waiting.ts):
       // waitingCount = callableCount + scheduledCount.
