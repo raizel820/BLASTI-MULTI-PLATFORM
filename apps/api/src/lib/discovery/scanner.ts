@@ -4336,7 +4336,11 @@ export async function runDiscoveryScan(
         source: 'udp-beacon',
         port: b.port || 0,
         // The phone runs no http server — only shells carry the marker.
-        httpServer: isPhone ? undefined : 'blasti-local',
+        // 0.7.16 (audit F-10): OMIT the key for phones instead of writing
+        // undefined — the merge spread wrote `undefined` over an existing
+        // `blasti-local` marker, demoting a kiosk-mode tablet (phone beacon +
+        // local API on the same host) to a bare phone card.
+        ...(isPhone ? {} : { httpServer: 'blasti-local' as string }),
         friendlyName: b.name,
         name: isPhone && b.status ? `${b.name} — ${b.status}` : b.name,
         // 0.6.99 — the self-announced fingerprint (the webapp's stable uid for

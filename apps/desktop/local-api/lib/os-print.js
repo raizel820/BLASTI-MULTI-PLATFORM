@@ -104,11 +104,39 @@ async function printHtmlSilent(html, deviceName) {
       }
       targetName = resolved
     }
+    // 0.7.16 (audit 2b-P2-2): bound the spooler callback — a paused /
+    // out-of-paper Windows queue never calls back, and the callback used to
+    // hold the whole SERIAL print queue hostage (every later receipt stuck
+    // until app restart). After the cap the job fails, the queue drains, and
+    // the spooler's eventual late callback is ignored.
+    const PRINT_CALLBACK_CAP_MS = Number(process.env.BLASTI_PRINT_CALLBACK_CAP_MS) || 30_000
     return await new Promise((resolve) => {
-      win.webContents.print(
-        { silent: true, printBackground: true, ...(targetName ? { deviceName: targetName } : {}), margins: { marginType: 'none' } },
-        (success, errorType) => resolve(success ? { ok: true } : { ok: false, error: errorType || 'print failed' }),
-      )
+      let settled = false
+      const capTimer = setTimeout(() => {
+        if (!settled) {
+          settled = true
+          resolve({ ok: false, error: `print timed out after ${Math.round(PRINT_CALLBACK_CAP_MS / 1000)}s (spooler unresponsive)` })
+        }
+      }, PRINT_CALLBACK_CAP_MS)
+      if (typeof capTimer.unref === 'function') capTimer.unref()
+      try {
+        win.webContents.print(
+          { silent: true, printBackground: true, ...(targetName ? { deviceName: targetName } : {}), margins: { marginType: 'none' } },
+          (success, errorType) => {
+            if (!settled) {
+              settled = true
+              clearTimeout(capTimer)
+              resolve(success ? { ok: true } : { ok: false, error: errorType || 'print failed' })
+            }
+          },
+        )
+      } catch (printErr) {
+        if (!settled) {
+          settled = true
+          clearTimeout(capTimer)
+          resolve({ ok: false, error: errorMessage(printErr) })
+        }
+      }
     })
   } catch (err) {
     return { ok: false, error: errorMessage(err) }

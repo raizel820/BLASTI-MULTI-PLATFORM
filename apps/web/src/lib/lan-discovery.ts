@@ -454,11 +454,35 @@ export async function quickDiscover(opts?: { preferRemote?: boolean; selfIps?: s
     const cacheTask = (async (): Promise<DiscoveredServer | null> => {
       if (!cached) return null;
       if (preferRemote && (isLoopbackServer(cached) || selfIps.has(cached.ip))) return null;
-      // Filter out stale cache entries pointing to wrong ports (3003 = cloud, not LAN)
+      // 0.7.16 (audit F-13): a cached entry is dropped ONLY when the
+      // /api/discover identity probe says it is NOT a BLASTI local API.
+      // The old port-number heuristic (3000/3003 = "cloud, not LAN") killed
+      // legitimate self-hosted desktops that serve on 3000/3003 — the port
+      // registry classifies them as valid BLASTI API ports.
       const cachePort = cached.apiPort || cached.port;
       if (cachePort === 3000 || cachePort === 3003) {
-        clearCache();
-        return null;
+        // Verify identity before evicting: a desktop on :3000/:3003 must
+        // survive; a cloud base must not answer /api/discover anyway.
+        try {
+          const ctl = new AbortController();
+          const timer = setTimeout(() => ctl.abort(), 1500);
+          const probe = await fetch(`http://${cached.ip}:${cachePort}/api/discover`, { signal: ctl.signal });
+          clearTimeout(timer);
+          const probeData = await probe.json().catch(() => null);
+          const marker = probeData && (
+            probeData.service === 'blasti-local' ||
+            (probeData.data && probeData.data.service === 'blasti-local') ||
+            probeData.instanceId || probeData.uid || probeData.name
+          );
+          if (!marker) {
+            clearCache();
+            return null;
+          }
+        } catch {
+          // No identity answer → the old rule stands (likely a cloud port).
+          clearCache();
+          return null;
+        }
       }
       // H14: Use apiPort for cache liveness check
       const alive = await scanIP(cached.ip, cachePort);

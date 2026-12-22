@@ -122,8 +122,13 @@ export function CurrentPlanHero({ sub, t, isFree, cycleDays = 30, paymentsEnable
               </span>
               <div className="min-w-0">
                 <p className="truncate text-2xl font-black text-white sm:text-3xl">{sub.currentPlan}</p>
+                {/* 0.7.18 — the free-plan caption ends with "يمكنك الترقية في أي وقت"
+                    on direct editions (upgrade steering); the Play AAB gets the
+                    neutral caption. */}
                 <p className="text-xs font-semibold text-white/70">
-                  {isFree ? t('freePlanIncludedDesc') : t('subscription')}
+                  {isFree
+                    ? (paymentsEnabled ? t('freePlanIncludedDesc') : t('freePlanIncludedNeutral'))
+                    : t('subscription')}
                 </p>
               </div>
             </div>
@@ -143,7 +148,10 @@ export function CurrentPlanHero({ sub, t, isFree, cycleDays = 30, paymentsEnable
           {expired && (
             <div className="flex items-center gap-2 rounded-xl bg-rose-500/25 px-3 py-2 text-[11px] font-bold text-rose-100">
               <TriangleAlert className="h-4 w-4 shrink-0" />
-              {t('subscriptionExpiredDesc')}
+              {/* 0.7.18 — the Play edition shows the neutral status text only:
+                  the direct-edition copy ends with "يرجى التجديد" (renewal
+                  steering = a payment hint, forbidden in the Play AAB). */}
+              {paymentsEnabled ? t('subscriptionExpiredDesc') : t('subscriptionExpiredNeutral')}
             </div>
           )}
           {!expired && sub.subscriptionExpiresAt && (

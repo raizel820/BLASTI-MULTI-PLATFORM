@@ -967,6 +967,13 @@ function followerWriteGate(method, pathname) {
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return null
   // Allowlist — infrastructure + read-cache maintenance endpoints.
   if (/^\/api\/(lan\/|auth\/|health|discover|db-status|sync\/pull|sync\/status|pending-mutations|initial-sync)/.test(pathname || '')) return null
+  // 0.7.16 (audit P1-5): DEVICE-SURFACE writes must not die with a bare 409
+  // on a follower. A kiosk pinned to a follower PC still takes tickets and
+  // prints through THIS machine (:3080) — the follower's own device-relay
+  // logic handles them (prints locally / forwards to the printer host);
+  // blocking them made "printer from different connected devices" fail
+  // whenever the kiosk's pinned store was a follower.
+  if (/^\/api\/agency-devices\/(discovery\/print|host\/print-job|public\/join-queue|device\/)/.test(pathname || '')) return null
   return {
     status: 409,
     body: {

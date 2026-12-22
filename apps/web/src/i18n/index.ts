@@ -65,10 +65,17 @@ const ADDITIONS_06169 = splitAdditions06169ByLanguage();
 // 0.7.00 — legal v3 + functional account deletion + PDP mode + operator identity
 import { splitAdditions0700ByLanguage } from './0700-additions';
 const ADDITIONS_0700 = splitAdditions0700ByLanguage();
+// 0.7.17 — internal agency chat engine (UI strings)
+import { splitAdditions07170ByLanguage } from './07170-additions';
+const ADDITIONS_07170 = splitAdditions07170ByLanguage();
+// 0.7.18 — strict play-edition payment stripping (playStorePaymentNote is
+// direct-editions-only; the play-only "payment unavailable" phrases are gone)
+import { splitAdditions07180ByLanguage } from './07180-additions';
+const ADDITIONS_07180 = splitAdditions07180ByLanguage();
 const ADDITIONS = {
-  ar: { ...ADDITIONS_06128.ar, ...ADDITIONS_06129.ar, ...ADDITIONS_06133.ar, ...ADDITIONS_06134.ar, ...ADDITIONS_06136.ar, ...ADDITIONS_06137.ar, ...ADDITIONS_06142.ar, ...ADDITIONS_06143.ar, ...ADDITIONS_06144.ar, ...ADDITIONS_06147.ar, ...ADDITIONS_06148.ar, ...ADDITIONS_06149.ar, ...ADDITIONS_06152.ar, ...ADDITIONS_06153.ar, ...ADDITIONS_06154.ar, ...ADDITIONS_06156.ar, ...ADDITIONS_06157.ar, ...ADDITIONS_06160.ar, ...ADDITIONS_06161.ar, ...ADDITIONS_06164.ar, ...ADDITIONS_06169.ar, ...ADDITIONS_0700.ar },
-  fr: { ...ADDITIONS_06128.fr, ...ADDITIONS_06129.fr, ...ADDITIONS_06133.fr, ...ADDITIONS_06134.fr, ...ADDITIONS_06136.fr, ...ADDITIONS_06137.fr, ...ADDITIONS_06142.fr, ...ADDITIONS_06143.fr, ...ADDITIONS_06144.fr, ...ADDITIONS_06147.fr, ...ADDITIONS_06148.fr, ...ADDITIONS_06149.fr, ...ADDITIONS_06152.fr, ...ADDITIONS_06153.fr, ...ADDITIONS_06154.fr, ...ADDITIONS_06156.fr, ...ADDITIONS_06157.fr, ...ADDITIONS_06160.fr, ...ADDITIONS_06161.fr, ...ADDITIONS_06164.fr, ...ADDITIONS_06169.fr, ...ADDITIONS_0700.fr },
-  en: { ...ADDITIONS_06128.en, ...ADDITIONS_06129.en, ...ADDITIONS_06133.en, ...ADDITIONS_06134.en, ...ADDITIONS_06136.en, ...ADDITIONS_06137.en, ...ADDITIONS_06142.en, ...ADDITIONS_06143.en, ...ADDITIONS_06144.en, ...ADDITIONS_06147.en, ...ADDITIONS_06148.en, ...ADDITIONS_06149.en, ...ADDITIONS_06152.en, ...ADDITIONS_06153.en, ...ADDITIONS_06154.en, ...ADDITIONS_06156.en, ...ADDITIONS_06157.en, ...ADDITIONS_06160.en, ...ADDITIONS_06161.en, ...ADDITIONS_06164.en, ...ADDITIONS_06169.en, ...ADDITIONS_0700.en },
+  ar: { ...ADDITIONS_06128.ar, ...ADDITIONS_06129.ar, ...ADDITIONS_06133.ar, ...ADDITIONS_06134.ar, ...ADDITIONS_06136.ar, ...ADDITIONS_06137.ar, ...ADDITIONS_06142.ar, ...ADDITIONS_06143.ar, ...ADDITIONS_06144.ar, ...ADDITIONS_06147.ar, ...ADDITIONS_06148.ar, ...ADDITIONS_06149.ar, ...ADDITIONS_06152.ar, ...ADDITIONS_06153.ar, ...ADDITIONS_06154.ar, ...ADDITIONS_06156.ar, ...ADDITIONS_06157.ar, ...ADDITIONS_06160.ar, ...ADDITIONS_06161.ar, ...ADDITIONS_06164.ar, ...ADDITIONS_06169.ar, ...ADDITIONS_0700.ar, ...ADDITIONS_07170.ar, ...ADDITIONS_07180.ar },
+  fr: { ...ADDITIONS_06128.fr, ...ADDITIONS_06129.fr, ...ADDITIONS_06133.fr, ...ADDITIONS_06134.fr, ...ADDITIONS_06136.fr, ...ADDITIONS_06137.fr, ...ADDITIONS_06142.fr, ...ADDITIONS_06143.fr, ...ADDITIONS_06144.fr, ...ADDITIONS_06147.fr, ...ADDITIONS_06148.fr, ...ADDITIONS_06149.fr, ...ADDITIONS_06152.fr, ...ADDITIONS_06153.fr, ...ADDITIONS_06154.fr, ...ADDITIONS_06156.fr, ...ADDITIONS_06157.fr, ...ADDITIONS_06160.fr, ...ADDITIONS_06161.fr, ...ADDITIONS_06164.fr, ...ADDITIONS_06169.fr, ...ADDITIONS_0700.fr, ...ADDITIONS_07170.fr, ...ADDITIONS_07180.fr },
+  en: { ...ADDITIONS_06128.en, ...ADDITIONS_06129.en, ...ADDITIONS_06133.en, ...ADDITIONS_06134.en, ...ADDITIONS_06136.en, ...ADDITIONS_06137.en, ...ADDITIONS_06142.en, ...ADDITIONS_06143.en, ...ADDITIONS_06144.en, ...ADDITIONS_06147.en, ...ADDITIONS_06148.en, ...ADDITIONS_06149.en, ...ADDITIONS_06152.en, ...ADDITIONS_06153.en, ...ADDITIONS_06154.en, ...ADDITIONS_06156.en, ...ADDITIONS_06157.en, ...ADDITIONS_06160.en, ...ADDITIONS_06161.en, ...ADDITIONS_06164.en, ...ADDITIONS_06169.en, ...ADDITIONS_0700.en, ...ADDITIONS_07170.en, ...ADDITIONS_07180.en },
 };
 
 export type TranslationKeys = ArTranslationKeys
@@ -76,6 +83,27 @@ export type TranslationKeys = ArTranslationKeys
   | 'noTimeNote' | 'reservationPinNote' | 'timeInPastNote' | 'branchQueueNote'
   | 'closedToday' | 'loginRequired' | 'kioskPrintCustomer' | 'kioskPrintWait'
   | 'billingDocumentLanguage' | 'maps.tapForDirections'
+  // 0.7.17 — internal agency chat
+  | 'internalChat' | 'chatSubtitle' | 'chatOnlineCount' | 'chatSettings'
+  | 'chatSettingsDesc' | 'chatNewConversation' | 'chatNewConversationDesc'
+  | 'chatSearchPlaceholder' | 'chatEmptyTitle' | 'chatEmptyDesc'
+  | 'chatWelcomeTitle' | 'chatWelcomeDesc' | 'chatPickMembers' | 'chatNoStaff'
+  | 'chatDirectConversation' | 'chatGroupConversation' | 'chatGroupNamePlaceholder'
+  | 'chatEnableE2ee' | 'chatE2eeExplainShort' | 'chatCreate'
+  | 'chatTyping' | 'chatOnlineNow' | 'chatOfflineNow' | 'chatGroupMembers'
+  | 'chatOwnerLabel' | 'chatStaffLabel' | 'chatNoMessages' | 'chatLoadOlder'
+  | 'chatToday' | 'chatYesterday' | 'chatEdited' | 'chatMessageDeleted'
+  | 'chatDeleteMessage' | 'chatDeleteConversation' | 'chatDeleteConfirm'
+  | 'chatComposerPlaceholder' | 'chatSend' | 'chatAttachImage' | 'chatAttachVideo'
+  | 'chatAttachAudio' | 'chatAttachFile' | 'chatE2eeNotice' | 'chatE2eeComposerNote'
+  | 'chatFileTooLarge' | 'chatUploadFailed' | 'chatSendFailed' | 'chatKeyMissing'
+  | 'chatOfflineTitle' | 'chatOfflineDesc' | 'chatLockedTitle' | 'chatLockedDesc'
+  | 'chatUpgradeCta' | 'chatCloudCopyTitle' | 'chatCloudCopyDesc' | 'chatCloudCopyOn'
+  | 'chatCloudCopyOff' | 'chatCloudCopyWarn' | 'chatE2eeDefaultTitle'
+  | 'chatE2eeDefaultDesc' | 'chatSettingsReadonly' | 'chatLimitsTitle'
+  | 'chatLimitImages' | 'chatLimitAudio' | 'chatLimitVideos' | 'chatLimitFiles'
+  | 'chatLimitDaily' | 'chatLimitRetention' | 'chatRetentionLocal' | 'chatQuotaUsedToday'
+  | 'adminSubAgencyChat' | 'adminSubAgencyChatHint' | 'adminSubAgencyChatShort'
   // 0.6.129 — first-session welcome dialog + account preferences
   | 'onboardingChannelTitle' | 'onboardingChannelDesc'
   | 'notifChannelAppOnly' | 'notifChannelAppOnlyDesc'
@@ -378,8 +406,13 @@ export type TranslationKeys = ArTranslationKeys
   // 0.6.170 — free-plan activation + plans-filter empty states
   | 'activateFreePlan' | 'freePlanActivated' | 'freePlanInstantNote'
   | 'noUpgradesForPlan' | 'noDowngradesForPlan' | 'noOtherPlans'
-  // 0.6.171 — play edition (Google Play) read-only payment note
-  | 'playPaymentsNote'
+  // 0.7.18 — strict play-edition payment stripping: the 0.6.171
+  // 'playPaymentsNote' key was DELETED (no payment wording in the Play AAB).
+  // playStorePaymentNote renders on the DIRECT editions only.
+  | 'playStorePaymentNote' | 'subscriptionExpiredNeutral'
+  | 'planFeaturesTitle' | 'planFeaturesDesc'
+  | 'subscriptionsSubNeutral' | 'freePlanIncludedNeutral'
+  | 'chatLockedNeutral'
   // 0.6.171 — dedicated public legal pages (#/legal/privacy, #/legal/terms)
   | 'publicLegalPageBackHome' | 'publicLegalPageHint' | 'publicLegalAgreementTabs'
   // Public account-deletion instructions page (#/legal/delete-account —

@@ -79,6 +79,7 @@ import {
   ChevronLeft,
   History,
   LifeBuoy,
+  MessagesSquare,
   RefreshCw,
   BookOpen,
   QrCode,
@@ -284,6 +285,8 @@ export function AdaptiveAgencySidebar({ open, onClose }: { open: boolean; onClos
     // 0.6.142 — Branches Profile: per-branch code + QR print/share workflow.
     { view: 'agency-branches-profile', icon: QrCode, label: t('branchProfiles' as TranslationKeys) },
     { view: 'agency-devices', icon: Monitor, label: t('devicesConnection') },
+    // 0.7.17 — internal agency chat (staff ↔ staff messaging).
+    { view: 'agency-chat', icon: MessagesSquare, label: t('internalChat' as TranslationKeys) },
     { view: 'agency-reviews', icon: Star, label: t('reviewsPage') },
     // Support desk — file tickets to the super admin / track agency tickets.
     { view: 'agency-support', icon: LifeBuoy, label: t('supportDesk' as TranslationKeys) },

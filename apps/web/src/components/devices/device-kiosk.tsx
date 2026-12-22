@@ -364,12 +364,34 @@ export function DeviceKiosk() {
       const offerManagerIp = typeof offer.managerIp === 'string' ? offer.managerIp : undefined;
       const offerManagerPort = typeof offer.managerPort === 'number' ? offer.managerPort : undefined;
       if (offerManagerIp) {
+        // 0.7.16 SECURITY (audit F-4): a plaintext UDP datagram on :3082 can
+        // be FORGED by any LAN host — pinning the attacker as this kiosk's API
+        // base + sending the device token there was a full MITM. The base is
+        // pinned only when the offered manager IDENTIFIES ITSELF as a BLASTI
+        // local API (GET /api/discover answers with the blasti marker) — a
+        // passive forger fails the probe and the accept stays cloud-side.
         try {
           const base = `http://${offerManagerIp}:${offerManagerPort || 3080}`;
-          if (getKioskLanBase() !== base) {
-            setKioskLanBase(base);
-            repointRealtimeToLanBase(base);
-          }
+          const pin = async () => {
+            try {
+              const ctl = new AbortController();
+              const timer = setTimeout(() => ctl.abort(), 2500);
+              const probe = await fetch(`${base}/api/discover`, { signal: ctl.signal });
+              clearTimeout(timer);
+              const probeData = await probe.json().catch(() => null);
+              const marker = probeData && (
+                probeData.service === 'blasti-local' ||
+                (probeData.data && probeData.data.service === 'blasti-local') ||
+                probeData.name || probeData.instanceId || probeData.uid
+              );
+              if (!marker) return; // not a BLASTI manager — never pin it
+            } catch { return; /* probe failed — never pin an unverified host */ }
+            if (getKioskLanBase() !== base) {
+              setKioskLanBase(base);
+              repointRealtimeToLanBase(base);
+            }
+          };
+          void pin();
         } catch { /* pin is best-effort — the accept still goes LAN-direct */ }
       }
       const request: PairingRequest = {
@@ -380,6 +402,10 @@ export function DeviceKiosk() {
         agencyNameFr: typeof offer.agencyNameFr === 'string' ? offer.agencyNameFr : undefined,
         sentByName: typeof offer.sentByName === 'string' ? offer.sentByName : undefined,
         deviceToken: typeof offer.deviceToken === 'string' ? offer.deviceToken : undefined,
+        // 0.7.16 (F-1/F-3 parity): new managers deliver a single-use
+        // adoptionNonce instead of the raw token — map it so the accept can
+        // redeem it (same code path the cloud socket channel already uses).
+        adoptionNonce: typeof offer.adoptionNonce === 'string' ? offer.adoptionNonce : undefined,
         sentAt: typeof offer.sentAt === 'string' ? offer.sentAt : new Date().toISOString(),
         managerIp: offerManagerIp,
         managerPort: offerManagerPort,
@@ -939,9 +965,14 @@ export function DeviceKiosk() {
   // ─── Realtime subscriptions ────────────────────────────────
   useEffect(() => {
     if (!agency?.id) return;
-    if (deviceToken) { realtime.emit('join:device', deviceToken); } else { realtime.joinKiosk(agency.id); }
+    // 0.7.16 (audit 2c-P1-4): joinDevice (not a raw join:device emit) — the
+    // hook stores the token in deviceTokenRef and RE-ISSUES join:device on
+    // every reconnect. The raw emit bypassed that bookkeeping, so any path
+    // where the connectionStatus effect re-run didn't happen left the kiosk
+    // realtime-dead until a full page reload ("kiosk stopped updating").
+    if (deviceToken) { realtime.joinDevice(deviceToken); } else { realtime.joinKiosk(agency.id); }
     return () => {
-      if (deviceToken) realtime.emit('leave:device');
+      if (deviceToken) realtime.leaveDevice();
       realtime.leaveKiosk(agency.id);
     };
   }, [agency?.id, deviceToken, realtime]);

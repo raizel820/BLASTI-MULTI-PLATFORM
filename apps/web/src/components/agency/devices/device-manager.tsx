@@ -317,12 +317,18 @@ export function DeviceManager() {
     if (!agencyId) return;
     const unsubs = [
       realtime.subscribe('device:registered', fetchDevicesDebounced),
-      realtime.subscribe('device:status-changed', fetchDevicesDebounced),
-      realtime.subscribe('device:online', fetchDevicesDebounced),
       realtime.subscribe('agency-device:connected', fetchDevicesDebounced),
       // 0.6.131 — instant default-TV star sync across every open manager
       // (set/clear broadcasts agency-device:updated from cloud + desktop).
       realtime.subscribe('agency-device:updated', fetchDevicesDebounced),
+      // 0.7.16 (audit 2c-P2-1): subscribe to the REAL revocation events.
+      // 'device:status-changed' / 'device:online' are emitted by NO API code
+      // (grep-verified) — meanwhile the watchdog OFFLINE flips and manager
+      // deletes broadcast agency-device:disconnected / :revoked, which the
+      // list never heard, so cards stayed stale until a manual refresh.
+      realtime.subscribe('agency-device:disconnected', fetchDevicesDebounced),
+      realtime.subscribe('agency-device:revoked', fetchDevicesDebounced),
+      realtime.subscribe('agency-device:pairing-request', fetchDevicesDebounced),
     ];
     return () => unsubs.forEach((u) => u());
   }, [agencyId, fetchDevicesDebounced, realtime]);

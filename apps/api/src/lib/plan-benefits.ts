@@ -57,6 +57,8 @@ export interface AgencyPlan {
   aiPostersPerMonth: number
   /** Custom image uploads for poster backgrounds (paid-tier flag). */
   posterImageUploads: boolean
+  // 0.7.17 — internal agency chat feature (agency accounts only).
+  agencyChat: boolean
   // 0.6.164 — DORMANT OPERATIONS ALLOWANCE (plan-driven). When true, a
   // NON-ACTIVE subscription may still run the full queue workflow — bounded
   // by THIS plan's limits. Replaces the hardcoded plan-name==='FREE' check
@@ -81,6 +83,7 @@ export type PlanBenefitKind =
   | 'analytics'
   | 'aiPosters'
   | 'posterImageUploads'
+  | 'agencyChat'
 
 export type PlanBenefitResult =
   | { ok: true; benefit: PlanBenefitKind }
@@ -145,6 +148,8 @@ const PLAN_SELECT = {
   aiPostersPerMonth: true,
   posterImageUploads: true,
   dormantOperations: true,
+  // 0.7.17 — internal agency chat feature flag
+  agencyChat: true,
 } satisfies Prisma.SubscriptionPlanSelect
 
 /**
@@ -532,6 +537,16 @@ export async function checkPlanBenefit(
       }
     }
 
+    // 0.7.17 — internal agency chat (boolean feature, dial per plan).
+    case 'agencyChat': {
+      if (plan.agencyChat) return { ok: true, benefit }
+      return {
+        ok: false, benefit, code: 'PLAN_LIMIT', status: 402,
+        limit: 0, current: 1,
+        message: `Internal chat is not included in the ${plan.displayName} plan. Upgrade your subscription to enable staff messaging.`,
+      }
+    }
+
     default:
       // Unknown benefit kind — fail-open, never block on engine gaps.
       return { ok: true, benefit: benefit as PlanBenefitKind }
@@ -597,6 +612,9 @@ const SCHEMA_DEFAULT_BENEFITS = {
   // uploads off) — every pre-0.6.157 plan row sits exactly here.
   aiPostersPerMonth: 10,
   posterImageUploads: false,
+  // 0.7.17 — raw schema default for the chat flag (OFF on every pre-existing
+  // row; the tier backfill below turns BASIC/PREMIUM on).
+  agencyChat: false,
   // 0.6.164 — raw schema default for the dormant-operations flag (paid-tier
   // posture: dormant = settings-only). The FREE row is flipped separately
   // below so admin-tuned FREE catalogs still get the allowance.
@@ -611,6 +629,7 @@ const TIER_BENEFIT_BACKFILL: Record<string, Partial<Record<keyof typeof SCHEMA_D
     analyticsLevel: 'NONE',
     aiPostersPerMonth: 10,
     posterImageUploads: false,
+    agencyChat: false,
   },
   BASIC: {
     maxCountersPerBranch: 3,
@@ -621,6 +640,7 @@ const TIER_BENEFIT_BACKFILL: Record<string, Partial<Record<keyof typeof SCHEMA_D
     maxPrinters: 1,
     aiPostersPerMonth: 50,
     posterImageUploads: true,
+    agencyChat: true,
   },
   PREMIUM: {
     maxCountersPerBranch: -1,
@@ -632,6 +652,7 @@ const TIER_BENEFIT_BACKFILL: Record<string, Partial<Record<keyof typeof SCHEMA_D
     triennialDiscount: 5,
     aiPostersPerMonth: -1,
     posterImageUploads: true,
+    agencyChat: true,
   },
 }
 
@@ -659,6 +680,8 @@ export async function ensureSeededPlanBenefits(): Promise<void> {
           // schema defaults (10/month, uploads off) get tier-tuned.
           aiPostersPerMonth: SCHEMA_DEFAULT_BENEFITS.aiPostersPerMonth,
           posterImageUploads: SCHEMA_DEFAULT_BENEFITS.posterImageUploads,
+          // 0.7.17 — chat-flag backfill guard: only rows still OFF get tier-tuned.
+          agencyChat: SCHEMA_DEFAULT_BENEFITS.agencyChat,
         },
         data: benefits as Record<string, number | string | boolean>,
       })

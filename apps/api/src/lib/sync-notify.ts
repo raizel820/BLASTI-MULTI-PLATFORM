@@ -103,6 +103,26 @@ export function setSyncNotifyIo(io: unknown): void {
   ioRef = { io }
 }
 
+/**
+ * 0.7.16 (audit 2c-P1-2) — HARD KICK for revoked devices. Unpair/disable/
+ * delete strip the deviceToken, but a socket that ALREADY joined its rooms
+ * (device:<id> + agency:<id>) kept receiving the live agency stream until it
+ * happened to reconnect — a client that ignored the FORCE_DISCONNECT command
+ * eavesdropped indefinitely. The revocation routes call this to disconnect
+ * every socket in the device's own room immediately.
+ */
+export function kickDeviceSockets(deviceId: string): boolean {
+  const io = ioRef?.io
+  if (!io || !deviceId) return false
+  try {
+    io.in(`device:${deviceId}`).disconnectSockets(true)
+    return true
+  } catch (err) {
+    console.warn('[sync-notify] device socket kick failed:', (err as Error)?.message)
+    return false
+  }
+}
+
 /** Start the flush timer (~700ms cadence). Safe to call multiple times. */
 export function startSyncNotifyTimer(): void {
   if (notifyTimer) return

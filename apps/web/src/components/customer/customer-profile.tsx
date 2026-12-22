@@ -276,18 +276,25 @@ export function CustomerProfile() {
           />
         )}
 
-        {/* ─── Purchase history ─── */}
-        <ProfilePurchaseHistory
-          purchaseHistory={profile.purchaseHistory}
-          purchaseHistoryLoading={profile.purchaseHistoryLoading}
-          smsStatsData={profile.smsStatsData}
-          lang={lang}
-          t={t}
-        />
+        {/* ─── Purchase history + invoices ───
+            0.7.18 — direct editions only: purchase rows and invoices are
+            billing documents (payment wording) — excluded from the Google
+            Play AAB, which shows no payment mention at all. */}
+        {IN_APP_PAYMENTS_ENABLED && (
+          <>
+            <ProfilePurchaseHistory
+              purchaseHistory={profile.purchaseHistory}
+              purchaseHistoryLoading={profile.purchaseHistoryLoading}
+              smsStatsData={profile.smsStatsData}
+              lang={lang}
+              t={t}
+            />
 
-        {/* ─── My invoices (v0.6.53) — auto-scoped to this customer + QR
-            verification scanner, adjacent to the purchase history ─── */}
-        <ProfileInvoices />
+            {/* ─── My invoices (v0.6.53) — auto-scoped to this customer + QR
+                verification scanner, adjacent to the purchase history ─── */}
+            <ProfileInvoices />
+          </>
+        )}
 
         {/* ─── Danger zone: logout + delete account ─── */}
         <ProfileDangerZone

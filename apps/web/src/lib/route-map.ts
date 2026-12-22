@@ -44,6 +44,8 @@ export const viewToUrl: Record<ViewName, string> = {
   // the app-store hash map (#/…) is the one used for day-to-day URL sync.
   'agency-analytics': '/agency/analytics',
   'agency-support': '/agency/support',
+  // 0.7.17 — internal agency chat
+  'agency-chat': '/agency/chat',
   'agency-devices': '/agency/devices',
   'agency-fullscreen': '/agency/fullscreen',
   'agency-fullscreen-history': '/agency/fullscreen/history',

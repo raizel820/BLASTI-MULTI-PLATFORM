@@ -43,8 +43,36 @@ const ROLES = new Set(['CANDIDATE', 'FOLLOWER', 'MASTER'])
 // CLOUD api, then probes the returned hosts on the LAN (GET /api/discover →
 // service 'blasti-local') and registers/pairs against the FIRST live one —
 // which lands the device in the SAME local store the desktop manager polls.
+// 0.7.16 (audit F-8): the response is rate-limited per remote IP (the old
+// unlimited public oracle let a caller hammer it and sweep agency codes).
+const _resolveHits = new Map<string, { start: number; count: number }>()
+function resolveRateLimitOk(ip: string): boolean {
+  const now = Date.now()
+  if (_resolveHits.size > 1000) {
+    for (const [k, v] of _resolveHits) {
+      if (now - v.start > 60_000) _resolveHits.delete(k)
+    }
+  }
+  const rec = _resolveHits.get(ip)
+  if (!rec || now - rec.start > 60_000) {
+    _resolveHits.set(ip, { start: now, count: 1 })
+    return true
+  }
+  rec.count += 1
+  return rec.count <= 60
+}
+
 app.get('/resolve', async (c) => {
   try {
+    let callerIp = ''
+    try {
+      const incoming = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming
+      callerIp = incoming?.socket?.remoteAddress || ''
+    } catch { /* fall through to headers */ }
+    if (!callerIp) callerIp = (c.req.header('x-real-ip') || c.req.header('x-forwarded-for') || 'unknown').split(',')[0].trim()
+    if (!resolveRateLimitOk(callerIp)) {
+      return c.json({ success: false, error: 'Too many resolve requests' }, 429)
+    }
     const code = (c.req.query('code') || '').trim().toUpperCase()
     if (!code) return c.json({ success: false, error: 'code is required' }, 400)
     const agency = await db.agency.findUnique({
@@ -220,6 +248,21 @@ app.post('/report', async (c) => {
     const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 80) : ''
     const hostname = typeof body.hostname === 'string' && body.hostname.trim() ? body.hostname.trim().slice(0, 120) : null
     const ipAddress = typeof body.ipAddress === 'string' && body.ipAddress.trim() ? body.ipAddress.trim().slice(0, 45) : null
+    // 0.7.16 SECURITY (audit F-8): the reported IP is consumed by the PUBLIC
+    // /resolve endpoint — kiosks probe whatever lands here. Restrict it to
+    // PRIVATE/LAN addresses (RFC1918, loopback, link-local): a member session
+    // can no longer point every kiosk's cloud-assist at a PUBLIC host.
+    const isPrivateLanIp = (ip: string): boolean => {
+      const m = ip.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+      if (!m) return false
+      const [a, b] = [Number(m[1]), Number(m[2])]
+      if (a === 10 || a === 127) return true
+      if (a === 192 && b === 168) return true
+      if (a === 172 && b >= 16 && b <= 31) return true
+      if (a === 169 && b === 254) return true
+      return false
+    }
+    const safeIp = ipAddress && isPrivateLanIp(ipAddress) ? ipAddress : null
     const branchId = typeof body.branchId === 'string' && body.branchId ? body.branchId : null
     const devices = sanitizeJoinedDevices(body.devices)
 
@@ -233,7 +276,7 @@ app.post('/report', async (c) => {
       update: {
         name: name || undefined,
         hostname,
-        ipAddress,
+        ipAddress: safeIp,
         lanPort,
         role,
         term,
@@ -248,7 +291,7 @@ app.post('/report', async (c) => {
         instanceId,
         name,
         hostname,
-        ipAddress,
+        ipAddress: safeIp,
         lanPort,
         role,
         term,

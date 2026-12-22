@@ -156,6 +156,9 @@ export type ViewName =
   | 'agency-devices'
   | 'agency-analytics'
   | 'agency-support'
+  // 0.7.17 — internal agency chat (staff ↔ staff messaging; plan-gated at the
+  // API level, section-level available to every agency role).
+  | 'agency-chat'
   | 'admin-dashboard'
   | 'admin-transactions'
   // Task 5 (0.6.53): Billing Manager — merged transactions + invoices + legal
@@ -424,6 +427,7 @@ const viewHashMap: Record<ViewName, string> = {
   'agency-devices': '#/agency/devices',
   'agency-analytics': '#/agency/analytics',
   'agency-support': '#/agency/support',
+  'agency-chat': '#/agency/chat',
   'admin-dashboard': '#/admin',
   'admin-transactions': '#/admin/transactions',
   // Task 5 (0.6.53): Billing Manager — merged transactions/invoices/legal view.

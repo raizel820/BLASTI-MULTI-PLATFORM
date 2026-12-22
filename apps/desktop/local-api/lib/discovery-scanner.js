@@ -4092,7 +4092,10 @@ async function runDiscoveryScan(
         source: 'udp-beacon',
         port: b.port || 0,
         // The phone runs no http server — only shells carry the marker.
-        httpServer: isPhone ? undefined : 'blasti-local',
+        // 0.7.16 (audit F-10): omit the key for phones — writing undefined
+        // over an existing marker demoted a kiosk-mode tablet (phone beacon +
+        // local API on one host) to a bare phone card.
+        ...(isPhone ? {} : { httpServer: 'blasti-local' }),
         friendlyName: b.name,
         name: isPhone && b.status ? `${b.name} — ${b.status}` : b.name,
         // 0.6.96 — the app SHARED its identity: type/name/platform/ip travel

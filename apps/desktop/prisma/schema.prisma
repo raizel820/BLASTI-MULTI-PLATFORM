@@ -83,6 +83,10 @@ model User {
   devices                 DeviceRegistration[]
   deviceCredentials       LocalDeviceCredential[]
   verificationCodes       VerificationCode[]
+  // 0.7.17 — internal agency chat back-relations
+  chatMembers    ChatMember[]
+  chatMessages   ChatMessage[]
+  chatDeviceKeys ChatDeviceKey[]
 }
 
 /// One-time verification codes (OTP) for email/phone verification and
@@ -373,6 +377,8 @@ model SubscriptionPlan {
   aiPostersPerMonth Int      @default(10)
   /// Custom poster background uploads (paid-tier flag).
   posterImageUploads Boolean @default(false)
+  /// 0.7.17 — INTERNAL AGENCY CHAT flag (mirrors the cloud plan column).
+  agencyChat        Boolean  @default(false)
   /// Enterprise custom plan flag — when true, this plan is a bespoke plan built
   /// for a single enterprise and must NOT appear in the public plan catalog.
   isEnterprise      Boolean  @default(false)
@@ -1634,4 +1640,140 @@ model DataUsageEvent {
   @@index([userId, createdAt])
   @@index([trafficType])
   @@index([networkType])
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 0.7.17 — INTERNAL AGENCY CHAT ENGINE (desktop local mirror)
+// Same models as the cloud schema (packages/db). Chat data is intentionally
+// NOT part of the cloud sync registry: local-mode chat lives on the agency's
+// own machine (Master PC), cloud-mode chat lives on the cloud server.
+// ═══════════════════════════════════════════════════════════════════════════
+
+model ChatConversation {
+  id            String    @id @default(cuid())
+  agencyId      String
+  type          String    @default("direct")
+  title         String?
+  createdById   String
+  e2eeEnabled   Boolean   @default(false)
+  lastMessageAt DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  deletedAt     DateTime?
+
+  members  ChatMember[]
+  messages ChatMessage[]
+  keys     ChatConversationKey[]
+  attachments ChatAttachment[]
+
+  @@index([agencyId, lastMessageAt])
+  @@index([createdById])
+}
+
+model ChatMember {
+  id             String    @id @default(cuid())
+  conversationId String
+  userId         String
+  role           String    @default("member")
+  joinedAt       DateTime  @default(now())
+  lastReadAt     DateTime?
+  mutedUntil     DateTime?
+
+  conversation ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, userId])
+  @@index([userId])
+}
+
+model ChatMessage {
+  id             String    @id @default(cuid())
+  conversationId String
+  senderId       String
+  kind           String    @default("text")
+  body           String    @default("")
+  bodyEncrypted  Boolean   @default(false)
+  replyToId      String?
+  createdAt      DateTime  @default(now())
+  editedAt       DateTime?
+  deletedAt      DateTime?
+
+  conversation ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User             @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  attachments  ChatAttachment[]
+  receipts     ChatReceipt[]
+
+  @@index([conversationId, createdAt])
+  @@index([senderId])
+}
+
+model ChatAttachment {
+  id             String   @id @default(cuid())
+  messageId      String?  @unique
+  conversationId String
+  uploaderId     String
+  kind           String
+  fileName       String
+  mimeType       String
+  sizeBytes      Int
+  checksum       String
+  storagePath    String
+  encrypted      Boolean  @default(false)
+  width          Int?
+  height         Int?
+  durationMs     Int?
+  createdAt      DateTime @default(now())
+
+  message ChatMessage? @relation(fields: [messageId], references: [id], onDelete: SetNull)
+  conversation ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+  @@index([uploaderId])
+}
+
+model ChatReceipt {
+  id          String    @id @default(cuid())
+  messageId   String
+  userId      String
+  deliveredAt DateTime?
+  readAt      DateTime?
+
+  message ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId])
+  @@index([userId, readAt])
+}
+
+model ChatDeviceKey {
+  id        String   @id @default(cuid())
+  userId    String
+  deviceId  String
+  publicKey String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, deviceId])
+  @@index([userId])
+}
+
+model ChatConversationKey {
+  id             String   @id @default(cuid())
+  conversationId String
+  forUserId      String
+  forDeviceId    String
+  wrappedKey     String
+  createdAt      DateTime @default(now())
+
+  conversation ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, forUserId, forDeviceId])
+  @@index([forUserId])
+}
+
+model ChatSetting {
+  agencyId         String   @id
+  cloudCopyEnabled Boolean  @default(false)
+  e2eeByDefault    Boolean  @default(false)
+  updatedAt        DateTime @updatedAt
 }

@@ -239,7 +239,10 @@ export type AgencySectionView =
   | 'agency-reviews'
   | 'agency-settings'
   | 'agency-profile'
-  | 'agency-subscription';
+  | 'agency-subscription'
+  // 0.7.17 — internal agency chat: every agency role may open the section;
+  // feature availability is enforced by the subscription gate at the API.
+  | 'agency-chat';
 
 export function canAccessAgencySection(
   view: AgencySectionView,
@@ -281,5 +284,8 @@ export function canAccessAgencySection(
   // Plain STAFF (or unknown role) → dashboard + history always; analytics when
   // canViewAnalytics (true per the STAFF tier defaults). Task 42-e.
   if (view === 'agency-analytics') return has('canViewAnalytics');
+  // 0.7.17 — internal chat is a staff-wide communication surface (plan gate
+  // is enforced server-side; no per-staff permission needed).
+  if (view === 'agency-chat') return true;
   return view === 'agency-dashboard' || view === 'agency-history';
 }

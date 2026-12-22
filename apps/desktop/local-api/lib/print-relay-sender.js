@@ -123,21 +123,42 @@ async function submitPrintJob(opts) {
 
 /**
  * Resolve the MASTER PC for this workspace from the LAN-authority election.
- * Priority: the elected live MASTER peer → the freshest live BLASTI beacon
- * that serves an HTTP port. Returns { ip, port, name, via } or null.
+ * Priority: THIS machine when it IS the elected master (loopback — never
+ * relay a job away from the master) → the elected live MASTER peer → a live
+ * MASTER-role beacon → any live desktop beacon. 0.7.16 (audit P1-4): phone
+ * beacons (deviceType 'phone') are no longer print targets, and the master
+ * no longer relays its kiosk's jobs to a random peer.
  */
 function resolveMasterPcAddress() {
   try {
     const authority = require('./lan-authority')
+    const snap = typeof authority.statusSnapshot === 'function' ? authority.statusSnapshot() : null
+    if (snap && snap.role === 'MASTER' && snap.lanIp) {
+      return {
+        ip: snap.lanIp,
+        port: Number(snap.lanPort) > 0 ? snap.lanPort : BLASTI_LAN_PORTS.HTTP_API,
+        name: snap.name || null,
+        via: 'self-master',
+      }
+    }
     const master = typeof authority.activeMasterPeer === 'function' ? authority.activeMasterPeer() : null
     if (master && master.ip) {
       return { ip: master.ip, port: Number(master.port) > 0 ? master.port : BLASTI_LAN_PORTS.HTTP_API, name: master.name || null, via: 'elected-master' }
     }
     const beacons = typeof authority.getLiveBlastiBeacons === 'function' ? authority.getLiveBlastiBeacons() : []
+    const isPrintableDesktop = (b) => {
+      const t = String((b && b.deviceType) || '').toLowerCase()
+      return !t || (t !== 'kiosk' && t !== 'phone')
+    }
     for (const b of beacons) {
       const ip = b.ip || b.lanIp
-      const isDesktop = !b.deviceType || String(b.deviceType).toLowerCase() !== 'kiosk'
-      if (ip && isDesktop) {
+      if (ip && isPrintableDesktop(b) && String(b.role || '').toUpperCase() === 'MASTER') {
+        return { ip, port: Number(b.httpPort) > 0 ? b.httpPort : BLASTI_LAN_PORTS.HTTP_API, name: b.name || null, via: 'live-beacon' }
+      }
+    }
+    for (const b of beacons) {
+      const ip = b.ip || b.lanIp
+      if (ip && isPrintableDesktop(b)) {
         return { ip, port: Number(b.httpPort) > 0 ? b.httpPort : BLASTI_LAN_PORTS.HTTP_API, name: b.name || null, via: 'live-beacon' }
       }
     }

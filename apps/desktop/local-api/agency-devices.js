@@ -1296,6 +1296,13 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
         select: { id: true, name: true, nameAr: true, nameFr: true, customCode: true },
       }))
       if (!agency) return c.json({ success: false, error: 'Agency not found' }, 404)
+      // 0.7.16 SECURITY (audit F-1, cloud D1 parity): the socket/poll payload
+      // carries a single-use adoptionNonce instead of the raw device token.
+      // The waiting device redeems it via POST /public/adopt-pairing-token
+      // (fingerprint-proof + single-use) — a LAN eavesdropper that joins the
+      // PUBLIC pairing-wait room (fingerprint is beaconed) can no longer
+      // harvest the device's live credential from the broadcast.
+      const adoptionNonce = require('crypto').randomBytes(16).toString('hex')
       const command = await withDbRetry(() => db.deviceCommand.create({
         data: {
           deviceId: device.id,
@@ -1308,6 +1315,7 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
             customCode: agency.customCode || undefined,
             sentBy: user.id,
             sentByName: user.fullName || user.username,
+            adoptionNonce,
           }),
           status: 'PENDING',
           ttl: 600,
@@ -1333,7 +1341,9 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
         sentByName: user.fullName || user.username,
         deviceId: device.id,
         fingerprint: device.deviceFingerprint || fingerprint || undefined,
-        deviceToken: device.deviceToken || undefined,
+        // 0.7.16 (F-1): the device already holds its own discovery token —
+        // the broadcast delivers the nonce instead of the raw credential.
+        adoptionNonce,
         sentAt: command.createdAt,
       })
 
@@ -1564,7 +1574,10 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
         const db = getDb()
         // 0.7.00 (audit D3): DISABLED devices can no longer authenticate the
         // print path (parity with the cloud printAuth fix).
-        const device = await db.agencyDevice.findFirst({ where: { deviceToken, status: { not: 'DISABLED' } } })
+        // 0.7.16 (audit P0-2): ORPHAN rows (agencyId null — what discover-
+        // register mints for ANY unauthenticated LAN caller) can no longer
+        // print either. A valid print caller is a PAIRED device row.
+        const device = await db.agencyDevice.findFirst({ where: { deviceToken, status: { not: 'DISABLED' }, agencyId: { not: null } } })
         if (device) {
           c.set('db', db)
           c.set('printDevice', device)
@@ -3659,6 +3672,9 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
       if (!agency) {
         return c.json({ success: false, error: 'Agency not found' }, 404)
       }
+      // 0.7.16 (F-1, cloud D1 parity): nonce replaces the raw token in the
+      // socket delivery; the token stays server-side, redeemable once.
+      const adoptionNonce = require('crypto').randomBytes(16).toString('hex')
       const command = await withDbRetry(() => db.deviceCommand.create({
         data: {
           deviceId,
@@ -3670,6 +3686,7 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
             agencyNameFr: agency.nameFr,
             sentBy: user.id,
             sentByName: user.fullName || user.username,
+            adoptionNonce,
           }),
           status: 'PENDING',
           ttl: 600,
@@ -3684,6 +3701,8 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
       })
       // 0.6.101 — INSTANT delivery into the waiting device's pre-pairing room
       // (same channel + payload shape as pairing-request-by-identity above).
+      // 0.7.16 (F-1): nonce delivery — the raw row token never rides the
+      // open pairing-wait rooms again.
       broadcastSafe('pairing-request', {
         id: command.id,
         agencyId: agency.id,
@@ -3693,7 +3712,7 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
         sentByName: user.fullName || user.username,
         deviceId: device.id,
         fingerprint: device.deviceFingerprint || undefined,
-        deviceToken: device.deviceToken || undefined,
+        adoptionNonce,
         sentAt: command.createdAt,
       })
       // ── 0.6.117 — LAN DELIVERY LEGS (the "pairing request does not reach
@@ -4518,7 +4537,11 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
             sentByName: payload.sentByName,
             // 0.6.100 — the manager-issued token the device adopts on accept
             // (single canonical token across the manager store and this one).
+            // 0.7.16 (F-1): new commands deliver adoptionNonce instead; legacy
+            // rows that still embed deviceToken keep working through the
+            // fallback field (cloud D1 shape parity).
             deviceToken: payload.deviceToken || undefined,
+            adoptionNonce: payload.adoptionNonce || undefined,
             sentAt: cmd.createdAt,
           }
         })
@@ -4559,6 +4582,103 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
       return c.json({ success: false, error: 'Failed to load device status' }, 500)
     }
   })
+
+  // ─── 0.7.16 — POST /public/adopt-pairing-token (F-1, cloud D1 parity) ──────
+  // Single-use redemption of a pairing command's adoptionNonce. The waiting
+  // device proves it owns the announced fingerprint and receives the pairing
+  // token — so the raw token never has to ride the PUBLIC pairing-wait socket
+  // rooms, the UDP offer or the device-status payload of NEW commands.
+  // Rate-limited by the REAL socket address (not the spoofable x-forwarded-for).
+  app.post('/api/agency-devices/public/adopt-pairing-token', async (c) => {
+    const db = kioskLocalDb()
+    if (!db) return c.json({ success: false, error: 'Local database not ready' }, 503)
+    try {
+      // Real remote address — 0.7.16 (audit P2-9): x-forwarded-for is client
+      // controlled on the direct LAN path.
+      let realIp = ''
+      try {
+        const incoming = c.env && c.env.incoming
+        realIp = (incoming && incoming.socket && incoming.socket.remoteAddress) || ''
+      } catch { /* fall through to the header chain */ }
+      if (!realIp) realIp = (c.req.header('x-real-ip') || c.req.header('x-forwarded-for') || 'unknown').split(',')[0].trim()
+      if (!adoptPairingLimiterOk(realIp)) {
+        return c.json({ success: false, error: 'Too many attempts' }, 429)
+      }
+      const body = await c.req.json().catch(() => ({}))
+      const commandId = typeof body.commandId === 'string' ? body.commandId : ''
+      const nonce = typeof body.nonce === 'string' ? body.nonce.trim() : ''
+      const fingerprint = typeof body.fingerprint === 'string' ? body.fingerprint.trim() : ''
+      if (!commandId || !/^[0-9a-f]{32}$/i.test(nonce)) {
+        return c.json({ success: false, error: 'commandId and a valid nonce are required' }, 400)
+      }
+      const command = await db.deviceCommand.findUnique({ where: { id: commandId } }).catch(() => null)
+      if (!command || command.type !== 'PAIRING_REQUEST' || command.status !== 'PENDING') {
+        return c.json({ success: false, error: 'Pairing request not found or already processed' }, 404)
+      }
+      const payload = parseJSON(command.payload)
+      const mintedNonce = payload && typeof payload.adoptionNonce === 'string' ? payload.adoptionNonce : ''
+      // Timing-safe compare — the nonce is a bearer capability.
+      const nonceBuf = Buffer.from(nonce)
+      const mintedBuf = Buffer.from(mintedNonce || '')
+      if (!mintedNonce || nonceBuf.length !== mintedBuf.length || !crypto.timingSafeEqual(nonceBuf, mintedBuf)) {
+        return c.json({ success: false, error: 'Invalid pairing nonce' }, 403)
+      }
+      const device = await db.agencyDevice.findUnique({ where: { id: command.deviceId } }).catch(() => null)
+      if (!device || device.status === 'DISABLED') {
+        return c.json({ success: false, error: 'Device not available' }, 404)
+      }
+      // Fingerprint proof: the redeeming caller must announce the fingerprint
+      // the command was aimed at (payload fingerprint, else the row's).
+      const expectedFp = (typeof payload.fingerprint === 'string' && payload.fingerprint)
+        || device.deviceFingerprint || ''
+      if (expectedFp && fingerprint && fingerprint !== expectedFp) {
+        return c.json({ success: false, error: 'Fingerprint mismatch' }, 403)
+      }
+      const pairingToken = (payload && typeof payload.deviceToken === 'string' && payload.deviceToken)
+        || device.deviceToken || ''
+      if (!pairingToken) {
+        return c.json({ success: false, error: 'No pairing token available for this command' }, 409)
+      }
+      // Single-use: consume the nonce so a replayed redemption fails.
+      try {
+        payload.adoptionNonce = null
+        await db.deviceCommand.update({
+          where: { id: command.id },
+          data: { payload: JSON.stringify(payload) },
+        })
+      } catch { /* consume is best-effort — the command TTL bounds the window */ }
+      try {
+        deviceEvents.deviceEvent('pairing_requested', 'Pairing token redeemed via adoption nonce for ' + (device.name || device.id), { deviceId: device.id, deviceName: device.name, deviceType: device.type, status: 'PAIRING' })
+      } catch { /* log only */ }
+      return c.json({
+        success: true,
+        deviceToken: pairingToken,
+        device: { id: device.id, name: device.name, type: device.type, status: device.status },
+      })
+    } catch (err) {
+      if (diagLog) diagLog('AGENCY-DEVICE adopt-pairing-token error: ' + (err && err.message))
+      return c.json({ success: false, error: 'Failed to adopt pairing token' }, 500)
+    }
+  })
+
+  // 0.7.16 — limiter for the adoption endpoint: 30 attempts / 5 min / IP,
+  // bounded map (audit P2-3 hygiene).
+  const _adoptPairingHits = new Map()
+  function adoptPairingLimiterOk(ip) {
+    const now = Date.now()
+    if (_adoptPairingHits.size > 500) {
+      for (const [k, v] of _adoptPairingHits) {
+        if (now - v.start > 5 * 60 * 1000) _adoptPairingHits.delete(k)
+      }
+    }
+    const rec = _adoptPairingHits.get(ip)
+    if (!rec || now - rec.start > 5 * 60 * 1000) {
+      _adoptPairingHits.set(ip, { start: now, count: 1 })
+      return true
+    }
+    rec.count += 1
+    return rec.count <= 30
+  }
 
   // ─── 0.6.104-f — POST /device/heartbeat (presence + pending commands) ─────
   // Updates lastHeartbeatAt + status ONLINE (paired devices only — orphan

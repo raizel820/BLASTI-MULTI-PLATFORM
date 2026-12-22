@@ -45,9 +45,17 @@ mkdir -p adid/base/manifest adid/base/assets/public
 cp adid_manifest.xml adid/base/manifest/AndroidManifest.xml
 echo "window.__BLASTI_OK__=1" > adid/base/assets/public/index.js
 
+# A bundle that reintroduces a DELETED "payments unavailable" phrase — the
+# 0.7.18 wording ban (Arabic i18n sentence, UTF-8).
+mkdir -p phrases/base/manifest phrases/base/assets/public
+cp good_manifest.xml phrases/base/manifest/AndroidManifest.xml
+cat > phrases/base/assets/public/i18n.js <<'EOF'
+window.I18N = { paymentsUnavailablePlay: "الدفع غير متاح في هذا الإصدار" };
+EOF
+
 python3 - <<'PY'
 import zipfile, os
-for name in ("good", "bad", "sneaky", "adid"):
+for name in ("good", "bad", "sneaky", "adid", "phrases"):
     with zipfile.ZipFile(f"{name}.aab", "w", zipfile.ZIP_DEFLATED) as z:
         for root, _, files in os.walk(name):
             for f in files:
@@ -67,3 +75,6 @@ node /home/z/my-project/scripts/verify-play-bundle.mjs --aab sneaky.aab; echo "e
 echo
 echo "=== [4] AD_ID AAB (advertising ID in manifest) → expect FAIL (exit 1) ==="
 node /home/z/my-project/scripts/verify-play-bundle.mjs --aab adid.aab; echo "exit=$?"
+echo
+echo "=== [5] phrase AAB (deleted 'payments unavailable' i18n sentence) → expect FAIL (exit 1) ==="
+node /home/z/my-project/scripts/verify-play-bundle.mjs --aab phrases.aab; echo "exit=$?"

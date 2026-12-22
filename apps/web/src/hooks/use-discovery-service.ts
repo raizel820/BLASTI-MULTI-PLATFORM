@@ -39,6 +39,9 @@ export function useDiscoveryService(agencyId: string | undefined): DiscoveryServ
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
   const mountedRef = useRef(true);
   const scanPollFailuresRef = useRef(0);
+  // 0.7.16 (audit F-11): the previous scanning flag lives in a ref — the old
+  // code captured it INSIDE the setScanState updater (impure updater).
+  const wasScanningRef = useRef(false);
 
   /** Shared failure-stop: after N consecutive poll failures, end the scan locally. */
   const noteScanPollFailure = useCallback(() => {
@@ -157,23 +160,25 @@ export function useDiscoveryService(agencyId: string | undefined): DiscoveryServ
       scanPollFailuresRef.current = 0;
       const data = await res.json();
       if (mountedRef.current) {
-        let wasScanning = false;
-        setScanState((prev) => {
-          wasScanning = prev.scanning;
-          return {
-            ...prev,
-            scanning: data.scanning ?? false,
-            scanId: data.scanId ?? prev.scanId,
-            totalIPs: data.totalIPs ?? prev.totalIPs,
-            scannedIPs: data.scannedIPs ?? prev.scannedIPs,
-            currentSubnet: data.currentSubnet ?? prev.currentSubnet,
-            phase: data.phase ?? (data.scanning ? prev.phase : 'idle'),
-            devicesFound: data.devicesFound ?? prev.devicesFound,
-            subnets: Array.isArray(data.subnets) ? data.subnets : prev.subnets,
-            protocolsUsed: Array.isArray(data.protocolsUsed) ? data.protocolsUsed : prev.protocolsUsed,
-            elapsed: typeof data.elapsed === 'number' ? data.elapsed : prev.elapsed,
-          };
-        });
+        // 0.7.16 (audit F-11): capture the previous scanning flag in a REF —
+        // reading it inside the setScanState updater is a side effect inside
+        // an impure updater (double-invoked under StrictMode → false "scan
+        // completed" transitions and an early interval teardown).
+        const wasScanning = !!wasScanningRef.current;
+        wasScanningRef.current = data.scanning ?? false;
+        setScanState((prev) => ({
+          ...prev,
+          scanning: data.scanning ?? false,
+          scanId: data.scanId ?? prev.scanId,
+          totalIPs: data.totalIPs ?? prev.totalIPs,
+          scannedIPs: data.scannedIPs ?? prev.scannedIPs,
+          currentSubnet: data.currentSubnet ?? prev.currentSubnet,
+          phase: data.phase ?? (data.scanning ? prev.phase : 'idle'),
+          devicesFound: data.devicesFound ?? prev.devicesFound,
+          subnets: Array.isArray(data.subnets) ? data.subnets : prev.subnets,
+          protocolsUsed: Array.isArray(data.protocolsUsed) ? data.protocolsUsed : prev.protocolsUsed,
+          elapsed: typeof data.elapsed === 'number' ? data.elapsed : prev.elapsed,
+        }));
 
         // If scan completed, stop status polling
         if (!data.scanning && wasScanning) {
@@ -214,6 +219,12 @@ export function useDiscoveryService(agencyId: string | undefined): DiscoveryServ
 
   // Start scan — proxy through API
   const startScan = useCallback(async () => {
+    // 0.7.16 (audit F-11): clear any previous poll interval FIRST — a failed
+    // start used to leave the previous interval running with no new owner.
+    if (pollTimerRef.current) {
+      clearInterval(pollTimerRef.current);
+      pollTimerRef.current = undefined;
+    }
     try {
       const res = await apiFetch(
         deviceApi('/discovery/scan/start'),
@@ -226,6 +237,7 @@ export function useDiscoveryService(agencyId: string | undefined): DiscoveryServ
       if (res.ok) {
         const data = await res.json();
         if (mountedRef.current) {
+          wasScanningRef.current = true;
           setScanState({
             scanning: true,
             scanId: data.scanId ?? null,
@@ -240,7 +252,6 @@ export function useDiscoveryService(agencyId: string | undefined): DiscoveryServ
           });
         }
         // Start polling
-        if (pollTimerRef.current) clearInterval(pollTimerRef.current);
         pollTimerRef.current = setInterval(() => {
           pollScanStatus();
           pollDevices();

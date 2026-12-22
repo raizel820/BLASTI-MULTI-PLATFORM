@@ -1280,8 +1280,6 @@ const en: Record<TranslationKeys, string> = {
   stepReceipt: 'Receipt',
   stepReview: 'Review & Submit',
   goToPayment: 'Subscribe Now',
-  paymentsUnavailablePlay: 'Payments unavailable in this version',
-  paymentsUnavailablePlayDesc: 'In-app payments are not available in this version of the app.',
   mostValue: 'Most Value',
   planComparison: 'Plan Comparison',
   maxQueues: 'Max Queues',

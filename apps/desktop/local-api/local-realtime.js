@@ -215,8 +215,134 @@ function pairingWaitRoomKeys(payload) {
   return keys
 }
 
+// ─── 0.7.17 — chat presence (agency → user → socket ref-count) ──
+const chatPresence = new Map()
+
+function chatPresenceAdd(agencyId, userId) {
+  let users = chatPresence.get(agencyId)
+  if (!users) {
+    users = new Map()
+    chatPresence.set(agencyId, users)
+  }
+  const next = (users.get(userId) || 0) + 1
+  users.set(userId, next)
+  return next === 1
+}
+
+function chatPresenceRemove(agencyId, userId) {
+  const users = chatPresence.get(agencyId)
+  if (!users) return false
+  const next = (users.get(userId) || 0) - 1
+  if (next <= 0) users.delete(userId)
+  else users.set(userId, next)
+  if (users.size === 0) chatPresence.delete(agencyId)
+  return next <= 0
+}
+
+function chatPresenceList(agencyId) {
+  const users = chatPresence.get(agencyId)
+  return users ? [...users.keys()] : []
+}
+
+function broadcastChatPresence(agencyId, userId, online) {
+  if (!_io || !agencyId) return
+  _io.to('agency:' + agencyId).emit('chat:presence', {
+    type: 'chat:presence',
+    agencyId,
+    userId,
+    data: { userId, online, onlineUserIds: chatPresenceList(agencyId) },
+    timestamp: Date.now(),
+  })
+}
+
 function _registerRoomHandlers(socket, authRef) {
   const ensureAuth = () => authRef.user
+  // ─── 0.7.17 — CHAT conversation rooms + presence ──
+  // Membership is verified against the LOCAL mirror DB on every join — the
+  // same rule as the cloud join:conversation. Presence is ref-counted per
+  // (agency, user) so multi-device staff stay online until the last socket.
+  socket.on('join:conversation', async (conversationId, ack) => {
+    const user = ensureAuth()
+    if (!user || !user.agencyId) {
+      if (ack) ack({ ok: false, error: 'unauthenticated' })
+      return
+    }
+    if (!conversationId || typeof conversationId !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(conversationId)) {
+      if (ack) ack({ ok: false, error: 'invalid conversation id' })
+      return
+    }
+    const joins = socket._chatConvJoins || 0
+    if (joins >= 50) {
+      if (ack) ack({ ok: false, error: 'join budget exceeded' })
+      return
+    }
+    socket._chatConvJoins = joins + 1
+    try {
+      const db = _getDb && _getDb()
+      if (!db) {
+        if (ack) ack({ ok: false, error: 'db not ready' })
+        return
+      }
+      const conv = await db.chatConversation.findFirst({
+        where: { id: conversationId, deletedAt: null },
+        select: { id: true, agencyId: true },
+      })
+      if (!conv || conv.agencyId !== user.agencyId) {
+        if (ack) ack({ ok: false, error: 'conversation not found' })
+        return
+      }
+      const member = await db.chatMember.findUnique({
+        where: { conversationId_userId: { conversationId: conversationId, userId: user.id } },
+        select: { id: true },
+      })
+      if (!member) {
+        if (ack) ack({ ok: false, error: 'not a member' })
+        return
+      }
+      socket.join('conversation:' + conversationId)
+      if (!socket._chatConversations) socket._chatConversations = new Set()
+      socket._chatConversations.add(conversationId)
+      socket._chatAgencyId = conv.agencyId
+      const cameOnline = chatPresenceAdd(conv.agencyId, user.id)
+      if (cameOnline) broadcastChatPresence(conv.agencyId, user.id, true)
+      if (ack) ack({ ok: true })
+    } catch (e) {
+      warn('join:conversation failed:', (e && e.message) || e)
+      if (ack) ack({ ok: false, error: 'internal error' })
+    }
+  })
+
+  socket.on('leave:conversation', (conversationId) => {
+    if (!conversationId || typeof conversationId !== 'string') return
+    if (socket._chatConversations && socket._chatConversations.has(conversationId)) {
+      socket._chatConversations.delete(conversationId)
+      socket.leave('conversation:' + conversationId)
+      const user = ensureAuth()
+      if (user && socket._chatAgencyId) {
+        const wentOffline = chatPresenceRemove(socket._chatAgencyId, user.id)
+        if (wentOffline) broadcastChatPresence(socket._chatAgencyId, user.id, false)
+      }
+    }
+  })
+
+  // Typing relay — authorization rides on the ROOM (join was membership-checked).
+  socket.on('chat:typing', (payload) => {
+    const conversationId = payload && typeof payload === 'object' ? String(payload.conversationId || '') : ''
+    if (!conversationId) return
+    if (!socket._chatConversations || !socket._chatConversations.has(conversationId)) return
+    const user = ensureAuth()
+    if (!user) return
+    socket.to('conversation:' + conversationId).emit('chat:typing', {
+      type: 'chat:typing',
+      conversationId: conversationId,
+      data: {
+        conversationId: conversationId,
+        userId: user.id,
+        name: String((payload && payload.name) || user.fullName || '').slice(0, 80),
+      },
+      timestamp: Date.now(),
+    })
+  })
 
   socket.on('join:room', (room) => {
     if (!room || typeof room !== 'string') return
@@ -306,10 +432,24 @@ function _registerRoomHandlers(socket, authRef) {
       warn('socket', socket.id, 'join:pairing-wait without a usable identity — ignored')
       return
     }
+    // 0.7.16 (audit F-1 hardening, cloud parity): cap the rooms one socket can
+    // join — an anonymous LAN client can no longer blanket-join every
+    // pairing-wait room to harvest broadcasts. The real waiting device joins
+    // at most two keys (its device id + fingerprint).
+    const current = typeof socket._pairingWaitRooms === 'number' ? socket._pairingWaitRooms : 0
+    if (current + keys.length > 20) {
+      warn('socket', socket.id, 'join:pairing-wait budget exceeded (' + current + '+' + keys.length + ') — ignored')
+      return
+    }
+    socket._pairingWaitRooms = current + keys.length
     for (const key of keys) socket.join('pairing-wait:' + key)
   })
 
   socket.on('leave:pairing-wait', (payload) => {
+    const count = pairingWaitRoomKeys(payload).length
+    if (typeof socket._pairingWaitRooms === 'number') {
+      socket._pairingWaitRooms = Math.max(0, socket._pairingWaitRooms - count)
+    }
     for (const key of pairingWaitRoomKeys(payload)) socket.leave('pairing-wait:' + key)
   })
 
@@ -476,6 +616,16 @@ function initLocalRealtime(httpServer, options) {
 
     socket.on('disconnect', (reason) => {
       log('Disconnected:', socket.id, '(' + reason + ')')
+      // 0.7.17 — chat presence cleanup: the last conversation room of this
+      // socket going away may take the user's chat presence offline.
+      if (socket._chatConversations && socket._chatConversations.size > 0 && socket._chatAgencyId) {
+        const chatUser = authRef.user
+        socket._chatConversations.clear()
+        if (chatUser) {
+          const wentOffline = chatPresenceRemove(socket._chatAgencyId, chatUser.id)
+          if (wentOffline) broadcastChatPresence(socket._chatAgencyId, chatUser.id, false)
+        }
+      }
     })
   })
 
@@ -539,6 +689,40 @@ function broadcastLocalRealtime(type, payload) {
     if (userId) {
       _io.to('customer:' + userId).emit(type, event)
       recipients += room('customer:' + userId)
+    }
+  } else if (type.startsWith('chat:')) {
+    // 0.7.17 — chat event routing (same contract as the cloud):
+    //   chat:message            → conversation room + privacy-safe agency badge
+    //   chat:message:updated    → conversation room
+    //   chat:receipt            → conversation room
+    //   chat:conversation-updated / chat:presence / chat:activity → agency room
+    const conversationId = data.conversationId || null
+    if (type === 'chat:message' && conversationId) {
+      _io.to('conversation:' + conversationId).emit(type, event)
+      recipients += room('conversation:' + conversationId)
+      // Privacy-safe badge envelope to the agency room — metadata only, NO body.
+      _io.to('agency:' + agencyId).emit('chat:activity', {
+        type: 'chat:activity',
+        agencyId: agencyId,
+        userId: userId,
+        conversationId: conversationId,
+        data: {
+          conversationId: conversationId,
+          senderId: data.senderId || userId,
+          createdAt: data.createdAt,
+          kind: data.kind,
+          encrypted: !!data.bodyEncrypted,
+          hasAttachments: !!(data.attachments && data.attachments.length),
+        },
+        timestamp: Date.now(),
+      })
+      recipients += room('agency:' + agencyId)
+    } else if ((type === 'chat:message:updated' || type === 'chat:receipt') && conversationId) {
+      _io.to('conversation:' + conversationId).emit(type, event)
+      recipients += room('conversation:' + conversationId)
+    } else if (agencyId) {
+      _io.to('agency:' + agencyId).emit(type, event)
+      recipients += room('agency:' + agencyId)
     }
   } else if (type.startsWith('notification:') || type.startsWith('notifications:')) {
     if (userId) {
@@ -768,4 +952,8 @@ module.exports = {
   getLocalRealtimeStats,
   // 0.6.101 — pre-pairing delivery rooms (join sanitation + tests)
   pairingWaitRoomKeys,
+  // 0.7.17 — chat presence source of truth (consumed by lib/chat.js routes)
+  chatPresenceAdd,
+  chatPresenceRemove,
+  chatPresenceList,
 }

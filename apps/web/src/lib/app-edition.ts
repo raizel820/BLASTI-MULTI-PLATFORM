@@ -9,15 +9,20 @@
  *              in-app payments (Chargily checkout, manual receipt upload,
  *              external gateway links) are all available.
  *
- *   'play'    — the Google Play AAB. PLAY edition: every surface that can
- *              START a payment is removed (subscription checkout dialog,
- *              "Subscribe Now" CTAs, SMS-pack purchase, pending hardware
- *              order payment, external checkout links). What stays is
- *              read-only: the subscriptions page, plan lists, subscription
- *              status, invoices, purchase history. Users of the Play edition
- *              pay through the other distributions instead — Google Play's
- *              Payments policy forbids in-app purchase flows for digital
- *              services that lead outside the app.
+ *   'play'    — the Google Play AAB. PLAY edition — 0.7.18 makes this STRICT.
+ *              Every surface that can START a payment is removed (checkout
+ *              wizard, SMS-pack purchase, hardware order payment, external
+ *              gateway links) AND every piece of payment WORDING is gone:
+ *              no plans grid with prices, no transactions / invoices /
+ *              purchase history, no FAQ / hardware / enterprise upsell
+ *              cards, no upgrade CTAs — and, deleted outright, the old
+ *              "payments unavailable in this version" notices (Google Play
+ *              forbids ANY payment mention or steering to another
+ *              distribution). What remains is strictly: the subscription
+ *              STATUS and the FEATURES the current plan already includes
+ *              (read-only CurrentPlanFeatures card). The "payment is not
+ *              supported on the Google Play version" clarification exists
+ *              ONLY on the direct editions (playStorePaymentNote).
  *
  * The edition is BAKED AT BUILD TIME: next.config.ts resolves
  * NEXT_PUBLIC_BLASTI_EDITION (env NEXT_PUBLIC_BLASTI_EDITION > BLASTI_EDITION

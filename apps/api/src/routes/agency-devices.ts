@@ -7,6 +7,7 @@ import { db, dbRaw } from '@blasti/db'
 import { requireAuth, authErrorResponse, AuthError } from '../lib/auth'
 import { z } from 'zod'
 import { recordSyncChange } from '../lib/sync-helpers'
+import { kickDeviceSockets } from '../lib/sync-notify'
 import crypto from 'crypto'
 // 0.6.122 — PRESET LAN protocol constants (ports/channels/protocols of the
 // reservation-receipt pipeline): the cloud dials host PCs through the SAME
@@ -704,6 +705,10 @@ app.post('/public/register', async (c) => {
       deviceToken: result.token,
     }, 201)
   } catch (error: unknown) {
+    // 0.7.16: rate-limited register answers 429 (was a bare 500).
+    if (isRateLimitError(error)) {
+      return c.json({ success: false, error: error.message, retryAfter: (error as { retryAfter?: number }).retryAfter }, 429)
+    }
     console.error('[DEVICE/PUBLIC/REGISTER]', error)
     const message = error instanceof Error ? error.message : 'Internal server error'
     return c.json({ success: false, error: message }, 500)
@@ -1475,6 +1480,11 @@ app.post('/public/kiosk-auth', async (c) => {
       },
     })
   } catch (error: unknown) {
+    // 0.7.16: rate-limited kiosk-auth answers 429 like the other public
+    // device routes (was: bare 500 with a stack trace).
+    if (isRateLimitError(error)) {
+      return c.json({ success: false, error: error.message, retryAfter: (error as { retryAfter?: number }).retryAfter }, 429)
+    }
     console.error('[DEVICE/PUBLIC/KIOSK-AUTH]', error)
     const message = error instanceof Error ? error.message : 'Internal server error'
     return c.json({ success: false, error: message }, 500)
@@ -1624,6 +1634,12 @@ app.post('/public/discover-register', async (c) => {
       deviceToken,
     }, 201)
   } catch (error: unknown) {
+    // 0.7.16: a rate-limited discover-register is a 429, not a 500 — the
+    // caller (a kiosk retry loop) needs retryAfter, and the log needs to stay
+    // quiet (parity with join-queue's rate-limit handling).
+    if (isRateLimitError(error)) {
+      return c.json({ success: false, error: error.message, retryAfter: (error as { retryAfter?: number }).retryAfter }, 429)
+    }
     console.error('[DEVICE/PUBLIC/DISCOVER-REGISTER]', error)
     const message = error instanceof Error ? error.message : 'Internal server error'
     return c.json({ success: false, error: message }, 500)
@@ -2362,35 +2378,37 @@ app.post('/device/accept-pairing', async (c) => {
       orderBy: { updatedAt: 'desc' },
     })
 
-    // 0.6.103 — the emit now carries the STABLE FINGERPRINT and the CANONICAL
-    // DEVICE TOKEN. A kiosk that polls the CLOUD and accepts HERE updates the
-    // cloud row only — the branch desktop's LOCAL mirror kept its PAIRING
-    // orphan forever ("the paired device never appears in the registered
-    // devices list"). With the fingerprint + token in the event, the desktop's
-    // cloud-realtime relay reconciles the local row (same device, single
-    // canonical token) the moment the acceptance lands.
+    // 0.6.103 — the emit carries the STABLE FINGERPRINT so a kiosk that polls
+    // the CLOUD and accepts HERE updates the cloud row AND the branch
+    // desktop's LOCAL mirror reconcile finds the same device (single device,
+    // no PAIRING orphan left behind). 0.7.16 (audit F-2/P0-3): the canonical
+    // token NO LONGER rides this event (see the security note below) — the
+    // desktop reconciler fetches it from the staff-authed pairing-state
+    // endpoint instead.
     let acceptFingerprint: string | null = device.deviceFingerprint ?? null
-    let acceptCanonicalToken: string | undefined
-    if (!acceptFingerprint || !updatedDevice.deviceToken) {
+    if (!acceptFingerprint) {
       try {
         const full = await db.agencyDevice.findUnique({
           where: { id: device.id },
-          select: { deviceFingerprint: true, deviceToken: true },
+          select: { deviceFingerprint: true },
         })
-        if (full) {
-          acceptFingerprint = acceptFingerprint || full.deviceFingerprint
-          acceptCanonicalToken = full.deviceToken || undefined
-        }
+        if (full) acceptFingerprint = full.deviceFingerprint
       } catch { /* best-effort — reconcile falls back to name matching */ }
-    } else {
-      acceptCanonicalToken = updatedDevice.deviceToken || undefined
     }
+    // 0.7.16 SECURITY (audit F-2/P0-3): the event used to carry the device's
+    // CANONICAL TOKEN into the whole `agency:<id>` room — every paired
+    // kiosk/TV/staff socket received every other device's live credential
+    // (a compromised display socket could impersonate any device). The token
+    // is now delivered ONLY through authenticated channels: the desktop
+    // reconciler fetches it from POST /discovery/pairing-state (staff-authed)
+    // via its 15s pairing-state backstop, and the device itself already holds
+    // it. Broadcast keeps the stable fingerprint so instant row-binding and
+    // UI refresh still work.
     emitAgencyDeviceEvent('agency-device:connected', agencyId, {
       deviceId: device.id,
       deviceName: device.name,
       deviceType: device.type,
       deviceFingerprint: acceptFingerprint || undefined,
-      deviceToken: acceptCanonicalToken,
       acceptedVia: 'accept-pairing',
     })
 
@@ -3429,6 +3447,12 @@ app.patch('/:id', async (c) => {
       select: DEVICE_SELECT,
     })
 
+    // 0.7.16 (audit 2c-P1-2): a just-revoked device's sockets are HARD-KICKED
+    // — stripping the token alone left already-joined sockets on the live
+    // agency stream until the client chose to reconnect.
+    if (data.status === 'DISABLED' && existing.status !== 'DISABLED') {
+      kickDeviceSockets(existing.id)
+    }
     // ── 0.7.11 (audit س2-11): a branch change must reach the connected
     // device. Queue a CONFIG_UPDATE command and force a reconnect so the
     // device stops displaying its OLD branch's settings. ──
@@ -3526,6 +3550,8 @@ app.delete('/:id', async (c) => {
       ipAddress: existing.ipAddress || undefined,
       reason: 'deleted',
     })
+    // 0.7.16 (audit 2c-P1-2): hard-kick the deleted device's sockets.
+    kickDeviceSockets(existing.id)
 
     return c.json({ success: true, tombstoned: !!existing.deviceFingerprint })
   } catch (error: unknown) {
@@ -3776,6 +3802,8 @@ app.post('/:id/disconnect', async (c) => {
 
     // H2: Emit realtime event
     emitAgencyDeviceEvent('agency-device:disconnected', user.agencyId, { deviceId: existing.id })
+    // 0.7.16 (audit 2c-P1-2): hard-kick the revoked device's sockets.
+    kickDeviceSockets(existing.id)
 
     // 0.6.88 — device event stream: manual disconnect (token invalidated).
     appendDeviceEvent({
@@ -3854,6 +3882,9 @@ app.post('/:id/unpair', async (c) => {
       deviceType: existing.type,
       reason: 'unpaired',
     })
+    // 0.7.16 (audit 2c-P1-2): hard-kick the unpaired device's sockets —
+    // the FORCE_DISCONNECT command only reaches a client that honours it.
+    kickDeviceSockets(existing.id)
     // 0.6.126 — REVOCATION PROPAGATION: the branch desktop's mirror row keeps
     // the same canonical token — it must detach its copy too (see DELETE /:id).
     emitAgencyDeviceEvent('agency-device:revoked', user.agencyId, {

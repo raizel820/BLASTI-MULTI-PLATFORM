@@ -786,6 +786,8 @@ export const createSubscriptionPlanSchema = z.object({
   aiPostersPerMonth: z.number().int().min(-1).optional(),
   // posterImageUploads: paid-tier flag — custom poster background uploads.
   posterImageUploads: z.boolean().optional(),
+  // 0.7.17 — internal agency chat feature flag.
+  agencyChat: z.boolean().optional(),
   // Discount % for 36 months paid upfront.
   triennialDiscount: z.number().int().min(0).max(100).optional(),
   // Dormant posture: a non-operational subscription still allows login +
@@ -835,6 +837,8 @@ export const updateSubscriptionPlanSchema = z.object({
   // ─── 0.6.157 — AI poster service limits (same as create schema) ─────
   aiPostersPerMonth: z.number().int().min(-1).optional(),
   posterImageUploads: z.boolean().optional(),
+  // 0.7.17 — internal agency chat feature flag.
+  agencyChat: z.boolean().optional(),
   triennialDiscount: z.number().int().min(0).max(100).optional(),
   dormantLoginAllowed: z.boolean().optional(),
   // 0.6.164 — dormant OPERATIONS allowance (see the create schema).

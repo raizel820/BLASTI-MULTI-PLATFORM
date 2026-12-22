@@ -14096,6 +14096,31 @@ function createApp() {
     checkQueueIssuanceGates,
   })
 
+  // 0.7.17 — INTERNAL AGENCY CHAT (local engine): same REST contract as the
+  // cloud /api/chat — conversations, messages, attachments (LAN caps), E2EE
+  // key passthrough, presence. Registered BEFORE the static-UI catch-all so
+  // /api/chat/* always wins over the SPA file server.
+  try {
+    require('./lib/chat')(app, {
+      authMiddleware,
+      requireAgencyId,
+      getDb: () => db,
+      diagLog,
+      fileStore,
+      getSessionUser: () => sessionUser,
+      emitLocalEvent: (event, payload) => {
+        try { emitEvent(event, payload) } catch { /* non-fatal */ }
+      },
+      broadcast: (type, payload) => {
+        try { emitEvent(type, payload) } catch { /* non-fatal */ }
+        try { localRealtime.broadcastLocalRealtime(type, payload) } catch { /* non-fatal */ }
+      },
+    })
+  } catch (chatErr) {
+    diagLog('[CHAT] local chat routes FAILED to register: ' + (chatErr && chatErr.message))
+    console.error('[LocalAPI] chat routes registration failed:', chatErr)
+  }
+
   // ═══ Static UI server (Task 58) ═════════════════════════════════════════
   // Serves the bundled Next.js static export (../out) so the packaged desktop
   // window can load http://127.0.0.1:3080/ with WORKING absolute /_next/*
@@ -14665,7 +14690,10 @@ async function startLocalApi(dbPath, port, options) {
       if (!token) return null
       try {
         if (db) {
-          const row = await db.agencyDevice.findFirst({ where: { deviceToken: token } })
+          // 0.7.16 (audit P1-3): a DISABLED (revoked) device must never
+          // authenticate the print-relay / voice listeners — parity with
+          // printAuth + requireDeviceAuth.
+          const row = await db.agencyDevice.findFirst({ where: { deviceToken: token, status: { not: 'DISABLED' } } })
           if (row) return { deviceRow: row }
         }
       } catch { /* not a device token */ }
@@ -14760,7 +14788,24 @@ async function startLocalApi(dbPath, port, options) {
         const agencyId = typeof event.agencyId === 'string' ? event.agencyId : ''
         if (!agencyId) return
         const fingerprint = typeof event.deviceFingerprint === 'string' && event.deviceFingerprint ? event.deviceFingerprint : ''
-        const canonicalToken = typeof event.deviceToken === 'string' && event.deviceToken ? event.deviceToken : ''
+        let canonicalToken = typeof event.deviceToken === 'string' && event.deviceToken ? event.deviceToken : ''
+        // 0.7.16 (audit F-2/P0-3 parity): the cloud no longer broadcasts the
+        // canonical token into the agency room. When the reconciler knows the
+        // fingerprint it fetches the token from the staff-authed pairing-state
+        // endpoint so the cross-store token adoption (shared printing etc.)
+        // keeps working even with no devices dialog open.
+        if (!canonicalToken && fingerprint && sessionToken) {
+          try {
+            const stRes = await cloudFetchWithRetry('/api/agency-devices/discovery/pairing-state', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sessionToken },
+              body: JSON.stringify({ fingerprints: [fingerprint] }),
+            }, { timeoutMs: 6000, attempts: 1 })
+            const stData = await stRes.json().catch(() => null)
+            const st = stData && stData.success && stData.states ? stData.states[fingerprint] : null
+            if (st && typeof st.deviceToken === 'string' && st.deviceToken) canonicalToken = st.deviceToken
+          } catch { /* best-effort — reconcile proceeds without token adoption */ }
+        }
         let row = null
         if (fingerprint) {
           row = await db.agencyDevice.findFirst({ where: { deviceFingerprint: fingerprint } }).catch(() => null)

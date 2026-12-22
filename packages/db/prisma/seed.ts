@@ -173,6 +173,8 @@ export async function seed() {
       // payment: dormant operations ON so a never-paid agency can actually
       // run the queue workflow within these limits.
       dormantOperations: true,
+      // 0.7.17 — internal chat is NOT part of the free tier.
+      agencyChat: false,
       triennialDiscount: 0,
       priorityListing: false,
       customBranding: false,
@@ -219,6 +221,8 @@ export async function seed() {
       walkInReservation: true,
       maxKiosks: 1,
       maxPrinters: 1,
+      // 0.7.17 — internal agency chat available from the Basic tier.
+      agencyChat: true,
       triennialDiscount: 0,
       isActive: true,
       sortOrder: 1,
@@ -262,6 +266,8 @@ export async function seed() {
       walkInReservation: true,
       maxKiosks: -1,
       maxPrinters: -1,
+      // 0.7.17 — internal agency chat (unlimited).
+      agencyChat: true,
       isActive: true,
       sortOrder: 2,
     },
@@ -277,6 +283,7 @@ export async function seed() {
     { featureKey: 'api_access', featureName: 'API Access', featureNameAr: 'الوصول للواجهة', featureNameFr: 'Accès API' },
     { featureKey: 'multi_branch', featureName: 'Multi-Branch', featureNameAr: 'متعدد الفروع', featureNameFr: 'Multi-Succursales' },
     { featureKey: 'export_data', featureName: 'Data Export', featureNameAr: 'تصدير البيانات', featureNameFr: 'Export Données' },
+    { featureKey: 'agency_chat', featureName: 'Internal Agency Chat', featureNameAr: 'المحادثات الداخلية', featureNameFr: 'Messagerie interne' },
   ];
 
   for (const feature of allFeatures) {
@@ -294,7 +301,7 @@ export async function seed() {
       data: {
         planId: basicPlan.id,
         ...feature,
-        enabled: ['kiosk_mode', 'analytics', 'sms_gateway', 'multi_branch', 'export_data'].includes(feature.featureKey),
+        enabled: ['kiosk_mode', 'analytics', 'sms_gateway', 'multi_branch', 'export_data', 'agency_chat'].includes(feature.featureKey),
         limitValue: feature.featureKey === 'sms_gateway' ? 100 : null,
       },
     });

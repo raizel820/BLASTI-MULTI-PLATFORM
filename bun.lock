@@ -11,12 +11,13 @@
         "concurrently": "^9.1.2",
         "cross-env": "^7.0.3",
         "eslint": "^9",
+        "socket.io-client": "4.8.3",
         "typescript": "^5",
       },
     },
     "apps/api": {
       "name": "@blasti/api",
-      "version": "0.6.163",
+      "version": "0.7.16",
       "dependencies": {
         "@blasti/binary-delta": "workspace:*",
         "@blasti/core": "workspace:*",
@@ -41,7 +42,7 @@
     },
     "apps/desktop": {
       "name": "@blasti/desktop",
-      "version": "0.6.163",
+      "version": "0.7.16",
       "dependencies": {
         "@blasti/binary-delta": "workspace:*",
         "@blasti/eta-core": "workspace:*",
@@ -64,7 +65,7 @@
     },
     "apps/mobile": {
       "name": "@blasti/mobile",
-      "version": "0.6.163",
+      "version": "0.7.16",
       "dependencies": {
         "@capacitor/app": "^8.0.0",
         "@capacitor/camera": "^8.0.0",
@@ -87,7 +88,7 @@
     },
     "apps/web": {
       "name": "@blasti/web",
-      "version": "0.6.163",
+      "version": "0.7.16",
       "dependencies": {
         "@fontsource-variable/noto-sans-arabic": "^5.3.1",
         "@nozbe/watermelondb": "^0.28.0",

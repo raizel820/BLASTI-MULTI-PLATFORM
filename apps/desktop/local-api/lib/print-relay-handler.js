@@ -52,6 +52,20 @@ let draining = false
 const ledger = []         // last N finished jobs (newest last)
 const LEDGER_MAX = 50
 let jobIdSeq = 0
+// 0.7.16 (audit P1-1): recent jobIds seen by THIS machine — bounded map used
+// for the enqueue dedup (120s window, pruned past 500 entries).
+const seenJobIds = new Map()
+const SEEN_JOB_WINDOW_MS = 120_000
+
+function markJobSeen(id) {
+  const now = Date.now()
+  if (seenJobIds.size > 500) {
+    for (const [k, ts] of seenJobIds) {
+      if (now - ts > SEEN_JOB_WINDOW_MS) seenJobIds.delete(k)
+    }
+  }
+  seenJobIds.set(id, now)
+}
 
 function logify(log, msg) {
   try { (typeof log === 'function' ? log : (m) => console.log('[PRINT-RELAY] ' + m))(msg) } catch { /* never fatal */ }
@@ -93,6 +107,17 @@ function enqueuePrintJob(job, opts) {
   const log = opts && typeof opts.log === 'function' ? opts.log : null
   jobIdSeq += 1
   const id = job.jobId || `prj-${Date.now()}-${jobIdSeq}`
+  // 0.7.16 (audit P1-1): DEDUP on the caller's jobId. The sender's per-attempt
+  // timeout (6s) is shorter than a slow spooler, so a timeout on :3083 made
+  // the sender re-POST the same job to the :3080 compat route — the same
+  // receipt printed TWICE. A jobId seen within the dedup window is answered
+  // as already accepted, never re-printed.
+  const seenAt = seenJobIds.get(id)
+  if (id && seenAt && (Date.now() - seenAt) < SEEN_JOB_WINDOW_MS) {
+    logify(log, `print job ${id} deduped — already queued/printed within the dedup window`)
+    return Promise.resolve({ ok: true, via: 'deduped', printerName: job.printerName || job.cupsName || null, jobId: id })
+  }
+  if (id) markJobSeen(id)
   return new Promise((resolve) => {
     queue.push({ ...job, jobId: id, resolve, enqueuedAt: Date.now() })
     logify(log, `print job queued: ${id} (${queue.length} pending) printer=${(job.printerName || job.cupsName || 'system default')}`)

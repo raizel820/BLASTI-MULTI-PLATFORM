@@ -116,6 +116,8 @@ interface SubscriptionPlan {
   // 0.6.157 — AI poster service (template posters are always unlimited)
   aiPostersPerMonth: number;
   posterImageUploads: boolean;
+  // 0.7.17 — internal agency chat feature flag
+  agencyChat: boolean;
   // Features
   kioskModeEnabled: boolean;
   analyticsEnabled: boolean;
@@ -181,6 +183,8 @@ interface PlanFormData {
   aiPostersPerMonth: number;
   kioskModeEnabled: boolean;
   posterImageUploads: boolean;
+  // 0.7.17 — internal agency chat
+  agencyChat: boolean;
   analyticsEnabled: boolean;
   analyticsLevel: AnalyticsLevel;
   onlineReservation: boolean;
@@ -227,6 +231,7 @@ const defaultFormData: PlanFormData = {
   aiPostersPerMonth: 10,
   kioskModeEnabled: false,
   posterImageUploads: false,
+  agencyChat: false,
   analyticsEnabled: false,
   analyticsLevel: 'NONE',
   onlineReservation: false,
@@ -281,6 +286,7 @@ const TOGGLE_FIELDS: {
   { key: 'apiAccess', labelKey: 'apiAccess' },
   { key: 'kioskModeEnabled', labelKey: 'kioskModeEnabled' },
   { key: 'posterImageUploads', labelKey: 'adminSubPosterUploads', hintKey: 'adminSubPosterUploadsHint' },
+  { key: 'agencyChat', labelKey: 'adminSubAgencyChat', hintKey: 'adminSubAgencyChatHint' },
   { key: 'analyticsEnabled', labelKey: 'analyticsEnabled' },
   { key: 'dormantLoginAllowed', labelKey: 'adminSubDormantLoginAllowed' },
   { key: 'dormantOperations', labelKey: 'adminSubDormantOperations', hintKey: 'adminSubDormantOperationsHint' },
@@ -530,6 +536,7 @@ export function AdminSubscriptionPlans() {
       aiPostersPerMonth: Number(plan.aiPostersPerMonth ?? 10),
       kioskModeEnabled: !!plan.kioskModeEnabled,
       posterImageUploads: !!plan.posterImageUploads,
+      agencyChat: !!plan.agencyChat,
       analyticsEnabled: !!plan.analyticsEnabled,
       analyticsLevel: (plan.analyticsLevel as AnalyticsLevel) || 'NONE',
       onlineReservation: !!plan.onlineReservation,

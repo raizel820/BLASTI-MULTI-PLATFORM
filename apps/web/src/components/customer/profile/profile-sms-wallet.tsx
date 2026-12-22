@@ -90,21 +90,18 @@ export function ProfileSmsWallet({
         </div>
       </div>
 
-      {/* ─── Packs ─── */}
-      <div className="rounded-3xl border-0 bg-white p-5 shadow-sm dark:bg-gray-900/80">
-        <p className="mb-3 flex items-center gap-2 text-sm font-extrabold text-foreground">
-          <Zap className="h-4 w-4 text-emerald-600" />
-          {t('smsPacksTitle')}
-        </p>
-
-        {!IN_APP_PAYMENTS_ENABLED ? (
-          /* Google Play edition: purchases stripped (Play Payments policy).
-             The wallet stays visible; a muted notice replaces the grid. */
-          <div className="rounded-xl border border-dashed border-gray-300 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/40 p-4 text-center">
-            <p className="text-xs font-medium text-foreground">{t('paymentsUnavailablePlay')}</p>
-            <p className="mt-1 text-[10px] leading-snug text-muted-foreground">{t('paymentsUnavailablePlayDesc')}</p>
-          </div>
-        ) : (
+      {/* ─── Packs — DIRECT editions only ───
+          0.7.18 — the Google Play edition carries NO payment wording at all:
+          no pack grid, no prices, and the former "payments unavailable in
+          this version" notice is deleted entirely (Play policy forbids any
+          payment mention or steering). The play build renders the balance
+          panel above and nothing else. */}
+      {IN_APP_PAYMENTS_ENABLED && (
+        <div className="rounded-3xl border-0 bg-white p-5 shadow-sm dark:bg-gray-900/80">
+          <p className="mb-3 flex items-center gap-2 text-sm font-extrabold text-foreground">
+            <Zap className="h-4 w-4 text-emerald-600" />
+            {t('smsPacksTitle')}
+          </p>
           <div className="grid grid-cols-2 gap-2.5">
             {smsPacks.map((pack) => {
               const packId = String(pack.count);
@@ -145,8 +142,8 @@ export function ProfileSmsWallet({
               );
             })}
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </motion.div>
   );
 }

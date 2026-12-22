@@ -958,6 +958,10 @@ function registerDeviceBoardRoutes(app, ctx) {
             managerCommandId: typeof body.commandId === 'string' ? body.commandId : undefined,
             fingerprint: fingerprint || undefined,
             deviceToken: managerToken || device.deviceToken || undefined,
+            // 0.7.16 (F-1): the socket/poll delivery carries this single-use
+            // nonce instead of the raw token; the device redeems it via
+            // POST /public/adopt-pairing-token (fingerprint-proof, one shot).
+            adoptionNonce: crypto.randomBytes(16).toString('hex'),
             source: 'lan-offer',
           }),
           status: 'PENDING',
@@ -1002,7 +1006,9 @@ function registerDeviceBoardRoutes(app, ctx) {
           sentByName: typeof body.sentByName === 'string' ? body.sentByName : undefined,
           deviceId: device.id,
           fingerprint: device.deviceFingerprint || fingerprint || undefined,
-          deviceToken: managerToken || device.deviceToken || undefined,
+          // 0.7.16 (F-1): nonce delivery — the minted token never rides the
+          // open pairing-wait rooms; the device redeems it single-use.
+          adoptionNonce: (() => { try { return JSON.parse(command.payload).adoptionNonce } catch { return undefined } })(),
           // 0.6.110 — manager callback coordinates on the socket path too.
           managerIp: typeof body.managerIp === 'string' ? body.managerIp : undefined,
           managerPort: Number.isFinite(Number(body.managerPort)) ? Number(body.managerPort) : undefined,
@@ -1092,7 +1098,11 @@ function registerDeviceBoardRoutes(app, ctx) {
             sentByName: payload.sentByName,
             // 0.6.100 — the manager-issued token the device adopts on accept
             // (single canonical token across the manager store and this one).
+            // 0.7.16 (F-1): THIS route shadows the nonce-aware twin in
+            // agency-devices.js (registration order) — it must carry the SAME
+            // D1 shape: nonce for new commands, token for legacy rows.
             deviceToken: payload.deviceToken,
+            adoptionNonce: payload.adoptionNonce || undefined,
             sentAt: cmd.createdAt,
           }
         })
@@ -1295,23 +1305,19 @@ function registerDeviceBoardRoutes(app, ctx) {
       if (!agencyId || typeof agencyId !== 'string') return c.json({ success: false, error: 'Agency ID is required' }, 400)
       if (!serviceId || typeof serviceId !== 'string') return c.json({ success: false, error: 'Service ID is required' }, 400)
 
-      // C1: a device already bound to a DIFFERENT agency may never join this
-      // one. 0.6.95 — orphan auto-bind (mirrors the cloud fix): a freshly
-      // discovered kiosk registers with agencyId=null (PAIRING) and joins
-      // immediately — bind it to the requested agency instead of 403ing
-      // ("Device not authorized for this agency" rendered as a permissions
-      // failure on the kiosk and pairing never completed).
-      if (device && !device.agencyId) {
-        try {
-          await db.agencyDevice.update({
-            where: { id: device.id },
-            data: { agencyId, updatedAt: new Date() },
-          })
-          device.agencyId = agencyId
-        } catch (bindErr) {
-          log('orphan auto-bind failed:', errorMessage(bindErr))
-        }
-      } else if (device && agencyId !== device.agencyId) {
+      // 0.7.16 SECURITY (audit P0-1, cloud 0.6.124 parity): this route used
+      // to issue tickets to ANY anonymous caller — requireDeviceAuth may
+      // return null and the code fell through to issuance. The hardened
+      // agency-devices.js twin never ran (registration order shadowed it).
+      // Now: 401 without a device token, 403 for un-paired orphans (the
+      // orphan auto-bind is gone — pairing acceptance is what binds a row).
+      if (!device) {
+        return c.json({ success: false, error: 'Device not authenticated' }, 401)
+      }
+      if (!device.agencyId) {
+        return c.json({ success: false, error: 'DEVICE_NOT_PAIRED' }, 403)
+      }
+      if (agencyId !== device.agencyId) {
         return c.json({ success: false, error: 'Device not authorized for this agency' }, 403)
       }
 
@@ -2000,16 +2006,20 @@ function registerDeviceBoardRoutes(app, ctx) {
     const db = getDb()
     let isDeviceCaller = false
     if (db && token) {
-      try { isDeviceCaller = !!(await db.agencyDevice.findFirst({ where: { deviceToken: token } })) } catch { /* not a device */ }
+      try { isDeviceCaller = !!(await db.agencyDevice.findFirst({ where: { deviceToken: token, status: { not: 'DISABLED' } } })) } catch { /* not a device */ }
     }
     if (!isDeviceCaller) {
-      try { isDeviceCaller = !!require('./lib/lan-authority').verifyDeviceToken(token) } catch { /* not a lan token */ }
+      // 0.7.16 (audit P1-6): this file LIVES in lib/ — the old
+      // './lib/lan-authority' path resolved to lib/lib/… and threw
+      // MODULE_NOT_FOUND (swallowed), so lan-token callers never passed and
+      // the "pick a USB printer from this host" flow was dead.
+      try { isDeviceCaller = !!require('./lan-authority').verifyDeviceToken(token) } catch { /* not a lan token */ }
     }
     if (!isLocalCaller && !isDeviceCaller) {
       return c.json({ success: false, error: 'Device or session token required' }, 401)
     }
     try {
-      const scanner = require('./lib/discovery-scanner')
+      const scanner = require('./discovery-scanner')
       const printers = typeof scanner.getLocalPeripheralsCached === 'function' ? scanner.getLocalPeripheralsCached() : []
       return c.json({ success: true, host: { platform: process.platform }, printers })
     } catch (err) {
@@ -2025,7 +2035,14 @@ function registerDeviceBoardRoutes(app, ctx) {
   // secondary forward to a printer-host PC — identical behavior to the
   // dedicated :3083 listener, one pipeline.
   app.post('/api/agency-devices/host/print-job', async (c) => {
-    const clientIp = c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || c.req.header('x-real-ip') || 'lan'
+    // 0.7.16 (audit P2-9): key the limiter on the REAL socket address —
+    // x-forwarded-for is client-controlled on the direct LAN path.
+    let clientIp = ''
+    try {
+      const incoming = c.env && c.env.incoming
+      clientIp = (incoming && incoming.socket && incoming.socket.remoteAddress) || ''
+    } catch { /* fall through */ }
+    if (!clientIp) clientIp = c.req.header('x-real-ip') || c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || 'lan'
     if (!hostPrintLimiterCheck(clientIp)) {
       return c.json({ success: false, error: 'Too many print jobs — slow down' }, 429)
     }
@@ -2035,7 +2052,9 @@ function registerDeviceBoardRoutes(app, ctx) {
     const db = getDb()
     let callerRow = null
     if (db && token) {
-      try { callerRow = await db.agencyDevice.findFirst({ where: { deviceToken: token } }) } catch { /* not a device */ }
+      // 0.7.16 (audit P1-3): a DISABLED (revoked) device must never pass —
+      // same gate printAuth and requireDeviceAuth already apply.
+      try { callerRow = await db.agencyDevice.findFirst({ where: { deviceToken: token, status: { not: 'DISABLED' } } }) } catch { /* not a device */ }
     }
     let isDeviceCaller = !!callerRow
     if (!isDeviceCaller) {

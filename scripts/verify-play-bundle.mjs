@@ -102,6 +102,43 @@ const MARKERS = [
   },
 ];
 
+// 0.7.18 — PHRASE needles. The "payments unavailable in this version" family
+// of strings was DELETED from every i18n dictionary (product requirement:
+// the Play AAB carries NO payment wording at all — no unavailability notices,
+// no steering). These needles enforce the deletion forever: if any future
+// edit reintroduces the key or the sentence, the Play bundle byte-scan fails
+// here instead of reaching Google review. Arabic/French needles are UTF-8 —
+// the scanner reads bytes as latin1, so each needle is pre-converted to the
+// exact UTF-8 byte sequence it must match inside the bundle.
+const utf8BytesLatin1 = (s) => Buffer.from(s, 'utf8').toString('latin1');
+
+const PHRASE_MARKERS = [
+  {
+    needle: 'paymentsUnavailablePlay',
+    why: 'deleted 0.7.18 — the play-edition "payments unavailable" i18n key must never ship again',
+  },
+  {
+    needle: 'playPaymentsNote',
+    why: 'deleted 0.7.18 — the play-edition "subscription and payment are not available" i18n key must never ship again',
+  },
+  {
+    needle: utf8BytesLatin1('الدفع غير متاح في هذا الإصدار'),
+    why: 'deleted 0.7.18 — Arabic "payments unavailable in this version" phrase (UTF-8 byte scan)',
+  },
+  {
+    needle: utf8BytesLatin1('المدفوعات داخل التطبيق غير متاحة'),
+    why: 'deleted 0.7.18 — Arabic in-app-payments-unavailable phrase (UTF-8 byte scan)',
+  },
+  {
+    needle: utf8BytesLatin1('الاشتراك والدفع غير متاحين في هذه النسخة'),
+    why: 'deleted 0.7.18 — Arabic "subscription and payment unavailable in this version" phrase (UTF-8 byte scan)',
+  },
+  {
+    needle: utf8BytesLatin1('Paiements indisponibles dans cette version'),
+    why: 'deleted 0.7.18 — French "payments unavailable" phrase (UTF-8 byte scan)',
+  },
+];
+
 // ─── Minimal dependency-free zip reader (AAB = zip) ────────────────────────
 
 function readZipCentralDirectory(buf) {
@@ -198,6 +235,7 @@ function verifyAab(aabPath) {
     const allNeedles = [
       { needle: PERMISSION_NEEDLE, why: 'REQUEST_INSTALL_PACKAGES present outside (or inside) the manifest — a dependency or code regression' },
       ...MARKERS,
+      ...PHRASE_MARKERS,
     ];
     for (const { needle, why } of allNeedles) {
       if (content.toString('latin1').includes(needle)) {
@@ -237,7 +275,7 @@ function verifyWebBundle(bundleDir) {
     } catch {
       continue;
     }
-    for (const { needle, why } of MARKERS) {
+    for (const { needle, why } of [...MARKERS, ...PHRASE_MARKERS]) {
       if (content.toString('latin1').includes(needle)) {
         violations.push({ where: file, needle, why });
       }
@@ -290,4 +328,5 @@ console.log('     • no REQUEST_INSTALL_PACKAGES anywhere in the bundle');
 console.log('     • no advertising ID in the manifest (AD_ID / AdServices — "No" declaration)');
 console.log('     • no payment-engine code (chargily checkout / settle / deep link)');
 console.log('     • no client self-update engine (updates are Google-Play-managed)');
+console.log('     • no deleted "payments unavailable" phrases (0.7.18 wording ban)');
 console.log('');

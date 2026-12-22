@@ -37,8 +37,11 @@ const I18N_ADDITIONS_06169 = {
   noDowngradesForPlan: 'لا توجد خطط أقل من خطتك الحالية.|Aucun plan inférieur à votre plan actuel.|No plans lower than your current plan.',
   noOtherPlans: 'لا توجد خطط أخرى متاحة حالياً.|Aucun autre plan disponible pour le moment.|No other plans are available right now.',
 
-  // ─── 0.6.171 — play edition (Google Play) read-only payment note ──
-  playPaymentsNote: 'الاشتراك والدفع غير متاحين في هذه النسخة.|L\u2019abonnement et le paiement ne sont pas disponibles dans cette version.|Subscription and payment are not available in this version.',
+  // 0.7.18 — the 0.6.171 playPaymentsNote ("الاشتراك والدفع غير متاحين في هذه
+  // النسخة") is DELETED: Google Play policy (and the product requirement)
+  // forbids ANY payment wording in the Play AAB — including "payments are
+  // not available in this version" notices. The clarification moved to the
+  // DIRECT editions only (playStorePaymentNote, 07180-additions).
 
   // ─── 0.6.171 — dedicated public legal pages (#/legal/privacy, #/legal/terms) ──
   publicLegalPageBackHome: 'العودة إلى الرئيسية|Retour à l\u2019accueil|Back to home',

@@ -42,6 +42,7 @@ import { InvoicesPanel } from '@/components/shared/billing/invoices-panel';
 // no-op stubs, so this wizard's code is excluded from the Google Play AAB.
 import { CheckoutDialog } from '@/components/agency/subscriptions/checkout-dialog';
 import { CurrentPlanHero } from './current-plan-hero';
+import { CurrentPlanFeatures } from './current-plan-features';
 import { PlansSection } from './plans-section';
 import { TransactionsCard } from './transactions-card';
 import { EnterpriseCard, FaqCard, HardwareSection } from './extras';
@@ -197,14 +198,19 @@ export function AgencySubscription() {
       ...(user ? { role: user.role } : {}),
     });
     void fetchSubscription();
-    void fetchPaymentHistory();
-    void fetchFaqs();
-    void fetchHardware();
-    void fetchHardwareOrders();
-    void fetchEnterpriseRequests();
-    // 0.6.171 — play edition: no payment settings fetch (manual methods
-    // exist only for the payment flows that Play excludes).
+    // 0.7.18 — STRICT play edition: the subscriptions page shows ONLY the
+    // current subscription status + the features it already includes.
+    // Transactions, invoices, FAQ, hardware and the enterprise request are
+    // payment-adjacent surfaces — they must not exist (or even fetch) in the
+    // Google Play AAB, and their endpoints are not called there either.
     if (IN_APP_PAYMENTS_ENABLED) {
+      void fetchPaymentHistory();
+      void fetchFaqs();
+      void fetchHardware();
+      void fetchHardwareOrders();
+      void fetchEnterpriseRequests();
+      // 0.6.171 — play edition: no payment settings fetch (manual methods
+      // exist only for the payment flows that Play excludes).
       void fetchPaymentSettings().then(setSettings);
     }
   }, []);
@@ -235,6 +241,10 @@ export function AgencySubscription() {
   }, [data]);
 
   const transactions: Transaction[] = paymentHistory ?? data?.recentTransactions ?? [];
+
+  // 0.7.18 — the plan object the agency currently holds. On the Google Play
+  // edition its features are rendered instead of the purchasable plans grid.
+  const currentPlan = data?.availablePlans?.find((p) => p.name === data?.currentPlan) ?? null;
 
   // ─── Actions ──────────────────────────────────────────────────────────────
 
@@ -299,7 +309,11 @@ export function AgencySubscription() {
         className="space-y-0.5"
       >
         <h1 className="text-xl font-black text-foreground sm:text-2xl">{t('subscriptionsSectionTitle')}</h1>
-        <p className="text-xs text-muted-foreground">{t('subscriptionsSectionSub')}</p>
+        {/* 0.7.18 — the direct-edition subtitle mentions payments & invoices;
+            the Google Play AAB shows the neutral status subtitle instead. */}
+        <p className="text-xs text-muted-foreground">
+          {IN_APP_PAYMENTS_ENABLED ? t('subscriptionsSectionSub') : t('subscriptionsSubNeutral')}
+        </p>
       </motion.header>
 
       {/* Dormant banner */}
@@ -356,57 +370,83 @@ export function AgencySubscription() {
         </Card>
       )}
 
-      {/* Plans grid */}
-      <div ref={plansRef} className="scroll-mt-20">
-        <PlansSection
-          plans={data?.availablePlans ?? []}
-          currentPlanId={data?.availablePlans?.find((p) => p.name === data?.currentPlan)?.id ?? null}
-          currentPlanPrice={data?.availablePlans?.find((p) => p.name === data?.currentPlan)?.price}
-          lang={lang}
+      {/* 0.7.18 — DIRECT editions only (web / desktop / website APK): the
+          explicit clarification that payment is not supported on the Google
+          Play version of the app. The Play AAB itself NEVER renders this —
+          that edition carries no payment wording at all. */}
+      {IN_APP_PAYMENTS_ENABLED && (
+        <div className="flex items-start gap-2 rounded-2xl border border-sky-200 bg-sky-50 p-3.5 dark:border-sky-900/60 dark:bg-sky-950/30">
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-600" />
+          <p className="text-[11px] leading-relaxed text-sky-800 dark:text-sky-300">{t('playStorePaymentNote')}</p>
+        </div>
+      )}
+
+      {/* Plans grid — DIRECT editions only. On Google Play the purchasable
+          plans grid (prices + tiers + subscribe CTAs) is REPLACED by the
+          read-only "features currently available" card: the Play edition
+          shows subscription status and features, nothing else (0.7.18). */}
+      {IN_APP_PAYMENTS_ENABLED ? (
+        <div ref={plansRef} className="scroll-mt-20">
+          <PlansSection
+            plans={data?.availablePlans ?? []}
+            currentPlanId={data?.availablePlans?.find((p) => p.name === data?.currentPlan)?.id ?? null}
+            currentPlanPrice={data?.availablePlans?.find((p) => p.name === data?.currentPlan)?.price}
+            lang={lang}
+            t={t}
+            period={period}
+            onPeriodChange={setPeriod}
+            onSelect={openPlanCheckout}
+          />
+        </div>
+      ) : (
+        <CurrentPlanFeatures plan={currentPlan} lang={lang} t={t} />
+      )}
+
+      {/* Payment history — direct editions only (excluded from the Google
+          Play AAB: purchase rows are payment wording, 0.7.18). */}
+      {IN_APP_PAYMENTS_ENABLED && (
+        <TransactionsCard transactions={transactions} t={t} onRefresh={refreshAll} />
+      )}
+
+      {/* Invoices (shared billing panel) — direct editions only (0.7.18). */}
+      {IN_APP_PAYMENTS_ENABLED && (
+        <motion.section
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.25, delay: 0.11 }}
+        >
+          <Card className="border-0 shadow-sm">
+            <CardHeader className="pb-2">
+              <CardTitle className="text-base">{t('billingInvoicesForAgency')}</CardTitle>
+              <p className="text-[11px] text-muted-foreground">{t('billingInvoicesSubtitle')}</p>
+            </CardHeader>
+            <CardContent className="pt-0">
+              <InvoicesPanel title="" />
+            </CardContent>
+          </Card>
+        </motion.section>
+      )}
+
+      {/* Hardware + enterprise + FAQ — direct editions only. All three are
+          payment/upsell-adjacent surfaces (hardware order payment, custom
+          paid-plan request, server-managed FAQ answers that may discuss
+          payment) — excluded from the Google Play AAB (0.7.18). */}
+      {IN_APP_PAYMENTS_ENABLED && (
+        <HardwareSection
+          products={hardwareProducts}
+          orders={hardwareOrders}
+          enabled={hardwareSettings.hardwareEnabled}
           t={t}
-          period={period}
-          onPeriodChange={setPeriod}
-          // 0.6.171 — play edition: no subscribe CTA (plans stay read-only).
-          onSelect={IN_APP_PAYMENTS_ENABLED ? openPlanCheckout : undefined}
+          onPayOrder={(orderId) => {
+            const order = hardwareOrders.find((o) => o.id === orderId);
+            if (order) openHardwarePay(order);
+          }}
         />
-      </div>
-
-      {/* Payment history */}
-      <TransactionsCard transactions={transactions} t={t} onRefresh={refreshAll} />
-
-      {/* Invoices (shared billing panel, unchanged) */}
-      <motion.section
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.25, delay: 0.11 }}
-      >
-        <Card className="border-0 shadow-sm">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-base">{t('billingInvoicesForAgency')}</CardTitle>
-            <p className="text-[11px] text-muted-foreground">{t('billingInvoicesSubtitle')}</p>
-          </CardHeader>
-          <CardContent className="pt-0">
-            <InvoicesPanel title="" />
-          </CardContent>
-        </Card>
-      </motion.section>
-
-      {/* Hardware + enterprise + FAQ */}
-      <HardwareSection
-        products={hardwareProducts}
-        orders={hardwareOrders}
-        enabled={hardwareSettings.hardwareEnabled}
-        t={t}
-        // 0.6.171 — play edition: no hardware order payment CTA.
-        onPayOrder={IN_APP_PAYMENTS_ENABLED
-          ? (orderId) => {
-              const order = hardwareOrders.find((o) => o.id === orderId);
-              if (order) openHardwarePay(order);
-            }
-          : undefined}
-      />
-      <EnterpriseCard requests={enterpriseRequests} t={t} onSubmitted={fetchEnterpriseRequests} />
-      <FaqCard items={faqs} t={t} />
+      )}
+      {IN_APP_PAYMENTS_ENABLED && (
+        <EnterpriseCard requests={enterpriseRequests} t={t} onSubmitted={fetchEnterpriseRequests} />
+      )}
+      {IN_APP_PAYMENTS_ENABLED && <FaqCard items={faqs} t={t} />}
 
       {/* Checkout dialog (plans + hardware pay) — stubbed to a no-op render
           in the play edition by the build-time alias. */}

@@ -80,6 +80,9 @@ interface PhonePairingRequest {
   agencyNameFr?: string;
   sentByName?: string;
   deviceToken?: string;
+  // 0.7.16 (audit F-3, cloud D1 parity): new managers deliver a single-use
+  // adoptionNonce instead of the raw token — redeem it on accept.
+  adoptionNonce?: string;
   sentAt?: string;
   // ── 0.6.106 — device-to-device LAN delivery: set when the request arrived
   // as a unicast UDP offer from the manager's desktop. The accept then posts
@@ -275,6 +278,7 @@ export function PhonePairingAgent() {
         agencyNameFr: typeof offer.agencyNameFr === 'string' ? offer.agencyNameFr : undefined,
         sentByName: typeof offer.sentByName === 'string' ? offer.sentByName : undefined,
         deviceToken: typeof offer.deviceToken === 'string' ? offer.deviceToken : undefined,
+        adoptionNonce: typeof offer.adoptionNonce === 'string' ? offer.adoptionNonce : undefined,
         sentAt: typeof offer.sentAt === 'string' ? offer.sentAt : new Date().toISOString(),
         managerIp: typeof offer.managerIp === 'string' ? offer.managerIp : undefined,
         managerPort: typeof offer.managerPort === 'number' ? offer.managerPort : undefined,
@@ -340,9 +344,36 @@ export function PhonePairingAgent() {
   const handleAccept = useCallback(async (request: PhonePairingRequest) => {
     setPairBusy('accept');
     const stored = loadStoredDevice();
-    const token = request.deviceToken || stored?.token || storedTokenRef.current;
+    // 0.7.16 (audit F-3): the phone may reach the accept with NO usable token
+    // — its discover-register failed at boot (offline / guest isolation) and
+    // the manager created the row itself, so the delivered request carries a
+    // single-use adoptionNonce instead of a token. Redeem it first (same
+    // redemption the kiosk has had since 0.7.00) — across stores, since the
+    // command may live in the LAN manager's store or the cloud store.
+    let acceptToken = request.deviceToken || stored?.token || storedTokenRef.current;
+    if (!acceptToken && request.adoptionNonce) {
+      try {
+        const redeem = await deviceApiAcrossStores('/api/agency-devices/public/adopt-pairing-token', {
+          method: 'POST',
+          body: {
+            commandId: request.id,
+            nonce: request.adoptionNonce,
+            fingerprint: fingerprintRef.current || getStableDeviceFingerprint(),
+          },
+        });
+        const redeemData = redeem.data as { success?: boolean; deviceToken?: string; device?: { id?: string } } | null;
+        if (redeem.ok && redeemData?.success && typeof redeemData.deviceToken === 'string' && redeemData.deviceToken) {
+          acceptToken = redeemData.deviceToken;
+          request.deviceToken = redeemData.deviceToken;
+        }
+      } catch { /* fall through — the guard below reports it */ }
+    }
+    const token = acceptToken;
     try {
       let settled = false;
+      // 0.7.16 (audit F-6): the accept response carries the device row on
+      // both stores — capture the REAL id here so it can be persisted.
+      let acceptedDeviceId = '';
       if (request.managerIp && typeof request.managerIp === 'string') {
         try {
           const base = `http://${request.managerIp}:${request.managerPort || 3080}`;
@@ -357,7 +388,10 @@ export function PhonePairingAgent() {
           });
           clearTimeout(timer);
           const directData = await directRes.json().catch(() => null);
-          if (directRes.ok && directData && directData.success) settled = true;
+          if (directRes.ok && directData && directData.success) {
+            settled = true;
+            acceptedDeviceId = (directData.device && typeof directData.device.id === 'string' && directData.device.id) || '';
+          }
         } catch { /* LAN unreachable — across-stores accept still runs */ }
       }
       if (!settled) {
@@ -366,8 +400,13 @@ export function PhonePairingAgent() {
           token,
           body: { commandId: request.id, agencyId: request.agencyId },
         });
-        const data = res.data as { success?: boolean; error?: string } | null;
+        const data = res.data as { success?: boolean; error?: string; device?: { id?: string }; registration?: { deviceId?: string } } | null;
         settled = !!(res.ok && data?.success);
+        if (settled && data) {
+          acceptedDeviceId = (data.device && typeof data.device.id === 'string' && data.device.id)
+            || (data.registration && typeof data.registration.deviceId === 'string' && data.registration.deviceId)
+            || '';
+        }
         if (!settled && data?.error) {
           toast.error(data.error || getLocalizedString('فشل قبول الربط', "Échec de l'acceptation", 'Pairing acceptance failed', lang));
           setPairBusy(null);
@@ -375,8 +414,17 @@ export function PhonePairingAgent() {
         }
       }
       if (settled) {
-        if (request.deviceToken) saveStoredDevice(stored?.id || '', request.deviceToken);
-        storedTokenRef.current = request.deviceToken || stored?.token || '';
+        // 0.7.16 (audit F-6): persist the REAL device id, not an empty
+        // string. An empty id made loadStoredDevice() return null on the
+        // next boot → a second discover-register minted a duplicate row and
+        // the paired card kept its own token → heartbeat 401 → the
+        // clear/re-register loop with duplicate device cards.
+        const finalToken = request.deviceToken || stored?.token || storedTokenRef.current || '';
+        const finalId = stored?.id || acceptedDeviceId;
+        if (finalId && finalToken) {
+          saveStoredDevice(finalId, finalToken);
+        }
+        storedTokenRef.current = finalToken;
         setPaired(true);
         setRequests([]);
         if (storedTokenRef.current) startHeartbeat(storedTokenRef.current);

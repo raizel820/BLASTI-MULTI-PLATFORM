@@ -183,6 +183,10 @@ import { startNotificationWorker, stopNotificationWorker } from './workers/notif
 // r21-7 — counter control sweeper: frees stale counter control (heartbeat TTL)
 // and expires/auto-approves takeover requests past their 60s window.
 import { startCounterControlSweeper, stopCounterControlSweeper } from './workers/counter-control-sweeper'
+// 0.7.17 — internal agency chat: REST module + realtime bridge + retention worker
+import { chatRoutes } from './routes/chat'
+import { setChatIo, chatPresenceAdd, chatPresenceRemove, emitChatPresence } from './lib/chat-realtime'
+import { startChatRetentionWorker, stopChatRetentionWorker } from './workers/chat-retention-worker'
 
 // ─── Configuration ──────────────────────────────────────────────────────────
 
@@ -959,6 +963,8 @@ app.route('/api/customer/analytics', customerAnalyticsRoutes)
 app.route('/api/config', configRoutes)
 // Support desk — ticket create/list/reply (see routes/support-tickets.ts)
 app.route('/api/support-tickets', supportTicketRoutes)
+// 0.7.17 — internal agency chat (subscription-gated, agency accounts only)
+app.route('/api/chat', chatRoutes)
 
 // ─── Sync-route introspection (P0-2: make the running build self-evident) ──
 // Field round 4 showed a cloud process answering /api/health with 200 while
@@ -1530,6 +1536,9 @@ io = new SocketIOServer(httpServer, {
 installSyncTracking()
 setSyncNotifyIo(io)
 startSyncNotifyTimer()
+// 0.7.17 — chat realtime bridge + cloud-copy retention worker
+setChatIo(io)
+startChatRetentionWorker()
 setInterval(() => {
   pruneSyncChanges(14).catch(() => {})
   // 0.6.127 — bounded retention for DataUsageEvent: one row per API request
@@ -1559,8 +1568,120 @@ const agencyHeartbeats = new Map<string, AgencyHeartbeat>()
 io.on('connection', async (socket) => {
   totalConnections++
 
+  // ─── 0.7.17 — CHAT conversation rooms (registered FIRST) ────────────────
+  // The connection handler awaits DB work (authenticateSocket + alert
+  // cancellation) before the LATER handlers get registered — a client that
+  // emits join:conversation immediately after 'connect' used to race that
+  // window and its event was DROPPED (ack timeout). These handlers are
+  // therefore registered before any await, read LIVE auth state, and
+  // join:conversation waits briefly for the handshake auth to resolve.
+  ;(socket as any)._authReady = authenticateSocket(socket)
+  // ─── 0.7.17 — CHAT conversation rooms ────────────────────────────
+  // Membership is verified against the DB on every join (like join:agency);
+  // the room name is namespaced conversation:<id> so no other room handler
+  // can be reached through join:room with a conversation key.
+  socket.on('join:conversation', async (conversationId: string, ack?: (r: { ok: boolean; error?: string }) => void) => {
+    // Auth state is read LIVE; a client that emits right after 'connect'
+    // races the async handshake auth below — wait briefly for it instead of
+    // rejecting a perfectly authenticated socket.
+    let liveAuth = (socket as any)._authUser as SessionToken | null
+    if (!liveAuth) {
+      const ready = (socket as any)._authReady as Promise<SessionToken | null> | undefined
+      if (ready) {
+        liveAuth = await Promise.race([
+          ready,
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000)),
+        ])
+      }
+    }
+    if (!liveAuth || !(socket as any)._isAuthenticated) {
+      ack?.({ ok: false, error: 'unauthenticated' })
+      return
+    }
+    if (!conversationId || typeof conversationId !== 'string' || conversationId.length > 64 || !/^[a-zA-Z0-9_-]+$/.test(conversationId)) {
+      ack?.({ ok: false, error: 'invalid conversation id' })
+      return
+    }
+    // Per-socket join budget — a runaway client must not hammer the DB with
+    // membership lookups (same pattern as the pairing-wait budget).
+    const joins = ((socket as any)._chatConvJoins ?? 0) as number
+    if (joins >= 50) {
+      ack?.({ ok: false, error: 'join budget exceeded' })
+      return
+    }
+    ;(socket as any)._chatConvJoins = joins + 1
+    try {
+      const conv = await db.chatConversation.findFirst({
+        where: { id: conversationId, deletedAt: null },
+        select: { id: true, agencyId: true },
+      })
+      if (!conv || conv.agencyId !== liveAuth.agencyId) {
+        ack?.({ ok: false, error: 'conversation not found' })
+        return
+      }
+      const member = await db.chatMember.findUnique({
+        where: { conversationId_userId: { conversationId, userId: liveAuth.id } },
+        select: { id: true },
+      })
+      if (!member) {
+        ack?.({ ok: false, error: 'not a member' })
+        return
+      }
+      socket.join(`conversation:${conversationId}`)
+      const joined = ((socket as any)._chatConversations ?? new Set<string>()) as Set<string>
+      joined.add(conversationId)
+      ;(socket as any)._chatConversations = joined
+      ;(socket as any)._chatAgencyId = conv.agencyId
+      const wentOnline = chatPresenceAdd(conv.agencyId, liveAuth.id)
+      if (wentOnline) emitChatPresence(conv.agencyId, liveAuth.id, true)
+      ack?.({ ok: true })
+    } catch (err) {
+      console.error('[chat] join:conversation failed:', (err as Error).message)
+      ack?.({ ok: false, error: 'internal error' })
+    }
+  })
+
+  socket.on('leave:conversation', (conversationId: string) => {
+    if (!conversationId || typeof conversationId !== 'string') return
+    const joined = (socket as any)._chatConversations as Set<string> | undefined
+    if (joined?.has(conversationId)) {
+      joined.delete(conversationId)
+      socket.leave(`conversation:${conversationId}`)
+      const agencyId = (socket as any)._chatAgencyId as string | undefined
+      const liveAuth = (socket as any)._authUser as SessionToken | null
+      if (agencyId && liveAuth) {
+        const wentOffline = chatPresenceRemove(agencyId, liveAuth.id)
+        if (wentOffline) emitChatPresence(agencyId, liveAuth.id, false)
+      }
+    }
+  })
+
+  // Typing relay — authorization rides on the ROOM: a socket can only be in
+  // conversation:<id> if join:conversation verified its membership, so the
+  // relay needs no extra DB round-trip. Clients throttle to ~2s per burst.
+  socket.on('chat:typing', (payload: { conversationId?: string; name?: string } | undefined) => {
+    const conversationId = payload && typeof payload === 'object' ? String(payload.conversationId ?? '') : ''
+    if (!conversationId) return
+    const joined = (socket as any)._chatConversations as Set<string> | undefined
+    if (!joined?.has(conversationId)) {
+      return
+    }
+    const liveAuth = (socket as any)._authUser as SessionToken | null
+    if (!liveAuth) return
+    socket.to(`conversation:${conversationId}`).emit('chat:typing', {
+      type: 'chat:typing',
+      conversationId,
+      data: {
+        conversationId,
+        userId: liveAuth.id,
+        name: (payload && typeof payload.name === 'string' ? payload.name : liveAuth.fullName || '').slice(0, 80),
+      },
+      timestamp: Date.now(),
+    })
+  })
+
   // Phase 1b: Authenticate the socket connection
-  const authUser = await authenticateSocket(socket)
+  const authUser = (await (socket as any)._authReady) as SessionToken | null
   const isAuthenticated = !!authUser
 
   if (isAuthenticated) {
@@ -1699,6 +1820,15 @@ io.on('connection', async (socket) => {
         // Pre-pairing rooms have their own handler (join:pairing-wait) that
         // sanitizes the room key — craftable keys must not enter through here.
         console.warn(`[AUTH] Socket ${socket.id} tried join:room on a pairing-wait room — use join:pairing-wait`)
+        return
+      }
+      if (room.startsWith('kiosk:') || room.startsWith('device:')) {
+        // 0.7.16 SECURITY (audit 2c-P1-1): kiosk:* and device:* rooms have
+        // DEDICATED handlers (join:kiosk / join:device) — join:room let any
+        // anonymous socket bypass them. device:* rooms carry device commands
+        // (CAST_URL, FORCE_DISCONNECT, REBOOT…): an unauthenticated listener
+        // there could watch every device command of any agency.
+        console.warn(`[AUTH] Socket ${socket.id} tried join:room on a ${room.split(':')[0]}: room — use the dedicated handler`)
         return
       }
       socket.join(room)
@@ -1993,6 +2123,17 @@ io.on('connection', async (socket) => {
       socketAgencyMap.delete(socket.id)
     }
 
+    // 0.7.17 — chat presence cleanup: this socket may have been the last
+    // conversation room of the user — drop their chat presence and notify.
+    const chatConversations = (socket as any)._chatConversations as Set<string> | undefined
+    const chatAgencyId = (socket as any)._chatAgencyId as string | undefined
+    const chatUser = (socket as any)._authUser as SessionToken | null
+    if (chatConversations && chatConversations.size > 0 && chatAgencyId && chatUser) {
+      chatConversations.clear()
+      const wentOffline = chatPresenceRemove(chatAgencyId, chatUser.id)
+      if (wentOffline) emitChatPresence(chatAgencyId, chatUser.id, false)
+    }
+
     // Device cleanup on disconnect
     const deviceId = (socket as any)._deviceId
     if (deviceId) {
@@ -2163,6 +2304,7 @@ process.on('SIGTERM', () => {
   stopNotificationWorker()
   stopCounterControlSweeper()
   stopBackupScheduler()
+  stopChatRetentionWorker()
   stopRuntimeWatchdog()
   if (io) io.close()
   process.exit(0)
@@ -2171,6 +2313,7 @@ process.on('SIGINT', () => {
   stopNotificationWorker()
   stopCounterControlSweeper()
   stopBackupScheduler()
+  stopChatRetentionWorker()
   stopRuntimeWatchdog()
   if (io) io.close()
   process.exit(0)

@@ -1242,8 +1242,6 @@ const ar = {
   stepReceipt: 'الإيصال',
   stepReview: 'مراجعة وتقديم',
   goToPayment: 'اشترك الآن',
-  paymentsUnavailablePlay: 'الدفع غير متاح في هذا الإصدار',
-  paymentsUnavailablePlayDesc: 'المدفوعات داخل التطبيق غير متاحة في هذه النسخة من التطبيق.',
   mostValue: 'الأفضل قيمة',
   planComparison: 'مقارنة الباقات',
   maxQueues: 'الحد الأقصى للطوابير',

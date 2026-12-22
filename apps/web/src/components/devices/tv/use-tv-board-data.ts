@@ -132,7 +132,22 @@ export function generateTvFingerprint(): string {
       hash = ((hash << 5) - hash) + chr;
       hash |= 0;
     }
-    return 'tv_' + Math.abs(hash).toString(16);
+    // 0.7.16 SECURITY (audit 2c-P0-1): the UA/lang/screen hash alone is
+    // DETERMINISTIC and enumerable (a handful of TV browsers × screen
+    // sizes) — combined with a public agency code, public/register handed a
+    // live device token to whoever swept the candidate space. A persisted
+    // random suffix (kiosk 0.6.99 pattern) makes each TV's identity
+    // unguessable while staying stable across reboots.
+    const TV_FP_KEY = 'blasti_tv_fp_rand';
+    let rand = '';
+    try {
+      rand = window.localStorage.getItem(TV_FP_KEY) || '';
+      if (!rand || !/^[0-9a-f]{16}$/.test(rand)) {
+        rand = Array.from(crypto.getRandomValues(new Uint8Array(8))).map((b) => b.toString(16).padStart(2, '0')).join('');
+        window.localStorage.setItem(TV_FP_KEY, rand);
+      }
+    } catch { rand = Math.abs((hash ^ Date.now()) | 0).toString(16).padStart(8, '0').slice(0, 16); }
+    return 'tv_' + Math.abs(hash).toString(16) + '_' + rand;
   } catch {
     return 'tv_fallback_' + Date.now();
   }

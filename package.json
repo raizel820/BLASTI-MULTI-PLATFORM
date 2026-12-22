@@ -1,6 +1,6 @@
 {
   "name": "blasti-multiplatform",
-  "version": "0.7.15",
+  "version": "0.7.18",
   "private": true,
   "workspaces": [
     "apps/*",
@@ -61,6 +61,7 @@
     "concurrently": "^9.1.2",
     "cross-env": "^7.0.3",
     "eslint": "^9",
+    "socket.io-client": "4.8.3",
     "typescript": "^5"
   },
   "engines": {

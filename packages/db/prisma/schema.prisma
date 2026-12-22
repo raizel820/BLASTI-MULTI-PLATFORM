@@ -107,6 +107,10 @@ model User {
   devices                 DeviceRegistration[]
   deviceCredentials       LocalDeviceCredential[]
   verificationCodes       VerificationCode[]
+  // 0.7.17 — internal agency chat back-relations
+  chatMembers    ChatMember[]
+  chatMessages   ChatMessage[]
+  chatDeviceKeys ChatDeviceKey[]
 }
 
 /// Monotonic per-prefix UID sequence (UID-0.6.14). One row per
@@ -601,6 +605,11 @@ model SubscriptionPlan {
   /// Allow uploading custom images (agency photos / owner portraits) to use
   /// as poster backgrounds. A paid-tier feature flag.
   posterImageUploads Boolean @default(false)
+  /// 0.7.17 — INTERNAL AGENCY CHAT (staff ↔ staff messaging engine).
+  /// When true the agency may use the internal chat engine (conversations,
+  /// attachments, E2EE). 0 = blocked on this tier; the admin can dial it per
+  /// plan at any time. Enforced ONLY through lib/plan-benefits.ts.
+  agencyChat        Boolean  @default(false)
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
@@ -2924,4 +2933,184 @@ model PosterAsset {
   createdAt   DateTime @default(now())
 
   @@index([agencyId, createdAt])
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 0.7.17 — INTERNAL AGENCY CHAT ENGINE
+// ═══════════════════════════════════════════════════════════════════════════
+// Staff ↔ staff messaging for ONE agency (agency accounts only, gated by
+// SubscriptionPlan.agencyChat through the benefits engine).
+//
+// Cloud-copy semantics (ChatSetting.cloudCopyEnabled, default OFF):
+//   OFF → the server only RELAYS messages; everything older than the
+//         retention window (72h) is purged from the server side (messages,
+//         receipts, attachment blobs). Devices keep their own local copies.
+//   ON  → the server retains the full history (with E2EE recommended: when
+//         e2eeEnabled is true the server stores ONLY ciphertext it cannot
+//         read).
+//
+// E2EE (ChatConversation.e2eeEnabled, default OFF):
+//   body/bodyEncrypted carry an opaque client-side envelope (AES-GCM-256
+//   conversation key wrapped per member device via ECDH P-256 — see
+//   ChatDeviceKey / ChatConversationKey). The server NEVER holds plaintext
+//   conversation keys.
+
+/// A conversation. 'direct' = 1:1 (title null), 'group' = named group.
+model ChatConversation {
+  id            String    @id @default(cuid())
+  agencyId      String
+  /// 'direct' | 'group'
+  type          String    @default("direct")
+  /// Group display name (null for direct conversations).
+  title         String?
+  createdById   String
+  /// End-to-end encryption: bodies/attachments stored as client ciphertext.
+  e2eeEnabled   Boolean   @default(false)
+  lastMessageAt DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  /// Soft delete — hides the conversation for everyone without losing rows.
+  deletedAt     DateTime?
+
+  members ChatMember[]
+  messages ChatMessage[]
+  keys    ChatConversationKey[]
+  attachments ChatAttachment[]
+
+  @@index([agencyId, lastMessageAt])
+  @@index([createdById])
+}
+
+/// Membership of a user in a conversation (server-verified on every read).
+model ChatMember {
+  id             String    @id @default(cuid())
+  conversationId String
+  userId         String
+  /// 'owner' (conversation creator) | 'member'
+  role           String    @default("member")
+  joinedAt       DateTime  @default(now())
+  /// Last read watermark (unread counting + ✓✓ receipts).
+  lastReadAt     DateTime?
+  mutedUntil     DateTime?
+
+  conversation ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, userId])
+  @@index([userId])
+}
+
+/// One message. kind: text | image | audio | video | file | system.
+/// body carries plaintext text OR the base64 E2EE envelope (bodyEncrypted).
+model ChatMessage {
+  id             String    @id @default(cuid())
+  conversationId String
+  senderId       String
+  kind           String    @default("text")
+  body           String    @default("")
+  bodyEncrypted  Boolean   @default(false)
+  replyToId      String?
+  createdAt      DateTime  @default(now())
+  editedAt       DateTime?
+  /// Soft delete — replaced by a "message deleted" tombstone in clients.
+  deletedAt      DateTime?
+
+  conversation ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User             @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  attachments  ChatAttachment[]
+  receipts     ChatReceipt[]
+
+  @@index([conversationId, createdAt])
+  @@index([senderId])
+}
+
+/// A file attached to a message. Binary stored under the 'chat' bucket
+/// (chat/yyyy/mm/<timestamp>-<rand8>.<ext>), served ONLY to conversation
+/// members through GET /api/chat/attachments/:id (never a public URL).
+model ChatAttachment {
+  id             String   @id @default(cuid())
+  /// Null until the composer sends the message that owns it.
+  messageId      String?  @unique
+  conversationId String
+  uploaderId     String
+  /// 'image' | 'audio' | 'video' | 'file'
+  kind           String
+  /// Display name (sanitized — never used for disk access).
+  fileName       String
+  mimeType       String
+  sizeBytes      Int
+  /// sha256 of the stored bytes.
+  checksum       String
+  /// Storage-relative path (chat/yyyy/mm/name).
+  storagePath    String
+  /// True when the bytes are client-side encrypted (E2EE).
+  encrypted      Boolean  @default(false)
+  width          Int?
+  height         Int?
+  durationMs     Int?
+  createdAt      DateTime @default(now())
+
+  message      ChatMessage?     @relation(fields: [messageId], references: [id], onDelete: SetNull)
+  conversation ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+  @@index([uploaderId])
+}
+
+/// Per-message delivery/read receipt (one row per member per message).
+model ChatReceipt {
+  id          String    @id @default(cuid())
+  messageId   String
+  userId      String
+  deliveredAt DateTime?
+  readAt      DateTime?
+
+  message ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId])
+  @@index([userId, readAt])
+}
+
+/// One E2EE device public key per user per device (ECDH P-256 SPKI, base64).
+/// Private keys NEVER leave the device.
+model ChatDeviceKey {
+  id        String   @id @default(cuid())
+  userId    String
+  deviceId  String
+  publicKey String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, deviceId])
+  @@index([userId])
+}
+
+/// The conversation symmetric key, wrapped (AES-GCM) for one member device.
+/// The server stores only the wrapped form — it cannot unwrap it.
+model ChatConversationKey {
+  id             String   @id @default(cuid())
+  conversationId String
+  forUserId      String
+  forDeviceId    String
+  wrappedKey     String
+  createdAt      DateTime @default(now())
+
+  conversation ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, forUserId, forDeviceId])
+  @@index([forUserId])
+}
+
+/// Per-agency chat settings (agency owner/manager controlled).
+model ChatSetting {
+  /// Agency id (one row per agency).
+  agencyId         String   @id
+  /// 0.7.17 — DEFAULT OFF per privacy spec: when false the server purges
+  /// messages + attachments older than CHAT_RETENTION_HOURS (72h). Turning
+  /// it on keeps the server-side copy (recommended together with E2EE).
+  cloudCopyEnabled Boolean  @default(false)
+  /// Default E2EE state proposed for NEW conversations created in this agency.
+  e2eeByDefault    Boolean  @default(false)
+  updatedAt        DateTime @updatedAt
 }

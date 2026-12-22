@@ -83,6 +83,8 @@ export interface EntitlementBenefits {
   aiPostersPerMonth: number
   posterImageUploads: boolean
   kioskModeEnabled: boolean
+  // 0.7.17 — internal agency chat flag (offline gate on the desktop)
+  agencyChat: boolean
 }
 
 export interface EntitlementPayload {
@@ -128,6 +130,7 @@ const BENEFITS_SELECT = {
   aiPostersPerMonth: true,
   posterImageUploads: true,
   kioskModeEnabled: true,
+  agencyChat: true,
 } satisfies Record<string, boolean>
 
 type BenefitsRow = { [K in keyof typeof BENEFITS_SELECT]: unknown }
@@ -154,6 +157,7 @@ function benefitsFromPlan(plan: BenefitsRow | null): EntitlementBenefits {
     aiPostersPerMonth: num(plan?.aiPostersPerMonth, 0),
     posterImageUploads: bool(plan?.posterImageUploads, false),
     kioskModeEnabled: bool(plan?.kioskModeEnabled, false),
+    agencyChat: bool(plan?.agencyChat, false),
   }
 }
 

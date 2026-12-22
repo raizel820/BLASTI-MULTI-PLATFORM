@@ -186,7 +186,20 @@ function generateFingerprint(): string {
       hash = ((hash << 5) - hash) + chr;
       hash |= 0;
     }
-    return 'tv_' + Math.abs(hash).toString(16);
+    // 0.7.16 SECURITY (audit 2c-P0-1): persisted random suffix — the pure
+    // UA/screen hash was enumerable, letting a stranger adopt this TV's
+    // identity via public/register. Reuses the SAME localStorage key as the
+    // classic board hook so both surfaces share one identity per TV.
+    const TV_FP_KEY = 'blasti_tv_fp_rand';
+    let rand = '';
+    try {
+      rand = window.localStorage.getItem(TV_FP_KEY) || '';
+      if (!rand || !/^[0-9a-f]{16}$/.test(rand)) {
+        rand = Array.from(crypto.getRandomValues(new Uint8Array(8))).map((b) => b.toString(16).padStart(2, '0')).join('');
+        window.localStorage.setItem(TV_FP_KEY, rand);
+      }
+    } catch { rand = Math.abs((hash ^ Date.now()) | 0).toString(16).padStart(8, '0').slice(0, 16); }
+    return 'tv_' + Math.abs(hash).toString(16) + '_' + rand;
   } catch {
     return 'tv_fallback_' + Date.now();
   }

@@ -98,6 +98,8 @@ const AgencyAnalytics = lazyNamed(() => import('@/components/agency/analytics/an
 // Support desk — agency side: file tickets on behalf of the agency and track
 // the super admin's replies.
 const AgencySupport = lazyNamed(() => import('@/components/agency/agency-support'), 'AgencySupport');
+// 0.7.17 — internal agency chat view
+const AgencyChat = lazyNamed(() => import('@/components/agency/agency-chat'), 'AgencyChat');
 const AgencyFullscreen = lazyNamed(() => import('@/components/agency/agency-fullscreen'), 'AgencyFullscreen');
 const AgencyFullscreenHistory = lazyNamed(() => import('@/components/agency/agency-fullscreen-history'), 'AgencyFullscreenHistory');
 // Device Views (standalone kiosk, TV board — accessed via ?mode=device&type=KIOSK|TV)
@@ -243,6 +245,7 @@ function warmRoleViews(role: string): void {
       () => import('@/components/agency/agency-subscription'),
       () => import('@/components/agency/agency-devices'),
       () => import('@/components/agency/agency-support'),
+      () => import('@/components/agency/agency-chat'),
     ];
   } else if (role === 'SUPER_ADMIN') {
     roleViews = [
@@ -436,6 +439,9 @@ const ViewRouter = memo(function ViewRouter() {
               return <AgencyAnalytics />;
             case 'agency-support':
               return <AgencySupport />;
+            // 0.7.17 — internal agency chat (self-handles the plan gate).
+            case 'agency-chat':
+              return <AgencyChat />;
             case 'agency-fullscreen':
               return <AgencyFullscreen />;
             case 'agency-fullscreen-history':
@@ -982,6 +988,7 @@ export default function Home() {
       'admin-analytics': t('analytics') + ' - BLASTI',
       'admin-tickets': t('supportTickets') + ' - BLASTI',
       'agency-support': t('supportDesk') + ' - BLASTI',
+      'agency-chat': t('internalChat') + ' - BLASTI',
     'admin-settings': t('platformSettings') + ' - BLASTI',
     // Task 5: Platform Settings subsection pages.
     'admin-settings-vps': t('settingsVps') + ' - BLASTI',
