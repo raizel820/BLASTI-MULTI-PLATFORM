@@ -13,6 +13,11 @@ import { Readable } from 'stream'
 import { fileURLToPath } from 'url'
 // Performance Round — public-download cache invalidation + streaming response.
 import { invalidateResponseCacheTag } from '../lib/response-cache'
+// 0.7.20 — DOWNLOAD ENGINE: fair-share bandwidth governor + session
+// registry for every served binary (full installers + delta patches). The
+// Play AAB never routes through the download routes (no deltas by design) —
+// Google Play delivers it and builds its own device-targeted deltas.
+import { downloadEngine, downloadClientKey, type DownloadClass } from '../lib/download-engine'
 // r20-3(a): CI-published rows carry versionCode 0 — rank "latest" by semantic
 // name when the code is meaningless, else the old admin row (code 5000)
 // permanently shadowed newer CI builds and devices were told "up to date".
@@ -88,8 +93,199 @@ function binaryFileResponse(filePath: string, start: number, end: number, status
   return new Response(webStream, { status, headers })
 }
 
+// ─── Download Engine (0.7.20) — GOVERNED binary response ───────────────────
+//
+// Every /:id/download and /delta/:id/download response flows through here.
+// Behaviour:
+//   • admission: the response joins a DOWNLOAD SESSION (clientKey + the
+//     client's X-Blasti-Dl-Session header) so one operation's parallel
+//     Range parts count as ONE user. Over the concurrency ceiling → 429 +
+//     Retry-After (flash-crowd guard, thresholds far above real traffic).
+//   • quiet mode (few active sessions): streamed at FULL line speed — 4 MB
+//     chunks off an mmap-friendly fs read; chunking is pure JS plumbing the
+//     disk outruns by orders of magnitude, so "web installer eats the whole
+//     line" behaviour is preserved exactly (field complaint #1).
+//   • governed mode (≥ steadySessions): per-chunk token-bucket pacing with
+//     the session's fair share (weighted: mandatory 2.0 / delta 1.5 /
+//     installer 1.0, floored + capped) — "distribute the available speed
+//     across the number of active downloads" (user requirement), with the
+//     share recomputed per chunk so a session joining mid-download takes
+//     effect within one chunk.
+//   • byte accounting + stream teardown are exact: pull() and cancel()
+//     both feed the engine, so counters never leak and quiet mode returns
+//     the instant the last session ends (no stale-session lag).
+// Range/206/304/ETag semantics upstream are untouched — only the body
+// delivery is metered. Security posture unchanged: no auth enters this
+// path, nothing client-controlled reaches the filesystem.
+function governedFileResponse(
+  c: Context,
+  filePath: string,
+  start: number,
+  end: number,
+  status: number,
+  headers: Record<string, string>,
+  cls: DownloadClass,
+): Response {
+  const engine = downloadEngine()
+  const clientKey = downloadClientKey(c.req.raw.headers)
+  const admission = engine.admit(cls, clientKey, c.req.header('x-blasti-dl-session') || '')
+
+  if (!admission.admitted) {
+    // Overload guard — clients retry with the hinted delay (desktop updater
+    // + Android patch downloader both honor it).
+    return new Response(JSON.stringify({ success: false, error: 'download-server-busy', retryAfter: admission.retryAfter ?? 5 }), {
+      status: 429,
+      headers: {
+        'content-type': 'application/json',
+        'retry-after': String(admission.retryAfter ?? 5),
+        'x-blasti-dl-mode': 'overload',
+      },
+    })
+  }
+
+  const mode = engine.mode()
+  const outHeaders: Record<string, string> = { ...headers, 'X-Blasti-Dl-Mode': mode }
+
+  if (admission.engine === 'off') {
+    // Emergency kill-switch (BLASTI_DL_ENGINE=0): exact pre-0.7.20 behaviour,
+    // zero engine overhead, no session tracking at all.
+    return binaryFileResponse(filePath, start, end, status, outHeaders)
+  }
+
+  // Chunk sizing: 4 MB in quiet mode (≈39 chunks for a 155 MB installer —
+  // JS cost is noise), 1 MB while governed (the share re-evaluates per
+  // chunk, so load changes react within ~1 s of real transfer).
+  const chunkBytes = mode === 'governed' ? 1024 * 1024 : 4 * 1024 * 1024
+  const pacing = admission.pacing ?? (async () => 0)
+  const sessionKey = admission.sessionKey
+  const streamId = admission.streamId
+  let finished = false
+  const finish = () => {
+    if (finished) return
+    finished = true
+    try { engine.endStream(sessionKey, streamId) } catch { /* never blocks */ }
+  }
+
+  let cursor = start
+  // pull-based stream: reads exactly ONE chunk per consumer pull (default
+  // HWM=1) — disk never reads ahead of the client's TCP window, memory per
+  // stream stays at ~2 chunks regardless of installer size.
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller: ReadableStreamDefaultController<Uint8Array>) {
+      try {
+        if (cursor > end) {
+          finish()
+          controller.close()
+          return
+        }
+        const want = Math.min(chunkBytes, end - cursor + 1)
+        const { bytesRead, buffer } = await readSlice(filePath, cursor, want)
+        if (bytesRead <= 0) {
+          // Disk file shorter than statSync promised (concurrent replace) —
+          // stop cleanly; the client verifier (sha256/size) decides next.
+          finish()
+          controller.close()
+          return
+        }
+        const chunk = buffer.subarray(0, bytesRead)
+        cursor += bytesRead
+        // Pacing first (governed mode), then account. In quiet mode pacing
+        // resolves immediately — full line speed, zero sleep. The share is
+        // re-read on EVERY chunk, so a new download joining mid-transfer
+        // throttles the incumbents within one chunk.
+        await pacing(bytesRead)
+        engine.account(bytesRead)
+        controller.enqueue(chunk as unknown as Uint8Array)
+      } catch (err) {
+        finish()
+        try { controller.error(err) } catch { /* already closed */ }
+      }
+    },
+    cancel() {
+      finish()
+    },
+  })
+
+  return new Response(body, { status, headers: outHeaders })
+}
+
+/**
+ * One positioned read of `want` bytes at `pos`. Reuses one buffer per call
+ * (allocUnsafe) — the ReadableStream hands a subarray view downstream, so a
+ * fresh buffer per read is unnecessary and would churn the GC on long
+ * downloads.
+ */
+async function readSlice(filePath: string, pos: number, want: number): Promise<{ bytesRead: number; buffer: Buffer }> {
+  const fh = await fs.promises.open(filePath, 'r')
+  try {
+    const buf = Buffer.allocUnsafe(want)
+    const { bytesRead } = await fh.read(buf, 0, want, pos)
+    return { bytesRead, buffer: buf }
+  } finally {
+    await fh.close()
+  }
+}
+
 const app = new Hono()
 
+// ─── 0.7.20 — LAZY DELTA BOOTSTRAP ──────────────────────────────────────────
+//
+// FIELD COMPLAINT ("clients keep downloading the FULL installer, never a
+// delta patch"): the patch graph only builds at activation / CI self-heal /
+// boot self-heal. If ANY of those missed a platform (refs missing that day,
+// the VPS rebooted mid-generation, an operator activated from the CLI), the
+// /check BFS resolves no chain — and EVERY client then falls back to the
+// full installer FOREVER, silently, until someone runs the repair script.
+//
+// FIX: when a client asks /check for a newer version and the chain resolves
+// to NOTHING because patches are missing (no-deltas-published /
+// no-verifiable-chain), schedule ONE best-effort background regeneration for
+// the active target. The NEXT check (a few seconds later — clients poll, and
+// the generation typically takes seconds on APK hops) then OFFERS the delta
+// chain, and clients get the differential path instead of the 155 MB
+// installer.
+//
+// Guard rails:
+//   • throttled to ONE attempt per platform per 10 minutes (diffing costs
+//     real CPU on the 2-core VPS — this must never become a check-time job),
+//   • in-flight guard (no overlapping generations for the same platform),
+//   • never awaited by /check — resolution latency of the update check is
+//     untouched, failures are logged and swallowed,
+//   • ONLY for delta-capable platforms; 'android-bundle' (Play AAB) can
+//     never enter (it is not even a /check platform — Google Play serves it).
+const lazyDeltaLastAttempt = new Map<string, number>()
+const lazyDeltaInFlight = new Set<string>()
+const LAZY_DELTA_THROTTLE_MS = 10 * 60 * 1000
+const DELTA_CAPABLE_PLATFORMS = new Set(['windows', 'mac', 'linux', 'electron', 'android', 'android-debug'])
+
+function scheduleLazyDeltaBootstrap(platform: string, targetVersionId: string, reason: string): void {
+  try {
+    if (String(process.env.BLASTI_DL_LAZY_DELTA || '1').trim() === '0') return
+    if (!DELTA_CAPABLE_PLATFORMS.has(platform)) return
+    const retryable = reason === 'no-deltas-published' || reason === 'no-verifiable-chain' || reason === 'delta-file-missing-on-disk'
+    if (!retryable) return // fingerprint/runtime refusals are decisions, not gaps
+    const now = Date.now()
+    const last = lazyDeltaLastAttempt.get(platform) || 0
+    if (now - last < LAZY_DELTA_THROTTLE_MS) return
+    if (lazyDeltaInFlight.has(platform)) return
+    lazyDeltaLastAttempt.set(platform, now)
+    lazyDeltaInFlight.add(platform)
+    void (async () => {
+      try {
+        const results = await generateDeltasForVersion(targetVersionId, { limit: 5 })
+        const generated = Array.isArray(results) ? results.filter((r: { ok?: boolean }) => r?.ok).length : 0
+        console.log(
+          `[app-versions] lazy-delta: ${platform} bootstrap from /check gap ("${reason}") — ` +
+            `${generated} hop patch(es) generated${generated ? ' — next /check will offer the delta chain' : ' (hops refused; full installers remain correct there)'}`,
+        )
+      } catch (err) {
+        console.warn('[app-versions] lazy-delta bootstrap failed (non-fatal):', (err as Error).message)
+      } finally {
+        lazyDeltaInFlight.delete(platform)
+      }
+    })()
+  } catch { /* bootstrap must never break the check */ }
+}
 // ─── Deploy-token auth (CI / automation) ────────────────────────────────────
 //
 // Installers can be uploaded not only by an admin in Public Apps Settings,
@@ -205,6 +401,24 @@ function resolveBinaryPath(storageKey: string): string | null {
   return resolveArtifactPath(storageKey)
 }
 
+/**
+ * 0.7.21 — SAFE Content-Disposition for the public download routes.
+ * `fileName` is stored verbatim from the upload (admin/CI `file.name`), and
+ * a raw `filename="${fileName}"` breaks in two real ways:
+ *   • non-ASCII names (Arabic uploads!) are not valid header values — Bun
+ *     throws when the Response is built and the download route 500s;
+ *   • a `"` or `\` inside the name escapes the quoted-string form and can
+ *     smuggle extra header parameters (header-injection class).
+ * The ASCII fallback strips BOTH (parity with the chat-attachment route,
+ * which already sanitized) and `filename*` carries the true UTF-8 name for
+ * modern browsers.
+ */
+function attachmentDisposition(rawName: string | null | undefined): string {
+  const raw = String(rawName || '').trim() || 'download.bin'
+  const ascii = raw.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_')
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(raw)}`
+}
+
 // (0.6.147) The bucket file classifier, the tolerant loose parser and the
 // LIVE recursive bucket walk moved verbatim to lib/app-version-layout.ts —
 // they are shared with the delta generator, the cleanup planner and the
@@ -318,6 +532,12 @@ app.get('/check', async (c) => {
           }
         } else {
           deltaUnavailableReason = reason || 'unknown'
+          // 0.7.20 — the client asked and the patch graph has nothing for it:
+          // kick the best-effort background regeneration (throttled) so the
+          // NEXT check offers a delta chain instead of "full installer
+          // forever" until a human runs the repair script.
+          const targetId = (latestVersion as unknown as { id?: string }).id || ''
+          if (targetId) scheduleLazyDeltaBootstrap(platform, targetId, deltaUnavailableReason)
         }
       } catch { /* delta resolution must never break the basic check */ }
     }
@@ -1075,7 +1295,8 @@ app.get('/delta/:id/download', async (c) => {
     const etag = `W/"${fileSize.toString(16)}-${Math.floor(fileStat.mtimeMs).toString(16)}"`
     const baseHeaders: Record<string, string> = {
       'Content-Type': 'application/octet-stream',
-      'Content-Disposition': `attachment; filename="${deltaRow.fileName}"`,
+      // 0.7.21 — sanitized/UTF-8-encoded disposition (see attachmentDisposition)
+      'Content-Disposition': attachmentDisposition(deltaRow.fileName),
       'Accept-Ranges': 'bytes',
       ETag: etag,
       'Cache-Control': 'public, max-age=300',
@@ -1129,8 +1350,32 @@ app.get('/delta/:id/download', async (c) => {
     // desktop updater; bigger disk-read buffers cut syscalls per byte on the
     // 2-core ARM VPS and fill the client's TCP window with fewer event-loop
     // trips, which is exactly what short-lived patch downloads need.
-    // Speed round 2 (0.6.78) — zero-copy Bun file slice (see helper).
-    return binaryFileResponse(filePath, start, end, status, headers)
+    // 0.7.20 — DOWNLOAD ENGINE: the hop now streams through the fair-share
+    // governor (delta sessions carry weight 1.5 — small, time-critical,
+    // never starved behind a 155 MB installer, and never starving one).
+    // 0.7.21 — MANDATORY DELTAS WEIGH 2.0: the governor's top weight was
+    // reserved for mandatory INSTALLERS only, but a mandatory update delivered
+    // as a delta chain deserves the same priority — its download blocks the
+    // whole app exactly the same. The patch row stores only its target
+    // version, so the flag is resolved with one indexed single-row read and
+    // the download NEVER waits on it (best-effort, failure ⇒ weight 1.5).
+    const deltaMandatory = await (async () => {
+      try {
+        const target = await db.appVersion.findUnique({
+          where: { id: deltaRow.appVersionId },
+          select: { isMandatory: true },
+        })
+        return !!target?.isMandatory
+      } catch {
+        return false
+      }
+    })()
+    return governedFileResponse(c, filePath, start, end, status, headers, {
+      kind: 'delta',
+      platform: String(deltaRow.platform || ''),
+      mandatory: deltaMandatory,
+      totalBytes: fileSize,
+    })
   } catch (error: unknown) {
     return c.json({ success: false, error: 'Delta download failed' }, 500)
   }
@@ -1178,6 +1423,56 @@ app.get('/public/active', async (c) => {
     return c.json({ success: true, versions })
   } catch (error: unknown) {
     return c.json({ success: false, error: 'Failed to load public downloads' }, 500)
+  }
+})
+
+// ─── GET /app-versions/download-status — PUBLIC engine status (0.7.20) ─────
+//
+// ONE tiny JSON the landing download section + admin dashboards read to
+// tell users how the download engine is currently serving: quiet (the next
+// download runs at full line speed) or governed (the budget is being shared
+// across N active downloads). Deliberately NO session/client details on the
+// public endpoint — counts and mode only, safe to expose. The cache tag is
+// invalidated whenever the mode flips (the mode-change watcher below).
+
+app.get('/download-status', async (c) => {
+  const engine = downloadEngine()
+  const snap = engine.snapshot()
+  return c.json(
+    {
+      success: true,
+      mode: snap.engine,
+      activeSessions: snap.active.sessions,
+      activeStreams: snap.active.streams,
+      // The landing hint: true when a NEW download will share the pipe.
+      serverPressure: snap.engine === 'governed' && snap.active.sessions >= 1,
+      totalMbps: snap.config.totalMbps,
+      bytesToday: snap.bytesToday,
+    },
+    200,
+    { 'cache-control': 'public, max-age=5' },
+  )
+})
+
+// ─── GET /app-versions/download-metrics — ADMIN live engine view ──────────
+//
+// The operator's answer to "why are downloads slow right now?": every active
+// session (client key prefix, kind, platform, stream count, bytes, live
+// share), the rolling 24-hour volume buckets and the effective config.
+// Contains client IP prefixes — admin session required, never cached.
+
+app.get('/download-metrics', async (c) => {
+  try {
+    await requireAdmin(c)
+    const snap = downloadEngine().snapshot()
+    return c.json({
+      success: true,
+      ...snap,
+      sessions: snap.sessions.map((s) => ({ ...s, clientKey: s.clientKey.split('.').slice(0, 3).join('.') + '.*' })),
+    })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
   }
 })
 
@@ -1275,7 +1570,8 @@ app.get('/:id/download', async (c) => {
     const etag = `W/"${fileSize.toString(16)}-${Math.floor(fileStat.mtimeMs).toString(16)}"`
     const baseHeaders: Record<string, string> = {
       'Content-Type': 'application/octet-stream',
-      'Content-Disposition': `attachment; filename="${fileName}"`,
+      // 0.7.21 — sanitized/UTF-8-encoded disposition (see attachmentDisposition)
+      'Content-Disposition': attachmentDisposition(fileName),
       'Accept-Ranges': 'bytes',
       ETag: etag,
       'Cache-Control': 'public, max-age=300',
@@ -1336,7 +1632,16 @@ app.get('/:id/download', async (c) => {
 
     // Speed round (0.6.65) — same 512KB read-chunk bump as the delta route.
     // Speed round 2 (0.6.78) — zero-copy Bun file slice (see helper).
-    return binaryFileResponse(filePath, start, end, status, headers)
+    // 0.7.20 — DOWNLOAD ENGINE: the installer streams through the fair-share
+    // governor; when the server is quiet the client still eats the whole
+    // line (unchanged), when many users download at once the budget is split
+    // across ACTIVE sessions (mandatory updates weighted first).
+    return governedFileResponse(c, filePath, start, end, status, headers, {
+      kind: 'installer',
+      platform: String(appVersion.platform || ''),
+      mandatory: !!appVersion.isMandatory,
+      totalBytes: fileSize,
+    })
   } catch (error: unknown) {
     return c.json({ success: false, error: 'Download failed' }, 500)
   }

@@ -97,8 +97,15 @@ async function login(username: string, password: string): Promise<Session> {
   const cache = loadTokenCache()
   const cached = cache[username]
   if (cached?.token) {
+    // 0.7.19 fix — probe must verify IDENTITY, not just HTTP 200: the session
+    // endpoint answers 200 with an anonymous body for ghost JWTs (deleted
+    // users), so the old status-only probe re-used tokens of sim users the
+    // setup had just wiped → 401s mid-run ("Ghost JWT rejected").
     const probe = await fetch(`${API}/api/auth/session`, { headers: { Authorization: `Bearer ${cached.token}` } })
-    if (probe.ok) return cached
+    if (probe.ok) {
+      const body = (await probe.json().catch(() => null)) as { user?: { username?: string } } | null
+      if (body?.user?.username === username) return cached
+    }
   }
   const { status, body } = await apiJson<{ sessionToken?: string; token?: string; user?: Session['user'] }>('/api/auth/login', null, {
     method: 'POST',

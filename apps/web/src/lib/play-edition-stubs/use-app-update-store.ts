@@ -24,6 +24,9 @@ import type {
   AppUpdateState,
   PushPayload,
   UpdateProgressEvent,
+  // 0.7.21 — named import so manualUpdateCheck's return type resolves locally
+  // (the `export type { … } from` re-export does NOT put the name in scope).
+  ManualCheckResult,
 } from '@/store/use-app-update-store';
 
 export type {
@@ -78,7 +81,9 @@ function idleState(): AppUpdateState {
 
 export const useAppUpdateStore = create<AppUpdateState>(() => idleState());
 
-export type ManualCheckResult = 'up-to-date' | 'available' | 'failed' | 'throttled' | 'server-only';
+// NOTE: `ManualCheckResult` is re-exported from the real store above (same
+// union) — a second local declaration here was a TS2484 duplicate-export
+// error and is gone since 0.7.21.
 
 /**
  * Same entry the real store exposes for manual "Check for updates" buttons —

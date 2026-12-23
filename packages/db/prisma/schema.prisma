@@ -1099,6 +1099,10 @@ model Notification {
   user      User     @relation(fields: [userId], references: [id])
   // P1-6: unread-badge + mark-read per user
   @@index([userId, isRead])
+  // 0.7.19 perf — the notifications list sorts createdAt desc with take/skip
+  // pagination per user; without this index every page fetch seq-scanned the
+  // user's rows.
+  @@index([userId, createdAt])
 }
 
 /// Support tickets: customers AND agencies send complaints, suggestions,
@@ -3055,6 +3059,9 @@ model ChatAttachment {
 
   @@index([conversationId, createdAt])
   @@index([uploaderId])
+  // 0.7.19 perf — the retention worker's orphan-attachment sweep filters
+  // messageId: null AND createdAt < cutoff (composite: null-equality + range).
+  @@index([messageId, createdAt])
 }
 
 /// Per-message delivery/read receipt (one row per member per message).

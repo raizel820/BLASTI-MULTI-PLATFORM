@@ -21,6 +21,7 @@ import {
   DESKTOP_PLATFORMS,
   MOBILE_PLATFORMS,
   formatVersionLabel,
+  useDownloadEngineStatus,
   usePublicAppVersions,
 } from '@/components/platform/use-public-app-versions';
 
@@ -142,6 +143,9 @@ export function DownloadSection() {
 
   // ── REAL installers published by the admin (Public Apps Settings) ──
   const { versions, getVersion, hasAny, download } = usePublicAppVersions();
+  // DOWNLOAD ENGINE (0.7.20) — honest status hint: when the cloud is
+  // governing bandwidth across several active downloads, say so here.
+  const engineStatus = useDownloadEngineStatus();
 
   // Desktop: prefer the visitor's OS, fall back to whatever IS published.
   const desktopVersions = useMemo(
@@ -239,6 +243,14 @@ export function DownloadSection() {
               ? 'استخدم بلاصتي على الويب أو الحاسوب أو الهاتف — نفس الحساب، نفس البيانات'
               : 'Use BLASTI on the web, desktop, or mobile — same account, same data'}
           </p>
+
+          {/* DOWNLOAD ENGINE (0.7.20) — bandwidth-share status hint */}
+          {engineStatus?.serverPressure && (
+            <p className="mt-3 text-sm text-amber-600 dark:text-amber-400 max-w-2xl mx-auto">
+              {t('downloadEngineBusyTitle')} —{' '}
+              {t('downloadEngineBusyDesc', { n: String(engineStatus.activeSessions), br: '' })}
+            </p>
+          )}
 
           {/* Current platform indicator */}
           <motion.div

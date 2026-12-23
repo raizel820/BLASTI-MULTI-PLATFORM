@@ -596,6 +596,32 @@ export function useAgencyChat() {
   const activeIdRealtimeRef = useRef<string | null>(null)
   useEffect(() => { activeIdRealtimeRef.current = activeId }, [activeId])
 
+  // 0.7.19 — coalesce realtime bursts. A burst of N incoming messages used to
+  // fire N list GETs (refreshConversations) + N read POSTs (markRead) — now a
+  // trailing debounce turns each burst into ONE call.
+  const convRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const scheduleConversationRefresh = useCallback(() => {
+    if (convRefreshTimerRef.current) return
+    convRefreshTimerRef.current = setTimeout(() => {
+      convRefreshTimerRef.current = null
+      void refreshConversationsRef.current()
+    }, 250)
+  }, [])
+  const markReadRef = useRef(markRead)
+  useEffect(() => { markReadRef.current = markRead }, [markRead])
+  const markReadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const scheduleMarkRead = useCallback((conversationId: string) => {
+    if (markReadTimerRef.current) return
+    markReadTimerRef.current = setTimeout(() => {
+      markReadTimerRef.current = null
+      void markReadRef.current(conversationId)
+    }, 400)
+  }, [])
+  useEffect(() => () => {
+    if (convRefreshTimerRef.current) clearTimeout(convRefreshTimerRef.current)
+    if (markReadTimerRef.current) clearTimeout(markReadTimerRef.current)
+  }, [])
+
   useEffect(() => {
     if (!agencyId) return
     const offMessage = realtime.on('chat:message', (payload: unknown) => {
@@ -605,9 +631,9 @@ export function useAgencyChat() {
       // Thread of an open conversation → append.
       if (message.conversationId === activeIdRealtimeRef.current) {
         setMessages((prev) => (prev.some((m) => m.id === message.id) ? prev : [...prev, message]))
-        void markRead(message.conversationId)
+        scheduleMarkRead(message.conversationId)
       }
-      void refreshConversationsRef.current()
+      scheduleConversationRefresh()
     })
     const offReceipt = realtime.on('chat:receipt', (payload: unknown) => {
       const evt = payload as { conversationId?: string; data?: { userId: string; messageIds: string[]; readAt: string | null; deliveredAt: string | null; lastReadAt: string | null } }
@@ -639,10 +665,10 @@ export function useAgencyChat() {
     })
     const offActivity = realtime.on('chat:activity', () => {
       // Badge-level signal (no body) — refresh the list counters.
-      void refreshConversationsRef.current()
+      scheduleConversationRefresh()
     })
     const offConvUpdated = realtime.on('chat:conversation-updated', () => {
-      void refreshConversationsRef.current()
+      scheduleConversationRefresh()
     })
     return () => {
       offMessage()
@@ -652,7 +678,7 @@ export function useAgencyChat() {
       offActivity()
       offConvUpdated()
     }
-  }, [agencyId, realtime, userId, markRead])
+  }, [agencyId, realtime, userId, scheduleConversationRefresh, scheduleMarkRead])
 
   // Re-join the active conversation room on reconnect.
   useEffect(() => {

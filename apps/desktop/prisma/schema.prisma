@@ -738,6 +738,10 @@ model Notification {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt @default(now())
   user      User     @relation(fields: [userId], references: [id])
+
+  // 0.7.19 perf — parity with the cloud schema: unread badge + paged list.
+  @@index([userId, isRead])
+  @@index([userId, createdAt])
 }
 
 /// Support tickets: customers AND agencies send complaints, suggestions,
@@ -1729,6 +1733,8 @@ model ChatAttachment {
 
   @@index([conversationId, createdAt])
   @@index([uploaderId])
+  // 0.7.19 perf — orphan-attachment sweep parity with the cloud schema.
+  @@index([messageId, createdAt])
 }
 
 model ChatReceipt {

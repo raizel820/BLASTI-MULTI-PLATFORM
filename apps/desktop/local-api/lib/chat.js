@@ -558,17 +558,27 @@ module.exports = function registerChatRoutes(app, ctx) {
       await requireChatGate(db, agencyId)
       const { conversation } = await requireMembership(db, agencyId, c.req.param('id'), user.id)
       const now = new Date()
-      const unread = await db.chatMessage.findMany({ where: { conversationId: conversation.id, deletedAt: null }, select: { id: true } })
-      const ids = unread.map((m) => m.id)
-      if (ids.length > 0) {
-        await db.chatReceipt.updateMany({ where: { messageId: { in: ids }, userId: user.id, readAt: null }, data: { readAt: now, deliveredAt: now } })
-      }
-      await db.chatMember.updateMany({ where: { conversationId: conversation.id, userId: user.id }, data: { lastReadAt: now } })
-      broadcast('chat:receipt', {
-        agencyId, conversationId: conversation.id, userId: user.id,
-        data: { userId: user.id, messageIds: ids, deliveredAt: now.toISOString(), readAt: now.toISOString(), lastReadAt: now.toISOString() },
+      // 0.7.19 — single-SQL read path (mirror of the cloud fix): receipts are
+      // filtered through the message relation instead of materialising every
+      // message id; the broadcast payload is capped to the newest unread 300.
+      const res = await db.chatReceipt.updateMany({
+        where: { userId: user.id, readAt: null, message: { conversationId: conversation.id, deletedAt: null } },
+        data: { readAt: now, deliveredAt: now },
       })
-      return c.json({ success: true, readCount: ids.length })
+      await db.chatMember.updateMany({ where: { conversationId: conversation.id, userId: user.id }, data: { lastReadAt: now } })
+      const ids = (await db.chatMessage.findMany({
+        where: { conversationId: conversation.id, deletedAt: null },
+        select: { id: true },
+        orderBy: { createdAt: 'desc' },
+        take: 300,
+      })).map((m) => m.id).reverse()
+      if (res.count > 0 || ids.length > 0) {
+        broadcast('chat:receipt', {
+          agencyId, conversationId: conversation.id, userId: user.id,
+          data: { userId: user.id, messageIds: ids, deliveredAt: now.toISOString(), readAt: now.toISOString(), lastReadAt: now.toISOString() },
+        })
+      }
+      return c.json({ success: true, readCount: res.count })
     } catch (err) { return handleError(c, err) }
   })
 

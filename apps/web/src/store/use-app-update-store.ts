@@ -247,11 +247,11 @@ interface CapacitorGlobal {
   Plugins?: Record<string, {
     getAppInfo?: () => Promise<{ versionName?: string; versionCode?: number }>;
     getNetworkInfo?: () => Promise<{ isWifi?: boolean; isUnmetered?: boolean; connectionType?: string }>;
-    downloadUpdate?: (opts: { url: string; version?: string }) => Promise<{ downloadId?: number }>;
+    downloadUpdate?: (opts: { url: string; version?: string; fileHash?: string; fileSize?: number }) => Promise<{ downloadId?: number }>;
     getDownloadProgress?: (opts: { downloadId: number }) => Promise<{
       status?: string; percent?: number; bytesSoFar?: number; totalBytes?: number; localUri?: string;
     }>;
-    installUpdate?: (opts: { downloadId?: number; filePath?: string }) => Promise<{ ok?: boolean; escalated?: boolean }>;
+    installUpdate?: (opts: { downloadId?: number; filePath?: string; fileHash?: string; fileSize?: number }) => Promise<{ ok?: boolean; escalated?: boolean }>;
     /**
      * DELTA UPDATES (0.6.30) — download every APK hop patch, apply the chain
      * onto the installed base.apk, verify the final sha256, stage the result
@@ -740,14 +740,41 @@ function createAppUpdateStore() {
             // full-installer fallback — the update was impossible on every
             // affected install. Catch → {ok:false} → fall through to the
             // full installer, per the documented contract.
+            // 0.7.20 — DELTA RETRY BEFORE FALLBACK: one transient network
+            // failure (a dropped Range part, a busy-server 429 stretch, a
+            // mobile-grade hiccup) used to throw away the whole differential
+            // path and start the FULL installer over — the exact "delta
+            // updates are unstable and end up 155 MB anyway" field report.
+            // Delta now gets TWO attempts; deterministic failures (anchor
+            // mismatch, missing delta lib, patch verify) are NOT retried —
+            // they will fail identically.
+            const DETERMINISTIC_DELTA_ERRORS = [
+              'asar-anchor-mismatch',
+              'delta-lib-missing',
+              'hop-verify-failed',
+              'delta-apply-failed',
+              'pending-boot-swap-blocked',
+            ];
             let result: { ok?: boolean; error?: string; version?: string; pendingBootSwap?: boolean } | undefined;
-            try {
-              result = await electronAPI()?.installDeltaUpdate?.({
-                hops: info.delta.hops,
-                target: { version: info.version, asarSha256: info.delta.targetAsarSha256 || '' },
-              });
-            } catch (deltaBridgeErr) {
-              result = { ok: false, error: deltaBridgeErr instanceof Error ? deltaBridgeErr.message : String(deltaBridgeErr ?? '') };
+            for (let attempt = 1; attempt <= 2; attempt++) {
+              try {
+                result = await electronAPI()?.installDeltaUpdate?.({
+                  hops: info.delta.hops,
+                  target: { version: info.version, asarSha256: info.delta.targetAsarSha256 || '' },
+                });
+              } catch (deltaBridgeErr) {
+                result = { ok: false, error: deltaBridgeErr instanceof Error ? deltaBridgeErr.message : String(deltaBridgeErr ?? '') };
+              }
+              if (result?.ok) break;
+              const errText = String(result?.error || 'unknown');
+              const deterministic = DETERMINISTIC_DELTA_ERRORS.some((e) => errText.includes(e));
+              if (attempt === 1 && !deterministic) {
+                ulog('delta', `delta chain attempt ${attempt} failed — retrying once before the full installer`, { error: errText });
+                console.warn('[update] delta attempt failed — retrying once:', errText);
+                await new Promise((r) => setTimeout(r, 1500));
+                continue;
+              }
+              break;
             }
             if (result?.ok) {
               set({ deltaApplied: true, status: 'downloaded', progress: { percent: 100, receivedBytes: info.delta.totalSize, totalBytes: info.delta.totalSize } });
@@ -797,7 +824,12 @@ function createAppUpdateStore() {
             try {
               result = await plugin()?.installDeltaUpdate?.({
                 deltas: info.delta.hops.map((h) => ({ url: buildCloudUrl(h.url), sha256: h.sha256, fromVersion: h.fromVersion, toVersion: h.toVersion })),
-                finalSha256: info.delta.targetApkSha256 || '',
+                // 0.7.21 — the rebuilt APK MUST hash to the target version's
+                // published sha256. Prefer the delta manifest's own target hash;
+                // fall back to /check's fileHash (same artifact) so the native
+                // final gate can never run unverified just because an older
+                // server omitted targetApkSha256.
+                finalSha256: info.delta.targetApkSha256 || info.fileHash || '',
                 fromVersion: info.currentVersion,
                 toVersion: info.version,
               });
@@ -824,7 +856,7 @@ function createAppUpdateStore() {
               },
             });
           }
-          const res = await plugin()?.downloadUpdate?.({ url: info.absoluteDownloadUrl || info.downloadUrl, version: info.version });
+          const res = await plugin()?.downloadUpdate?.({ url: info.absoluteDownloadUrl || info.downloadUrl, version: info.version, fileHash: info.fileHash, fileSize: info.fileSize || 0 });
           if (res?.downloadId) {
             lastAndroidDownloadId = res.downloadId; // consumed by install() below
             startAndroidPolling(res.downloadId);
@@ -877,12 +909,26 @@ function createAppUpdateStore() {
           }
           if (deltaApplied && lastAndroidDeltaPath) {
             // Delta path: the rebuilt APK already sits in app files — hand the
-            // native installer the DIRECT path (no DownloadManager id).
-            await plugin()?.installUpdate?.({ filePath: lastAndroidDeltaPath });
+            // native installer the DIRECT path (no DownloadManager id). The
+            // 0.7.21 integrity metadata re-verifies the staged copy natively
+            // (persisted by installDeltaUpdate) AND from the manifest here.
+            await plugin()?.installUpdate?.({
+              filePath: lastAndroidDeltaPath,
+              fileHash: get().info?.fileHash || undefined,
+              fileSize: get().info?.fileSize || undefined,
+            });
           } else {
             // 0.6.18: hand the native side the download we actually completed —
             // without it the plugin could not locate the APK ("apk-not-found").
-            await plugin()?.installUpdate?.({ downloadId: lastAndroidDownloadId ?? undefined });
+            // 0.7.21 — fileHash/fileSize ride along: the native integrity gate
+            // verifies the staged APK BEFORE any installer intent fires (a
+            // corrupted DownloadManager download now fails fast with a clear
+            // integrity-failed instead of an opaque "App not installed").
+            await plugin()?.installUpdate?.({
+              downloadId: lastAndroidDownloadId ?? undefined,
+              fileHash: get().info?.fileHash || undefined,
+              fileSize: get().info?.fileSize || undefined,
+            });
           }
           // Android: the package installer opens over our activity. It is
           // asynchronous — ok:true only means the installer UI opened, so

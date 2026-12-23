@@ -43,6 +43,55 @@ const REALTIME_SERVICE_URL = process.env.REALTIME_SERVICE_URL || `http://localho
 // Phase 1a: Use INTERNAL_SECRET for service-to-service auth (x-internal-secret header)
 const INTERNAL_SECRET = process.env.INTERNAL_SECRET || process.env.REALTIME_SECRET || ''
 
+// ─── 0.7.19 — IN-PROCESS EMIT FAST PATH ─────────────────────────────────────
+//
+// Every emit helper below used to pay a loopback HTTP POST to THIS SAME
+// process (:3003/emit, 3 s timeout) before the calling route could respond —
+// an extra serialize→HTTP→parse→secret-compare→re-broadcast hop per event,
+// plus a 3 s failure window whenever the socket server was briefly busy.
+// The API entrypoint now registers its broadcastEvent router here at boot;
+// when present, emits are delivered synchronously in-process (same room
+// routing, same token-stripping, same envelope) and the HTTP path remains
+// as a fallback for callers that run outside the socket process.
+type BroadcastFn = (event: Record<string, unknown>) => number
+let inProcessBroadcast: BroadcastFn | null = null
+
+/** Called ONCE by the API entrypoint right after the Socket.IO server exists. */
+export function registerInProcessEventBroadcast(fn: BroadcastFn): void {
+  inProcessBroadcast = fn
+}
+
+/** Test/bootstrap helper — back to HTTP-only delivery. */
+export function unregisterInProcessEventBroadcast(): void {
+  inProcessBroadcast = null
+}
+
+async function deliverEmit(
+  event: Record<string, unknown>,
+  attribution: { agencyId?: string | null; userId?: string | null },
+): Promise<boolean> {
+  const body = JSON.stringify(event)
+  if (inProcessBroadcast) {
+    try {
+      inProcessBroadcast(event)
+      // Same metering contract as the HTTP path (Task 55-b): one
+      // DataUsageEvent per successful emit, payload-length approximated.
+      recordEmitUsage(body, attribution, 200, 'in-process/emit')
+      return true
+    } catch (error) {
+      console.warn('[Realtime] in-process emit failed — falling back to loopback HTTP:', error instanceof Error ? error.message : error)
+    }
+  }
+  const response = await fetch(`${REALTIME_SERVICE_URL}/emit`, {
+    method: 'POST',
+    headers: emitHeaders(),
+    body,
+    signal: AbortSignal.timeout(3000),
+  })
+  if (response.ok) recordEmitUsage(body, attribution, response.status, '/realtime/emit')
+  return response.ok
+}
+
 // ─── Task 55-b — data-usage instrumentation ────────────────────────────────
 //
 // APPROXIMATION: one DataUsageEvent per successful EMIT (the API → realtime
@@ -229,15 +278,7 @@ export async function emitQueueEvent(
     // ETA-relevant mutations — every event except pure passthroughs. All of
     // them change either the waiting set, counter availability or pause state.
     scheduleEtaRecalculation(agencyId)
-    const body = JSON.stringify({ type, agencyId, data })
-    const response = await fetch(`${REALTIME_SERVICE_URL}/emit`, {
-      method: 'POST',
-      headers: emitHeaders(),
-      body,
-      signal: AbortSignal.timeout(3000),
-    })
-    if (response.ok) recordEmitUsage(body, { agencyId }, response.status, '/realtime/emit')
-    return response.ok
+    return await deliverEmit({ type, agencyId, data }, { agencyId })
   } catch (error) {
     console.warn(`[Realtime] Failed to emit ${type} for agency ${agencyId}:`, error instanceof Error ? error.message : error)
     return false
@@ -259,15 +300,7 @@ export async function emitReservationEvent(
 ): Promise<boolean> {
   try {
     scheduleEtaRecalculation(agencyId)
-    const body = JSON.stringify({ type, agencyId, userId, data })
-    const response = await fetch(`${REALTIME_SERVICE_URL}/emit`, {
-      method: 'POST',
-      headers: emitHeaders(),
-      body,
-      signal: AbortSignal.timeout(3000),
-    })
-    if (response.ok) recordEmitUsage(body, { agencyId, userId: userId ?? null }, response.status, '/realtime/emit')
-    return response.ok
+    return await deliverEmit({ type, agencyId, userId, data }, { agencyId, userId: userId ?? null })
   } catch (error) {
     console.warn(`[Realtime] Failed to emit ${type} for agency ${agencyId}:`, error instanceof Error ? error.message : error)
     return false
@@ -284,15 +317,7 @@ export async function emitNotificationEvent(
   data: Record<string, unknown> = {}
 ): Promise<boolean> {
   try {
-    const body = JSON.stringify({ type, userId, data })
-    const response = await fetch(`${REALTIME_SERVICE_URL}/emit`, {
-      method: 'POST',
-      headers: emitHeaders(),
-      body,
-      signal: AbortSignal.timeout(3000),
-    })
-    if (response.ok) recordEmitUsage(body, { userId }, response.status, '/realtime/emit')
-    return response.ok
+    return await deliverEmit({ type, userId, data }, { userId })
   } catch (error) {
     console.warn(`[Realtime] Failed to emit ${type} for user ${userId}:`, error instanceof Error ? error.message : error)
     return false
@@ -308,15 +333,7 @@ export async function emitKioskEvent(
   data: Record<string, unknown> = {}
 ): Promise<boolean> {
   try {
-    const body = JSON.stringify({ type: 'kiosk:update', agencyId, data })
-    const response = await fetch(`${REALTIME_SERVICE_URL}/emit`, {
-      method: 'POST',
-      headers: emitHeaders(),
-      body,
-      signal: AbortSignal.timeout(3000),
-    })
-    if (response.ok) recordEmitUsage(body, { agencyId }, response.status, '/realtime/emit')
-    return response.ok
+    return await deliverEmit({ type: 'kiosk:update', agencyId, data }, { agencyId })
   } catch (error) {
     console.warn(`[Realtime] Failed to emit kiosk:update for agency ${agencyId}:`, error instanceof Error ? error.message : error)
     return false
@@ -333,15 +350,7 @@ export async function emitAgencyEvent(
   data: Record<string, unknown> = {}
 ): Promise<boolean> {
   try {
-    const body = JSON.stringify({ type, agencyId, data })
-    const response = await fetch(`${REALTIME_SERVICE_URL}/emit`, {
-      method: 'POST',
-      headers: emitHeaders(),
-      body,
-      signal: AbortSignal.timeout(3000),
-    })
-    if (response.ok) recordEmitUsage(body, { agencyId }, response.status, '/realtime/emit')
-    return response.ok
+    return await deliverEmit({ type, agencyId, data }, { agencyId })
   } catch (error) {
     console.warn(`[Realtime] Failed to emit ${type} for agency ${agencyId}:`, error instanceof Error ? error.message : error)
     return false
@@ -358,15 +367,7 @@ export async function emitStaffEvent(
   data: Record<string, unknown> = {}
 ): Promise<boolean> {
   try {
-    const body = JSON.stringify({ type, agencyId, data })
-    const response = await fetch(`${REALTIME_SERVICE_URL}/emit`, {
-      method: 'POST',
-      headers: emitHeaders(),
-      body,
-      signal: AbortSignal.timeout(3000),
-    })
-    if (response.ok) recordEmitUsage(body, { agencyId }, response.status, '/realtime/emit')
-    return response.ok
+    return await deliverEmit({ type, agencyId, data }, { agencyId })
   } catch (error) {
     console.warn(`[Realtime] Failed to emit ${type} for agency ${agencyId}:`, error instanceof Error ? error.message : error)
     return false
@@ -384,15 +385,7 @@ export async function emitCounterEvent(
   data: Record<string, unknown> = {}
 ): Promise<boolean> {
   try {
-    const body = JSON.stringify({ type, agencyId, data })
-    const response = await fetch(`${REALTIME_SERVICE_URL}/emit`, {
-      method: 'POST',
-      headers: emitHeaders(),
-      body,
-      signal: AbortSignal.timeout(3000),
-    })
-    if (response.ok) recordEmitUsage(body, { agencyId }, response.status, '/realtime/emit')
-    return response.ok
+    return await deliverEmit({ type, agencyId, data }, { agencyId })
   } catch (error) {
     console.warn(`[Realtime] Failed to emit ${type} for agency ${agencyId}:`, error instanceof Error ? error.message : error)
     return false
@@ -409,15 +402,7 @@ export async function emitDeviceEvent(
   data: Record<string, unknown> = {}
 ): Promise<boolean> {
   try {
-    const body = JSON.stringify({ type, userId, data })
-    const response = await fetch(`${REALTIME_SERVICE_URL}/emit`, {
-      method: 'POST',
-      headers: emitHeaders(),
-      body,
-      signal: AbortSignal.timeout(3000),
-    })
-    if (response.ok) recordEmitUsage(body, { userId }, response.status, '/realtime/emit')
-    return response.ok
+    return await deliverEmit({ type, userId, data }, { userId })
   } catch (error) {
     console.warn(`[Realtime] Failed to emit ${type} for user ${userId}:`, error instanceof Error ? error.message : error)
     return false
@@ -448,15 +433,7 @@ export async function emitPairingWaitEvent(
   },
 ): Promise<boolean> {
   try {
-    const body = JSON.stringify({ type: 'pairing-request', data })
-    const response = await fetch(`${REALTIME_SERVICE_URL}/emit`, {
-      method: 'POST',
-      headers: emitHeaders(),
-      body,
-      signal: AbortSignal.timeout(3000),
-    })
-    if (response.ok) recordEmitUsage(body, { agencyId: data.agencyId ?? null }, response.status, '/realtime/emit')
-    return response.ok
+    return await deliverEmit({ type: 'pairing-request', data }, { agencyId: data.agencyId ?? null })
   } catch (error) {
     console.warn(`[Realtime] Failed to emit pairing-request for device ${data.deviceId}:`, error instanceof Error ? error.message : error)
     return false
@@ -473,15 +450,7 @@ export async function emitAgencyDeviceEvent(
   data: Record<string, unknown> = {}
 ): Promise<boolean> {
   try {
-    const body = JSON.stringify({ type, agencyId, data })
-    const response = await fetch(`${REALTIME_SERVICE_URL}/emit`, {
-      method: 'POST',
-      headers: emitHeaders(),
-      body,
-      signal: AbortSignal.timeout(3000),
-    })
-    if (response.ok) recordEmitUsage(body, { agencyId }, response.status, '/realtime/emit')
-    return response.ok
+    return await deliverEmit({ type, agencyId, data }, { agencyId })
   } catch (error) {
     console.warn(`[Realtime] Failed to emit ${type} for agency ${agencyId}:`, error instanceof Error ? error.message : error)
     return false
@@ -497,15 +466,7 @@ export async function emitAdminEvent(
   data: Record<string, unknown> = {}
 ): Promise<boolean> {
   try {
-    const body = JSON.stringify({ type, data })
-    const response = await fetch(`${REALTIME_SERVICE_URL}/emit`, {
-      method: 'POST',
-      headers: emitHeaders(),
-      body,
-      signal: AbortSignal.timeout(3000),
-    })
-    if (response.ok) recordEmitUsage(body, {}, response.status, '/realtime/emit')
-    return response.ok
+    return await deliverEmit({ type, data }, {})
   } catch (error) {
     console.warn(`[Realtime] Failed to emit ${type}:`, error instanceof Error ? error.message : error)
     return false

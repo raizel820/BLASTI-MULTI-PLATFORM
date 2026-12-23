@@ -327,6 +327,14 @@ function _registerRoomHandlers(socket, authRef) {
 
   // Typing relay — authorization rides on the ROOM (join was membership-checked).
   socket.on('chat:typing', (payload) => {
+    // 0.7.19 — per-socket typing budget (parity with the cloud): the client
+    // throttle is an optimization, not a boundary — drop floods silently.
+    const nowTs = Date.now()
+    if (!socket._typingWindow || nowTs - socket._typingWindow.start > 5000) {
+      socket._typingWindow = { start: nowTs, count: 0 }
+    }
+    socket._typingWindow.count += 1
+    if (socket._typingWindow.count > 8) return
     const conversationId = payload && typeof payload === 'object' ? String(payload.conversationId || '') : ''
     if (!conversationId) return
     if (!socket._chatConversations || !socket._chatConversations.has(conversationId)) return

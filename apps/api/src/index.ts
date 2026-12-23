@@ -187,6 +187,11 @@ import { startCounterControlSweeper, stopCounterControlSweeper } from './workers
 import { chatRoutes } from './routes/chat'
 import { setChatIo, chatPresenceAdd, chatPresenceRemove, emitChatPresence } from './lib/chat-realtime'
 import { startChatRetentionWorker, stopChatRetentionWorker } from './workers/chat-retention-worker'
+// 0.7.19 — in-process emit fast path (no loopback HTTP per event) + ETA
+// overtime heartbeat that was defined but never registered (ETAs froze while
+// idle).
+import { registerInProcessEventBroadcast } from './lib/realtime-emit'
+import { registerOvertimeTick } from './lib/eta-broadcaster'
 
 // ─── Configuration ──────────────────────────────────────────────────────────
 
@@ -682,6 +687,13 @@ const PUBLIC_CACHE_ROUTES: Array<{ path: string; ttlMs: number; tags: string[] }
   // conditional-GET layer (304s) instead of the anonymous public cache.
   { path: '/api/app-versions/public/active', ttlMs: 60_000, tags: ['app-versions'] }, // landing download buttons
   { path: '/api/payment-settings', ttlMs: 60_000, tags: ['payment-settings'] },// checkout config
+  // 0.7.19 — TV display boards poll this every 5 s (one URL variant per
+  // agency) and the handler runs ~6 DB round-trips. A 2 s TTL + eager tag
+  // invalidation on every queue/reservation mutation keeps boards fresh while
+  // 20 TVs cost ONE computation per 2 s instead of 20×6 queries each 5 s.
+  // Device-token callers carry no session cookie → they share the cache;
+  // session-authed callers bypass it entirely (fresh data always).
+  { path: '/api/agency-devices/public/queue-status', ttlMs: 2_000, tags: ['stats', 'agencies'] },
 ]
 for (const route of PUBLIC_CACHE_ROUTES) {
   app.use(route.path, publicCacheMiddleware({ ttlMs: route.ttlMs, tags: route.tags }))
@@ -1539,6 +1551,13 @@ startSyncNotifyTimer()
 // 0.7.17 — chat realtime bridge + cloud-copy retention worker
 setChatIo(io)
 startChatRetentionWorker()
+// 0.7.19 — deliver every realtime-emit.ts event synchronously in-process
+// (same broadcastEvent room routing / token stripping) instead of a loopback
+// HTTP POST per event; HTTP /emit stays for out-of-process callers.
+registerInProcessEventBroadcast(broadcastEvent)
+// 0.7.19 — ETA Engine v2.0 §6.2: the 60 s overtime heartbeat existed but was
+// never invoked — pushed ETAs froze while a queue was idle (no mutations).
+registerOvertimeTick()
 setInterval(() => {
   pruneSyncChanges(14).catch(() => {})
   // 0.6.127 — bounded retention for DataUsageEvent: one row per API request
@@ -1659,7 +1678,22 @@ io.on('connection', async (socket) => {
   // Typing relay — authorization rides on the ROOM: a socket can only be in
   // conversation:<id> if join:conversation verified its membership, so the
   // relay needs no extra DB round-trip. Clients throttle to ~2s per burst.
+  // 0.7.19 — SERVER-side per-socket budget too: the client throttle is an
+  // optimization, not a boundary. A rogue/authored client could otherwise
+  // flood conversation rooms with typing events (fan-out amplification:
+  // every event is re-broadcast to N-1 members). 8 events / 5 s per socket
+  // is far above the real client's cadence (1 / 2 s) — excess is dropped
+  // silently, no disconnect, no behavior change for legitimate clients.
   socket.on('chat:typing', (payload: { conversationId?: string; name?: string } | undefined) => {
+    const nowTs = Date.now()
+    const typingWindow = ((socket as any)._typingWindow ?? { start: nowTs, count: 0 }) as { start: number; count: number }
+    if (nowTs - typingWindow.start > 5000) {
+      typingWindow.start = nowTs
+      typingWindow.count = 0
+    }
+    typingWindow.count += 1
+    ;(socket as any)._typingWindow = typingWindow
+    if (typingWindow.count > 8) return
     const conversationId = payload && typeof payload === 'object' ? String(payload.conversationId ?? '') : ''
     if (!conversationId) return
     const joined = (socket as any)._chatConversations as Set<string> | undefined

@@ -136,3 +136,52 @@ export function usePublicAppVersions() {
 
   return { versions, loaded, getVersion, hasAny, download };
 }
+
+// ─── Download Engine status (0.7.20) ────────────────────────────────────────
+//
+// ONE tiny call to GET /api/app-versions/download-status (public, 5 s cache)
+// so the landing section can tell the visitor how downloads are currently
+// being served. When the fair-share governor is active (several users
+// downloading at once) the section shows a short honest hint instead of
+// leaving the visitor wondering why the transfer crawls. Failures are
+// swallowed — the hint is purely additive, never a blocker for downloads.
+
+export interface DownloadEngineStatus {
+  mode: 'quiet' | 'governed' | 'off' | string;
+  activeSessions: number;
+  activeStreams: number;
+  serverPressure: boolean;
+  totalMbps: number;
+}
+
+export function useDownloadEngineStatus() {
+  const [status, setStatus] = useState<DownloadEngineStatus | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await apiFetch('/api/app-versions/download-status');
+        if (!cancelled && res.ok) {
+          const data = await res.json();
+          if (data?.success) {
+            setStatus({
+              mode: data.mode ?? 'quiet',
+              activeSessions: Number(data.activeSessions ?? 0),
+              activeStreams: Number(data.activeStreams ?? 0),
+              serverPressure: !!data.serverPressure,
+              totalMbps: Number(data.totalMbps ?? 0),
+            });
+          }
+        }
+      } catch {
+        // hint is additive — never surface an error for it
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return status;
+}

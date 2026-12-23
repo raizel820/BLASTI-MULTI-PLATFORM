@@ -944,34 +944,48 @@ app.post('/conversations/:id/read', async (c) => {
     if (!parsed.success) return c.json({ success: false, error: 'Invalid read payload' }, 400)
 
     const now = new Date()
-    let readMessageIds: string[] = []
+    // 0.7.19 — single-SQL read path: the receipt rows are filtered through the
+    // message RELATION directly instead of materialising every message id in
+    // the conversation first (the old findMany was unbounded — a 5k-message
+    // thread paid a 5k-row read + a 5k-element IN() update on every open).
+    let cursorCreatedAt: Date | undefined
     if (parsed.data.messageId) {
       const cursor = await db.chatMessage.findFirst({
         where: { id: parsed.data.messageId, conversationId: conversation.id },
         select: { createdAt: true },
       })
       if (!cursor) return c.json({ success: false, error: 'Unknown message' }, 400)
-      const unread = await db.chatMessage.findMany({
-        where: { conversationId: conversation.id, createdAt: { lte: cursor.createdAt }, deletedAt: null },
-        select: { id: true },
-      })
-      readMessageIds = unread.map((m) => m.id)
-    } else {
-      const unread = await db.chatMessage.findMany({
-        where: { conversationId: conversation.id, deletedAt: null },
-        select: { id: true },
-      })
-      readMessageIds = unread.map((m) => m.id)
+      cursorCreatedAt = cursor.createdAt
     }
-
+    const receiptWhere = {
+      userId: user.id,
+      readAt: null,
+      message: {
+        conversationId: conversation.id,
+        deletedAt: null,
+        ...(cursorCreatedAt ? { createdAt: { lte: cursorCreatedAt } } : {}),
+      },
+    }
     const res = await db.chatReceipt.updateMany({
-      where: { messageId: { in: readMessageIds }, userId: user.id, readAt: null },
+      where: receiptWhere,
       data: { readAt: now, ...(process.env.CHAT_SKIP_DELIVER_ON_READ ? {} : { deliveredAt: now }) },
     })
     await db.chatMember.updateMany({
       where: { conversationId: conversation.id, userId: user.id },
       data: { lastReadAt: now },
     })
+    // Broadcast ids are CAPPED to the newest unread window — the payload rides
+    // the socket to every member, so it must stay small. Receipts beyond the
+    // cap are already persisted server-side and surface on the next history
+    // load / list refresh (myLastReadAt).
+    const readMessageIds = (
+      await db.chatMessage.findMany({
+        where: receiptWhere.message,
+        select: { id: true },
+        orderBy: { createdAt: 'desc' },
+        take: 300,
+      })
+    ).map((m) => m.id).reverse()
     if (res.count > 0 || readMessageIds.length > 0) {
       emitChatReceipt(agencyId, conversation.id, {
         userId: user.id,

@@ -2750,7 +2750,13 @@ ipcMain.handle('updates:download', async (_e, payload) => {
       }
     };
     try {
-      const received = await downloadUpdateFile(resolved, dest, emit);
+      // DOWNLOAD ENGINE (0.7.20) — ONE server-side session id for the whole
+      // installer download (3 parallel Range parts or the single-stream
+      // fallback) so the cloud fair-share governor counts THIS download as
+      // ONE user, not three parallel ones.
+      const sessionHeaders = { 'X-Blasti-Dl-Session': `win-${Date.now().toString(36)}-${cryptoRandomId()}` };
+      updateLog('DOWNLOAD', 'download session started', { sessionId: sessionHeaders['X-Blasti-Dl-Session'] });
+      const received = await downloadUpdateFile(resolved, dest, emit, { sessionHeaders });
       lastDownloadedInstaller = dest;
       updateLog('DOWNLOAD', 'installer fully downloaded', {
         version,
@@ -2886,6 +2892,42 @@ function updateFetch(url, init) {
   return fetch(url, init);
 }
 
+// DOWNLOAD ENGINE (0.7.20) — server-busy-aware fetch wrapper.
+// The fair-share governor answers 429 + Retry-After ONLY beyond the overload
+// ceiling (flash-crowd guard, ~256 streams). Every update transport (parallel
+// Range parts, single stream, delta hops) now flows through this wrapper:
+// it honors the hint, waits, retries up to 3 times, and never fights the
+// governor with an immediate hammer-loop (which would degrade every other
+// user's download too).
+async function updateFetchWithBusyRetry(url, init, logCtx) {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const res = await updateFetch(url, init);
+    if (res.status !== 429) return res;
+    try { await res.body?.cancel(); } catch { /* drained or gone */ }
+    const retryAfter = Math.min(15, Math.max(1, Number(res.headers.get('retry-after') || 4)));
+    if (attempt < 3) {
+      const waitMs = retryAfter * 1000 + Math.floor(Math.random() * 500);
+      console.warn(`[BLASTI Desktop] download server busy (429) — waiting ${waitMs}ms (${logCtx || ''})`);
+      updateLog('DOWNLOAD', 'download-server-busy — honoring retry-after', { logCtx: logCtx || '', retryAfter, attempt });
+      await new Promise((r) => setTimeout(r, waitMs));
+    }
+  }
+  // Last response seen was 429 — return it; the caller's normal error path
+  // handles it (http-429) exactly like any other HTTP failure.
+  return new Response('download-server-busy', { status: 429, headers: { 'retry-after': '5' } });
+}
+
+// DOWNLOAD ENGINE (0.7.20) — collision-free session token without a crypto
+// import dance: timestamp + 96 bits of OS randomness, base36'd for headers.
+function cryptoRandomId() {
+  try {
+    const buf = require('crypto').randomBytes(12);
+    return buf.toString('base64').replace(/[^a-zA-Z0-9]/g, '').slice(0, 16);
+  } catch {
+    return Math.random().toString(36).slice(2, 12);
+  }
+}
+
 function semverGreaterThan(a, b) {
   const pa = String(a || '').split('.').map((n) => parseInt(n, 10) || 0);
   const pb = String(b || '').split('.').map((n) => parseInt(n, 10) || 0);
@@ -2900,10 +2942,15 @@ async function downloadUpdateFile(url, dest, emit, opts, knownSize) {
   // Per-caller parallelism profile (0.6.65) — installers keep the proven
   // 8 MB / 3-part defaults; delta hop patches pass a much lower threshold so
   // small patches also download over several concurrent streams.
+  // DOWNLOAD ENGINE (0.7.20) — opts.sessionHeaders (X-Blasti-Dl-Session)
+  // rides EVERY part request so the server's fair-share governor counts the
+  // parallel parts of THIS download as ONE session (the server refuses to
+  // let parallelism buy more than the client's fair share).
   const o = opts || {};
   const parallelMinBytes = Number(o.parallelMinBytes) || UPDATE_PARALLEL_MIN_BYTES;
   const maxParts = Math.max(UPDATE_PARTS, Number(o.maxParts) || UPDATE_PARTS);
   const minPartBytes = Math.max(64 * 1024, Number(o.minPartBytes) || UPDATE_MIN_PART_BYTES);
+  const sessionHeaders = (o.sessionHeaders && typeof o.sessionHeaders === 'object') ? o.sessionHeaders : {};
 
   const fallbackToSingleStream = (err) => {
     console.warn('[BLASTI Desktop] parallel download failed — falling back to single stream:', err && err.message);
@@ -2913,13 +2960,13 @@ async function downloadUpdateFile(url, dest, emit, opts, knownSize) {
     // hard failure). Reset to a clean slate; a 2-3 MB patch re-pulls in a
     // blink compared to the old total-failure → 155 MB installer fallback.
     try { fs.unlinkSync(dest); } catch { /* gone */ }
-    return downloadSingleStream(url, dest, emit);
+    return downloadSingleStream(url, dest, emit, sessionHeaders);
   };
 
   const tryParallel = async (total) => {
     const parts = Math.max(1, Math.min(maxParts, Math.ceil(total / minPartBytes)));
     if (parts <= 1) return null;
-    return downloadParallelRanges(url, dest, total, emit, parts);
+    return downloadParallelRanges(url, dest, total, emit, parts, sessionHeaders);
   };
 
   // SPEED ROUND 2 (0.6.78) — KNOWN SIZE → SKIP THE PROBE ENTIRELY. Every
@@ -2967,10 +3014,10 @@ async function downloadUpdateFile(url, dest, emit, opts, knownSize) {
     }
   }
 
-  return downloadSingleStream(url, dest, emit);
+  return downloadSingleStream(url, dest, emit, sessionHeaders);
 }
 
-async function downloadParallelRanges(url, dest, total, emit, parts = UPDATE_PARTS) {
+async function downloadParallelRanges(url, dest, total, emit, parts = UPDATE_PARTS, sessionHeaders = {}) {
   const partList = [];
   const boundaries = [];
   for (let i = 0; i <= parts; i++) boundaries.push(Math.round((total * i) / parts));
@@ -2994,10 +3041,13 @@ async function downloadParallelRanges(url, dest, total, emit, parts = UPDATE_PAR
     let lastErr = null;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const res = await updateFetch(url, {
-          headers: { Range: `bytes=${part.start}-${part.end}` },
+        // 0.7.20 — session header rides every Range part (one governor
+        // session per download) + busy-retry wrapper handles a 429 storm
+        // politely instead of scrapping the whole parallel attempt.
+        const res = await updateFetchWithBusyRetry(url, {
+          headers: { Range: `bytes=${part.start}-${part.end}`, ...sessionHeaders },
           redirect: 'follow',
-        });
+        }, `part ${part.start}-${part.end}`);
         if (res.status !== 206) {
           // 0.6.56 — cancel the undrained body so the socket is released
           // before the retry path opens new ranges.
@@ -3048,13 +3098,13 @@ async function downloadParallelRanges(url, dest, total, emit, parts = UPDATE_PAR
   return total;
 }
 
-async function downloadSingleStream(url, dest, emit) {
+async function downloadSingleStream(url, dest, emit, sessionHeaders = {}) {
   // Resume: keep an existing partial file and continue from its length.
   let have = 0;
   try { have = fs.statSync(dest).size; } catch { /* fresh download */ }
-  const res = await updateFetch(url, have > 0
-    ? { headers: { Range: `bytes=${have}-` }, redirect: 'follow' }
-    : { redirect: 'follow' });
+  const res = await updateFetchWithBusyRetry(url, have > 0
+    ? { headers: { Range: `bytes=${have}-`, ...sessionHeaders }, redirect: 'follow' }
+    : { headers: { ...sessionHeaders }, redirect: 'follow' }, 'single-stream');
   if (!res.ok) throw new Error(`http-${res.status}`);
   const resumed = res.status === 206;
   if (!resumed && have > 0) { try { fs.unlinkSync(dest); } catch { /* gone */ } have = 0; }
@@ -3794,6 +3844,13 @@ ipcMain.handle('updates:install-delta', async (_e, payload) => {
       sendStage(Math.round((Math.min(got, totalBytes) / totalBytes) * 90), 'download');
     };
     sendStage(0, 'download');
+    // DOWNLOAD ENGINE (0.7.20) — the WHOLE delta chain downloads under ONE
+    // governor session: every hop's parallel Range parts ride the same
+    // X-Blasti-Dl-Session header, so the cloud counts this update as one
+    // user regardless of hop count × part count (weight 1.5 — delta hops
+    // get priority over plain installers and never starve behind one).
+    const deltaSessionHeaders = { 'X-Blasti-Dl-Session': `delta-${Date.now().toString(36)}-${cryptoRandomId()}` };
+    updateLog('DELTA', 'delta chain download session started', { sessionId: deltaSessionHeaders['X-Blasti-Dl-Session'] });
     const hopResults = await Promise.all(hops.map(async (hop, i) => {
       const url = resolveUpdateUrl(hop.url);
       if (!url) {
@@ -3808,7 +3865,7 @@ ipcMain.handle('updates:install-delta', async (_e, payload) => {
         const size = await downloadUpdateFile(url, dest, (received, total) => {
           perHopReceived[i] = Math.min(received, total);
           emitAggregate();
-        }, DELTA_DOWNLOAD_OPTS, hop.size);
+        }, { ...DELTA_DOWNLOAD_OPTS, sessionHeaders: deltaSessionHeaders }, hop.size);
         const dl = await verifyDownloadedInstaller(dest, hop.sha256, size);
         if (!dl.ok) {
           try { fs.unlinkSync(dest); } catch { /* keep */ }

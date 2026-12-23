@@ -57,12 +57,32 @@ public class BlastiUpdateInstaller extends Plugin {
     /** DownloadManager id of the running/last update APK download. */
     private volatile long lastUpdateDownloadId = 0;
 
+    /**
+     * DOWNLOAD ENGINE (0.7.20) — governor session of the RUNNING delta/full
+     * download. One session id per update operation: the cloud fair-share
+     * engine keys its bandwidth shares on (client IP, X-Blasti-Dl-Session),
+     * so the parallel Range parts and multi-hop fetches of THIS update count
+     * as ONE user instead of N racing connections.
+     */
+    private volatile String activeDeltaSession = "";
+
     /** Prefs file holding the pending-install ladder state (SHARED with BlastiNativeStatus diagnostics/cleanup — do not rename). */
     private static final String UPDATE_PREFS = "blasti-update";
     /** Absolute path of the APK waiting for its post-settings resume launch. */
     private static final String KEY_PENDING_APK = "pendingInstallApkPath";
     /** How many times the gate has opened the settings screen for this APK. */
     private static final String KEY_SETTINGS_OPENS = "installSettingsOpens";
+    /**
+     * 0.7.21 — INTEGRITY GATE state: the sha256 (+ size) the /check manifest
+     * published for the target APK. Persisted by downloadUpdate (DownloadManager
+     * path) and installDeltaUpdate (rebuilt-APK path) and re-verified by
+     * installUpdate / handleOnResume BEFORE any installer intent fires, so a
+     * corrupted or truncated download fails FAST with a clear reason instead of
+     * reaching the system package installer and dying with an opaque
+     * "App not installed" (the signature check still backstops this).
+     */
+    private static final String KEY_PENDING_APK_SHA = "pendingInstallApkSha256";
+    private static final String KEY_PENDING_APK_SIZE = "pendingInstallApkSize";
 
     // ─── Update-install permission ladder state (0.6.17 install-loop fix) ────
     // Field report (Xiaomi / Android 16): after the proactive gate opens the
@@ -119,8 +139,42 @@ public class BlastiUpdateInstaller extends Plugin {
 
     private void clearPendingInstallState() {
         try {
-            updatePrefs().edit().remove(KEY_PENDING_APK).remove(KEY_SETTINGS_OPENS).apply();
+            updatePrefs().edit()
+                .remove(KEY_PENDING_APK)
+                .remove(KEY_SETTINGS_OPENS)
+                .remove(KEY_PENDING_APK_SHA)
+                .remove(KEY_PENDING_APK_SIZE)
+                .apply();
         } catch (Throwable ignored) { }
+    }
+
+    /**
+     * 0.7.21 — verify a staged APK against the integrity metadata the cloud
+     * published. Best-effort BY DESIGN: absent/short metadata (an older server
+     * or a legacy web layer) never blocks an install, but metadata that EXISTS
+     * and MISMATCHES is a hard, self-cleaning failure — the staged file is
+     * deleted and the caller reports integrity-failed. Returns the failure
+     * word ("" = verified / nothing to check).
+     */
+    private String stagedApkIntegrityFailure(java.io.File apk, String expectSha, long expectSize) {
+        try {
+            if (expectSha == null) expectSha = "";
+            expectSha = expectSha.trim();
+            boolean hasSha = expectSha.length() >= 16;
+            boolean hasSize = expectSize > 0;
+            if (!hasSha && !hasSize) return "";
+            if (hasSize && apk.length() != expectSize) {
+                return "integrity-size-mismatch (staged " + apk.length() + "B, manifest " + expectSize + "B)";
+            }
+            if (hasSha && !sha256Matches(apk, expectSha)) {
+                return "integrity-sha256-mismatch";
+            }
+            return "";
+        } catch (Throwable t) {
+            // A verification crash must never brick the update path — fall
+            // through to the installer (the OS signature check still applies).
+            return "";
+        }
     }
 
     /**
@@ -137,10 +191,24 @@ public class BlastiUpdateInstaller extends Plugin {
     protected void handleOnResume() {
         super.handleOnResume();
         try {
-            SharedPreferences prefs = updatePrefs();
-            String pending = prefs.getString(KEY_PENDING_APK, null);
+            SharedPreferences resumePrefs = updatePrefs();
+            String pending = resumePrefs.getString(KEY_PENDING_APK, null);
             if (pending == null || pending.isEmpty()) return;
-            if (!new java.io.File(pending).exists()) {
+            java.io.File pendingApk = new java.io.File(pending);
+            if (!pendingApk.exists()) {
+                clearPendingInstallState();
+                return;
+            }
+            // 0.7.21 — the resume auto-launch respects the SAME integrity gate
+            // as installUpdate: metadata that exists and mismatches deletes the
+            // staged file and drops the pending state (the user re-downloads
+            // from the dialog instead of bouncing into a doomed installer).
+            String resumeFail = stagedApkIntegrityFailure(pendingApk,
+                resumePrefs.getString(KEY_PENDING_APK_SHA, null),
+                resumePrefs.getLong(KEY_PENDING_APK_SIZE, 0));
+            if (!resumeFail.isEmpty()) {
+                Log.w(TAG, "[delta] resume staged apk FAILED integrity (" + resumeFail + ") — discarded");
+                try { pendingApk.delete(); } catch (Throwable ignored) { }
                 clearPendingInstallState();
                 return;
             }
@@ -202,6 +270,29 @@ public class BlastiUpdateInstaller extends Plugin {
             req.setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             req.setDestinationInExternalFilesDir(getContext(),
                 android.os.Environment.DIRECTORY_DOWNLOADS, UPDATE_APK_NAME);
+            // 0.7.21 — remember the /check manifest's integrity metadata so
+            // installUpdate (and the resume auto-launch) can verify the staged
+            // APK BEFORE the installer intent fires. Best-effort: absent
+            // metadata keeps today's behaviour (OS signature check backstops).
+            try {
+                String manifestSha = call.getString("fileHash");
+                long manifestSize = call.getData() == null ? 0 : call.getData().optLong("fileSize", 0);
+                android.content.SharedPreferences eprefs = updatePrefs();
+                if (manifestSha != null && manifestSha.trim().length() >= 16) {
+                    eprefs.edit().putString(KEY_PENDING_APK_SHA, manifestSha.trim()).apply();
+                }
+                if (manifestSize > 0) {
+                    eprefs.edit().putLong(KEY_PENDING_APK_SIZE, manifestSize).apply();
+                }
+            } catch (Throwable ignored) { }
+            // DOWNLOAD ENGINE (0.7.20) — the full-APK download joins ONE
+            // governor session so the cloud counts it as one user (same
+            // policy as the patch path and the desktop updater).
+            try {
+                String dlSession = "apk-" + Long.toString(System.currentTimeMillis(), 36)
+                    + "-" + Integer.toHexString(new java.security.SecureRandom().nextInt());
+                req.addRequestHeader("X-Blasti-Dl-Session", dlSession);
+            } catch (Throwable ignored) { }
             long id = dm.enqueue(req);
             lastUpdateDownloadId = id;
             JSObject result = new JSObject();
@@ -345,6 +436,33 @@ public class BlastiUpdateInstaller extends Plugin {
                 call.reject("apk-not-found");
                 return;
             }
+
+            // ── 0.7.21 INTEGRITY GATE (BEFORE the permission ladder) ──────────
+            // The staged APK is verified against the sha256 (+ size) the /check
+            // manifest published — from the caller's arguments when the web
+            // layer passes them, else from what downloadUpdate/installDeltaUpdate
+            // persisted. A corrupted/truncated download is deleted + reported as
+            // integrity-failed INSTEAD of reaching the system installer, where it
+            // used to die as an opaque "App not installed". Absent metadata (old
+            // server / legacy caller) keeps today's behaviour — the package
+            // manager's signature check remains the hard backstop.
+            String gateSha = call.getString("fileHash");
+            long gateSize = call.getData() == null ? 0 : call.getData().optLong("fileSize", 0);
+            SharedPreferences gatePrefs = updatePrefs();
+            if (gateSha == null || gateSha.trim().length() < 16) {
+                gateSha = gatePrefs.getString(KEY_PENDING_APK_SHA, null);
+            }
+            if (gateSize <= 0) {
+                gateSize = gatePrefs.getLong(KEY_PENDING_APK_SIZE, 0);
+            }
+            String integrityFail = stagedApkIntegrityFailure(apk, gateSha, gateSize);
+            if (!integrityFail.isEmpty()) {
+                Log.w(TAG, "[update] staged apk FAILED integrity (" + integrityFail + ") — deleted, re-download required");
+                try { apk.delete(); } catch (Throwable ignored) { }
+                clearPendingInstallState();
+                call.reject("integrity-failed", integrityFail);
+                return;
+            }
             android.net.Uri apkUri = androidx.core.content.FileProvider.getUriForFile(
                 getContext(), getContext().getPackageName() + ".fileprovider", apk);
 
@@ -447,6 +565,11 @@ public class BlastiUpdateInstaller extends Plugin {
             call.reject("no-deltas");
             return;
         }
+        // DOWNLOAD ENGINE (0.7.20) — one governor session for this whole
+        // update operation (patch fetches ride it; see downloadPatchOptimized).
+        final String dlSession = "apk-" + Long.toString(System.currentTimeMillis(), 36)
+            + "-" + Integer.toHexString(new java.security.SecureRandom().nextInt());
+        activeDeltaSession = dlSession;
         try {
             String baseApkPath = getContext().getApplicationInfo() != null
                 ? getContext().getApplicationInfo().sourceDir : null;
@@ -463,42 +586,99 @@ public class BlastiUpdateInstaller extends Plugin {
 
             java.io.File cacheDir = new java.io.File(getContext().getCacheDir(), "delta-updates");
             if (!cacheDir.exists()) cacheDir.mkdirs();
-            java.io.File current = baseApk;
             int hopCount = deltas.length();
-            for (int i = 0; i < hopCount; i++) {
-                org.json.JSONObject hop = deltas.getJSONObject(i);
-                String url = hop.optString("url", "");
-                String sha256 = hop.optString("sha256", "");
-                String fromV = hop.optString("fromVersion", "");
-                String toV = hop.optString("toVersion", "");
-                if (url.isEmpty()) { call.reject("delta-download-failed", "hop " + i + ": missing url"); return; }
 
-                // 1) Download the patch (no DownloadManager — patches are small).
-                java.io.File patch = new java.io.File(cacheDir, "hop-" + i + "-" + System.currentTimeMillis() + ".patch");
+            // ── 1) FETCH phase — patches of ALL hops, parallel (0.7.20) ──────
+            // The old loop downloaded hop i, applied it, THEN downloaded hop
+            // i+1: total time = Σ(hop) with every hop re-entering TCP
+            // slow-start on its own single connection — the exact "delta
+            // updates are far slower than the full APK" field complaint.
+            // Patches are byte-independent until applied, so every patch now
+            // fetches CONCURRENTLY (bounded pool of 4) through the parallel
+            // ranged downloader; apply order below is unchanged and every
+            // patch is still sha-verified before it touches anything.
+            java.io.File[] patches = new java.io.File[hopCount];
+            if (hopCount == 1) {
+                org.json.JSONObject hop = deltas.getJSONObject(0);
+                String url = hop.optString("url", "");
+                if (url.isEmpty()) { call.reject("delta-download-failed", "hop 0: missing url"); return; }
+                java.io.File patch = new java.io.File(cacheDir, "hop-0-" + System.currentTimeMillis() + ".patch");
                 try {
                     downloadToFile(url, patch);
                 } catch (Throwable t) {
-                    Log.w(TAG, "[delta] hop " + i + " download failed", t);
-                    call.reject("delta-download-failed", "hop " + i + ": " + t.getMessage());
+                    Log.w(TAG, "[delta] hop 0 download failed", t);
+                    call.reject("delta-download-failed", "hop 0: " + t.getMessage());
                     return;
                 }
-                if (!sha256.isEmpty() && !sha256Matches(patch, sha256)) {
-                    patch.delete();
+                patches[0] = patch;
+            } else {
+                java.util.concurrent.ExecutorService fetchPool =
+                    java.util.concurrent.Executors.newFixedThreadPool(Math.min(4, hopCount));
+                java.util.concurrent.atomic.AtomicReference<Throwable> firstFailure =
+                    new java.util.concurrent.atomic.AtomicReference<>(null);
+                java.util.List<java.util.concurrent.Future<?>> fetches = new java.util.ArrayList<>();
+                for (int i = 0; i < hopCount; i++) {
+                    final int idx = i;
+                    final java.io.File patch = new java.io.File(cacheDir, "hop-" + i + "-" + System.currentTimeMillis() + ".patch");
+                    fetches.add(fetchPool.submit(() -> {
+                        try {
+                            org.json.JSONObject hop = deltas.getJSONObject(idx);
+                            String url = hop.optString("url", "");
+                            if (url.isEmpty()) throw new Exception("hop " + idx + ": missing url");
+                            downloadToFile(url, patch);
+                            patches[idx] = patch;
+                        } catch (Throwable t) {
+                            firstFailure.compareAndSet(null, t);
+                        }
+                    }));
+                }
+                for (java.util.concurrent.Future<?> f : fetches) {
+                    try {
+                        f.get(180, java.util.concurrent.TimeUnit.SECONDS);
+                    } catch (java.util.concurrent.TimeoutException te) {
+                        firstFailure.compareAndSet(null, te);
+                    } catch (java.util.concurrent.ExecutionException ee) {
+                        firstFailure.compareAndSet(null, ee.getCause() != null ? ee.getCause() : ee);
+                    }
+                }
+                fetchPool.shutdownNow();
+                Throwable fetchFail = firstFailure.get();
+                if (fetchFail != null) {
+                    for (java.io.File p : patches) { if (p != null) { try { p.delete(); } catch (Throwable ignored) { } } }
+                    Log.w(TAG, "[delta] parallel hop fetch failed", fetchFail);
+                    call.reject("delta-download-failed", String.valueOf(fetchFail.getMessage()));
+                    return;
+                }
+            }
+
+            // ── 2) APPLY phase — sequential, semantics + messages unchanged ──
+            java.io.File current = baseApk;
+            for (int i = 0; i < hopCount; i++) {
+                org.json.JSONObject hop = deltas.getJSONObject(i);
+                String sha256 = hop.optString("sha256", "");
+                String fromV = hop.optString("fromVersion", "");
+                String toV = hop.optString("toVersion", "");
+                if (patches[i] == null || !patches[i].exists()) {
+                    call.reject("delta-download-failed", "hop " + i + ": patch missing after fetch");
+                    return;
+                }
+                if (!sha256.isEmpty() && !sha256Matches(patches[i], sha256)) {
+                    patches[i].delete();
                     call.reject("delta-verify-failed", "hop " + i + " (" + fromV + "→" + toV + "): patch sha256 mismatch");
                     return;
                 }
 
-                // 2) Apply the patch onto the CURRENT apk file.
+                // Apply the patch onto the CURRENT apk file.
                 java.io.File out = new java.io.File(cacheDir, "apk-" + (i + 1) + "-" + System.currentTimeMillis() + ".apk");
                 try {
-                    applyBinaryDelta(current, patch, out);
+                    applyBinaryDelta(current, patches[i], out);
                 } catch (Throwable t) {
                     Log.w(TAG, "[delta] hop " + i + " apply failed", t);
-                    patch.delete();
+                    patches[i].delete();
                     call.reject("delta-apply-failed", "hop " + i + " (" + fromV + "→" + toV + "): " + t.getMessage());
                     return;
                 }
-                patch.delete();
+                patches[i].delete();
                 if (i > 0 && current != baseApk) current.delete();
                 current = out;
                 Log.i(TAG, "[delta] hop " + i + " applied (" + fromV + "→" + toV + ") → " + out.length() + " bytes");
@@ -526,6 +706,17 @@ public class BlastiUpdateInstaller extends Plugin {
             outStream.close();
             if (current != baseApk) current.delete();
             try { clearPendingInstallState(); } catch (Throwable ignored) { }
+            // 0.7.21 — persist the rebuilt APK's integrity metadata so the
+            // installUpdate call (and the resume auto-launch) re-verifies the
+            // STAGED copy before the installer intent fires. finalSha256 was
+            // already enforced above when present; the staged size always is.
+            try {
+                android.content.SharedPreferences dprefs = updatePrefs();
+                if (finalSha256 != null && finalSha256.trim().length() >= 16) {
+                    dprefs.edit().putString(KEY_PENDING_APK_SHA, finalSha256.trim()).apply();
+                }
+                dprefs.edit().putLong(KEY_PENDING_APK_SIZE, staged.length()).apply();
+            } catch (Throwable ignored) { }
 
             JSObject result = new JSObject();
             result.put("ok", true);
@@ -535,6 +726,8 @@ public class BlastiUpdateInstaller extends Plugin {
         } catch (Throwable t) {
             Log.w(TAG, "installDeltaUpdate failed", t);
             call.reject("delta-apply-failed", t.getMessage());
+        } finally {
+            activeDeltaSession = "";
         }
     }
 
@@ -547,10 +740,15 @@ public class BlastiUpdateInstaller extends Plugin {
         // (3 attempts, linear backoff) with a 20 s connect timeout; only the
         // LAST attempt's exception propagates (the web layer then falls back
         // to the full APK).
+        // DOWNLOAD ENGINE (0.7.20) — every attempt now goes through the
+        // PARALLEL RANGED downloader first (probe once, then 4 concurrent
+        // Range streams + per-part inline error surface); the proven single
+        // stream stays as the fallback (server without Range support, or a
+        // parallel path that failed).
         Throwable last = null;
         for (int attempt = 1; attempt <= 3; attempt++) {
             try {
-                downloadToFileOnce(url, dest, attempt > 1);
+                downloadPatchOptimized(url, dest, attempt > 1);
                 return;
             } catch (Throwable t) {
                 last = t;
@@ -563,18 +761,179 @@ public class BlastiUpdateInstaller extends Plugin {
         throw new Exception(last != null ? last.getMessage() : "download failed after 3 attempts", last);
     }
 
-    private void downloadToFileOnce(String url, java.io.File dest, boolean isRetry) throws Exception {
+    // ─── DOWNLOAD ENGINE (0.7.20) — parallel ranged patch downloader ─────────
+    // The single-connection path was the root cause of "delta patches crawl
+    // while the full APK eats the line": one HttpURLConnection stream pays
+    // the full RTT × windows ramp per patch. Now: one cheap ranged probe
+    // (bytes=0-0 → 206 + total size), the file is split into ≤4 parts, every
+    // part downloads CONCURRENTLY with its own Range request into its own
+    // .part file (no shared-writer races), parts are merged in order and the
+    // final byte length is verified before the single-stream fallback would
+    // ever be considered.
+
+    /** Files smaller than this gain nothing from 4 connections. */
+    private static final long PATCH_PARALLEL_MIN_BYTES = 512 * 1024L;
+    private static final int PATCH_MAX_PARTS = 4;
+    private static final long PATCH_MIN_PART_BYTES = 128 * 1024L;
+
+    private void downloadPatchOptimized(String url, java.io.File dest, boolean isRetry) throws Exception {
+        try {
+            long total = probeDownloadSize(url);
+            if (total >= PATCH_PARALLEL_MIN_BYTES) {
+                downloadPatchParallelParts(url, dest, total);
+                if (dest.length() == total) return; // verified by merge already
+                throw new Exception("parallel-size-mismatch " + dest.length() + "/" + total);
+            }
+            // Small patch or server without Range support → proven single path.
+        } catch (Throwable t) {
+            // Parallel path failed (network, server quirk) — fall back to the
+            // single stream that served every release before 0.7.20. Clean the
+            // partial artifacts first so the fallback starts fresh.
+            Log.w(TAG, "[delta] parallel download failed — single-stream fallback: " + t.getMessage());
+            java.io.File parent = dest.getParentFile();
+            if (parent != null && parent.isDirectory()) {
+                for (java.io.File p : parent.listFiles()) {
+                    if (p != null && p.getName().startsWith(dest.getName() + ".part")) p.delete();
+                }
+            }
+            try { if (dest.exists()) dest.delete(); } catch (Throwable ignored) { }
+        }
+        downloadToFileOnce(url, dest, isRetry);
+    }
+
+    /** GET Range:bytes=0-0 → total size when the server honors ranges, else -1. */
+    private long probeDownloadSize(String url) throws Exception {
+        java.net.HttpURLConnection conn = openUpdateConnection(url);
+        try {
+            conn.setRequestProperty("Range", "bytes=0-0");
+            if (activeDeltaSession != null && !activeDeltaSession.isEmpty()) {
+                conn.setRequestProperty("X-Blasti-Dl-Session", activeDeltaSession);
+            }
+            int code = conn.getResponseCode();
+            if (code != 206) return -1; // no ranged support → single stream
+            String cr = conn.getHeaderField("Content-Range"); // "bytes 0-0/12345"
+            if (cr == null) return -1;
+            int slash = cr.lastIndexOf('/');
+            if (slash <= 0) return -1;
+            return Long.parseLong(cr.substring(slash + 1).trim());
+        } finally {
+            try { java.io.InputStream i = conn.getInputStream(); if (i != null) i.close(); } catch (Throwable ignored) { }
+            conn.disconnect();
+        }
+    }
+
+    private void downloadPatchParallelParts(String url, java.io.File dest, long total) throws Exception {
+        int parts = (int) Math.min(PATCH_MAX_PARTS, Math.max(2, total / PATCH_MIN_PART_BYTES));
+        long partSize = total / parts;
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(parts);
+        java.io.File[] partFiles = new java.io.File[parts];
+        try {
+            java.util.List<java.util.concurrent.Future<Boolean>> futures = new java.util.ArrayList<>();
+            for (int i = 0; i < parts; i++) {
+                final long start = (long) i * partSize;
+                final long end = (i == parts - 1) ? total - 1 : start + partSize - 1;
+                final java.io.File pf = new java.io.File(dest.getParentFile(), dest.getName() + ".part" + i);
+                partFiles[i] = pf;
+                final int idx = i;
+                futures.add(pool.submit(() -> {
+                    try {
+                        downloadRangeToFile(url, start, end, pf);
+                        return true;
+                    } catch (Throwable t) {
+                        Log.w(TAG, "[delta] part " + idx + " (" + start + "-" + end + ") failed: " + t.getMessage());
+                        return false;
+                    }
+                }));
+            }
+            boolean allOk = true;
+            for (java.util.concurrent.Future<Boolean> f : futures) {
+                Boolean ok = f.get(180, java.util.concurrent.TimeUnit.SECONDS);
+                if (ok == null || !ok) allOk = false;
+            }
+            if (!allOk) throw new Exception("parallel-parts-failed");
+            mergePartFiles(partFiles, dest, total);
+        } finally {
+            pool.shutdownNow();
+            for (java.io.File pf : partFiles) { if (pf != null) { try { pf.delete(); } catch (Throwable ignored) { } } }
+        }
+    }
+
+    private void downloadRangeToFile(String url, long start, long end, java.io.File dest) throws Exception {
+        java.net.HttpURLConnection conn = openUpdateConnection(url);
+        try {
+            conn.setRequestProperty("Range", "bytes=" + start + "-" + end);
+            if (activeDeltaSession != null && !activeDeltaSession.isEmpty()) {
+                conn.setRequestProperty("X-Blasti-Dl-Session", activeDeltaSession);
+            }
+            int code = conn.getResponseCode();
+            if (code == 429) {
+                long waitMs = 4000;
+                try { waitMs = Math.max(1000, Integer.parseInt(conn.getHeaderField("Retry-After")) * 1000L); } catch (Throwable ignored) { }
+                try { Thread.sleep(Math.min(waitMs, 15000)); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+                throw new Exception("http-429");
+            }
+            if (code != 206) throw new Exception("part-http-" + code);
+            java.io.InputStream in = conn.getInputStream();
+            java.io.FileOutputStream out = new java.io.FileOutputStream(dest);
+            byte[] buf = new byte[1 << 16];
+            int n;
+            long got = 0;
+            while ((n = in.read(buf)) > 0) { out.write(buf, 0, n); got += n; }
+            in.close();
+            out.close();
+            long expected = end - start + 1;
+            if (got != expected) throw new Exception("part-short-read " + got + "/" + expected);
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private void mergePartFiles(java.io.File[] parts, java.io.File dest, long expectedTotal) throws Exception {
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(dest)) {
+            byte[] buf = new byte[1 << 16];
+            long merged = 0;
+            for (java.io.File pf : parts) {
+                if (pf == null || !pf.exists()) throw new Exception("merge-missing-part");
+                try (java.io.FileInputStream in = new java.io.FileInputStream(pf)) {
+                    int n;
+                    while ((n = in.read(buf)) > 0) { out.write(buf, 0, n); merged += n; }
+                }
+            }
+            if (merged != expectedTotal) throw new Exception("merge-size-mismatch " + merged + "/" + expectedTotal);
+        }
+    }
+
+    /** Shared connection factory (timeouts kept permissive for mobile networks). */
+    private java.net.HttpURLConnection openUpdateConnection(String url) throws Exception {
         // TLS stays on the platform default (network_security_config.xml) —
         // no trust-all overrides; the VPS serves a valid certificate chain.
         java.net.URL u = new java.net.URL(url.trim());
         java.net.HttpURLConnection conn = (java.net.HttpURLConnection) u.openConnection();
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(30000);
+        conn.setInstanceFollowRedirects(true);
+        return conn;
+    }
+
+    private void downloadToFileOnce(String url, java.io.File dest, boolean isRetry) throws Exception {
+        // TLS stays on the platform default (network_security_config.xml) —
+        // no trust-all overrides; the VPS serves a valid certificate chain.
+        java.net.HttpURLConnection conn = openUpdateConnection(url);
+        if (activeDeltaSession != null && !activeDeltaSession.isEmpty()) {
+            conn.setRequestProperty("X-Blasti-Dl-Session", activeDeltaSession);
+        }
         // 20 s connect on (re)tries — mobile networks routinely exceed 15 s
         // for the first TLS+TCP handshake (production log: connect timeout at
         // exactly 15000ms). Read timeout unchanged (patches are small).
         conn.setConnectTimeout(isRetry ? 20000 : 15000);
-        conn.setReadTimeout(30000);
-        conn.setInstanceFollowRedirects(true);
         int code = conn.getResponseCode();
+        if (code == 429) {
+            long waitMs = 4000;
+            try { waitMs = Math.max(1000, Integer.parseInt(conn.getHeaderField("Retry-After")) * 1000L); } catch (Throwable ignored) { }
+            conn.disconnect();
+            try { Thread.sleep(Math.min(waitMs, 15000)); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+            throw new Exception("http-429");
+        }
         if (code < 200 || code >= 300) {
             conn.disconnect();
             throw new Exception("http-" + code);

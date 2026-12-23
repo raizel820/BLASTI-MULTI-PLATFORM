@@ -24,6 +24,12 @@ import { useLanguage } from '@/hooks/use-language';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { useResumeRefresh } from '@/lib/resume-refresh';
+// 0.7.21 — module-scope translation for runManualUpdateCheck: the helper lives
+// OUTSIDE the component, so the hook's `t` was never in scope there and every
+// failed / server-only / up-to-date manual check toast crashed with a
+// ReferenceError instead of showing its message. The i18n module exports the
+// same dictionary as a plain function t(key, lang) — used here.
+import { t as translate } from '@/i18n';
 // 0.6.171 — play edition (Google Play AAB): server push/delta updates are
 // excluded by policy — the store channel owns updates there.
 import { SERVER_APP_UPDATES_ENABLED } from '@/lib/app-edition';
@@ -424,11 +430,11 @@ export async function runManualUpdateCheck(lang: 'ar' | 'en' | 'fr'): Promise<vo
   if (result === 'available') {
     useAppUpdateStore.getState().requestDialog();
   } else if (result === 'failed') {
-    toast.error(t('updateCheckFailedToast', lang));
+    toast.error(translate('updateCheckFailedToast', lang));
   } else if (result === 'server-only') {
     // COMPATIBILITY MAP (0.6.31): the newest release only changed the server.
-    toast.info(t('updateServerOnlyToast', lang), { duration: 7000 });
+    toast.info(translate('updateServerOnlyToast', lang), { duration: 7000 });
   } else {
-    toast.success(t('updateUpToDate', lang));
+    toast.success(translate('updateUpToDate', lang));
   }
 }
