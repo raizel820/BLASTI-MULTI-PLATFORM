@@ -93,6 +93,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { motion } from 'framer-motion';
+import { apiErrorText } from '@/lib/api-error-i18n';
 import { PlatformKeysTab } from '@/components/admin/admin-ai-manager-platform-keys';
 
 // ─── Types (mirror routes/ai-manager.ts payloads) ────────────────────────────
@@ -442,7 +443,7 @@ export function AdminAiServicesManager() {
         setAddModel(preferred?.id || firstLlm?.id || result.models[0].id);
       }
     } catch (error) {
-      toast.error(`${t('aiManagerTestFailed')}: ${(error as Error).message}`);
+      toast.error(`${t('aiManagerTestFailed')}: ${apiErrorText((error as Error).message, lang)}`);
     } finally {
       setAddTesting(false);
     }
@@ -472,7 +473,7 @@ export function AdminAiServicesManager() {
       // Services tab lists the registered keys as bind options — refresh it too.
       await Promise.all([loadKeys(), loadServices(), loadOverview()]);
     } catch (error) {
-      toast.error(`${t('aiManagerActionFailed')}: ${(error as Error).message}`);
+      toast.error(`${t('aiManagerActionFailed')}: ${apiErrorText((error as Error).message, lang)}`);
     } finally {
       setAddSaving(false);
     }
@@ -493,7 +494,7 @@ export function AdminAiServicesManager() {
       await loadKeys();
       await loadServices();
     } catch (error) {
-      toast.error(`${t('aiManagerActionFailed')}: ${(error as Error).message}`);
+      toast.error(`${t('aiManagerActionFailed')}: ${apiErrorText((error as Error).message, lang)}`);
     } finally {
       setBusyKeyId(null);
     }
@@ -511,10 +512,10 @@ export function AdminAiServicesManager() {
       if (!res.ok) throw new Error(errTextOf(body) || 'failed');
       const result = unwrapPayload<TestResult>(body);
       if (result.ok) toast.success(`${t('aiManagerTestOk')} — ${result.message}`);
-      else toast.error(`${t('aiManagerTestFailed')} — ${result.message}`);
+      else toast.error(`${t('aiManagerTestFailed')} — ${apiErrorText(result.message, lang)}`);
       await loadKeys();
     } catch (error) {
-      toast.error(`${t('aiManagerTestFailed')}: ${(error as Error).message}`);
+      toast.error(`${t('aiManagerTestFailed')}: ${apiErrorText((error as Error).message, lang)}`);
     } finally {
       setBusyKeyId(null);
     }
@@ -530,7 +531,7 @@ export function AdminAiServicesManager() {
       toast.success(`${t('aiManagerRefreshModels')}: ${discovery.models.length} (${discovery.source})`);
       await loadKeys();
     } catch (error) {
-      toast.error(`${t('aiManagerActionFailed')}: ${(error as Error).message}`);
+      toast.error(`${t('aiManagerActionFailed')}: ${apiErrorText((error as Error).message, lang)}`);
     } finally {
       setBusyKeyId(null);
     }
@@ -547,7 +548,7 @@ export function AdminAiServicesManager() {
       setDeleteTarget(null);
       await Promise.all([loadKeys(), loadServices(), loadOverview()]);
     } catch (error) {
-      toast.error(`${t('aiManagerDeleteFailed')}: ${(error as Error).message}`);
+      toast.error(`${t('aiManagerDeleteFailed')}: ${apiErrorText((error as Error).message, lang)}`);
     } finally {
       setDeleteBusy(false);
     }
@@ -566,7 +567,7 @@ export function AdminAiServicesManager() {
       if (!res.ok) throw new Error(errTextOf(body) || 'failed');
       await loadServices();
     } catch (error) {
-      toast.error(`${t('aiManagerActionFailed')}: ${(error as Error).message}`);
+      toast.error(`${t('aiManagerActionFailed')}: ${apiErrorText((error as Error).message, lang)}`);
     }
   };
 
@@ -577,8 +578,8 @@ export function AdminAiServicesManager() {
       const body = await res.json();
       if (!res.ok) {
         const msg = errTextOf(body) || 'failed';
-        setServiceOutcomes((prev) => ({ ...prev, [service.serviceKey]: { ok: false, text: msg } }));
-        toast.error(`${t('aiServiceTestFailed')} — ${msg}`);
+        setServiceOutcomes((prev) => ({ ...prev, [service.serviceKey]: { ok: false, text: apiErrorText(msg, lang) } }));
+        toast.error(`${t('aiServiceTestFailed')} — ${apiErrorText(msg, lang)}`);
         return;
       }
       const result = unwrapPayload<{ ok: boolean; used?: string; provider?: string; model?: string; error?: string }>(body);
@@ -587,12 +588,12 @@ export function AdminAiServicesManager() {
         setServiceOutcomes((prev) => ({ ...prev, [service.serviceKey]: { ok: true, text: `${label} — ${result.provider}·${result.model}` } }));
         toast.success(label);
       } else {
-        setServiceOutcomes((prev) => ({ ...prev, [service.serviceKey]: { ok: false, text: result.error || 'failed' } }));
-        toast.error(`${t('aiServiceTestFailed')} — ${result.error}`);
+        setServiceOutcomes((prev) => ({ ...prev, [service.serviceKey]: { ok: false, text: apiErrorText(result.error, lang) } }));
+        toast.error(`${t('aiServiceTestFailed')} — ${apiErrorText(result.error, lang)}`);
       }
       await loadServices();
     } catch (error) {
-      toast.error(`${t('aiServiceTestFailed')}: ${(error as Error).message}`);
+      toast.error(`${t('aiServiceTestFailed')}: ${apiErrorText((error as Error).message, lang)}`);
     } finally {
       setTestingServiceKey(null);
     }
@@ -1181,7 +1182,7 @@ export function AdminAiServicesManager() {
           </div>
 
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setAddOpen(false)}>Cancel</Button>
+            <Button variant="ghost" onClick={() => setAddOpen(false)}>{t('cancel')}</Button>
             <Button onClick={() => void saveNewKey()} disabled={addSaving || !addApiKey.trim()} className="gap-2">
               {addSaving && <Loader2 className="h-4 w-4 animate-spin" />}
               {t('aiManagerSaveKey')}
@@ -1249,7 +1250,7 @@ export function AdminAiServicesManager() {
             </div>
           </div>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setEditKey(null)}>Cancel</Button>
+            <Button variant="ghost" onClick={() => setEditKey(null)}>{t('cancel')}</Button>
             <Button
               onClick={async () => {
                 if (!editKey) return;
@@ -1290,7 +1291,7 @@ export function AdminAiServicesManager() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleteBusy}>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={deleteBusy}>{t('cancel')}</AlertDialogCancel>
             <AlertDialogAction
               onClick={(e) => { e.preventDefault(); void deleteKey(); }}
               disabled={deleteBusy}

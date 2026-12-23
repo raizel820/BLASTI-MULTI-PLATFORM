@@ -27,6 +27,7 @@
  */
 
 import { apiFetch } from '@/lib/api-fetch';
+import { apiErrorText } from '@/lib/api-error-i18n';
 import { toLocalDateString } from '@/lib/date-utils';
 import { isApiUnreachable, isBothUnreachable } from '@/lib/api-client';
 import { logQueue } from '@/lib/remote-logger';
@@ -436,7 +437,7 @@ export function CustomerHome() {
         if (data.success && data.agency) {
           setSelectedAgency(data.agency as AgencyDetail);
         } else {
-          toast.error(data.error || t('noData'));
+          toast.error(data.error ? apiErrorText(data.error, lang) : t('noData'));
         }
       } else {
         toast.error(t('error'));
@@ -570,7 +571,7 @@ export function CustomerHome() {
         if (data.error === 'SERVICE_SELECTION_REQUIRED') {
           toast.error(t('selectServiceRequired'));
         } else {
-          toast.error(data.error || t('error'));
+          toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
         }
       }
     } catch {

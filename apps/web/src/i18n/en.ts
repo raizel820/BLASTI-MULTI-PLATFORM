@@ -13,9 +13,7 @@ const en: Record<TranslationKeys, string> = {
   edit: "Edit",
   search: "Search",
   submit: "Submit",
-  close: "Close",
   back: "Back",
-  next: "Next",
   confirm: "Confirm",
   yes: "Yes",
   no: "No",
@@ -62,7 +60,6 @@ const en: Record<TranslationKeys, string> = {
   copyFailed: "Copy failed — long-press the UID to select it",
   uploadLogsNow: "Upload logs now",
   logsUploadedOk: "Logs uploaded successfully",
-  logsUploadFailed: "Log upload failed",
   updateInstallFailedManual: "The installer could not be started automatically — the app stayed open and nothing was lost. You can run the update file manually.",
   updateOpenInstaller: "Open the update file manually",
   logsUploaded: "Logs uploaded to server",
@@ -179,7 +176,6 @@ const en: Record<TranslationKeys, string> = {
   estimatedWait: "Estimated Wait Time",
   calculating: "Calculating...",
   approx: "Approx.",
-  autoRefresh: "Auto-refreshes",
   currentlyServing: "Currently Serving",
   queuePosition: "Your Position",
   noActiveReservations: "No active reservations",
@@ -189,7 +185,6 @@ const en: Record<TranslationKeys, string> = {
   queueFull: "Queue is currently full",
   cancelReservation: "Cancel Reservation",
   leaveQueue: "Leave Queue",
-  leaveQueueConfirm: "Are you sure you want to leave the queue?",
   leaveQueueDesc: "Your reservation will be cancelled and you won't be able to recover it.",
   queueLeft: "You have left the queue successfully",
   leaving: "Leaving...",
@@ -200,7 +195,6 @@ const en: Record<TranslationKeys, string> = {
   selectService: "Select Service",
   joinSuccess: "Successfully joined!",
   queueInfo: "Queue Info",
-  min: "min",
   person: "person",
   paused: "Paused",
   waiting: "waiting",
@@ -216,12 +210,6 @@ const en: Record<TranslationKeys, string> = {
   catFilter: "Category",
 
   // ─── Queue Statuses ──────────────────────
-  statusWaiting: "Waiting",
-  statusCalled: "Called",
-  statusServed: "Being Served",
-  statusCompleted: "Completed",
-  statusCancelled: "Cancelled",
-  statusNoShow: "No Show",
   statusDeferredOffline: "Pending Sync",
 
   // ─── Notifications ───────────────────────
@@ -277,7 +265,6 @@ const en: Record<TranslationKeys, string> = {
 
   // ─── Agency Settings ─────────────────────
   avgServiceTime: "Avg. Service Time (minutes)",
-  maxReservations: "Max Active Reservations",
   queueOpen: "Open Queue",
   queueClosedStatus: "Close Queue",
   // Task 37: real queue-state badges + plan capacity helpers
@@ -293,7 +280,6 @@ const en: Record<TranslationKeys, string> = {
   servicePrice: "Service Price",
   servicePriceRequiredHint: "Service price is mandatory for this agency type",
   // P2-10 — per-service duration + priority (service dialog)
-  serviceDuration: "Service Duration",
   serviceDurationPlaceholder: "e.g. 15",
   serviceDurationHint: "Used to estimate wait times for this service (overrides the measured average when set)",
   servicePriority: "Queue Priority",
@@ -309,7 +295,6 @@ const en: Record<TranslationKeys, string> = {
   // ─── Subscription ────────────────────────
   subscription: "Subscription",
   currentPlan: "Current Plan",
-  basicPlan: "Basic",
   premiumPlan: "Premium",
   basicPrice: "2,000 DZD / month",
   premiumPrice: "3,000 DZD / month",
@@ -395,8 +380,6 @@ const en: Record<TranslationKeys, string> = {
   // ─── Notifications Center ─────────────────
   notifications: "Notifications",
   noNotifications: "No notifications",
-  noNotificationsDesc: "Notifications about your queue status will appear here",
-  markAllRead: "Mark all as read",
   weak: "Weak",
   fair: "Fair",
   good: "Good",
@@ -412,7 +395,6 @@ const en: Record<TranslationKeys, string> = {
   filterByAction: "Filter by action",
   filterByEntity: "Filter by entity",
   filterByUser: "Filter by user",
-  filterByDate: "Filter by date",
   searchActions: "Search actions...",
   noLogsFound: "No audit logs found",
   action: "Action",
@@ -496,7 +478,6 @@ const en: Record<TranslationKeys, string> = {
   // ─── Bottom Nav / More Menu ──────────────
   more: "More",
   moreMenuTitle: "More Options",
-  quickStats: "Quick Stats",
   agenciesNearby: "Agencies Nearby",
   activeQueuesCount: "Active Queues",
   avgWaitShort: "Avg Wait",
@@ -522,7 +503,6 @@ const en: Record<TranslationKeys, string> = {
   // ─── Admin Enhancements ──────────────────
   systemHealth: "System Health",
   uptime: "Uptime",
-  responseTime: "Response Time",
   activeUsersToday: "Active Users Today",
   weeklyGrowth: "Weekly Growth",
   platformVersion: "Platform Version",
@@ -575,14 +555,12 @@ const en: Record<TranslationKeys, string> = {
   fileTooLarge: "File size exceeds 5 MB limit",
   imagePreviewTitle: "Preview the new image",
   imagePreviewDesc: "This is how the image will appear. Set it as active?",
-  seconds: "Seconds",
 
   // ─── Admin Analytics ──────────────────
   analytics: "Analytics",
   totalReservationsAll: "Total Reservations",
   avgWaitTimeStat: "Avg. Wait Time",
   busiestDay: "Busiest Day",
-  peakHour: "Peak Hour",
   registrations: "Registrations",
   registrationsTrend: "Registrations Trend",
   last14Days: "Last 14 days",
@@ -703,7 +681,6 @@ const en: Record<TranslationKeys, string> = {
   // ─── Slide to Confirm ──────────────
   slideToConfirm: "Slide to confirm",
   pressEnterToConfirm: "Press Enter to confirm",
-  confirmed: "Confirmed",
   notificationSoundOn: "Notification sound on",
   notificationSoundOff: "Notification sound off",
 
@@ -753,7 +730,6 @@ const en: Record<TranslationKeys, string> = {
   refreshInterval: "Refresh Interval",
   refreshEvery: "Refresh every",
   updatedAgo: "Updated",
-  off: "Off",
   seconds5: "5s",
   seconds10: "10s",
   seconds30: "30s",
@@ -837,7 +813,6 @@ const en: Record<TranslationKeys, string> = {
   downloadQrComingSoon: "Download QR Code",
   copyLinkToast: "Link copied to clipboard!",
   shareAgency: "Share Agency",
-  sharePosition: "Share My Position",
 
   // ─── Styling Polish Keys ─────────────
   systemUptime: "System Online",
@@ -876,7 +851,6 @@ const en: Record<TranslationKeys, string> = {
   // ─── Feature: System Announcements ─────
   systemAnnouncements: "System Announcements",
   announcement: "Announcement",
-  pinned: "Pinned",
   dismiss: "Dismiss",
 
   // ─── Feature: QR Code Sharing ─────
@@ -1051,7 +1025,6 @@ const en: Record<TranslationKeys, string> = {
   totalServed: "Total Served",
   avgRatingPerService: "Avg. Rating",
   noAnalyticsForPeriod: "No data for the last 7 days",
-  last7Days: "Last 7 Days",
 
   // ─── Feature: Quick Stats ──────────────
   todaysQuickStats: "Today's Quick Stats",
@@ -1187,12 +1160,10 @@ const en: Record<TranslationKeys, string> = {
   smsTemplateCustom: "Custom / Additional Template",
   smsTemplateCustomDesc: "Use this for any additional custom notification template.",
   resetToDefault: "Reset to Default",
-  optional: "Optional",
 
   // ─── Task 13-b: Queue Position Sharing ─────
   sharePositionNew: "Share Position",
   shareText: "I'm in queue at",
-  shareTicket: "Ticket",
   sharePositionLabel: "Position",
   shareEstimatedWait: "Est. wait",
   shareMinutes: "min",
@@ -1270,7 +1241,6 @@ const en: Record<TranslationKeys, string> = {
   customerTip3: 'Add agencies to favorites for quick access',
 
   // ─── Task 14-a: Subscription, Payment & SMS Enhancements ─────
-  enterprisePlan: 'Enterprise',
   enterprisePrice: '5,000 DZD/month',
   enterpriseFeatures: 'Everything in Premium • Priority Support • Custom Branding • API Access • Unlimited Staff',
   proceedToPayment: 'Proceed to Payment',
@@ -1283,12 +1253,8 @@ const en: Record<TranslationKeys, string> = {
   mostValue: 'Most Value',
   planComparison: 'Plan Comparison',
   maxQueues: 'Max Queues',
-  maxServices: 'Max Services',
-  maxStaff: 'Max Staff',
   smsCreditsMonthly: 'SMS Credits/mo',
-  apiAccess: 'API Access',
   prioritySupport: 'Priority Support',
-  customBranding: 'Custom Branding',
   electronicPayment: 'Electronic Payment (E-Wallet)',
   paymentInstructions: 'Payment Instructions',
   paymentInstructionsDesc: 'Follow these steps to complete your payment',
@@ -1423,8 +1389,6 @@ const en: Record<TranslationKeys, string> = {
   scanToJoin: 'Scan to Join Queue',
   qrCodeAgency: 'Agency QR Code',
   qrCodeScanHint: 'Customers can scan this code to join your queue',
-  queueProgress: 'Queue Progress',
-  lastRefreshed: 'Last refreshed',
   autoRefreshActive: 'Auto-refresh active',
   toggleQueue: 'Toggle Queue',
   queueActive: 'Queue Active',
@@ -1574,8 +1538,6 @@ const en: Record<TranslationKeys, string> = {
   generalSettingsDesc: 'General agency settings',
   manageAgencies: 'Manage Agencies',
   noCustomersWaiting: 'No customers waiting',
-  of: 'of',
-  page: 'page',
   past: 'Past',
   previous: 'Previous',
   pullToRefresh: 'Pull to refresh',
@@ -1765,7 +1727,6 @@ const en: Record<TranslationKeys, string> = {
   positionInQueue: 'Position in queue',
   estimatedWaitKiosk: 'Estimated wait',
   minutesKiosk: 'minutes',
-  newTicket: 'New Ticket',
   printTicket: 'Print Ticket',
   ticketDescription: 'Print this ticket for the customer to scan and track their queue.',
   scanToTrackQueue: 'Scan QR to track your queue',
@@ -1827,7 +1788,6 @@ const en: Record<TranslationKeys, string> = {
   kioskStepTicket: 'Ticket',
   joinQueueKiosk: 'Join Queue',
   currentlyServingKiosk: 'Currently Serving',
-  kioskModeEnabled: 'Kiosk Mode Enabled',
   kioskModeDesc: 'Allow customers to take tickets from public touch terminals',
 
   // 0.6.104 — kiosk ticket action row (receipt choice + auto-return flow)
@@ -1911,7 +1871,6 @@ const en: Record<TranslationKeys, string> = {
   addCounter: 'Add Counter',
   editCounter: 'Edit Counter',
   deleteCounter: 'Delete Counter',
-  counterNumber: 'Counter Number',
   counterName: 'Counter Name',
   counterNameAr: 'Name (Arabic)',
   counterNameFr: 'Name (French)',
@@ -1961,7 +1920,6 @@ const en: Record<TranslationKeys, string> = {
   avgWaitByHour: 'Avg Wait by Hour',
   noShowCount: 'No-Shows',
   rate: 'Rate',
-  last30Days: 'Last 30 Days',
   last90Days: 'Last 90 Days',
   totalReservations: 'Total Reservations',
   cancelRate: 'Cancel Rate',
@@ -2105,7 +2063,6 @@ const en: Record<TranslationKeys, string> = {
   nextInQueue: 'Next In Queue',
   completeService: 'Complete Service',
   calledAt: 'Called at',
-  ticketCreated: 'Ticket Created',
   ticketCreatedDesc: 'Queue ticket created successfully',
   ticketPrinted: 'Ticket Printed',
   positionTimeline: 'Position Timeline',
@@ -2135,9 +2092,6 @@ const en: Record<TranslationKeys, string> = {
   healthy: 'Healthy',
   degraded: 'Degraded',
   critical: 'Critical',
-  memoryUsage: 'Memory Usage',
-  cpuUsage: 'CPU Usage',
-  diskUsage: 'Disk Usage',
   apiResponseTime: 'API Response Time',
   realtimeConnections: 'Realtime Connections',
   connectionStability: 'Connection Stability',
@@ -2245,7 +2199,6 @@ const en: Record<TranslationKeys, string> = {
   minutesKioskShort: 'min',
   progressToServed: 'closer',
   copyPosition: 'Copy',
-  leaveQueueWarning: 'You will lose:',
   leaveQueueIrreversible: 'This action is irreversible. You will need to rejoin the queue from the beginning.',
   yourEstimatedWait: 'Your Estimated Wait',
   autoRefreshKiosk: 'Auto-updates every 30s',
@@ -2282,7 +2235,6 @@ const en: Record<TranslationKeys, string> = {
   memoryUsage: 'Memory Usage',
   cpuUsage: 'CPU Usage',
   diskUsage: 'Disk Usage',
-  dbConnections: 'DB Connections',
   activeNow: 'Active Now',
   serverRegion: 'Server Region',
   regionAlgeria: 'Algeria',
@@ -2296,7 +2248,6 @@ const en: Record<TranslationKeys, string> = {
   freePlan: 'Free',
   basicPlan: 'Basic',
   proPlan: 'Pro',
-  enterprisePlan: 'Enterprise',
   noPlanData: 'No subscription data available',
   createAnn: 'Create',
   pinAnn: 'Pin',
@@ -2353,8 +2304,6 @@ const en: Record<TranslationKeys, string> = {
   last3Months: 'Last 3 months',
   allTime: 'All time',
   statusServed: 'Served',
-  statusCancelled: 'Cancelled',
-  statusNoShow: 'No Show',
   markAllRead: 'Mark all as read',
   allNotificationsRead: 'All caught up!',
   noNotificationsDesc: 'You have no notifications at the moment. We will notify you when something happens.',
@@ -2530,28 +2479,21 @@ const en: Record<TranslationKeys, string> = {
   payMonthly: 'Pay Monthly',
   payUpfrontDesc: 'Pay the full price now and get a discount.',
   payMonthlyDesc: 'Spread the cost over your subscription period.',
-  commitmentPeriod: 'Commitment Period',
-  months: 'months',
   totalPrice: 'Total Price',
   monthlyExtra: 'Monthly Extra',
   hardwareOrders: 'Hardware Orders',
-  noHardwareOrders: 'No hardware orders yet. Place your first order above.',
   placeOrder: 'Place Order',
-  quantity: 'Quantity',
   hardwareOrderPlaced:
     'Hardware order placed successfully. The admin will review it shortly.',
   upfrontDiscount: 'Upfront Discount',
   extraPercentage: 'Extra Percentage',
   discountApplied: 'Discount applied',
-  totalBasePrice: 'Base Price',
   selectCommitmentTier: 'Select a commitment period',
   noHardwareSelected:
     'Please select at least one product with a quantity greater than 0.',
   reviewing: 'Reviewing',
   fulfilled: 'Fulfilled',
 
-  enterprisePlanDesc:
-    'Need a tailored plan for a large network? Request a custom enterprise contract with dedicated features, hardware and SLAs.',
   requestEnterprise: 'Request Enterprise Plan',
   enterpriseMessage: 'Message',
   enterpriseMessagePlaceholder:
@@ -4305,7 +4247,6 @@ const en: Record<TranslationKeys, string> = {
   logsVaultSearch: "Search UID…",
   logsVaultLoadFailed: "Failed to load account logs",
   logsVaultNoFiles: "No files in this folder",
-  logsVaultTruncated: "File too large — showing the first part only. Download for the full file.",
   logsVaultTruncated: "File too large — showing the first part only. Download for the full file.",
   // ── Logs Manager (logs-2 / 0.6.19) — dedicated analysis page under Database & Storage ──
   logsManagerTitle: "Logs Manager",

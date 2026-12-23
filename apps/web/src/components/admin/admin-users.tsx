@@ -4,6 +4,7 @@ import { apiClient } from '@/lib/api-client';
 
 import { useState, useEffect, useCallback } from 'react';
 import { useLanguage } from '@/hooks/use-language';
+import { apiErrorText } from '@/lib/api-error-i18n';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -210,7 +211,7 @@ export function AdminUsers() {
         fetchUsers(1, false);
       } else {
         const data = await res.json();
-        toast.error(data.error || t('error'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
       }
     } catch {
       toast.error(t('error'));
@@ -233,7 +234,7 @@ export function AdminUsers() {
         });
       } else {
         const data = await res.json();
-        toast.error(data.error || t('error'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
       }
     } catch {
       toast.error(t('error'));

@@ -42,6 +42,23 @@ import { handleRealtimeCacheEvent } from '@/lib/realtime-cache-invalidation'
 // in the Logs Manager "Devices" tab for web AND mobile (this hook runs in the
 // Capacitor WebView too).
 import { logDevice } from '@/lib/remote-logger'
+import { getCurrentLanguage } from '@/hooks/use-language'
+
+// ─── Trilingual turn-alert copy (lock-screen / local notification text) ────
+
+function turnAlertTitle(): string {
+  const lang = getCurrentLanguage();
+  return lang === 'ar' ? 'إنه دورك!' : lang === 'fr' ? 'C’est votre tour !' : 'It\'s Your Turn!';
+}
+
+function turnAlertBody(ticketNumber: string, agencyName: string): string {
+  const lang = getCurrentLanguage();
+  return lang === 'ar'
+    ? `التذكرة ${ticketNumber} في ${agencyName}`
+    : lang === 'fr'
+      ? `Ticket ${ticketNumber} à ${agencyName}`
+      : `Ticket ${ticketNumber} at ${agencyName}`;
+}
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 
@@ -1153,8 +1170,8 @@ export function useTurnAlert(userId: string | undefined) {
         // notification no matter which path fired first).
         import('@/lib/notification-channel').then(({ scheduleTurnNotification }) => {
           scheduleTurnNotification(
-            'إنه دورك! / It\'s Your Turn!',
-            `Ticket ${ticketNumber} at ${agencyName}`,
+            turnAlertTitle(),
+            turnAlertBody(ticketNumber, agencyName),
             ticketNumber,
             undefined,
             'called',
@@ -1186,8 +1203,8 @@ export function useTurnAlert(userId: string | undefined) {
 
         import('@/lib/notification-channel').then(({ scheduleTurnNotification }) => {
           scheduleTurnNotification(
-            'إنه دورك! / It\'s Your Turn!',
-            `Ticket ${ticketNumber} at ${agencyName}`,
+            turnAlertTitle(),
+            turnAlertBody(ticketNumber, agencyName),
             ticketNumber,
             undefined,
             'called',
@@ -1216,8 +1233,8 @@ export function useTurnAlert(userId: string | undefined) {
         if (turnAlertData) {
           import('@/lib/notification-channel').then(({ scheduleTurnNotification }) => {
             scheduleTurnNotification(
-              'إنه دورك! / It\'s Your Turn!',
-              `Ticket ${turnAlertData.ticketNumber} at ${turnAlertData.agencyName}`,
+              turnAlertTitle(),
+              turnAlertBody(turnAlertData.ticketNumber, turnAlertData.agencyName),
               turnAlertData.ticketNumber
             )
           }).catch(() => {})

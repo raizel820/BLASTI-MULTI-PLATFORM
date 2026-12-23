@@ -8,6 +8,7 @@ import type { Language } from '@/i18n';
 import { updateDocumentDirection } from '@/store/use-app-store';
 import { mergeSessionUser, markLocalAvatarMutation, markLocalLanguageMutation } from '@/lib/user-store-refresh';
 import { mirrorNotifPrefs } from '@/lib/notification-channel';
+import { apiErrorText, localizedText } from '@/lib/api-error-i18n';
 import { IN_APP_PAYMENTS_ENABLED, PAYMENTS_DISABLED_MESSAGE } from '@/lib/app-edition';
 import type {
   NotifPrefs,
@@ -216,7 +217,7 @@ export function useProfileData() {
       } else {
         const data = await res.json().catch(() => null);
         if (res.status === 409) toast.error(t('phoneNumberTaken'));
-        else toast.error(data?.error || t('error'));
+        else toast.error(data?.error ? apiErrorText(data.error, lang) : t('error'));
       }
     } catch { toast.error(t('error')); } finally { setSavingPhone(false); }
   };
@@ -285,7 +286,7 @@ export function useProfileData() {
         const msg = String(data?.error || '');
         toast.error(msg.includes('email') ? t('emailTaken') : t('phoneNumberTaken'));
       } else {
-        toast.error(data?.error || t('error'));
+        toast.error(data?.error ? apiErrorText(data.error, lang) : t('error'));
       }
       return false;
     } catch {
@@ -361,7 +362,7 @@ export function useProfileData() {
       if (res.ok) { toast.success(t('passwordChanged')); setCurrentPassword(''); setNewPasswordVal(''); setConfirmPasswordVal(''); }
       else {
         const data = await res.json();
-        toast.error(res.status === 401 ? t('wrongCurrentPassword') : (data.error || t('error')));
+        toast.error(res.status === 401 ? t('wrongCurrentPassword') : (data.error ? apiErrorText(data.error, lang) : t('error')));
       }
     } catch { toast.error(t('error')); } finally { setChangePasswordLoading(false); }
   };
@@ -375,7 +376,7 @@ export function useProfileData() {
         body: JSON.stringify({ userId: user.id }),
       });
       if (res.ok) { toast.success(t('accountDeleted')); setDeleteDialogOpen(false); logout(); }
-      else { const data = await res.json(); toast.error(data.error || t('deleteAccountError')); }
+      else { const data = await res.json(); toast.error(data.error ? apiErrorText(data.error, lang) : t('deleteAccountError')); }
     } catch { toast.error(t('error')); } finally { setDeleteLoading(false); setDeleteConfirmText(''); }
   };
 
@@ -387,7 +388,7 @@ export function useProfileData() {
     // const) so the bundler folds the branch and dead-code-eliminates the
     // whole purchase POST below from the play bundle.
     if (process.env.NEXT_PUBLIC_BLASTI_EDITION === 'play' || !IN_APP_PAYMENTS_ENABLED) {
-      toast.error(PAYMENTS_DISABLED_MESSAGE);
+      toast.error(localizedText(lang, 'الدفع غير متاح في هذا الإصدار من التطبيق.', 'Les paiements ne sont pas disponibles dans cette version de l\u2019application.', PAYMENTS_DISABLED_MESSAGE));
       return;
     }
     if (!user?.id) return;
@@ -405,7 +406,7 @@ export function useProfileData() {
         setPurchasedSms((prev) => prev + parseInt(packId, 10));
         await fetchProfile();
       } else if (res.status === 429) { toast.error(t('smsAlreadyPurchasing')); }
-      else { const data = await res.json(); toast.error(data.error || t('smsPurchaseFailed')); }
+      else { const data = await res.json(); toast.error(data.error ? apiErrorText(data.error, lang) : t('smsPurchaseFailed')); }
     } catch { toast.error(t('smsPurchaseFailed')); } finally { setSmsPurchasing(false); setSmsPurchasingPackId(null); }
   };
 

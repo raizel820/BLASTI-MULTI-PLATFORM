@@ -431,6 +431,23 @@ function getAssetPath(...segments) {
   return path.join(__dirname, 'assets', ...segments);
 }
 
+// ─── Shell language (0.7.22 i18n audit) ───────────────────────────────────
+// Native dialogs (firewall opt-in, save/payment windows) are shown by the
+// Electron shell — outside the web UI's i18n system. Derive ar/fr/en from
+// the OS locale so non-Arabic users get the shell prompts in their language.
+function shellLang() {
+  try {
+    const loc = String(app.getLocale() || '').toLowerCase();
+    if (loc.startsWith('ar')) return 'ar';
+    if (loc.startsWith('fr')) return 'fr';
+    return 'en';
+  } catch { return 'en'; }
+}
+function shellT(ar, fr, en) {
+  const lang = shellLang();
+  return lang === 'ar' ? ar : lang === 'fr' ? fr : en;
+}
+
 // Keep global references to prevent garbage collection
 let mainWindow = null;
 let tray = null;
@@ -910,12 +927,12 @@ function ensureWindowsFirewallRules() {
       const { dialog } = require('electron');
       const wantsIt = await dialog.showMessageBox({
         type: 'question',
-        buttons: ['Yes', 'No'],
+        buttons: [shellT('نعم', 'Oui', 'Yes'), shellT('لا', 'Non', 'No')],
         defaultId: 0,
         cancelId: 1,
-        title: 'BLASTI — device connections',
-        message: 'Allow other devices on this network to connect to BLASTI?',
-        detail: 'Kiosk tablets, printers and linked BLASTI computers need inbound access to this PC (local API port 3080 + discovery beacon 3081). Windows may ask for an administrator approval once.',
+        title: shellT('BLASTI — اتصالات الأجهزة', 'BLASTI — connexions d’appareils', 'BLASTI — device connections'),
+        message: shellT('هل تسمح للأجهزة الأخرى على هذه الشبكة بالاتصال بـ BLASTI؟', 'Autoriser les autres appareils de ce réseau à se connecter à BLASTI ?', 'Allow other devices on this network to connect to BLASTI?'),
+        detail: shellT('تحتاج الأجهزة اللوحية (الكيوسك) والطابعات وأجهزة BLASTI المرتبطة وصولاً وارداً إلى هذا الحاسوب (منفذ API المحلي 3080 + منارة الاكتشاف 3081). قد يطلب ويندوز موافقة المدير مرة واحدة.', 'Les tablettes kiosques, imprimantes et ordinateurs BLASTI liés ont besoin d’un accès entrant vers ce PC (port API local 3080 + balise de découverte 3081). Windows peut demander une approbation administrateur une seule fois.', 'Kiosk tablets, printers and linked BLASTI computers need inbound access to this PC (local API port 3080 + discovery beacon 3081). Windows may ask for an administrator approval once.'),
       });
       if (wantsIt.response !== 0) {
         console.log('[BLASTI Desktop] Firewall rule declined by the user — LAN devices may stay unreachable');
@@ -4460,7 +4477,7 @@ ipcMain.handle('app:open-payment-window', async (_event, { url } = {}) => {
       minWidth: 420,
       minHeight: 560,
       show: false,
-      title: 'BLASTI — Payment',
+      title: shellT('BLASTI — الدفع', 'BLASTI — Paiement', 'BLASTI — Payment'),
       autoHideMenuBar: true,
       parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
       modal: false,
@@ -4724,7 +4741,7 @@ ipcMain.handle('invoice:save-pdf', async (_event, { html, suggestedName } = {}) 
       : `BLASTI-invoice-${Date.now()}.pdf`;
 
     const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
-      title: 'Save invoice PDF',
+      title: shellT('حفظ فاتورة PDF', 'Enregistrer la facture PDF', 'Save invoice PDF'),
       defaultPath: safeName,
       filters: [{ name: 'PDF', extensions: ['pdf'] }],
     });

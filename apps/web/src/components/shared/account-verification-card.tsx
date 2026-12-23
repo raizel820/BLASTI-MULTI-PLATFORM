@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { motion } from 'framer-motion';
+import { apiErrorText } from '@/lib/api-error-i18n';
 
 type Channel = 'email' | 'phone';
 
@@ -60,27 +61,29 @@ export function AccountVerificationCard() {
   const cooldownRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const L = {
-    title: lang === 'ar' ? 'التحقق من جهات الاتصال' : 'Contact verification',
+    title: lang === 'ar' ? 'التحقق من جهات الاتصال' : lang === 'fr' ? 'Vérification des contacts' : 'Contact verification',
     subtitle: lang === 'ar'
       ? 'جهات الاتصال المُتحقق منها فقط تُستخدم لاستعادة كلمة المرور والإشعارات المهمة.'
-      : 'Only VERIFIED contacts receive password-reset codes and critical notifications.',
-    email: lang === 'ar' ? 'البريد الإلكتروني' : 'Email',
-    phone: lang === 'ar' ? 'رقم الهاتف' : 'Phone number',
-    verified: lang === 'ar' ? 'مُتحقق' : 'Verified',
-    notVerified: lang === 'ar' ? 'غير مُتحقق' : 'Not verified',
-    noContact: lang === 'ar' ? 'غير مُضاف' : 'Not set',
-    verify: lang === 'ar' ? 'تحقق الآن' : 'Verify now',
-    sending: lang === 'ar' ? 'جارٍ الإرسال…' : 'Sending…',
-    codeSentTo: lang === 'ar' ? 'أُرسل رمز التحقق إلى' : 'Code sent to',
-    codePlaceholder: lang === 'ar' ? 'أدخل الرمز' : 'Enter the code',
-    confirm: lang === 'ar' ? 'تأكيد' : 'Confirm',
-    verifying: lang === 'ar' ? 'جارٍ التحقق…' : 'Verifying…',
-    resend: lang === 'ar' ? 'إعادة الإرسال' : 'Resend',
-    resendIn: (s: number) => (lang === 'ar' ? `إعادة الإرسال بعد ${s}ث` : `Resend in ${s}s`),
-    cancel: lang === 'ar' ? 'إلغاء' : 'Cancel',
-    sentOk: lang === 'ar' ? 'تم إرسال رمز التحقق' : 'Verification code sent',
-    verifiedOk: (what: string) => (lang === 'ar' ? `تم تأكيد ${what} بنجاح` : `${what} verified successfully`),
-    failed: lang === 'ar' ? 'تعذر إكمال العملية' : 'Operation failed',
+      : lang === 'fr'
+        ? 'Seuls les contacts VÉRIFIÉS reçoivent les codes de réinitialisation de mot de passe et les notifications importantes.'
+        : 'Only VERIFIED contacts receive password-reset codes and critical notifications.',
+    email: lang === 'ar' ? 'البريد الإلكتروني' : lang === 'fr' ? 'E-mail' : 'Email',
+    phone: lang === 'ar' ? 'رقم الهاتف' : lang === 'fr' ? 'Numéro de téléphone' : 'Phone number',
+    verified: lang === 'ar' ? 'مُتحقق' : lang === 'fr' ? 'Vérifié' : 'Verified',
+    notVerified: lang === 'ar' ? 'غير مُتحقق' : lang === 'fr' ? 'Non vérifié' : 'Not verified',
+    noContact: lang === 'ar' ? 'غير مُضاف' : lang === 'fr' ? 'Non renseigné' : 'Not set',
+    verify: lang === 'ar' ? 'تحقق الآن' : lang === 'fr' ? 'Vérifier' : 'Verify now',
+    sending: lang === 'ar' ? 'جارٍ الإرسال…' : lang === 'fr' ? 'Envoi…' : 'Sending…',
+    codeSentTo: lang === 'ar' ? 'أُرسل رمز التحقق إلى' : lang === 'fr' ? 'Code envoyé à' : 'Code sent to',
+    codePlaceholder: lang === 'ar' ? 'أدخل الرمز' : lang === 'fr' ? 'Saisissez le code' : 'Enter the code',
+    confirm: lang === 'ar' ? 'تأكيد' : lang === 'fr' ? 'Confirmer' : 'Confirm',
+    verifying: lang === 'ar' ? 'جارٍ التحقق…' : lang === 'fr' ? 'Vérification…' : 'Verifying…',
+    resend: lang === 'ar' ? 'إعادة الإرسال' : lang === 'fr' ? 'Renvoyer' : 'Resend',
+    resendIn: (s: number) => (lang === 'ar' ? `إعادة الإرسال بعد ${s}ث` : lang === 'fr' ? `Renvoi possible dans ${s} s` : `Resend in ${s}s`),
+    cancel: lang === 'ar' ? 'إلغاء' : lang === 'fr' ? 'Annuler' : 'Cancel',
+    sentOk: lang === 'ar' ? 'تم إرسال رمز التحقق' : lang === 'fr' ? 'Code de vérification envoyé' : 'Verification code sent',
+    verifiedOk: (what: string) => (lang === 'ar' ? `تم تأكيد ${what} بنجاح` : lang === 'fr' ? `${what} vérifié avec succès` : `${what} verified successfully`),
+    failed: lang === 'ar' ? 'تعذر إكمال العملية' : lang === 'fr' ? 'Impossible de terminer l’opération' : 'Operation failed',
   };
 
   const loadProfile = useCallback(async () => {
@@ -133,11 +136,11 @@ export function AccountVerificationCard() {
         if (json.devCode) setDevCode(json.devCode);
       } else if (json?.error === 'RESEND_COOLDOWN') {
         startCooldown(json.retryAfterSeconds || 60);
-        setError(lang === 'ar' ? 'انتظر قليلاً قبل إعادة الإرسال' : 'Please wait before resending');
+        setError(lang === 'ar' ? 'انتظر قليلاً قبل إعادة الإرسال' : lang === 'fr' ? 'Patientez un instant avant de renvoyer' : 'Please wait before resending');
       } else if (json?.error === 'TOO_MANY_ATTEMPTS') {
-        setError(lang === 'ar' ? 'محاولات كثيرة — حاول لاحقاً' : 'Too many attempts — try later');
+        setError(lang === 'ar' ? 'محاولات كثيرة — حاول لاحقاً' : lang === 'fr' ? 'Trop de tentatives — réessayez plus tard' : 'Too many attempts — try later');
       } else {
-        setError(json?.error || L.failed);
+        setError(json?.error ? apiErrorText(json?.error, lang) : L.failed);
       }
     } catch {
       setError(L.failed);
@@ -163,11 +166,11 @@ export function AccountVerificationCard() {
         setCode('');
         await loadProfile();
       } else if (json?.error === 'INVALID_CODE') {
-        setError(lang === 'ar' ? 'رمز غير صحيح' : 'Invalid code');
+        setError(lang === 'ar' ? 'رمز غير صحيح' : lang === 'fr' ? 'Code incorrect' : 'Invalid code');
       } else if (json?.error === 'CODE_EXPIRED') {
-        setError(lang === 'ar' ? 'انتهت صلاحية الرمز — أعد الإرسال' : 'Code expired — resend it');
+        setError(lang === 'ar' ? 'انتهت صلاحية الرمز — أعد الإرسال' : lang === 'fr' ? 'Code expiré — renvoyez-le' : 'Code expired — resend it');
       } else {
-        setError(json?.error || L.failed);
+        setError(json?.error ? apiErrorText(json?.error, lang) : L.failed);
       }
     } catch {
       setError(L.failed);

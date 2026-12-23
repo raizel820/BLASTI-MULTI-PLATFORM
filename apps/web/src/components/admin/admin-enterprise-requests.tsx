@@ -4,6 +4,7 @@ import { apiFetch } from '@/lib/api-fetch';;
 import { useState, useEffect, useCallback } from 'react';
 import { useAppStore } from '@/store/use-app-store';
 import { useLanguage } from '@/hooks/use-language';
+import { apiErrorText } from '@/lib/api-error-i18n';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -308,7 +309,7 @@ export function AdminEnterpriseRequests() {
         );
       } else {
         const data = await res.json().catch(() => ({}));
-        toast.error(data.error || t('error'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
       }
     } catch {
       toast.error(t('error'));
@@ -348,7 +349,7 @@ export function AdminEnterpriseRequests() {
         setRejectNotes('');
       } else {
         const data = await res.json().catch(() => ({}));
-        toast.error(data.error || t('error'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
       }
     } catch {
       toast.error(t('error'));
@@ -461,7 +462,7 @@ export function AdminEnterpriseRequests() {
         setPlanForm({ ...defaultPlanForm });
       } else {
         const data = await res.json().catch(() => ({}));
-        toast.error(data.error || t('error'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
       }
     } catch {
       toast.error(t('error'));
@@ -923,7 +924,7 @@ export function AdminEnterpriseRequests() {
                   <Input
                     value={planForm.displayNameAr}
                     onChange={(e) => setPlanForm({ ...planForm, displayNameAr: e.target.value })}
-                    placeholder="الاسم بالعربية"
+                    placeholder={lang === 'ar' ? 'الاسم بالعربية' : lang === 'fr' ? 'Nom en arabe' : 'Name in Arabic'}
                     dir="rtl"
                     className="h-9 text-sm"
                   />

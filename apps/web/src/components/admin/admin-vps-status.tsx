@@ -1,5 +1,6 @@
 'use client';
 import { apiFetch } from '@/lib/api-fetch';
+import { apiErrorText } from '@/lib/api-error-i18n';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLanguage } from '@/hooks/use-language';
@@ -123,13 +124,13 @@ interface CheckResult {
 
 // ─── Formatting helpers ────────────────────────────────────────────
 
-function formatUptime(sec: number, isRTL: boolean): string {
+function formatUptime(sec: number, lang: 'ar' | 'fr' | 'en'): string {
   const d = Math.floor(sec / 86400);
   const h = Math.floor((sec % 86400) / 3600);
   const m = Math.floor((sec % 3600) / 60);
-  if (d > 0) return isRTL ? `${d}ي ${h}س` : `${d}d ${h}h`;
-  if (h > 0) return isRTL ? `${h}س ${m}د` : `${h}h ${m}m`;
-  return isRTL ? `${m}دقيقة` : `${m}m`;
+  if (d > 0) return lang === 'ar' ? `${d}ي ${h}س` : lang === 'fr' ? `${d}j ${h}h` : `${d}d ${h}h`;
+  if (h > 0) return lang === 'ar' ? `${h}س ${m}د` : lang === 'fr' ? `${h}h ${m}min` : `${h}h ${m}m`;
+  return lang === 'ar' ? `${m}دقيقة` : lang === 'fr' ? `${m}min` : `${m}m`;
 }
 
 function formatDateTime(iso: string | null | undefined): string {
@@ -150,7 +151,6 @@ function formatDateTime(iso: string | null | undefined): string {
 
 export function AdminVpsStatus() {
   const { lang } = useLanguage();
-  const isRTL = lang === 'ar';
 
   // ── Poll state ──
   const [data, setData] = useState<VpsData | null>(null);
@@ -206,15 +206,15 @@ export function AdminVpsStatus() {
         setCheck(json.check as CheckResult);
       } else {
         setCheck(null);
-        setCheckError(json?.error || `HTTP ${res.status}`);
+        setCheckError(apiErrorText(json?.error, lang, ['تعذر إتمام فحص GitHub', 'Impossible d’effectuer la vérification GitHub', 'Could not complete the GitHub check']));
       }
     } catch {
       setCheck(null);
-      setCheckError(isRTL ? 'فشل الاتصال بالخادم' : 'Connection to the server failed');
+      setCheckError(lang === 'ar' ? 'فشل الاتصال بالخادم' : lang === 'fr' ? 'Impossible de contacter le serveur' : 'Connection to the server failed');
     } finally {
       setChecking(false);
     }
-  }, [isRTL]);
+  }, [lang]);
 
   // ── Manual rebuild (same pipeline as the watcher) ──
   const runRebuild = useCallback(async () => {
@@ -230,22 +230,24 @@ export function AdminVpsStatus() {
       const json = await res.json().catch(() => ({}));
       if (res.ok && json?.success) {
         toast.success(
-          isRTL
+          lang === 'ar'
             ? 'بدأت إعادة البناء — server-update يسحب آخر إصدار ويعيد بناء الخدمات، ثم يُرفق تقرير server-doctor. تابع التقدم في نشاط النشر التلقائي.'
-            : 'Rebuild started — server-update pulls the latest commit and rebuilds the services, then a server-doctor report is appended. Track progress in the Auto-Deploy activity.'
+            : lang === 'fr'
+              ? 'Reconstruction lancée — server-update récupère le dernier commit et reconstruit les services, puis un rapport server-doctor est ajouté. Suivez l’avancement dans l’activité Auto-Deploy.'
+              : 'Rebuild started — server-update pulls the latest commit and rebuilds the services, then a server-doctor report is appended. Track progress in the Auto-Deploy activity.'
         );
         // the served commit changes once the deploy finishes
         setTimeout(() => fetchStatus(true), 60_000);
         setTimeout(() => setRebuilding(false), 180_000);
       } else {
-        toast.error(json?.error || (isRTL ? 'فشل بدء إعادة البناء' : 'Failed to start the rebuild'));
+        toast.error(apiErrorText(json?.error, lang, ['فشل بدء إعادة البناء', 'Impossible de démarrer la reconstruction', 'Failed to start the rebuild']));
         setRebuilding(false);
       }
     } catch {
-      toast.error(isRTL ? 'خطأ في الاتصال' : 'Connection error');
+      toast.error(lang === 'ar' ? 'خطأ في الاتصال' : lang === 'fr' ? 'Erreur de connexion' : 'Connection error');
       setRebuilding(false);
     }
-  }, [check, isRTL, fetchStatus]);
+  }, [check, lang, fetchStatus]);
 
   // ─── Loading / unavailable states ───
   if (loadState === 'loading') {
@@ -258,9 +260,11 @@ export function AdminVpsStatus() {
         <CardContent className="p-4 flex items-center gap-3 text-muted-foreground">
           <AlertTriangle className="h-4 w-4 shrink-0" />
           <p className="text-xs">
-            {isRTL
+            {lang === 'ar'
               ? 'حالة الخادم (VPS) غير متاحة — يلزم تحديث blasti-api إلى أحدث إصدار.'
-              : 'VPS status is not available — blasti-api needs an update to the latest version.'}
+              : lang === 'fr'
+                ? 'L’état du serveur (VPS) est indisponible — blasti-api doit être mis à jour vers la dernière version.'
+                : 'VPS status is not available — blasti-api needs an update to the latest version.'}
           </p>
         </CardContent>
       </Card>
@@ -279,7 +283,7 @@ export function AdminVpsStatus() {
               <div className="h-8 w-8 rounded-lg bg-gradient-to-br from-emerald-200 to-teal-300 dark:from-emerald-900/40 dark:to-teal-800/40 flex items-center justify-center shadow-sm">
                 <Server className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
               </div>
-              {isRTL ? 'خادم الاستضافة (VPS)' : 'VPS Server'}
+              {lang === 'ar' ? 'خادم الاستضافة (VPS)' : lang === 'fr' ? 'Serveur d’hébergement (VPS)' : 'VPS Server'}
             </CardTitle>
             <div className="flex items-center gap-2">
               <Badge variant="outline" className="text-[10px] px-2 py-0 text-muted-foreground hidden sm:flex">
@@ -291,7 +295,7 @@ export function AdminVpsStatus() {
                 className="h-8 w-8 text-muted-foreground"
                 onClick={() => fetchStatus(true)}
                 disabled={refreshing}
-                title={isRTL ? 'تحديث' : 'Refresh'}
+                title={lang === 'ar' ? 'تحديث' : lang === 'fr' ? 'Actualiser' : 'Refresh'}
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
               </Button>
@@ -306,7 +310,7 @@ export function AdminVpsStatus() {
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium flex items-center gap-1.5">
                   <Cpu className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                  {isRTL ? 'المعالج' : 'CPU'}
+                  {lang === 'ar' ? 'المعالج' : lang === 'fr' ? 'Processeur' : 'CPU'}
                 </span>
                 <span className="text-xs font-semibold font-mono">
                   {v.cpu.usagePct !== null ? `${v.cpu.usagePct}%` : '—'}
@@ -314,7 +318,7 @@ export function AdminVpsStatus() {
               </div>
               <Progress value={v.cpu.usagePct ?? 0} className="h-1.5" />
               <p className="text-[10px] text-muted-foreground truncate" title={v.cpu.model}>
-                {v.cpu.cores} {isRTL ? 'نواة' : 'cores'}
+                {v.cpu.cores} {lang === 'ar' ? 'نواة' : lang === 'fr' ? 'cœurs' : 'cores'}
                 {v.cpu.loadAvg?.[0] !== undefined ? ` · load ${v.cpu.loadAvg[0]}` : ''}
               </p>
             </div>
@@ -323,7 +327,7 @@ export function AdminVpsStatus() {
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium flex items-center gap-1.5">
                   <MemoryStick className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                  {isRTL ? 'الذاكرة' : 'RAM'}
+                  {lang === 'ar' ? 'الذاكرة' : lang === 'fr' ? 'Mémoire' : 'RAM'}
                 </span>
                 <span className="text-xs font-semibold font-mono">{v.memory.usagePct}%</span>
               </div>
@@ -337,7 +341,7 @@ export function AdminVpsStatus() {
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium flex items-center gap-1.5">
                   <HardDrive className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                  {isRTL ? 'التخزين' : 'Storage'}
+                  {lang === 'ar' ? 'التخزين' : lang === 'fr' ? 'Stockage' : 'Storage'}
                 </span>
                 <span className="text-xs font-semibold font-mono">
                   {v.disk ? `${v.disk.usagePct}%` : '—'}
@@ -345,7 +349,7 @@ export function AdminVpsStatus() {
               </div>
               <Progress value={v.disk?.usagePct ?? 0} className="h-1.5" />
               <p className="text-[10px] text-muted-foreground">
-                {v.disk ? `${v.disk.usedGb} / ${v.disk.totalGb} GB` : isRTL ? 'غير متاح' : 'unavailable'}
+                {v.disk ? `${v.disk.usedGb} / ${v.disk.totalGb} GB` : lang === 'ar' ? 'غير متاح' : lang === 'fr' ? 'indisponible' : 'unavailable'}
               </p>
             </div>
             {/* Uptime */}
@@ -353,12 +357,12 @@ export function AdminVpsStatus() {
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium flex items-center gap-1.5">
                   <Clock className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                  {isRTL ? 'مدة التشغيل' : 'Uptime'}
+                  {lang === 'ar' ? 'مدة التشغيل' : lang === 'fr' ? 'Disponibilité' : 'Uptime'}
                 </span>
               </div>
-              <p className="text-sm font-semibold">{formatUptime(v.uptimeSec, isRTL)}</p>
+              <p className="text-sm font-semibold">{formatUptime(v.uptimeSec, lang)}</p>
               <p className="text-[10px] text-muted-foreground">
-                {isRTL ? 'الـ API:' : 'API:'} {formatUptime(v.processUptimeSec, isRTL)}
+                {lang === 'ar' ? 'الـ API:' : 'API:'} {formatUptime(v.processUptimeSec, lang)}
               </p>
             </div>
           </div>
@@ -368,15 +372,15 @@ export function AdminVpsStatus() {
             <div className="rounded-xl border border-border/60 bg-muted/30 p-3 space-y-2">
               <span className="text-xs font-medium flex items-center gap-1.5">
                 <Info className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                {isRTL ? 'تفاصيل النظام' : 'System details'}
+                {lang === 'ar' ? 'تفاصيل النظام' : lang === 'fr' ? 'Détails du système' : 'System details'}
               </span>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1.5 text-[11px]">
                 {([
-                  [isRTL ? 'التوزيعة' : 'Distro', v.osInfo.distro ?? '—'],
-                  [isRTL ? 'النواة' : 'Kernel', v.osRelease],
-                  [isRTL ? 'المعمارية' : 'Arch', v.osInfo.arch],
-                  [isRTL ? 'المنطقة الزمنية' : 'Timezone', v.osInfo.timezone ?? '—'],
-                  [isRTL ? 'بيئة التشغيل' : 'Runtime', v.runtime],
+                  [lang === 'ar' ? 'التوزيعة' : lang === 'fr' ? 'Distribution' : 'Distro', v.osInfo.distro ?? '—'],
+                  [lang === 'ar' ? 'النواة' : lang === 'fr' ? 'Noyau' : 'Kernel', v.osRelease],
+                  [lang === 'ar' ? 'المعمارية' : lang === 'fr' ? 'Architecture' : 'Arch', v.osInfo.arch],
+                  [lang === 'ar' ? 'المنطقة الزمنية' : lang === 'fr' ? 'Fuseau horaire' : 'Timezone', v.osInfo.timezone ?? '—'],
+                  [lang === 'ar' ? 'بيئة التشغيل' : lang === 'fr' ? 'Environnement d’exécution' : 'Runtime', v.runtime],
                   ['API', `v${v.apiVersion}${v.nodeEnv ? ` · ${v.nodeEnv}` : ''}`],
                 ] as Array<[string, string]>).map(([label, value]) => (
                   <div key={label} className="min-w-0">
@@ -394,42 +398,42 @@ export function AdminVpsStatus() {
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-xs font-medium flex items-center gap-1.5">
                   <Layers className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                  {isRTL ? 'بيئة بناء Android (AAB/APK)' : 'Android build toolchain (AAB/APK)'}
+                  {lang === 'ar' ? 'بيئة بناء Android (AAB/APK)' : lang === 'fr' ? 'Chaîne de build Android (AAB/APK)' : 'Android build toolchain (AAB/APK)'}
                 </span>
                 {v.buildEnv.ready ? (
                   <Badge className="bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400 text-[10px] px-1.5 py-0">
-                    {isRTL ? 'جاهز' : 'ready'}
+                    {lang === 'ar' ? 'جاهز' : lang === 'fr' ? 'prêt' : 'ready'}
                   </Badge>
                 ) : (
                   <Badge className="bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400 text-[10px] px-1.5 py-0">
-                    {isRTL ? 'غير مكتمل' : 'incomplete'}
+                    {lang === 'ar' ? 'غير مكتمل' : lang === 'fr' ? 'incomplet' : 'incomplete'}
                   </Badge>
                 )}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-[11px]">
                 <div className="min-w-0">
-                  <p className="text-muted-foreground">{isRTL ? 'جافا (JDK)' : 'Java (JDK)'}</p>
+                  <p className="text-muted-foreground">{lang === 'ar' ? 'جافا (JDK)' : 'Java (JDK)'}</p>
                   <p className="font-medium truncate" title={v.buildEnv.javaHome ?? undefined}>
                     {v.buildEnv.javaHome
                       ? `JDK ${v.buildEnv.javaVersion ?? v.buildEnv.javaVersionFromEnvFile ?? '?'}${v.buildEnv.gradleWrapperVersion ? ` · Gradle ${v.buildEnv.gradleWrapperVersion}` : ''}`
-                      : isRTL ? 'غير مثبت' : 'not installed'}
+                      : lang === 'ar' ? 'غير مثبت' : lang === 'fr' ? 'non installé' : 'not installed'}
                   </p>
                   {v.buildEnv.javaHome && <p className="text-[10px] text-muted-foreground truncate" dir="ltr">{v.buildEnv.javaHome}</p>}
                 </div>
                 <div className="min-w-0">
                   <p className="text-muted-foreground">keytool</p>
                   <p className="font-medium truncate" title={v.buildEnv.keytoolPath ?? undefined}>
-                    {v.buildEnv.keytoolPath ? (isRTL ? 'متوفر' : 'available') : isRTL ? 'غير متوفر' : 'missing'}
+                    {v.buildEnv.keytoolPath ? (lang === 'ar' ? 'متوفر' : lang === 'fr' ? 'disponible' : 'available') : lang === 'ar' ? 'غير متوفر' : lang === 'fr' ? 'absent' : 'missing'}
                   </p>
                 </div>
                 <div className="min-w-0">
                   <p className="text-muted-foreground">Android SDK</p>
                   <p className="font-medium truncate" title={v.buildEnv.androidSdk ?? undefined}>
-                    {v.buildEnv.androidSdk ?? (isRTL ? 'غير مثبت' : 'not installed')}
+                    {v.buildEnv.androidSdk ?? (lang === 'ar' ? 'غير مثبت' : lang === 'fr' ? 'non installé' : 'not installed')}
                   </p>
                 </div>
                 <div className="min-w-0">
-                  <p className="text-muted-foreground">{isRTL ? 'حزم SDK' : 'SDK packages'}</p>
+                  <p className="text-muted-foreground">{lang === 'ar' ? 'حزم SDK' : lang === 'fr' ? 'Paquets SDK' : 'SDK packages'}</p>
                   {v.buildEnv.sdkPackages ? (
                     <p className="font-medium truncate" dir="ltr" title={v.buildEnv.sdkPackages.platforms.concat(v.buildEnv.sdkPackages.buildTools).join(', ')}>
                       {[
@@ -452,7 +456,7 @@ export function AdminVpsStatus() {
             <div className="rounded-xl border border-border/60 bg-muted/30 p-3 space-y-2">
               <span className="text-xs font-medium flex items-center gap-1.5">
                 <Wrench className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                {isRTL ? 'الحزم والأدوات المثبتة' : 'Installed packages, kits & tools'}
+                {lang === 'ar' ? 'الحزم والأدوات المثبتة' : lang === 'fr' ? 'Paquets, kits et outils installés' : 'Installed packages, kits & tools'}
               </span>
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-1.5 max-h-56 overflow-y-auto custom-scrollbar pe-1">
                 {v.tools.map((tool) => (
@@ -474,7 +478,7 @@ export function AdminVpsStatus() {
                       <span className="text-[11px] font-medium truncate" dir="ltr">{tool.name}</span>
                     </div>
                     <p className="text-[10px] text-muted-foreground truncate" dir="ltr">
-                      {tool.installed ? (tool.version ?? (isRTL ? 'مثبت' : 'installed')) : (isRTL ? 'غير مثبت' : 'not installed')}
+                      {tool.installed ? (tool.version ?? (lang === 'ar' ? 'مثبت' : lang === 'fr' ? 'installé' : 'installed')) : (lang === 'ar' ? 'غير مثبت' : lang === 'fr' ? 'non installé' : 'not installed')}
                     </p>
                   </div>
                 ))}
@@ -487,15 +491,15 @@ export function AdminVpsStatus() {
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <span className="text-xs font-medium flex items-center gap-1.5">
                 <GitBranch className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                {isRTL ? 'الإصدار المشغّل حالياً (git)' : 'Currently served build (git)'}
+                {lang === 'ar' ? 'الإصدار المشغّل حالياً (git)' : lang === 'fr' ? 'Build actuellement servi (git)' : 'Currently served build (git)'}
               </span>
               {repo?.dirtyFiles ? (
                 <Badge className="bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400 text-[10px] px-1.5 py-0">
-                  {isRTL ? `${repo.dirtyFiles} ملف غير مُرحّل` : `${repo.dirtyFiles} uncommitted`}
+                  {lang === 'ar' ? `${repo.dirtyFiles} ملف غير مُرحّل` : lang === 'fr' ? `${repo.dirtyFiles} fichier(s) non commité(s)` : `${repo.dirtyFiles} uncommitted`}
                 </Badge>
               ) : (
                 <Badge className="bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400 text-[10px] px-1.5 py-0">
-                  {isRTL ? 'نظيف' : 'clean'}
+                  {lang === 'ar' ? 'نظيف' : lang === 'fr' ? 'propre' : 'clean'}
                 </Badge>
               )}
             </div>
@@ -516,8 +520,13 @@ export function AdminVpsStatus() {
               </div>
             ) : (
               <p className="text-[11px] text-muted-foreground">
-                {repo?.error ??
-                  (isRTL ? 'لا توجد معلومات git على هذا الخادم' : 'No git information on this server')}
+                {repo?.error
+                  ? apiErrorText(repo.error, lang, ['لا توجد معلومات git على هذا الخادم', 'Aucune information git sur ce serveur', 'No git information on this server'])
+                  : lang === 'ar'
+                    ? 'لا توجد معلومات git على هذا الخادم'
+                    : lang === 'fr'
+                      ? 'Aucune information git sur ce serveur'
+                      : 'No git information on this server'}
               </p>
             )}
           </div>
@@ -537,7 +546,7 @@ export function AdminVpsStatus() {
                 ) : (
                   <GitPullRequest className="h-3.5 w-3.5 me-1.5" />
                 )}
-                {isRTL ? 'فحص GitHub يدوياً' : 'Check GitHub now'}
+                {lang === 'ar' ? 'فحص GitHub يدوياً' : lang === 'fr' ? 'Vérifier GitHub maintenant' : 'Check GitHub now'}
               </Button>
               <Button
                 size="sm"
@@ -551,16 +560,20 @@ export function AdminVpsStatus() {
                   <Rocket className="h-3.5 w-3.5 me-1.5" />
                 )}
                 {rebuilding
-                  ? isRTL
+                  ? lang === 'ar'
                     ? 'إعادة البناء جارية…'
-                    : 'Rebuilding…'
-                  : isRTL
+                    : lang === 'fr'
+                      ? 'Reconstruction en cours…'
+                      : 'Rebuilding…'
+                  : lang === 'ar'
                     ? 'إعادة بناء من إصدار جديد'
-                    : 'Rebuild from new commit'}
+                    : lang === 'fr'
+                      ? 'Reconstruire depuis un nouveau commit'
+                      : 'Rebuild from new commit'}
               </Button>
               {check && (
                 <span className="text-[10px] text-muted-foreground">
-                  {isRTL ? 'فُحص:' : 'checked:'} {formatDateTime(check.checkedAt)}
+                  {lang === 'ar' ? 'فُحص:' : lang === 'fr' ? 'vérifié :' : 'checked:'} {formatDateTime(check.checkedAt)}
                 </span>
               )}
             </div>
@@ -590,12 +603,16 @@ export function AdminVpsStatus() {
                       <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
                     )}
                     {check.upToDate
-                      ? isRTL
+                      ? lang === 'ar'
                         ? 'الخادم محدَّث — نفس إصدار GitHub'
-                        : 'Server is up to date — same commit as GitHub'
-                      : isRTL
+                        : lang === 'fr'
+                          ? 'Le serveur est à jour — même commit que GitHub'
+                          : 'Server is up to date — same commit as GitHub'
+                      : lang === 'ar'
                         ? `يوجد ${check.behind} إصدار جديد على GitHub — اضغط "إعادة بناء" للتحديث`
-                        : `${check.behind} new commit(s) on GitHub — press "Rebuild" to deploy`}
+                        : lang === 'fr'
+                          ? `${check.behind} nouveau(x) commit(s) sur GitHub — appuyez sur « Reconstruire » pour déployer`
+                          : `${check.behind} new commit(s) on GitHub — press "Rebuild" to deploy`}
                   </span>
                   <span className="text-[10px] font-mono text-muted-foreground">
                     {check.repo.slug ?? ''} · {check.repo.branch} @ {check.remote.short}
@@ -615,9 +632,11 @@ export function AdminVpsStatus() {
                 )}
                 {check.ahead > 0 && (
                   <p className="text-[10px] text-muted-foreground">
-                    {isRTL
+                    {lang === 'ar'
                       ? `ملاحظة: هذا الخادم يتقدّم بـ ${check.ahead} إصدار لم يُرفع بعد`
-                      : `Note: this server is ${check.ahead} commit(s) ahead of GitHub (not pushed yet)`}
+                      : lang === 'fr'
+                        ? `Remarque : ce serveur compte ${check.ahead} commit(s) d’avance sur GitHub (non poussés)`
+                        : `Note: this server is ${check.ahead} commit(s) ahead of GitHub (not pushed yet)`}
                   </p>
                 )}
               </div>
@@ -628,9 +647,11 @@ export function AdminVpsStatus() {
           <div className="rounded-lg bg-muted/50 p-3 flex items-start gap-2">
             <Terminal className="h-3.5 w-3.5 text-muted-foreground shrink-0 mt-0.5" />
             <p className="text-[11px] text-muted-foreground">
-              {isRTL
+              {lang === 'ar'
                 ? '«إعادة البناء» تشغّل server-update + server-doctor في وحدة systemd مستقلة (blasti-rebuild) — نفس ما يُشغّل عبر SSH يدوياً — مع قفل تحديث مشترك حتى لا يتعارض مع المراقب التلقائي. وعند نشر مثبّتات جديدة من CI يُشعَل نفس المسار تلقائياً (deploy-trigger).'
-                : '"Rebuild" runs server-update + server-doctor in a dedicated blasti-rebuild systemd unit — the same commands an admin runs over ssh — and holds the shared update lock, so it never races the auto-updater. When CI publishes new installers, the same pipeline is triggered automatically (deploy-trigger).'}
+                : lang === 'fr'
+                  ? '« Reconstruire » lance server-update + server-doctor dans une unité systemd dédiée (blasti-rebuild) — les mêmes commandes qu’un admin lance via SSH — et détient le verrou de mise à jour partagé, sans jamais entrer en conflit avec l’auto-mise à jour. Lorsque la CI publie de nouveaux installateurs, le même pipeline est déclenché automatiquement (deploy-trigger).'
+                  : '"Rebuild" runs server-update + server-doctor in a dedicated blasti-rebuild systemd unit — the same commands an admin runs over ssh — and holds the shared update lock, so it never races the auto-updater. When CI publishes new installers, the same pipeline is triggered automatically (deploy-trigger).'}
             </p>
           </div>
         </CardContent>
@@ -641,22 +662,24 @@ export function AdminVpsStatus() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {isRTL ? 'بدء إعادة البناء الآن؟' : 'Start the rebuild now?'}
+              {lang === 'ar' ? 'بدء إعادة البناء الآن؟' : lang === 'fr' ? 'Lancer la reconstruction maintenant ?' : 'Start the rebuild now?'}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {isRTL
+              {lang === 'ar'
                 ? 'يشغّل نفس ما يشغّله المشرف عبر SSH: ‏deploy-oracle-vps.sh server-update (سحب الإصدار الجديد ← bun install ← db push ← بناء الويب ← إعادة تشغيل blasti-api و blasti-web و caddy) ثم تقرير server-doctor. يعمل في وحدة systemd مستقلة (blasti-rebuild) فلا تُوقفه إعادة تشغيل الـ API أثناء النشر.'
-                : 'Runs exactly what an admin runs over ssh: deploy-oracle-vps.sh server-update (git pull → bun install → db push → web build → restart blasti-api + blasti-web + caddy) followed by a server-doctor health report. It runs in its own systemd unit (blasti-rebuild), so the mid-deploy API restart cannot kill it.'}
+                : lang === 'fr'
+                  ? 'Exécute exactement ce qu’un admin lance via SSH : deploy-oracle-vps.sh server-update (récupération du nouveau commit → bun install → db push → build web → redémarrage de blasti-api, blasti-web et caddy) puis un rapport server-doctor. Il s’exécute dans sa propre unité systemd (blasti-rebuild), donc le redémarrage de l’API en cours de déploiement ne peut pas l’interrompre.'
+                  : 'Runs exactly what an admin runs over ssh: deploy-oracle-vps.sh server-update (git pull → bun install → db push → web build → restart blasti-api + blasti-web + caddy) followed by a server-doctor health report. It runs in its own systemd unit (blasti-rebuild), so the mid-deploy API restart cannot kill it.'}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>{isRTL ? 'إلغاء' : 'Cancel'}</AlertDialogCancel>
+            <AlertDialogCancel>{lang === 'ar' ? 'إلغاء' : lang === 'fr' ? 'Annuler' : 'Cancel'}</AlertDialogCancel>
             <AlertDialogAction
               className="bg-emerald-600 hover:bg-emerald-700 text-white"
               onClick={runRebuild}
             >
               <Rocket className="h-4 w-4 me-1" />
-              {isRTL ? 'إعادة البناء' : 'Rebuild'}
+              {lang === 'ar' ? 'إعادة البناء' : lang === 'fr' ? 'Reconstruire' : 'Rebuild'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

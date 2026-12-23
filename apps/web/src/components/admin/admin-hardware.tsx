@@ -4,6 +4,7 @@ import { apiFetch } from '@/lib/api-fetch';;
 import { useState, useEffect, useCallback } from 'react';
 import { useAppStore } from '@/store/use-app-store';
 import { useLanguage } from '@/hooks/use-language'
+import { apiErrorText } from '@/lib/api-error-i18n';
 import { type TranslationKeys } from '@/i18n';;
 import { translateCategory } from '@/lib/enum-i18n';
 import { Button } from '@/components/ui/button';
@@ -317,7 +318,7 @@ export function AdminHardware() {
         fetchProducts();
       } else {
         const data = await res.json().catch(() => ({}));
-        toast.error(data.error || t('error'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
       }
     } catch {
       toast.error(t('error'));
@@ -339,7 +340,7 @@ export function AdminHardware() {
         fetchProducts();
       } else {
         const data = await res.json().catch(() => ({}));
-        toast.error(data.error || t('error'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
       }
     } catch {
       toast.error(t('error'));
@@ -360,7 +361,7 @@ export function AdminHardware() {
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        toast.error(data.error || t('error'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
         setProducts(prev);
       }
     } catch {
@@ -392,7 +393,7 @@ export function AdminHardware() {
         toast.success(t('hardwareSettingsSaved'));
       } else {
         const data = await res.json().catch(() => ({}));
-        toast.error(data.error || t('error'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
       }
     } catch {
       toast.error(t('error'));
@@ -413,7 +414,7 @@ export function AdminHardware() {
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        toast.error(data.error || t('error'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
         setTiers(prev);
       }
     } catch {
@@ -449,7 +450,7 @@ export function AdminHardware() {
         cancelEditTier();
       } else {
         const data = await res.json().catch(() => ({}));
-        toast.error(data.error || t('error'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
       }
     } catch {
       toast.error(t('error'));
@@ -934,7 +935,7 @@ export function AdminHardware() {
                 <Input
                   value={formData.nameAr}
                   onChange={(e) => setFormData({ ...formData, nameAr: e.target.value })}
-                  placeholder="الاسم بالعربية"
+                  placeholder={lang === 'ar' ? 'الاسم بالعربية' : lang === 'fr' ? 'Nom en arabe' : 'Name in Arabic'}
                   dir="rtl"
                   className="h-9 text-sm"
                 />

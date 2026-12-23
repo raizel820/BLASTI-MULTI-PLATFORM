@@ -235,7 +235,7 @@ export function HomeHeader({
         {/* Desktop navigation — the Explore dropdown trigger is styled EXACTLY
             like the neighboring nav links (one seamless row, no separate
             object chrome). */}
-        <nav className="hidden md:flex items-center gap-6" aria-label="Home">
+        <nav className="hidden md:flex items-center gap-6" aria-label={lang === 'ar' ? 'التنقل الرئيسي' : lang === 'fr' ? 'Navigation principale' : 'Home'}>
           <NavTextButton onClick={() => scrollToSection('features')}>{learnMore}</NavTextButton>
 
           <DropdownMenu>
@@ -315,7 +315,13 @@ export function HomeHeader({
           <button
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
             className="md:hidden ms-1 p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
-            aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
+            aria-label={
+              lang === 'ar'
+                ? (mobileMenuOpen ? 'إغلاق القائمة' : 'فتح القائمة')
+                : lang === 'fr'
+                  ? (mobileMenuOpen ? 'Fermer le menu' : 'Ouvrir le menu')
+                  : (mobileMenuOpen ? 'Close menu' : 'Open menu')
+            }
             aria-expanded={mobileMenuOpen}
           >
             {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
@@ -333,7 +339,7 @@ export function HomeHeader({
             transition={{ duration: 0.2 }}
             className="fixed top-[56px] start-0 end-0 z-40 bg-white/95 dark:bg-gray-950/95 backdrop-blur-xl shadow-md border-b border-border/40 md:hidden"
           >
-            <nav className="flex flex-col p-4 gap-3" aria-label="Home mobile">
+            <nav className="flex flex-col p-4 gap-3" aria-label={lang === 'ar' ? 'قائمة الجوال' : lang === 'fr' ? 'Menu mobile' : 'Home mobile'}>
               <MobileRow onClick={() => scrollToSection('features')}>{learnMore}</MobileRow>
 
               {/* 0.6.160 — categories mega-menu (same card-grid design as the

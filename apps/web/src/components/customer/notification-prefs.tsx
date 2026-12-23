@@ -11,36 +11,43 @@ import { Button } from '@/components/ui/button'
 import { toast } from 'sonner'
 import { MessageSquare, Smartphone, Phone, Bell, Loader2, Check, AlertTriangle } from 'lucide-react'
 import { motion } from 'framer-motion'
+import { apiErrorText } from '@/lib/api-error-i18n'
 
 type NotificationPrefValue = 'APP_ONLY' | 'SMS' | 'WHATSAPP' | 'BOTH'
 
 interface NotificationPrefOption {
   value: NotificationPrefValue
   labelAr: string
+  labelFr: string
   labelEn: string
   descriptionAr: string
+  descriptionFr: string
   descriptionEn: string
   icon: typeof Bell
   color: string
-  badge?: string
+  badge?: { ar: string; fr: string; en: string }
 }
 
 const NOTIF_PREF_OPTIONS: NotificationPrefOption[] = [
   {
     value: 'APP_ONLY',
     labelAr: 'تطبيق فقط',
+    labelFr: 'Application uniquement',
     labelEn: 'App Only',
     descriptionAr: 'إشعارات داخل التطبيق فقط — مجاني',
+    descriptionFr: 'Notifications dans l’application uniquement — gratuit',
     descriptionEn: 'In-app notifications only — Free',
     icon: Smartphone,
     color: 'emerald',
-    badge: 'مجاني',
+    badge: { ar: 'مجاني', fr: 'Gratuit', en: 'Free' },
   },
   {
     value: 'SMS',
     labelAr: 'رسائل SMS',
+    labelFr: 'SMS',
     labelEn: 'SMS',
     descriptionAr: 'تنبيهات عبر رسائل نصية',
+    descriptionFr: 'Alertes par SMS',
     descriptionEn: 'Text message alerts',
     icon: MessageSquare,
     color: 'teal',
@@ -48,8 +55,10 @@ const NOTIF_PREF_OPTIONS: NotificationPrefOption[] = [
   {
     value: 'WHATSAPP',
     labelAr: 'واتساب',
+    labelFr: 'WhatsApp',
     labelEn: 'WhatsApp',
     descriptionAr: 'تنبيهات عبر واتساب',
+    descriptionFr: 'Alertes via WhatsApp',
     descriptionEn: 'WhatsApp message alerts',
     icon: Phone,
     color: 'teal',
@@ -57,18 +66,26 @@ const NOTIF_PREF_OPTIONS: NotificationPrefOption[] = [
   {
     value: 'BOTH',
     labelAr: 'SMS + واتساب',
+    labelFr: 'SMS + WhatsApp',
     labelEn: 'Both',
     descriptionAr: 'رسائل نصية وواتساب معاً',
+    descriptionFr: 'SMS et WhatsApp combinés',
     descriptionEn: 'SMS and WhatsApp combined',
     icon: Bell,
     color: 'cyan',
   },
 ]
 
+// Localized fallback for save failures (used with apiErrorText).
+const SAVE_ERROR_FALLBACK = [
+  'حدث خطأ أثناء حفظ التفضيل',
+  'Erreur lors de l’enregistrement de la préférence',
+  'Error saving preference',
+] as const
+
 export function NotificationPrefs() {
   const { user } = useAppStore()
   const { t, lang } = useLanguage()
-  const isArabic = lang === 'ar'
 
   const [pref, setPref] = useState<NotificationPrefValue>('APP_ONLY')
   const [loading, setLoading] = useState(true)
@@ -107,13 +124,13 @@ export function NotificationPrefs() {
         body: JSON.stringify({ userId: user.id, notificationPref: pref }),
       })
       if (res.ok) {
-        toast.success(isArabic ? 'تم حفظ تفضيل الإشعارات' : 'Notification preference saved')
+        toast.success(lang === 'ar' ? 'تم حفظ تفضيل الإشعارات' : lang === 'fr' ? 'Préférence de notification enregistrée' : 'Notification preference saved')
       } else {
         const data = await res.json()
-        toast.error(data.error || (isArabic ? 'حدث خطأ' : 'Error saving preference'))
+        toast.error(apiErrorText(data.error, lang, SAVE_ERROR_FALLBACK))
       }
     } catch {
-      toast.error(isArabic ? 'حدث خطأ' : 'Error saving preference')
+      toast.error(apiErrorText(null, lang, SAVE_ERROR_FALLBACK))
     } finally {
       setSaving(false)
     }
@@ -150,12 +167,12 @@ export function NotificationPrefs() {
         <CardHeader className="pb-3">
           <CardTitle className="text-base flex items-center gap-2">
             <Bell className="h-4 w-4 text-emerald-600" />
-            {isArabic ? 'طريقة الإشعار' : 'Notification Channel'}
+            {lang === 'ar' ? 'طريقة الإشعار' : lang === 'fr' ? 'Canal de notification' : 'Notification Channel'}
           </CardTitle>
         </CardHeader>
         <CardContent className="pt-0">
           <p className="text-xs text-muted-foreground mb-3">
-            {isArabic ? 'اختر كيف تريد تلقي إشعارات دورك' : 'Choose how you want to receive turn notifications'}
+            {lang === 'ar' ? 'اختر كيف تريد تلقي إشعارات دورك' : lang === 'fr' ? 'Choisissez comment recevoir vos notifications de tour' : 'Choose how you want to receive turn notifications'}
           </p>
 
           <RadioGroup
@@ -189,16 +206,16 @@ export function NotificationPrefs() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
                       <p className={`text-sm font-semibold ${isSelected ? 'text-foreground' : 'text-muted-foreground'}`}>
-                        {isArabic ? option.labelAr : option.labelEn}
+                        {lang === 'ar' ? option.labelAr : lang === 'fr' ? option.labelFr : option.labelEn}
                       </p>
                       {option.badge && (
                         <span className="text-[9px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-100 dark:bg-emerald-900/30 px-1.5 py-0.5 rounded-full">
-                          {isArabic ? option.badge : 'Free'}
+                          {lang === 'ar' ? option.badge.ar : lang === 'fr' ? option.badge.fr : option.badge.en}
                         </span>
                       )}
                     </div>
                     <p className="text-[11px] text-muted-foreground mt-0.5">
-                      {isArabic ? option.descriptionAr : option.descriptionEn}
+                      {lang === 'ar' ? option.descriptionAr : lang === 'fr' ? option.descriptionFr : option.descriptionEn}
                     </p>
                   </div>
                 </Label>
@@ -211,9 +228,11 @@ export function NotificationPrefs() {
             <div className="flex items-start gap-2">
               <AlertTriangle className="h-4 w-4 text-amber-500 flex-shrink-0 mt-0.5" />
               <p className="text-[11px] text-amber-700 dark:text-amber-400">
-                {isArabic
+                {lang === 'ar'
                   ? 'تنبيه: الرسائل النصية وواتساب قد تتطلب رصيد'
-                  : 'Note: SMS and WhatsApp may require credit balance'}
+                  : lang === 'fr'
+                    ? 'Remarque : les SMS et WhatsApp peuvent nécessiter un crédit'
+                    : 'Note: SMS and WhatsApp may require credit balance'}
               </p>
             </div>
           </div>

@@ -54,6 +54,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { motion } from 'framer-motion';
+import { apiErrorText } from '@/lib/api-error-i18n';
 
 // ─── Types (mirror the backend API shapes) ──────────────────────────
 
@@ -294,6 +295,132 @@ const COPY = {
     verifRoleSaved: 'تم حفظ إعداد التحقق لهذا النوع',
     verifRoleSaveFailed: 'تعذر حفظ إعداد التحقق',
   },
+  fr: {
+    title: 'Notifications et fournisseurs',
+    subtitle: 'Gérez vos fournisseurs de messages (SMS / e-mail / WhatsApp), les modèles de notification et le journal de livraison',
+    tabOverview: 'Aperçu général',
+    tabSms: 'SMS',
+    tabEmail: 'E-mail',
+    tabWhatsapp: 'WhatsApp',
+    tabTemplates: 'Modèles',
+    tabLogs: 'Journaux',
+    // Overview
+    overviewSubtitle: 'État des trois canaux de notification — activation, configuration et dernier test. Les clés des canaux sont gérées dans le Gestionnaire de services IA.',
+    configured: 'Configuré',
+    notConfigured: 'Non configuré',
+    enabledLabel: 'Activé',
+    disabledLabel: 'Désactivé',
+    lastTest: 'Dernier test',
+    neverTested: 'Jamais testé',
+    testPassed: 'Test réussi',
+    testFailed: 'Test échoué',
+    hasKey: 'Clé enregistrée',
+    noKey: 'Aucune clé API',
+    movedBannerTitle: 'Les clés API sont désormais dans le Gestionnaire de services IA',
+    movedBannerDesc: 'Toutes les clés des fournisseurs (SMS, e-mail, WhatsApp, Maps, Chargily, IA) sont gérées au même endroit : Gestionnaire de services IA → Clés de la plateforme.',
+    openAiManager: 'Ouvrir le Gestionnaire de services IA',
+    devModeTitle: 'Mode développement actif — codes de vérification fixes',
+    devModeDesc: 'La vérification peut être contournée en développement avec ces codes :',
+    devSmsCode: 'Code SMS',
+    devEmailCode: 'Code e-mail',
+    // Channel tab — credential forms moved to AI Services Manager → Platform Keys
+    providerTemplatesTitle: 'Modèles Meta approuvés',
+    providerTemplatesHint: 'Choisissez un modèle approuvé pour remplir automatiquement son nom et sa langue.',
+    providerTemplatesEmpty: 'Aucun modèle approuvé dans ce compte WhatsApp Business pour l’instant.',
+    providerTemplatesFailed: 'Impossible de récupérer les modèles du fournisseur',
+    fetchTemplates: 'Récupérer les modèles du fournisseur',
+    fetching: 'Récupération...',
+    previewTextView: 'Version texte',
+    previewFromLine: 'BLASTI <no-reply@blasti.app>',
+    previewDeliveredBadge: 'Ce que le téléphone du client affichera',
+    loadFailed: 'Impossible de charger les données des fournisseurs',
+    authRequired: 'Cette page requiert les permissions SUPER_ADMIN.',
+    retry: 'Réessayer',
+    // Templates
+    templatesSubtitle: 'Modèles de notification envoyés pour chaque canal et chaque langue. Utilisez {{variable}} dans le texte — il sera remplacé lors de l’envoi.',
+    templatesListTitle: 'Catalogue des modèles',
+    templatesEmpty: 'Aucun modèle enregistré pour cette clé et ce canal pour l’instant.',
+    pickTemplateToEdit: 'Choisissez un modèle dans la liste pour le modifier',
+    languageLabel: 'Langue',
+    nameLabel: 'Nom du modèle',
+    subjectLabel: 'Objet (e-mail uniquement)',
+    bodyLabel: 'Corps du message',
+    bodyPlaceholder: 'Bonjour {{fullName}}, votre code de vérification est {{code}}...',
+    htmlLabel: 'Corps HTML (facultatif — e-mail uniquement)',
+    showHtml: 'Afficher l’éditeur HTML',
+    hideHtml: 'Masquer l’éditeur HTML',
+    variablesLabel: 'Variables',
+    variablesHint: 'Utilisez {{variableName}} dans le texte — il sera remplacé par sa valeur.',
+    enabledTemplate: 'Modèle activé',
+    disabledTemplate: 'Modèle désactivé',
+    sourceTitle: 'Source du modèle',
+    sourceApp: 'Modèle de l’application',
+    sourceAppDesc: 'Le texte ci-dessus est délivré via le fournisseur du canal.',
+    sourceProvider: 'Modèle du fournisseur',
+    sourceProviderDesc: 'Un modèle approuvé côté fournisseur est délivré à la place du texte ci-dessus (WhatsApp uniquement).',
+    providerTemplateIdLabel: 'Nom/ID du modèle fournisseur',
+    providerTemplateLangLabel: 'Langue du modèle fournisseur',
+    fetchFromMeta: 'Récupérer depuis Meta',
+    preview: 'Aperçu',
+    previewTitle: 'Aperçu du modèle',
+    previewSubject: 'Objet',
+    previewBody: 'Texte',
+    previewHtml: 'HTML',
+    previewProviderNote: 'Cette notification sera délivrée comme modèle fournisseur approuvé :',
+    previewFailed: 'Impossible de générer l’aperçu — modèle manquant ou désactivé.',
+    saveTemplate: 'Enregistrer le modèle',
+    savingTemplate: 'Enregistrement...',
+    templateSaved: 'Modèle enregistré',
+    templateValidation: 'Renseignez d’abord le nom du modèle et le corps du message',
+    resetDefault: 'Rétablir la valeur par défaut',
+    resetHint: 'Supprime la modification enregistrée ; le modèle par défaut est recréé automatiquement.',
+    resetDone: 'Rétabli au modèle par défaut',
+    draftBadge: 'nouveau',
+    appTemplateShort: 'app',
+    providerTemplateShort: 'fournisseur',
+    seedButton: 'Réparer les modèles par défaut',
+    seeded: 'Modèles par défaut vérifiés',
+    // Logs
+    logsSubtitle: 'Derniers messages sortants envoyés via les canaux SMS et WhatsApp.',
+    refresh: 'Actualiser',
+    noLogs: 'Aucun message sortant pour l’instant.',
+    colPhone: 'Destinataire',
+    colMessage: 'Message',
+    colStatus: 'Statut',
+    colProvider: 'Fournisseur',
+    colError: 'Erreur',
+    colTime: 'Heure',
+    logsFailed: 'Impossible de charger les journaux',
+    justNow: 'à l’instant',
+    minAgo: 'min',
+    hoursAgo: 'h',
+    verifTitle: 'Vérification et sécurité',
+    verifSubtitle: 'Choisissez les contacts obligatoires à la création du compte et à la connexion. Règle stricte permanente : les codes de réinitialisation ne sont envoyés qu’à un e-mail/téléphone vérifié.',
+    verifModeLabel: 'Mode de vérification obligatoire',
+    verifModeBoth: 'E-mail + téléphone (les deux)',
+    verifModeBothDesc: 'L’e-mail et le téléphone doivent être confirmés avant l’activation du compte (le plus strict).',
+    verifModeEmail: 'E-mail uniquement',
+    verifModeEmailDesc: 'L’e-mail doit être confirmé ; le téléphone est facultatif.',
+    verifModePhone: 'Téléphone uniquement',
+    verifModePhoneDesc: 'Le téléphone doit être confirmé ; l’e-mail est facultatif.',
+    verifModeNone: 'Aucune vérification obligatoire',
+    verifModeNoneDesc: 'Aucune confirmation requise à l’inscription — l’utilisateur peut toujours se vérifier depuis ses paramètres de compte plus tard (recommandé avec la règle stricte).',
+    verifStrictNote: 'Règle stricte immuable : les codes de réinitialisation de mot de passe sont envoyés exclusivement à des contacts VÉRIFIÉS — e-mail vérifié d’abord, sinon le téléphone vérifié par SMS. Les utilisateurs se vérifient depuis leur page de compte.',
+    verifSave: 'Enregistrer le mode de vérification',
+    verifSaving: 'Enregistrement…',
+    verifSaved: 'Mode de vérification enregistré',
+    verifFailed: 'Impossible d’enregistrer le mode de vérification',
+    verifCurrent: 'Mode actuel',
+    verifIcon: 'bouclier de vérification',
+    verifRolesTitle: 'Par type de compte',
+    verifRolesSubtitle: 'Réglez la vérification obligatoire pour CHAQUE type de compte — une valeur personnalisée remplace le mode global.',
+    verifRoleCustomer: 'Compte client',
+    verifRoleAgencyOwner: 'Compte propriétaire d’agence',
+    verifRoleAgencyStaff: 'Compte personnel / agent d’agence',
+    verifRoleInherit: 'Hériter du mode global',
+    verifRoleSaved: 'Paramètre de vérification enregistré pour ce type de compte',
+    verifRoleSaveFailed: 'Impossible d’enregistrer le paramètre de vérification',
+  },
   en: {
     title: 'Notifications & Providers',
     subtitle: 'Manage your messaging providers (SMS / email / WhatsApp), notification templates and the delivery log',
@@ -432,26 +559,34 @@ const CHANNEL_ICONS: Record<Channel, LucideIcon> = {
   WHATSAPP: MessageCircle,
 };
 
-/** Sample variables for the template preview dialog, per catalog key */
-const SAMPLE_VARS: Record<string, Record<string, string>> = {
-  verify_email: { fullName: 'أحمد بن علي', code: '123456', expiryMinutes: '10' },
-  verify_phone: { code: '123456', expiryMinutes: '10' },
-  password_reset: { fullName: 'أحمد بن علي', code: '654321', expiryMinutes: '10' },
-  turn_approaching: { customerName: 'أحمد', ticketNumber: 'A-001', agencyName: 'وكالة النور', position: '3', estimatedMinutes: '12' },
-  your_turn: { customerName: 'أحمد', ticketNumber: 'A-001', agencyName: 'وكالة النور' },
-  no_show: { customerName: 'أحمد', ticketNumber: 'A-001', agencyName: 'وكالة النور' },
-  welcome: { fullName: 'أحمد بن علي' },
+/** Sample variables for the template preview dialog, per catalog key — localized sample names (ar/fr/en) */
+const sampleVars = (lang: TemplateLanguage): Record<string, Record<string, string>> => {
+  const fullName = lang === 'ar' ? 'أحمد بن علي' : 'Ahmed Ben Ali';
+  const customerName = lang === 'ar' ? 'أحمد' : 'Ahmed';
+  const agencyName = lang === 'ar' ? 'وكالة النور' : lang === 'fr' ? 'Agence An-Nour' : 'An-Nour Agency';
+  return {
+    verify_email: { fullName, code: '123456', expiryMinutes: '10' },
+    verify_phone: { code: '123456', expiryMinutes: '10' },
+    password_reset: { fullName, code: '654321', expiryMinutes: '10' },
+    turn_approaching: { customerName, ticketNumber: 'A-001', agencyName, position: '3', estimatedMinutes: '12' },
+    your_turn: { customerName, ticketNumber: 'A-001', agencyName },
+    no_show: { customerName, ticketNumber: 'A-001', agencyName },
+    welcome: { fullName },
+  };
 };
 
-const FALLBACK_SAMPLE_VARS: Record<string, string> = {
-  fullName: 'أحمد',
+const sampleFallbackVars = (lang: TemplateLanguage): Record<string, string> => ({
+  fullName: lang === 'ar' ? 'أحمد' : 'Ahmed',
   code: '123456',
   expiryMinutes: '10',
   ticketNumber: 'A-001',
-  agencyName: 'وكالة النور',
+  agencyName: lang === 'ar' ? 'وكالة النور' : lang === 'fr' ? 'Agence An-Nour' : 'An-Nour Agency',
   position: '3',
   estimatedMinutes: '12',
-};
+});
+
+/** Contextual localized fallback triple for apiErrorText (COPY keys match across languages) */
+const copyTriple = (key: keyof (typeof COPY)['ar']): [string, string, string] => [COPY.ar[key], COPY.fr[key], COPY.en[key]];
 
 // ─── Animation variants (same pattern as admin-settings.tsx) ────────
 
@@ -522,6 +657,7 @@ function ProviderTemplateList({
   const [templates, setTemplates] = useState<ProviderTemplateInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [fetched, setFetched] = useState(false);
+  const { lang } = useLanguage();
 
   const fetchTemplates = async () => {
     setLoading(true);
@@ -533,7 +669,7 @@ function ProviderTemplateList({
         setTemplates(Array.isArray(data.templates) ? data.templates : []);
         if (data.note) setError(data.note);
       } else {
-        setError(data.error || copy.providerTemplatesFailed);
+        setError(data.error ? apiErrorText(data.error, lang, copyTriple('providerTemplatesFailed')) : copy.providerTemplatesFailed);
       }
     } catch {
       setError(copy.providerTemplatesFailed);
@@ -605,8 +741,10 @@ type VerificationModeUI = 'none' | 'email' | 'phone' | 'both';
 
 export function AdminProvidersSettings() {
   const { lang } = useLanguage();
-  const c = COPY[lang === 'ar' ? 'ar' : 'en'];
+  const c = COPY[lang === 'ar' ? 'ar' : lang === 'fr' ? 'fr' : 'en'];
   const dir = lang === 'ar' ? 'rtl' : 'ltr';
+  /** Server/API error → active language (contextual COPY fallback) */
+  const errT = (raw: string | null | undefined, key: keyof typeof COPY.ar) => apiErrorText(raw, lang, copyTriple(key));
 
   // ── Data state ──
   const [data, setData] = useState<ProvidersData | null>(null);
@@ -678,11 +816,11 @@ export function AdminProvidersSettings() {
           };
           setData(providersData);
         } else {
-          setLoadError(json.error || c.loadFailed);
+          setLoadError(errT(json.error, 'loadFailed'));
         }
       } else {
         const json = await res.json().catch(() => ({}));
-        setLoadError(res.status === 401 || res.status === 403 ? c.authRequired : (json.error || c.loadFailed));
+        setLoadError(res.status === 401 || res.status === 403 ? c.authRequired : errT(json.error, 'loadFailed'));
       }
     } catch {
       setLoadError(c.loadFailed);
@@ -841,7 +979,7 @@ export function AdminProvidersSettings() {
         if (savedRow) loadDraftFromRow(selKey, selChannel, savedRow);
         setDraftIsNew(false);
       } else {
-        toast.error(json.error || c.loadFailed);
+        toast.error(errT(json.error, 'loadFailed'));
       }
     } catch {
       toast.error(c.loadFailed);
@@ -866,7 +1004,7 @@ export function AdminProvidersSettings() {
         loadDraftFromRow(selKey, selChannel, newRow);
       } else {
         const json = await res.json().catch(() => ({}));
-        toast.error(json.error || c.loadFailed);
+        toast.error(errT(json.error, 'loadFailed'));
       }
     } catch {
       toast.error(c.loadFailed);
@@ -884,7 +1022,7 @@ export function AdminProvidersSettings() {
         toast.success(c.seeded);
         await fetchTemplates();
       } else {
-        toast.error(json.error || c.loadFailed);
+        toast.error(errT(json.error, 'loadFailed'));
       }
     } catch {
       toast.error(c.loadFailed);
@@ -900,7 +1038,7 @@ export function AdminProvidersSettings() {
     setPreviewError(null);
     setPreviewData(null);
     try {
-      const vars = { ...FALLBACK_SAMPLE_VARS, ...(SAMPLE_VARS[selKey] ?? {}) };
+      const vars = { ...sampleFallbackVars(lang), ...(sampleVars(lang)[selKey] ?? {}) };
       const res = await apiFetch('/api/admin/providers/templates/preview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -921,7 +1059,7 @@ export function AdminProvidersSettings() {
       if (res.ok && json.success) {
         setPreviewData(json.rendered);
       } else {
-        setPreviewError(json.error || c.previewFailed);
+        setPreviewError(errT(json.error, 'previewFailed'));
       }
     } catch {
       setPreviewError(c.previewFailed);
@@ -971,7 +1109,7 @@ export function AdminProvidersSettings() {
         setVerifRoles((prev) => ({ ...prev, [role]: value }));
         toast.success(c.verifRoleSaved);
       } else {
-        toast.error(json?.error || c.verifRoleSaveFailed);
+        toast.error(errT(json?.error, 'verifRoleSaveFailed'));
       }
     } catch {
       toast.error(c.verifRoleSaveFailed);
@@ -993,7 +1131,7 @@ export function AdminProvidersSettings() {
         setVerifMode(mode);
         toast.success(c.verifSaved);
       } else {
-        toast.error(json?.error || c.verifFailed);
+        toast.error(errT(json?.error, 'verifFailed'));
       }
     } catch {
       toast.error(c.verifFailed);
@@ -1889,7 +2027,7 @@ export function AdminProvidersSettings() {
 
           <DialogFooter>
             <Button variant="outline" onClick={() => setPreviewOpen(false)} className="rounded-xl h-9 text-xs">
-              {lang === 'ar' ? 'إغلاق' : 'Close'}
+              {lang === 'ar' ? 'إغلاق' : lang === 'fr' ? 'Fermer' : 'Close'}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -1,5 +1,6 @@
 'use client'
 import { apiFetch } from '@/lib/api-fetch';;
+import { apiErrorText } from '@/lib/api-error-i18n';
 
 import { useEffect, useState } from 'react';
 import { useAppStore } from '@/store/use-app-store';
@@ -265,7 +266,7 @@ export function AdaptiveAgencySidebar({ open, onClose }: { open: boolean; onClos
         setCpNewPwd('');
         setCpConfirmPwd('');
       } else {
-        toast.error(data.error === 'Current password is incorrect' ? t('wrongCurrentPassword') : (data.error || t('error')));
+        toast.error(data.error === 'Current password is incorrect' ? t('wrongCurrentPassword') : (data.error ? apiErrorText(data.error, lang) : t('error')));
       }
     } catch {
       toast.error(t('error'));

@@ -48,6 +48,69 @@ interface GlobalErrorProps {
   reset: () => void;
 }
 
+// ─── 3-language recovery copy (NO hooks — no providers exist here) ────────
+// This screen renders OUTSIDE every provider, so useLanguage() is unusable:
+// the UI language is read directly from the persisted preference
+// ('blasti-lang', guarded try/catch — storage may be the crashed layer).
+type UiLang = 'ar' | 'fr' | 'en';
+
+function readUiLang(): UiLang {
+  try {
+    const stored = localStorage.getItem('blasti-lang');
+    if (stored === 'ar' || stored === 'fr' || stored === 'en') return stored;
+  } catch { /* storage may be the very thing that crashed */ }
+  return 'ar';
+}
+
+const L: Record<UiLang, {
+  reportTitle: string; errorLabel: string; versionLabel: string; unknown: string; eventsLabel: string;
+  heading: string; subtitle: string; retry: string; copyIdle: string; copyDone: string;
+  resetIdle: string; resetting: string;
+}> = {
+  ar: {
+    reportTitle: '— BLASTI تقرير خطأ —',
+    errorLabel: 'الخطأ',
+    versionLabel: 'الإصدار',
+    unknown: 'غير معروف',
+    eventsLabel: '— آخر الأحداث —',
+    heading: 'تعذر تحميل هذه الصفحة',
+    subtitle: 'تعذر تحميل هذه الصفحة — ظهرت شاشة الاسترداد بدلاً من التطبيق بعد خطأ غير متوقع.',
+    retry: 'إعادة المحاولة',
+    copyIdle: 'نسخ تقرير الخطأ',
+    copyDone: 'تم نسخ التقرير ✓',
+    resetIdle: 'مسح بيانات التطبيق وإعادة التشغيل',
+    resetting: 'جارٍ المسح…',
+  },
+  fr: {
+    reportTitle: '— BLASTI rapport d\u2019erreur —',
+    errorLabel: 'Erreur',
+    versionLabel: 'Version',
+    unknown: 'inconnue',
+    eventsLabel: '— Derniers événements —',
+    heading: 'Impossible de charger cette page',
+    subtitle: 'Impossible de charger cette page — un écran de récupération a remplacé l\u2019application après une erreur inattendue.',
+    retry: 'Réessayer',
+    copyIdle: 'Copier le rapport d\u2019erreur',
+    copyDone: 'Rapport copié ✓',
+    resetIdle: 'Effacer les données de l\u2019application et redémarrer',
+    resetting: 'Effacement en cours…',
+  },
+  en: {
+    reportTitle: '— BLASTI error report —',
+    errorLabel: 'Error',
+    versionLabel: 'Version',
+    unknown: 'Unknown',
+    eventsLabel: '— Recent events —',
+    heading: 'This page couldn’t load',
+    subtitle: 'This page couldn’t load — a recovery screen replaced the app after an unexpected error.',
+    retry: 'Retry',
+    copyIdle: 'Copy error report',
+    copyDone: 'Report copied ✓',
+    resetIdle: 'Reset app data and restart',
+    resetting: 'Wiping…',
+  },
+};
+
 /**
  * 0.6.55 — STRICT crash upload. The recovery screen previously reported
  * NOWHERE: the report lived only in the user's clipboard. This best-effort
@@ -118,13 +181,14 @@ function safeStorageClear(): void {
 }
 
 function buildReport(error: Error & { digest?: string }, version: string | null, ua: string): string {
+  const l = L[readUiLang()];
   const lines: string[] = [];
-  lines.push('— BLASTI تقرير خطأ —');
-  lines.push(`الخطأ: ${error?.message || 'غير معروف'}`);
+  lines.push(l.reportTitle);
+  lines.push(`${l.errorLabel}: ${error?.message || l.unknown}`);
   if (error?.digest) lines.push(`digest: ${error.digest}`);
-  lines.push(`الإصدار: ${version || 'غير معروف'}`);
+  lines.push(`${l.versionLabel}: ${version || l.unknown}`);
   if (ua) lines.push(`UA: ${ua}`);
-  lines.push('— آخر الأحداث —');
+  lines.push(l.eventsLabel);
   lines.push(diagDump('global-error'));
   return lines.join('\n');
 }
@@ -189,9 +253,12 @@ export default function GlobalError({ error, reset }: GlobalErrorProps) {
 
   const message = error?.message || 'Unknown error';
   const digest = error?.digest || '';
+  // Language picked per render from the persisted preference (no hooks here).
+  const uiLang = readUiLang();
+  const l = L[uiLang];
 
   return (
-    <html lang="ar" dir="rtl">
+    <html lang={uiLang} dir={uiLang === 'ar' ? 'rtl' : 'ltr'}>
       <body style={{ margin: 0, fontFamily: 'system-ui, -apple-system, sans-serif', background: '#f0fdf4' }}>
         <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
           <div style={{ width: '100%', maxWidth: 420, background: '#ffffff', borderRadius: 24, padding: 28, boxShadow: '0 10px 40px rgba(0,0,0,0.08)', textAlign: 'center' }}>
@@ -199,10 +266,10 @@ export default function GlobalError({ error, reset }: GlobalErrorProps) {
               ⚠️
             </div>
             <h1 style={{ fontSize: 20, fontWeight: 800, color: '#064e3b', margin: '0 0 6px' }}>
-              تعذر تحميل هذه الصفحة
+              {l.heading}
             </h1>
             <p style={{ fontSize: 13, color: '#6b7280', margin: '0 0 4px' }}>
-              This page couldn&apos;t load — a recovery screen replaced the app after an unexpected error.
+              {l.subtitle}
             </p>
             {version ? (
               <p style={{ fontSize: 12, color: '#9ca3af', margin: '0 0 12px', fontFamily: 'monospace' }} dir="ltr">
@@ -228,14 +295,14 @@ export default function GlobalError({ error, reset }: GlobalErrorProps) {
                 onClick={() => reset()}
                 style={{ minHeight: 48, borderRadius: 14, border: 'none', background: 'linear-gradient(to left, #059669, #0d9488)', color: '#fff', fontWeight: 700, fontSize: 15, cursor: 'pointer' }}
               >
-                إعادة المحاولة — Retry
+                {l.retry}
               </button>
               <button
                 type="button"
                 onClick={() => { void copyReport(); }}
                 style={{ minHeight: 44, borderRadius: 14, border: '1px solid #d1fae5', background: '#ffffff', color: '#047857', fontWeight: 600, fontSize: 14, cursor: 'pointer' }}
               >
-                {copied ? 'تم نسخ التقرير ✓' : 'نسخ تقرير الخطأ — Copy report'}
+                {copied ? l.copyDone : l.copyIdle}
               </button>
               <button
                 type="button"
@@ -243,7 +310,7 @@ export default function GlobalError({ error, reset }: GlobalErrorProps) {
                 disabled={resetting}
                 style={{ minHeight: 44, borderRadius: 14, border: 'none', background: '#ffffff', color: '#b91c1c', fontWeight: 600, fontSize: 13, cursor: resetting ? 'wait' : 'pointer', opacity: resetting ? 0.6 : 1 }}
               >
-                {resetting ? 'جارٍ المسح…' : 'مسح بيانات التطبيق وإعادة التشغيل'}
+                {resetting ? l.resetting : l.resetIdle}
               </button>
             </div>
           </div>

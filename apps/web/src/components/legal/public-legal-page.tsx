@@ -50,6 +50,7 @@ import { useLanguage } from '@/hooks/use-language';
 import { languageNames, isRTL, type Language, type TranslationKeys } from '@/i18n';
 import { markLocalLanguageMutation } from '@/lib/user-store-refresh';
 import { apiFetch } from '@/lib/api-fetch';
+import { apiErrorText } from '@/lib/api-error-i18n';
 import {
   fetchPublicLegalDocs,
   formatLegalDate,
@@ -278,14 +279,14 @@ function DeleteAccountFlowPanel({
       });
       const data = await res.json();
       if (!data?.success) {
-        setError(data?.error || 'Request failed');
+        setError(apiErrorText(data?.error, lang, ['فشل الطلب — حاول مجدداً', 'Échec de la demande — réessayez', 'Request failed — please try again']));
         return;
       }
       if (data.warning) setWarning(t('acctDeleteNotDelivered'));
       setSentMeta({ channel: channelLabel(data.channel || 'email'), target: data.maskedTarget || '' });
       setStep(2);
     } catch {
-      setError('Network error');
+      setError(apiErrorText('Network error', lang));
     } finally {
       setBusy(false);
     }
@@ -301,13 +302,13 @@ function DeleteAccountFlowPanel({
       });
       const data = await res.json();
       if (!data?.success || !data?.deletionToken) {
-        setError(data?.error || 'Verification failed');
+        setError(apiErrorText(data?.error, lang, ['فشل التحقق من الرمز — تحقق منه وحاول مجدداً', 'Échec de la vérification — vérifiez le code et réessayez', 'Verification failed — check the code and try again']));
         return;
       }
       setDeletionToken(data.deletionToken);
       setStep(3);
     } catch {
-      setError('Network error');
+      setError(apiErrorText('Network error', lang));
     } finally {
       setBusy(false);
     }
@@ -315,7 +316,7 @@ function DeleteAccountFlowPanel({
 
   const confirmDeletion = async () => {
     if (confirmWord.trim().toUpperCase() !== 'DELETE') {
-      setError('Type DELETE exactly to confirm');
+      setError(lang === 'ar' ? 'اكتب DELETE بالضبط للتأكيد' : lang === 'fr' ? 'Tapez exactement DELETE pour confirmer' : 'Type DELETE exactly to confirm');
       return;
     }
     setBusy(true); setError(null);
@@ -327,12 +328,12 @@ function DeleteAccountFlowPanel({
       });
       const data = await res.json();
       if (!data?.success) {
-        setError(data?.code === 'AGENCY_OWNER_DELETE_BLOCKED' ? t('acctDeleteOwnerBlocked') : (data?.error || 'Deletion failed'));
+        setError(data?.code === 'AGENCY_OWNER_DELETE_BLOCKED' ? t('acctDeleteOwnerBlocked') : apiErrorText(data?.error, lang, ['فشل حذف الحساب — حاول مجدداً', 'Échec de la suppression du compte — réessayez', 'Account deletion failed — please try again']));
         return;
       }
       setStep(4);
     } catch {
-      setError('Network error');
+      setError(apiErrorText('Network error', lang));
     } finally {
       setBusy(false);
     }

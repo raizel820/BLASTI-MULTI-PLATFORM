@@ -30,7 +30,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { useLanguage } from '@/hooks/use-language';
+import { useLanguage, getCurrentLanguage } from '@/hooks/use-language';
 import { toast } from 'sonner';
 import {
   Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription,
@@ -53,6 +53,7 @@ import {
   SERVER_DISCOVERY_LOCKED,
 } from '@/lib/native-cloud-resolver';
 import { buildCloudUrl } from '@/lib/api-client';
+import { apiErrorText } from '@/lib/api-error-i18n';
 import { diagEvents } from '@/lib/diag-log';
 import { getAppVersion } from '@/lib/app-version';
 
@@ -73,7 +74,7 @@ interface Props {
 }
 
 export function MobileDiagnosticsSheet({ open, onOpenChange, errorLine }: Props) {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
   const [native, setNative] = useState<NativeDiagnostics>({});
   const [fallbackVersion, setFallbackVersion] = useState<string | null>(null);
   const [health, setHealth] = useState<{ state: 'probing' | 'ok' | 'fail'; detail: string }>({ state: 'probing', detail: '' });
@@ -111,7 +112,11 @@ export function MobileDiagnosticsSheet({ open, onOpenChange, errorLine }: Props)
       } catch (err) {
         if (!alive) return;
         const msg = err instanceof Error ? err.message : String(err);
-        setHealth({ state: 'fail', detail: msg.slice(0, 80) || 'network error' });
+        // Known network failures get a localized label; unknown technical
+        // detail stays as the fallback triple (diagnostics sheet = technical).
+        const atLang = getCurrentLanguage();
+        const localized = apiErrorText(msg, atLang, [msg, msg, msg]);
+        setHealth({ state: 'fail', detail: localized.slice(0, 80) || t('diagProbing') });
       } finally {
         clearTimeout(timer);
       }
@@ -133,15 +138,15 @@ export function MobileDiagnosticsSheet({ open, onOpenChange, errorLine }: Props)
       serverStatus: cloudState.status,
       discoveryLocked: SERVER_DISCOVERY_LOCKED,
       apiHealth: health.state === 'ok'
-        ? `سليم (${health.detail})`
+        ? (lang === 'ar' ? `سليم (${health.detail})` : lang === 'fr' ? `Opérationnel (${health.detail})` : `Healthy (${health.detail})`)
         : health.state === 'fail'
-          ? `فاشل (${health.detail})`
-          : 'جاري الفحص…',
+          ? (lang === 'ar' ? `فاشل (${health.detail})` : lang === 'fr' ? `Échec (${health.detail})` : `Failed (${health.detail})`)
+          : (lang === 'ar' ? 'جاري الفحص…' : lang === 'fr' ? 'Vérification…' : 'Checking…'),
       diagTail: tail,
       errorLine: errorLine || null,
       route: typeof window !== 'undefined' ? (window.location.hash || '#/') : undefined,
     });
-  }, [native, cloudState, health, errorLine]);
+  }, [native, cloudState, health, errorLine, lang]);
 
   // ── Actions ──────────────────────────────────────────────────────────────
   const copyReport = useCallback(async () => {

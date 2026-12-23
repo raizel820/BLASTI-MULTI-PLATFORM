@@ -846,9 +846,19 @@ model ServiceDurationStats {
 
   // E12 fix — replaces the non-unique index: concurrent completions of the
   // same (agency, service, staff) row used to double-create it (findFirst →
-  // both create). nullsNotDistinct (PG15+, embedded PG is 18) makes the
-  // NULL-staffId service-level rows conflict too, so the recorder's upsert is
-  // race-free end to end.
+  // both create). The staff tier rides the compound-unique upsert (Prisma
+  // requires non-null members there); the service tier (staffId NULL) rides
+  // the serialized find-first path.
+  // 0.7.22 — deploy hardening: Prisma 6.19.3's DSL has NO nullsNotDistinct
+  // argument (verified against the installed CLI — "No such argument"), so
+  // the index the DSL can express is a plain NULLS DISTINCT unique.
+  // deploy-oracle-vps.sh migrate_db therefore (1) dedupes legacy rows BEFORE
+  // the push — the 2026-12-23 watcher/rebuild failures died exactly here —
+  // and (2) upgrades the pushed index to NULLS NOT DISTINCT with raw SQL
+  // afterwards, closing the service-tier race (the dead
+  // migrations/20260101000000_eta_e12_sds_unique file had the same SQL but
+  // nothing in the pipeline ever ran it). The raw-SQL index is proven
+  // drift-free against the next db push (deploy-dedupe-regression.mjs).
   @@unique([agencyId, serviceId, staffId])
 }
 

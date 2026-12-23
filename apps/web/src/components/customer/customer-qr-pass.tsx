@@ -1,5 +1,6 @@
 'use client';
 import { apiFetch } from '@/lib/api-fetch';
+import { apiErrorText } from '@/lib/api-error-i18n';
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useLanguage } from '@/hooks/use-language';
@@ -102,7 +103,7 @@ export function CustomerQrPass({
             const exp = Math.floor(Date.now() / 1000) + 30 * 60;
             setTokenData({ token: data.token, exp });
           } else {
-            toast.error(data.error || t('error'));
+            toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
           }
         } catch {
           toast.error(t('error'));
@@ -196,7 +197,7 @@ export function CustomerQrPass({
         setTokenData({ token: data.token, exp });
         toast.success(t('qrRefreshToken') || 'QR code refreshed');
       } else {
-        toast.error(data.error || t('error'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
       }
     } catch {
       toast.error(t('error'));

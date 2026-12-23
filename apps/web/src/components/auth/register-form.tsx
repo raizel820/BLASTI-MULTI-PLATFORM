@@ -8,6 +8,7 @@ import { type TranslationKeys } from '@/i18n';;
 import { useAppStore } from '@/store/use-app-store';
 import { useLanguage } from '@/hooks/use-language';
 import { useUpload } from '@/hooks/use-upload';
+import { apiErrorText } from '@/lib/api-error-i18n';
 import { getProxiedUrl } from '@/lib/utils';
 import { PRESET_AVATARS, presetAvatarPath } from '@/components/auth/preset-avatars';
 import { setNativeSessionToken } from '@/lib/api-client';
@@ -141,13 +142,17 @@ const STEPS = [
 ];
 
 // Task 22: email is now REQUIRED at registration (verified via OTP afterwards).
-// Local bilingual copy for the new email field errors — the global i18n
+// Local trilingual copy for the new email field errors — the global i18n
 // dictionaries are intentionally not modified (same pattern as the desktop
 // agency login page).
 const EMAIL_FIELD_COPY = {
   ar: {
     required: 'البريد الإلكتروني مطلوب',
     invalid: 'صيغة البريد الإلكتروني غير صحيحة',
+  },
+  fr: {
+    required: 'L’adresse e-mail est requise',
+    invalid: 'Format d’adresse e-mail invalide',
   },
   en: {
     required: 'Email is required',
@@ -168,9 +173,9 @@ function isValidEmail(email: string): boolean {
 // them; the previously inlined duplicate (byte-identical, but a drift
 // hazard) is gone.
 
-// ─── Task 23: local bilingual UI copy for the new register UI ───────────────
+// ─── Task 23: local trilingual UI copy for the new register UI ─────────────
 // (global i18n dictionaries intentionally untouched — same pattern as
-// EMAIL_FIELD_COPY above; fr falls back to EN)
+// EMAIL_FIELD_COPY above)
 
 const REGISTER_UI_COPY = {
   ar: {
@@ -198,6 +203,32 @@ const REGISTER_UI_COPY = {
       { title: 'تنبيه قبل دورك', desc: 'إشعارات SMS وواتساب قبل اقتراب دورك' },
     ],
     trustLine: 'بياناتك تبقى خاصة ومحمية',
+  },
+  fr: {
+    profilePhoto: 'Photo de profil',
+    optional: 'Facultatif',
+    uploadPhoto: 'Téléverser une photo',
+    changePhoto: 'Changer la photo',
+    orPickIcon: 'Ou choisissez un avatar prêt à l’emploi :',
+    pickIconAria: 'Choisir un avatar',
+    sizeHint: 'Jusqu’à 2 Mo · JPG · PNG · GIF · WEBP',
+    brandTaglineAgency: 'La gestion des files, en toute simplicité',
+    brandTaglineCustomer: 'Votre file d’attente, dans votre poche',
+    headlineAgency: 'Le système de files d’attente complet pour votre agence',
+    headlineCustomer: 'Ne faites plus la queue — réservez votre tour de n’importe où',
+    subAgency: 'Créez le compte de votre agence, vérifiez votre e-mail et votre téléphone, et servez vos clients en quelques minutes.',
+    subCustomer: 'Rejoignez les files d’attente à distance, suivez votre tour en direct et recevez une alerte avant qu’il n’arrive.',
+    bulletsAgency: [
+      { title: 'Gestion de file en temps réel', desc: 'Une liste d’attente en direct sur tous vos appareils et agences' },
+      { title: 'Fonctionne sans internet', desc: 'BLASTI est hors ligne d’abord — votre agence ne s’arrête jamais' },
+      { title: 'Alertes SMS et WhatsApp', desc: 'Vos clients savent toujours quand leur tour approche' },
+    ],
+    bulletsCustomer: [
+      { title: 'Rejoignez de n’importe où', desc: 'Pas besoin d’être sur place — prenez votre place à distance' },
+      { title: 'Suivi du tour en direct', desc: 'Sachez exactement quand votre tour arrive, sur n’importe quel appareil' },
+      { title: 'Rappel avant votre tour', desc: 'Notifications SMS et WhatsApp à l’approche de votre tour' },
+    ],
+    trustLine: 'Vos données restent privées et protégées',
   },
   en: {
     profilePhoto: 'Profile photo',
@@ -313,10 +344,10 @@ export function RegisterForm() {
   // the agency role card so agencies can sign up from the phone too.
   const { platform } = usePlatform();
   const isDesktopNative = platform.isElectron;
-  // Local email-field error copy (fr falls back to EN — same as the desktop page).
-  const emailCopy = EMAIL_FIELD_COPY[lang === 'ar' ? 'ar' : 'en'];
+  // Local email-field error copy (trilingual — same as the desktop page).
+  const emailCopy = EMAIL_FIELD_COPY[lang === 'ar' ? 'ar' : lang === 'fr' ? 'fr' : 'en'];
   // Task 23: local copy for the redesigned UI (brand panel, avatar picker).
-  const ui = REGISTER_UI_COPY[lang === 'ar' ? 'ar' : 'en'];
+  const ui = REGISTER_UI_COPY[lang === 'ar' ? 'ar' : lang === 'fr' ? 'fr' : 'en'];
   const [step, setStep] = useState(1);
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
@@ -403,7 +434,7 @@ export function RegisterForm() {
     },
     onError: (error) => {
       if (error !== 'Upload cancelled') {
-        toast.error(error);
+        toast.error(apiErrorText(error, lang));
       }
       // Round 15: KEEP the local object-URL preview when an upload fails —
       // clearing it here is what made the chosen photo "never show in the
@@ -708,23 +739,23 @@ export function RegisterForm() {
         if (data.code === 'CLOUD_UNREACHABLE' || /unreachab|network|failed to fetch|timed out|offline/i.test(errText)) {
           toast.error(t('accountNeedsInternet'));
         } else if (errLower.includes('username')) {
-          setFieldErrors((prev) => ({ ...prev, username: errText }));
-          toast.error(errText);
+          setFieldErrors((prev) => ({ ...prev, username: apiErrorText(errText, lang) }));
+          toast.error(apiErrorText(errText, lang));
         } else if (errLower.includes('email')) {
           // 409 'Email already registered' → inline error on the email field
-          setFieldErrors((prev) => ({ ...prev, email: errText }));
-          toast.error(errText);
+          setFieldErrors((prev) => ({ ...prev, email: apiErrorText(errText, lang) }));
+          toast.error(apiErrorText(errText, lang));
         } else if (errLower.includes('phone')) {
-          setFieldErrors((prev) => ({ ...prev, phoneNumber: errText }));
+          setFieldErrors((prev) => ({ ...prev, phoneNumber: apiErrorText(errText, lang) }));
           // 0.6.60 — the inline label alone was invisible in the field
           // incident; the toast makes the rejection unmissable.
-          toast.error(errText);
+          toast.error(apiErrorText(errText, lang));
         } else if (Number(data?.retryAfter) > 0) {
           // 0.6.60 — rate-limited: say HOW LONG instead of a bare error.
           const secs = Math.max(1, Math.ceil(Number(data.retryAfter)));
           toast.error(t('tooManyRequestsRetry' as any).replace('{seconds}', String(secs)), { duration: Math.min(12000, 4000 + secs * 1000) });
         } else {
-          toast.error(errText || t('error'));
+          toast.error(errText ? apiErrorText(errText, lang) : t('error'));
         }
       }
     } catch {

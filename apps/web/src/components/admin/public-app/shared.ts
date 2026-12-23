@@ -206,28 +206,29 @@ export interface PushRow {
 export const PLATFORM_META: {
   key: Platform;
   labelAr: string;
+  labelFr: string;
   labelEn: string;
   icon: LucideIcon;
 }[] = [
-  { key: 'android', labelAr: 'أندرويد', labelEn: 'Android', icon: Smartphone },
+  { key: 'android', labelAr: 'أندرويد', labelFr: 'Android', labelEn: 'Android', icon: Smartphone },
   // 0.6.134 — Play-upload AAB channel: never sideloaded, never in public
   // update checks, no delta patches (Play builds its own from the bundle).
-  { key: 'android-bundle', labelAr: 'حزمة Play (AAB)', labelEn: 'Play Bundle (AAB)', icon: Package },
+  { key: 'android-bundle', labelAr: 'حزمة Play (AAB)', labelFr: 'Bundle Play (AAB)', labelEn: 'Play Bundle (AAB)', icon: Package },
   // Debug-APK channel: debug-keystore build, installable on any device without
   // signing secrets. Kept OUT of public update checks — tester distribution only.
-  { key: 'android-debug', labelAr: 'أندرويد (تجريبي)', labelEn: 'Android Debug', icon: Smartphone },
-  { key: 'ios', labelAr: 'آيفون', labelEn: 'iOS', icon: Apple },
-  { key: 'electron', labelAr: 'إلكترون', labelEn: 'Electron', icon: Monitor },
-  { key: 'windows', labelAr: 'ويندوز', labelEn: 'Windows', icon: Monitor },
-  { key: 'mac', labelAr: 'ماك', labelEn: 'macOS', icon: Laptop },
-  { key: 'linux', labelAr: 'لينكس', labelEn: 'Linux', icon: Globe },
+  { key: 'android-debug', labelAr: 'أندرويد (تجريبي)', labelFr: 'Android Debug', labelEn: 'Android Debug', icon: Smartphone },
+  { key: 'ios', labelAr: 'آيفون', labelFr: 'iOS', labelEn: 'iOS', icon: Apple },
+  { key: 'electron', labelAr: 'إلكترون', labelFr: 'Electron', labelEn: 'Electron', icon: Monitor },
+  { key: 'windows', labelAr: 'ويندوز', labelFr: 'Windows', labelEn: 'Windows', icon: Monitor },
+  { key: 'mac', labelAr: 'ماك', labelFr: 'macOS', labelEn: 'macOS', icon: Laptop },
+  { key: 'linux', labelAr: 'لينكس', labelFr: 'Linux', labelEn: 'Linux', icon: Globe },
 ];
 
 export function platformLabel(platform: string | null | undefined, lang: string): string {
   if (!platform) return lang === 'ar' ? 'منصة غير معروفة' : lang === 'fr' ? 'Plateforme inconnue' : 'Unknown platform';
   const meta = PLATFORM_META.find((p) => p.key === platform);
   if (!meta) return platform;
-  return lang === 'ar' ? meta.labelAr : meta.labelEn;
+  return lang === 'ar' ? meta.labelAr : lang === 'fr' ? meta.labelFr : meta.labelEn;
 }
 
 export function platformIcon(platform: string | null | undefined): LucideIcon {

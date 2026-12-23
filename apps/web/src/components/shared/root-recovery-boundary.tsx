@@ -34,6 +34,68 @@ interface State {
   digest: string;
 }
 
+// ─── 3-language recovery copy (NO hooks — no providers exist here) ────────
+// The fallback runs OUTSIDE working providers, so the UI language is read
+// directly from the persisted preference ('blasti-lang', guarded try/catch).
+type UiLang = 'ar' | 'fr' | 'en';
+
+function readUiLang(): UiLang {
+  try {
+    const stored = localStorage.getItem('blasti-lang');
+    if (stored === 'ar' || stored === 'fr' || stored === 'en') return stored;
+  } catch { /* storage may be the very thing that crashed */ }
+  return 'ar';
+}
+
+const L: Record<UiLang, {
+  reportTitle: string; errorLabel: string; versionLabel: string; unknown: string; eventsLabel: string;
+  heading: string; subtitle: string; retry: string; copyIdle: string; copyDone: string;
+  resetIdle: string; resetting: string;
+}> = {
+  ar: {
+    reportTitle: '— BLASTI تقرير خطأ —',
+    errorLabel: 'الخطأ',
+    versionLabel: 'الإصدار',
+    unknown: 'غير معروف',
+    eventsLabel: '— آخر الأحداث —',
+    heading: 'حدث خطأ غير متوقع',
+    subtitle: 'حدث خطأ غير متوقع أثناء تشغيل التطبيق. جرّب إعادة المحاولة أدناه.',
+    retry: 'إعادة المحاولة',
+    copyIdle: 'نسخ تقرير الخطأ',
+    copyDone: 'تم نسخ التقرير ✓',
+    resetIdle: 'مسح بيانات التطبيق وإعادة التشغيل',
+    resetting: 'جارٍ المسح…',
+  },
+  fr: {
+    reportTitle: '— BLASTI rapport d\u2019erreur —',
+    errorLabel: 'Erreur',
+    versionLabel: 'Version',
+    unknown: 'inconnue',
+    eventsLabel: '— Derniers événements —',
+    heading: 'Une erreur inattendue s\u2019est produite',
+    subtitle: 'Une erreur est survenue au démarrage de l\u2019application. Réessayez ci-dessous.',
+    retry: 'Réessayer',
+    copyIdle: 'Copier le rapport d\u2019erreur',
+    copyDone: 'Rapport copié ✓',
+    resetIdle: 'Effacer les données de l\u2019application et redémarrer',
+    resetting: 'Effacement en cours…',
+  },
+  en: {
+    reportTitle: '— BLASTI error report —',
+    errorLabel: 'Error',
+    versionLabel: 'Version',
+    unknown: 'Unknown',
+    eventsLabel: '— Recent events —',
+    heading: 'Something went wrong',
+    subtitle: 'Something went wrong while starting the app. Try again below.',
+    retry: 'Retry',
+    copyIdle: 'Copy error report',
+    copyDone: 'Report copied ✓',
+    resetIdle: 'Reset app data and restart',
+    resetting: 'Wiping…',
+  },
+};
+
 function wipeWebStorage(): void {
   try { localStorage.clear(); } catch { /* ignore */ }
   try { sessionStorage.clear(); } catch { /* ignore */ }
@@ -63,6 +125,8 @@ function RecoveryCard({ message, digest }: { message: string; digest: string }) 
   const [version, setVersion] = React.useState<string | null>(null);
   const [copied, setCopied] = React.useState(false);
   const [resetting, setResetting] = React.useState(false);
+  // Language picked per render from the persisted preference (no hooks here).
+  const l = L[readUiLang()];
 
   React.useEffect(() => {
     let alive = true;
@@ -71,12 +135,13 @@ function RecoveryCard({ message, digest }: { message: string; digest: string }) 
   }, []);
 
   const copyReport = React.useCallback(async () => {
+    const l = L[readUiLang()];
     const lines = [
-      '— BLASTI تقرير خطأ —',
-      `الخطأ: ${message || 'غير معروف'}`,
+      l.reportTitle,
+      `${l.errorLabel}: ${message || l.unknown}`,
       digest ? `digest: ${digest}` : '',
-      `الإصدار: ${version || 'غير معروف'}`,
-      '— آخر الأحداث —',
+      `${l.versionLabel}: ${version || l.unknown}`,
+      l.eventsLabel,
       diagDump('root-recovery'),
     ].filter(Boolean);
     try {
@@ -102,10 +167,10 @@ function RecoveryCard({ message, digest }: { message: string; digest: string }) 
           ⚠️
         </div>
         <h1 style={{ fontSize: 20, fontWeight: 800, color: '#064e3b', margin: '0 0 6px' }}>
-          حدث خطأ غير متوقع
+          {l.heading}
         </h1>
         <p style={{ fontSize: 13, color: '#6b7280', margin: '0 0 4px' }}>
-          Something went wrong while starting the app. Try again below.
+          {l.subtitle}
         </p>
         {version ? (
           <p style={{ fontSize: 12, color: '#9ca3af', margin: '0 0 12px', fontFamily: 'monospace' }} dir="ltr">v{version}</p>
@@ -118,7 +183,7 @@ function RecoveryCard({ message, digest }: { message: string; digest: string }) 
             margin: '0 0 16px',
           }}
         >
-          {message || 'Unknown error'}
+          {message || l.unknown}
         </pre>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <button
@@ -126,14 +191,14 @@ function RecoveryCard({ message, digest }: { message: string; digest: string }) 
             onClick={() => { try { window.location.reload(); } catch { /* ignore */ } }}
             style={{ minHeight: 48, borderRadius: 14, border: 'none', background: 'linear-gradient(to left, #059669, #0d9488)', color: '#fff', fontWeight: 700, fontSize: 15, cursor: 'pointer' }}
           >
-            إعادة المحاولة — Retry
+            {l.retry}
           </button>
           <button
             type="button"
             onClick={() => { void copyReport(); }}
             style={{ minHeight: 44, borderRadius: 14, border: '1px solid #d1fae5', background: '#ffffff', color: '#047857', fontWeight: 600, fontSize: 14, cursor: 'pointer' }}
           >
-            {copied ? 'تم نسخ التقرير ✓' : 'نسخ تقرير الخطأ — Copy report'}
+            {copied ? l.copyDone : l.copyIdle}
           </button>
           <button
             type="button"
@@ -141,7 +206,7 @@ function RecoveryCard({ message, digest }: { message: string; digest: string }) 
             disabled={resetting}
             style={{ minHeight: 44, borderRadius: 14, border: 'none', background: '#ffffff', color: '#b91c1c', fontWeight: 600, fontSize: 13, cursor: resetting ? 'wait' : 'pointer', opacity: resetting ? 0.6 : 1 }}
           >
-            {resetting ? 'جارٍ المسح…' : 'مسح بيانات التطبيق وإعادة التشغيل'}
+            {resetting ? l.resetting : l.resetIdle}
           </button>
         </div>
       </div>

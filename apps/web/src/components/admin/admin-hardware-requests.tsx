@@ -4,6 +4,7 @@ import { apiFetch } from '@/lib/api-fetch';;
 import { useState, useEffect, useCallback } from 'react';
 import { useAppStore } from '@/store/use-app-store';
 import { useLanguage } from '@/hooks/use-language';
+import { apiErrorText } from '@/lib/api-error-i18n';
 import { translateStatus } from '@/lib/enum-i18n';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -267,7 +268,7 @@ export function AdminHardwareRequests() {
         }
       } else {
         const data = await res.json().catch(() => ({}));
-        toast.error(data.error || t('error'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
       }
     } catch {
       toast.error(t('error'));
@@ -313,7 +314,7 @@ export function AdminHardwareRequests() {
         setRejectNotes('');
       } else {
         const data = await res.json().catch(() => ({}));
-        toast.error(data.error || t('error'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
       }
     } catch {
       toast.error(t('error'));
@@ -346,7 +347,7 @@ export function AdminHardwareRequests() {
         }
       } else {
         const data = await res.json().catch(() => ({}));
-        toast.error(data.error || t('error'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
       }
     } catch {
       toast.error(t('error'));

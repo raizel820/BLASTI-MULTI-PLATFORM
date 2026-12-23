@@ -11,9 +11,7 @@ const ar = {
   edit: "تعديل",
   search: "بحث",
   submit: "تأكيد",
-  close: "إغلاق",
   back: "رجوع",
-  next: "التالي",
   confirm: "تأكيد",
   yes: "نعم",
   no: "لا",
@@ -60,7 +58,6 @@ const ar = {
   copyFailed: "فشل النسخ — اضغط مطولاً على المُعرِّف لتحديده",
   uploadLogsNow: "تحميل السجلات الآن",
   logsUploadedOk: "تم رفع السجلات بنجاح",
-  logsUploadFailed: "فشل رفع السجلات",
   updateInstallFailedManual: "تعذّر بدء المُثبِّت تلقائيًا — التطبيق بقي مفتوحًا ولم يُفقد شيء. يمكنك تشغيل ملف التحديث يدويًا.",
   updateOpenInstaller: "فتح ملف التحديث يدويًا",
   logsUploaded: "تم رفع السجلات إلى الخادم",
@@ -177,7 +174,6 @@ const ar = {
   estimatedWait: "الوقت المتوقع للانتظار",
   calculating: "جاري الحساب...",
   approx: "تقريباً",
-  autoRefresh: "تحديث تلقائي",
   currentlyServing: "يُخدم حالياً",
   queuePosition: "موقعك في الطابور",
   noActiveReservations: "لا توجد حجوزات نشطة حالياً",
@@ -195,7 +191,6 @@ const ar = {
   selectService: "اختر الخدمة",
   joinSuccess: "تم الانضمام بنجاح!",
   queueInfo: "معلومات الطابور",
-  min: "دقيقة",
   person: "شخص",
   paused: "متوقف مؤقتاً",
   waiting: "في الانتظار",
@@ -211,12 +206,6 @@ const ar = {
   catFilter: "التصنيف",
 
   // ─── Queue Statuses ──────────────────────
-  statusWaiting: "في الانتظار",
-  statusCalled: "تم الاستدعاء",
-  statusServed: "يتم الخدمة",
-  statusCompleted: "مكتمل",
-  statusCancelled: "ملغى",
-  statusNoShow: "لم يحضر",
   statusDeferredOffline: "بانتظار المزامنة",
 
   // ─── Notifications ───────────────────────
@@ -272,7 +261,6 @@ const ar = {
 
   // ─── Agency Settings ─────────────────────
   avgServiceTime: "متوسط مدة الخدمة (بالدقائق)",
-  maxReservations: "الحد الأقصى للحجوزات",
   queueOpen: "فتح الطابور",
   queueClosedStatus: "إغلاق الطابور",
   // Task 37: real queue-state badges + plan capacity helpers
@@ -288,7 +276,6 @@ const ar = {
   servicePrice: "سعر الخدمة",
   servicePriceRequiredHint: "سعر الخدمة إلزامي لهذا النوع من المؤسسات",
   // P2-10 — مدة الخدمة + الأولوية (نافذة الخدمة)
-  serviceDuration: "مدة الخدمة",
   serviceDurationPlaceholder: "مثال: 15",
   serviceDurationHint: "تُستخدم لتقدير أوقات الانتظار لهذه الخدمة (تتجاوز المتوسط المقاس عند تعيينها)",
   servicePriority: "أولوية الطابور",
@@ -304,7 +291,6 @@ const ar = {
   // ─── Subscription ────────────────────────
   subscription: "الاشتراك",
   currentPlan: "الخطة الحالية",
-  basicPlan: "الأساسية",
   premiumPlan: "المميزة",
   basicPrice: "2,000 د.ج / شهرياً",
   premiumPrice: "3,000 د.ج / شهرياً",
@@ -390,8 +376,6 @@ const ar = {
   // ─── Notifications Center ─────────────────
   notifications: "الإشعارات",
   noNotifications: "لا توجد إشعارات",
-  noNotificationsDesc: "ستظهر هنا الإشعارات المتعلقة بحالة طابورك",
-  markAllRead: "تحديد الكل كمقروء",
   weak: "ضعيف",
   fair: "مقبول",
   good: "جيد",
@@ -407,7 +391,6 @@ const ar = {
   filterByAction: "تصفية حسب الإجراء",
   filterByEntity: "تصفية حسب الكيان",
   filterByUser: "تصفية حسب المستخدم",
-  filterByDate: "تصفية حسب التاريخ",
   searchActions: "البحث عن الإجراءات...",
   noLogsFound: "لم يتم العثور على سجلات",
   action: "الإجراء",
@@ -491,7 +474,6 @@ const ar = {
   // ─── Bottom Nav / More Menu ──────────────
   more: "المزيد",
   moreMenuTitle: "المزيد من الخيارات",
-  quickStats: "إحصائيات سريعة",
   agenciesNearby: "مؤسسات قريبة",
   activeQueuesCount: "طوابير نشطة",
   avgWaitShort: "متوسط الانتظار",
@@ -517,7 +499,6 @@ const ar = {
   // ─── Admin Enhancements ──────────────────
   systemHealth: "صحة النظام",
   uptime: "وقت التشغيل",
-  responseTime: "زمن الاستجابة",
   activeUsersToday: "المستخدمون النشطون اليوم",
   weeklyGrowth: "النمو الأسبوعي",
   platformVersion: "إصدار المنصة",
@@ -570,14 +551,12 @@ const ar = {
   fileTooLarge: "حجم الملف يتجاوز 5 ميغابايت",
   imagePreviewTitle: "معاينة الصورة الجديدة",
   imagePreviewDesc: "هذه هي الصورة التي ستظهر. هل تريد تعيينها؟",
-  seconds: "ثانية",
 
   // ─── Admin Analytics ──────────────────
   analytics: "التحليلات",
   totalReservationsAll: "إجمالي الحجوزات",
   avgWaitTimeStat: "متوسط وقت الانتظار",
   busiestDay: "أزدحم يوم",
-  peakHour: "ساعة الذروة",
   registrations: "التسجيلات",
   registrationsTrend: "اتجاه التسجيلات",
   last14Days: "آخر 14 يوماً",
@@ -698,7 +677,6 @@ const ar = {
   // ─── Slide to Confirm ──────────────
   slideToConfirm: "اسحب للتأكيد",
   pressEnterToConfirm: "اضغط Enter للتأكيد",
-  confirmed: "تم التأكيد",
   notificationSoundOn: "تشغيل صوت الإشعار",
   notificationSoundOff: "إيقاف صوت الإشعار",
 
@@ -748,7 +726,6 @@ const ar = {
   refreshInterval: 'فاصل التحديث',
   refreshEvery: 'تحديث كل',
   updatedAgo: 'آخر تحديث',
-  off: 'إيقاف',
   seconds5: '5 ثوانٍ',
   seconds10: '10 ثوانٍ',
   seconds30: '30 ثانية',
@@ -832,7 +809,6 @@ const ar = {
   downloadQrComingSoon: 'تحميل رمز QR',
   copyLinkToast: '!تم نسخ الرابط',
   shareAgency: 'مشاركة المؤسسة',
-  sharePosition: 'مشاركة موقعي',
 
   // ─── Styling Polish Keys ─────────────
   systemUptime: 'النظام يعمل',
@@ -871,7 +847,6 @@ const ar = {
   // ─── Feature: System Announcements ─────
   systemAnnouncements: 'إعلانات النظام',
   announcement: 'إعلان',
-  pinned: 'مثبّت',
   dismiss: 'إغلاق',
 
   // ─── Feature: QR Code Sharing ─────
@@ -920,7 +895,6 @@ const ar = {
   emergencyCancelConfirm: 'نعم، إلغاء الحجز',
 
   // ─── Leave Queue ─────────────
-  leaveQueueConfirm: 'هل أنت متأكد أنك تريد مغادرة الطابور؟ سيتم إلغاء حجزك الحالي.',
   leaveQueueDesc: 'سيتم فقدان موقعك في الطابور ولن تتمكن من استعادته.',
   queueLeft: 'تم مغادرة الطابور بنجاح',
 
@@ -1051,7 +1025,6 @@ const ar = {
   totalServed: 'إجمالي المخدمين',
   avgRatingPerService: 'متوسط التقييم',
   noAnalyticsForPeriod: 'لا توجد بيانات خلال آخر 7 أيام',
-  last7Days: 'آخر 7 أيام',
 
   // ─── Feature: Quick Stats ──────────────
   todaysQuickStats: 'إحصائيات سريعة اليوم',
@@ -1187,12 +1160,10 @@ const ar = {
   smsTemplateCustom: 'قالب مخصص / إضافي',
   smsTemplateCustomDesc: 'استخدم هذا لأي قالب إشعار مخصص إضافي.',
   resetToDefault: 'استعادة الافتراضي',
-  optional: 'اختياري',
 
   // ─── Task 13-b: Queue Position Sharing ─────
   sharePositionNew: 'مشاركة المركز',
   shareText: 'أنا في الطابور في',
-  shareTicket: 'تذكرة',
   sharePositionLabel: 'المركز',
   shareEstimatedWait: 'انتظار متوقع',
   shareMinutes: 'دقيقة',
@@ -1232,7 +1203,6 @@ const ar = {
   receiptUploadedSuccess: 'تم رفع الإيصال بنجاح',
 
   // ─── Task 14-a: Subscription, Payment & SMS Enhancements ─────
-  enterprisePlan: 'المؤسسة',
   enterprisePrice: '5,000 د.ج/شهر',
   enterpriseFeatures: 'كل مزايا بريميوم • دعم أولوي • علامة تجارية مخصصة • واجهة برمجة • موظفون غير محدودين',
   proceedToPayment: 'المتابعة للدفع',
@@ -1245,12 +1215,8 @@ const ar = {
   mostValue: 'الأفضل قيمة',
   planComparison: 'مقارنة الباقات',
   maxQueues: 'الحد الأقصى للطوابير',
-  maxServices: 'الحد الأقصى للخدمات',
-  maxStaff: 'الحد الأقصى للموظفين',
   smsCreditsMonthly: 'رصيد SMS/شهر',
-  apiAccess: 'واجهة برمجة',
   prioritySupport: 'دعم أولوي',
-  customBranding: 'علامة تجارية مخصصة',
   electronicPayment: 'الدفع الإلكتروني (محفظة)',
   paymentInstructions: 'تعليمات الدفع',
   paymentInstructionsDesc: 'اتبع هذه الخطوات لإتمام الدفع',
@@ -1385,8 +1351,6 @@ const ar = {
   scanToJoin: 'امسح للانضمام للطابور',
   qrCodeAgency: 'رمز QR للمؤسسة',
   qrCodeScanHint: 'يمكن للعملاء مسح هذا الرمز للانضمام للطابور',
-  queueProgress: 'تقدم الطابور',
-  lastRefreshed: 'آخر تحديث',
   autoRefreshActive: 'تحديث تلقائي نشط',
   toggleQueue: 'تبديل الطابور',
   queueActive: 'الطابور نشط',
@@ -1576,8 +1540,6 @@ const ar = {
   generalSettingsDesc: 'الإعدادات العامة للمؤسسة',
   manageAgencies: 'إدارة المؤسسات',
   noCustomersWaiting: 'لا يوجد عملاء في الانتظار',
-  of: 'من',
-  page: 'صفحة',
   past: 'السابق',
   previous: 'السابق',
   pullToRefresh: 'اسحب للتحديث',
@@ -1767,7 +1729,6 @@ const ar = {
   positionInQueue: 'موقفك في الطابور',
   estimatedWaitKiosk: 'الانتظار المتوقع',
   minutesKiosk: 'دقائق',
-  newTicket: 'تذكرة جديدة',
   printTicket: 'طباعة التذكرة',
   ticketDescription: 'اطبع هذه التذكرة للعميل ليتمكن من مسحها ومتابعة طابوره.',
   scanToTrackQueue: 'امسح رمز QR لمتابعة الطابور',
@@ -1829,7 +1790,6 @@ const ar = {
   kioskStepTicket: 'التذكرة',
   joinQueueKiosk: 'انضم للطابور',
   currentlyServingKiosk: 'يتم خدمة',
-  kioskModeEnabled: 'وضع الكشك مفعّل',
   kioskModeDesc: 'السماح للعملاء بأخذ تذاكر من شاشة اللمس العامة',
 
   // 0.6.104 — kiosk ticket action row (receipt choice + auto-return flow)
@@ -1913,7 +1873,6 @@ const ar = {
   addCounter: 'إضافة شباك',
   editCounter: 'تعديل الشباك',
   deleteCounter: 'حذف الشباك',
-  counterNumber: 'رقم الشباك',
   counterName: 'اسم الشباك',
   counterNameAr: 'الاسم بالعربية',
   counterNameFr: 'الاسم بالفرنسية',
@@ -1963,7 +1922,6 @@ const ar = {
   avgWaitByHour: 'متوسط الانتظار بالساعة',
   noShowCount: 'عدم الحضور',
   rate: 'المعدل',
-  last30Days: 'آخر 30 يوم',
   last90Days: 'آخر 90 يوم',
   totalReservations: 'إجمالي الحجوزات',
   cancelRate: 'معدل الإلغاء',
@@ -2107,7 +2065,6 @@ const ar = {
   nextInQueue: 'التالي في الطابور',
   completeService: 'إنهاء الخدمة',
   calledAt: 'تم الاستدعاء في',
-  ticketCreated: 'تم إنشاء التذكرة',
   ticketCreatedDesc: 'تم إنشاء تذكرة الطابور بنجاح',
   ticketPrinted: 'تم طباعة التذكرة',
   positionTimeline: 'الجدول الزمني للموقع',
@@ -2137,9 +2094,6 @@ const ar = {
   healthy: 'سليم',
   degraded: 'متدهور',
   critical: 'حرج',
-  memoryUsage: 'استخدام الذاكرة',
-  cpuUsage: 'استخدام المعالج',
-  diskUsage: 'استخدام القرص',
   apiResponseTime: 'وقت استجابة API',
   realtimeConnections: 'اتصالات الوقت الحقيقي',
   connectionStability: 'استقرار الاتصال',
@@ -2247,7 +2201,6 @@ const ar = {
   minutesKioskShort: 'د',
   progressToServed: 'أقرب',
   copyPosition: 'نسخ',
-  leaveQueueWarning: 'ستخسر:',
   leaveQueueIrreversible: 'هذا الإجراء لا يمكن التراجع عنه. ستحتاج إلى الانضمام للطابور من البداية.',
   yourEstimatedWait: 'وقت الانتظار المتوقع',
   autoRefreshKiosk: 'تحديث تلقائي كل 30 ثانية',
@@ -2284,7 +2237,6 @@ const ar = {
   memoryUsage: 'استخدام الذاكرة',
   cpuUsage: 'استخدام المعالج',
   diskUsage: 'استخدام القرص',
-  dbConnections: 'اتصالات قاعدة البيانات',
   activeNow: 'نشط الآن',
   serverRegion: 'منطقة الخادم',
   regionAlgeria: 'الجزائر',
@@ -2298,7 +2250,6 @@ const ar = {
   freePlan: 'مجاني',
   basicPlan: 'أساسي',
   proPlan: 'احترافي',
-  enterprisePlan: 'مؤسسي',
   noPlanData: 'لا توجد بيانات اشتراك متاحة',
   createAnn: 'إنشاء',
   pinAnn: 'تثبيت',
@@ -2355,8 +2306,6 @@ const ar = {
   last3Months: 'آخر 3 أشهر',
   allTime: 'كل الأوقات',
   statusServed: 'تمت الخدمة',
-  statusCancelled: 'ملغى',
-  statusNoShow: 'لم يحضر',
   markAllRead: 'تحديد الكل كمقروء',
   allNotificationsRead: 'تم قراءة الكل!',
   noNotificationsDesc: 'لا توجد إشعارات حالياً. سنقوم بإشعارك عند حدوث شيء.',
@@ -2532,26 +2481,19 @@ const ar = {
   payMonthly: 'دفع شهري',
   payUpfrontDesc: 'ادفع المبلغ كاملاً الآن واحصل على خصم.',
   payMonthlyDesc: 'وزّع التكلفة على مدى فترة اشتراكك.',
-  commitmentPeriod: 'فترة الالتزام',
-  months: 'أشهر',
   totalPrice: 'السعر الإجمالي',
   monthlyExtra: 'الزيادة الشهرية',
   hardwareOrders: 'طلبات المعدات',
-  noHardwareOrders: 'لا توجد طلبات معدات بعد. ضع طلبك الأول أعلاه.',
   placeOrder: 'تقديم الطلب',
-  quantity: 'الكمية',
   hardwareOrderPlaced: 'تم تقديم طلب المعدات بنجاح. سيراجعه المسؤول قريباً.',
   upfrontDiscount: 'خصم الدفع المقدم',
   extraPercentage: 'نسبة الزيادة',
   discountApplied: 'تم تطبيق الخصم',
-  totalBasePrice: 'السعر الأساسي',
   selectCommitmentTier: 'اختر فترة الالتزام',
   noHardwareSelected: 'يرجى اختيار منتج واحد على الأقل بكمية أكبر من صفر.',
   reviewing: 'قيد المراجعة',
   fulfilled: 'تم التنفيذ',
 
-  enterprisePlanDesc:
-    'هل تحتاج خطة مخصصة لشبكة كبيرة؟ اطلب عقد مؤسسات مخصص بميزات ومعدات واتفاقيات خدمة مخصصة.',
   requestEnterprise: 'طلب خطة مؤسسات',
   enterpriseMessage: 'الرسالة',
   enterpriseMessagePlaceholder:
@@ -4304,7 +4246,6 @@ const ar = {
   logsVaultSearch: "ابحث بـ UID…",
   logsVaultLoadFailed: "فشل تحميل سجلات الحسابات",
   logsVaultNoFiles: "لا توجد ملفات في هذا المجلد",
-  logsVaultTruncated: "الملف كبير جداً — يُعرض الجزء الأول فقط. نزّل للحصول على الملف الكامل.",
   logsVaultTruncated: "الملف كبير جداً — يُعرض الجزء الأول فقط. نزّل للحصول على الملف الكامل.",
   // ── Logs Manager (logs-2 / 0.6.19) — dedicated analysis page under Database & Storage ──
   logsManagerTitle: "مدير السجلات",

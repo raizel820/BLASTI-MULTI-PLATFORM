@@ -27,6 +27,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 // at runtime — but it broke every typecheck pass over this file).
 import type { TranslationKeys } from '@/i18n';
 import { useLanguage } from '@/hooks/use-language';
+import { apiErrorText } from '@/lib/api-error-i18n';
 import { useAppStore } from '@/store/use-app-store';
 import { unwrapListPayload } from '@/lib/list-payload';
 // 0.6.16 — revalidate view data when the app resumes to the foreground
@@ -483,7 +484,7 @@ export function AgencyBranches() {
         // desktop is invisible in the desktop app" symptom). Surface the
         // server's message and offer a retry.
         const data = await res.json().catch(() => null);
-        const message = (data && (data.error || data.message)) || t('branchesLoadFailed');
+        const message = apiErrorText(data && (data.error || data.message), lang, [t('branchesLoadFailed'), t('branchesLoadFailed'), t('branchesLoadFailed')]);
         setBranches([]);
         setLoadError(message);
         toast.error(message);
@@ -756,7 +757,7 @@ export function AgencyBranches() {
           fetchBranches();
         } else {
           const data = await res.json();
-          toast.error(data.error || t('error'));
+          toast.error(apiErrorText(data.error, lang, [t('error'), t('error'), t('error')]));
         }
       } else {
         // Task 37-a: send agencyId as a QUERY param too (kept in the body for
@@ -806,7 +807,7 @@ export function AgencyBranches() {
           await fetchBranches();
         } else {
           const data = await res.json();
-          toast.error(data.error || t('error'));
+          toast.error(apiErrorText(data.error, lang, [t('error'), t('error'), t('error')]));
         }
       }
     } catch {
@@ -830,7 +831,7 @@ export function AgencyBranches() {
         fetchBranches();
       } else {
         const data = await res.json();
-        toast.error(data.error || t('error'));
+        toast.error(apiErrorText(data.error, lang, [t('error'), t('error'), t('error')]));
       }
     } catch {
       toast.error(t('error'));
@@ -853,7 +854,7 @@ export function AgencyBranches() {
         fetchBranches();
       } else {
         const data = await res.json();
-        toast.error(data.error || t('error'));
+        toast.error(apiErrorText(data.error, lang, [t('error'), t('error'), t('error')]));
       }
     } catch {
       toast.error(t('error'));
@@ -878,7 +879,7 @@ export function AgencyBranches() {
         fetchAllCounters();
       } else {
         const data = await res.json();
-        toast.error(data.error || t('error'));
+        toast.error(apiErrorText(data.error, lang, [t('error'), t('error'), t('error')]));
       }
     } catch {
       toast.error(t('error'));
@@ -971,7 +972,7 @@ export function AgencyBranches() {
           fetchAllCounters();
         } else {
           const data = await res.json();
-          toast.error(data.error || t('error'));
+          toast.error(apiErrorText(data.error, lang, [t('error'), t('error'), t('error')]));
         }
       } else {
         const res = await apiFetch(`/api/agency/branches/${counterDialogBranchId}/counters`, {
@@ -997,7 +998,7 @@ export function AgencyBranches() {
           fetchBranches(); // Refresh counter counts
         } else {
           const data = await res.json();
-          toast.error(data.error || t('error'));
+          toast.error(apiErrorText(data.error, lang, [t('error'), t('error'), t('error')]));
         }
       }
     } catch {
@@ -1029,7 +1030,7 @@ export function AgencyBranches() {
           }
         } else {
           const data = await res.json();
-          toast.error(data.error || t('error'));
+          toast.error(apiErrorText(data.error, lang, [t('error'), t('error'), t('error')]));
         }
       } else {
         // 0.6.77 — branchId rides on deletingItem (works from BOTH tabs).
@@ -1043,7 +1044,7 @@ export function AgencyBranches() {
           fetchBranches();
         } else {
           const data = await res.json();
-          toast.error(data.error || t('error'));
+          toast.error(apiErrorText(data.error, lang, [t('error'), t('error'), t('error')]));
         }
       }
     } catch {
@@ -1072,7 +1073,7 @@ export function AgencyBranches() {
         fetchAllCounters();
       } else {
         const data = await res.json();
-        toast.error(data.error || t('error'));
+        toast.error(apiErrorText(data.error, lang, [t('error'), t('error'), t('error')]));
       }
     } catch {
       toast.error(t('error'));

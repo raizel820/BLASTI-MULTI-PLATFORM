@@ -6,6 +6,7 @@ import { useAppStore } from '@/store/use-app-store';
 // 0.6.16 — revalidate view data when the app resumes to the foreground
 import { useResumeRefresh } from '@/lib/resume-refresh';
 import { useLanguage } from '@/hooks/use-language';
+import { apiErrorText } from '@/lib/api-error-i18n';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -458,7 +459,7 @@ export function AgencyReviews() {
         fetchReviews();
       } else {
         const data = await res.json();
-        toast.error(data.error || t('error'));
+        toast.error(apiErrorText(data.error, lang, [t('error'), t('error'), t('error')]));
       }
     } catch {
       toast.error(t('error'));

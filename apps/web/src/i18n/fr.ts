@@ -13,9 +13,7 @@ const fr: Record<TranslationKeys, string> = {
   edit: "Modifier",
   search: "Rechercher",
   submit: "Confirmer",
-  close: "Fermer",
   back: "Retour",
-  next: "Suivant",
   confirm: "Confirmer",
   yes: "Oui",
   no: "Non",
@@ -62,7 +60,6 @@ const fr: Record<TranslationKeys, string> = {
   copyFailed: "Copie échouée — appuyez longuement sur l'UID pour le sélectionner",
   uploadLogsNow: "Envoyer les journaux maintenant",
   logsUploadedOk: "Journaux envoyés avec succès",
-  logsUploadFailed: "Échec de l'envoi des journaux",
   updateInstallFailedManual: "Le programme d'installation n'a pas pu être lancé automatiquement — l'application est restée ouverte et rien n'a été perdu. Vous pouvez exécuter manuellement le fichier de mise à jour.",
   updateOpenInstaller: "Ouvrir manuellement le fichier de mise à jour",
   logsUploaded: "Journaux envoyés au serveur",
@@ -179,7 +176,6 @@ const fr: Record<TranslationKeys, string> = {
   estimatedWait: "Temps d'attente estimé",
   calculating: "Calcul en cours...",
   approx: "Env.",
-  autoRefresh: "Actualisation auto",
   currentlyServing: "En cours de service",
   queuePosition: "Votre position",
   noActiveReservations: "Aucune réservation active",
@@ -189,7 +185,6 @@ const fr: Record<TranslationKeys, string> = {
   queueFull: "La file est actuellement pleine",
   cancelReservation: "Annuler la réservation",
   leaveQueue: "Quitter la file",
-  leaveQueueConfirm: "Êtes-vous sûr de vouloir quitter la file ?",
   leaveQueueDesc: "Votre réservation sera annulée et vous ne pourrez pas la récupérer.",
   queueLeft: "Vous avez quitté la file avec succès",
   leaving: "Départ en cours...",
@@ -200,7 +195,6 @@ const fr: Record<TranslationKeys, string> = {
   selectService: "Choisir le service",
   joinSuccess: "File rejointe avec succès !",
   queueInfo: "Infos de la file",
-  min: "min",
   person: "personne",
   paused: "En pause",
   waiting: "en attente",
@@ -216,12 +210,6 @@ const fr: Record<TranslationKeys, string> = {
   catFilter: "Catégorie",
 
   // ─── Queue Statuses ──────────────────────
-  statusWaiting: "En attente",
-  statusCalled: "Appelé",
-  statusServed: "En service",
-  statusCompleted: "Terminé",
-  statusCancelled: "Annulé",
-  statusNoShow: "Absent",
   statusDeferredOffline: "En attente de sync",
 
   // ─── Notifications ───────────────────────
@@ -277,7 +265,6 @@ const fr: Record<TranslationKeys, string> = {
 
   // ─── Agency Settings ─────────────────────
   avgServiceTime: "Durée moyenne de service (minutes)",
-  maxReservations: "Max. réservations actives",
   queueOpen: "Ouvrir la file",
   queueClosedStatus: "Fermer la file",
   // Task 37: real queue-state badges + plan capacity helpers
@@ -293,7 +280,6 @@ const fr: Record<TranslationKeys, string> = {
   servicePrice: "Prix du service",
   servicePriceRequiredHint: "Le prix du service est obligatoire pour ce type d'agence",
   // P2-10 — durée du service + priorité (dialogue service)
-  serviceDuration: "Durée du service",
   serviceDurationPlaceholder: "ex. 15",
   serviceDurationHint: "Sert à estimer les temps d'attente de ce service (remplace la moyenne mesurée si définie)",
   servicePriority: "Priorité de file",
@@ -309,7 +295,6 @@ const fr: Record<TranslationKeys, string> = {
   // ─── Subscription ────────────────────────
   subscription: "Abonnement",
   currentPlan: "Plan actuel",
-  basicPlan: "Basique",
   premiumPlan: "Premium",
   basicPrice: "2 000 DA / mois",
   premiumPrice: "3 000 DA / mois",
@@ -395,8 +380,6 @@ const fr: Record<TranslationKeys, string> = {
   // ─── Notifications Center ─────────────────
   notifications: "Notifications",
   noNotifications: "Aucune notification",
-  noNotificationsDesc: "Les notifications sur l'état de votre file apparaîtront ici",
-  markAllRead: "Tout marquer comme lu",
   weak: "Faible",
   fair: "Passable",
   good: "Bon",
@@ -412,7 +395,6 @@ const fr: Record<TranslationKeys, string> = {
   filterByAction: "Filtrer par action",
   filterByEntity: "Filtrer par entité",
   filterByUser: "Filtrer par utilisateur",
-  filterByDate: "Filtrer par date",
   searchActions: "Rechercher des actions...",
   noLogsFound: "Aucun journal trouvé",
   action: "Action",
@@ -496,7 +478,6 @@ const fr: Record<TranslationKeys, string> = {
   // ─── Bottom Nav / More Menu ──────────────
   more: "Plus",
   moreMenuTitle: "Plus d'options",
-  quickStats: "Statistiques rapides",
   agenciesNearby: "Agences à proximité",
   activeQueuesCount: "Files actives",
   avgWaitShort: "Att. Moy.",
@@ -522,7 +503,6 @@ const fr: Record<TranslationKeys, string> = {
   // ─── Admin Enhancements ──────────────────
   systemHealth: "Santé du système",
   uptime: "Disponibilité",
-  responseTime: "Temps de réponse",
   activeUsersToday: "Utilisateurs actifs aujourd'hui",
   weeklyGrowth: "Croissance hebdomadaire",
   platformVersion: "Version de la plateforme",
@@ -575,14 +555,12 @@ const fr: Record<TranslationKeys, string> = {
   fileTooLarge: "La taille du fichier dépasse 5 Mo",
   imagePreviewTitle: "Aperçu de la nouvelle image",
   imagePreviewDesc: "Voici comment l'image apparaîtra. La définir comme active ?",
-  seconds: "Seconde",
 
   // ─── Admin Analytics ──────────────────
   analytics: "Analytique",
   totalReservationsAll: "Total des réservations",
   avgWaitTimeStat: "Temps d'attente moyen",
   busiestDay: "Jour le plus chargé",
-  peakHour: "Heure de pointe",
   registrations: "Inscriptions",
   registrationsTrend: "Tendance des inscriptions",
   last14Days: "14 derniers jours",
@@ -703,7 +681,6 @@ const fr: Record<TranslationKeys, string> = {
   // ─── Slide to Confirm ──────────────
   slideToConfirm: "Glissez pour confirmer",
   pressEnterToConfirm: "Appuyez sur Entrée pour confirmer",
-  confirmed: "Confirmé",
   notificationSoundOn: "Son de notification activé",
   notificationSoundOff: "Son de notification désactivé",
 
@@ -753,7 +730,6 @@ const fr: Record<TranslationKeys, string> = {
   refreshInterval: "Intervalle d'actualisation",
   refreshEvery: "Actualiser toutes les",
   updatedAgo: "Mis à jour",
-  off: "Désactivé",
   seconds5: "5s",
   seconds10: "10s",
   seconds30: "30s",
@@ -838,7 +814,6 @@ const fr: Record<TranslationKeys, string> = {
   downloadQrComingSoon: "Télécharger le code QR",
   copyLinkToast: "Lien copié dans le presse-papiers !",
   shareAgency: "Partager l'établissement",
-  sharePosition: "Partager ma position",
 
   // ─── Styling Polish Keys ─────────────
   systemUptime: "Système en ligne",
@@ -877,7 +852,6 @@ const fr: Record<TranslationKeys, string> = {
   // ─── Feature: System Announcements ─────
   systemAnnouncements: "Annonces système",
   announcement: "Annonce",
-  pinned: "Épinglé",
   dismiss: "Fermer",
 
   // ─── Feature: QR Code Sharing ─────
@@ -1052,7 +1026,6 @@ const fr: Record<TranslationKeys, string> = {
   totalServed: "Total servis",
   avgRatingPerService: "Note moy.",
   noAnalyticsForPeriod: "Aucune donnée pour les 7 derniers jours",
-  last7Days: "7 derniers jours",
 
   // ─── Feature: Quick Stats ──────────────
   todaysQuickStats: "Stats rapides du jour",
@@ -1188,12 +1161,10 @@ const fr: Record<TranslationKeys, string> = {
   smsTemplateCustom: "Modèle personnalisé / supplémentaire",
   smsTemplateCustomDesc: "Utilisez ceci pour tout modèle de notification personnalisé supplémentaire.",
   resetToDefault: "Réinitialiser par défaut",
-  optional: "Optionnel",
 
   // ─── Task 13-b: Queue Position Sharing ─────
   sharePositionNew: "Partager la position",
   shareText: "Je suis dans la file à",
-  shareTicket: "Billet",
   sharePositionLabel: "Position",
   shareEstimatedWait: "Attente estimée",
   shareMinutes: "min",
@@ -1233,7 +1204,6 @@ const fr: Record<TranslationKeys, string> = {
   receiptUploadedSuccess: "Reçu téléversé avec succès",
 
   // ─── Task 14-a: Subscription, Payment & SMS Enhancements ─────
-  enterprisePlan: 'Entreprise',
   enterprisePrice: '5 000 DA/mois',
   enterpriseFeatures: 'Tout dans Premium • Support prioritaire • Marque personnalisée • Accès API • Personnel illimité',
   proceedToPayment: 'Procéder au paiement',
@@ -1246,12 +1216,8 @@ const fr: Record<TranslationKeys, string> = {
   mostValue: 'Meilleur rapport',
   planComparison: 'Comparaison des forfaits',
   maxQueues: 'Files max',
-  maxServices: 'Services max',
-  maxStaff: 'Personnel max',
   smsCreditsMonthly: 'Crédits SMS/mois',
-  apiAccess: 'Accès API',
   prioritySupport: 'Support prioritaire',
-  customBranding: 'Marque personnalisée',
   electronicPayment: 'Paiement électronique (Portefeuille)',
   paymentInstructions: 'Instructions de paiement',
   paymentInstructionsDesc: 'Suivez ces étapes pour compléter votre paiement',
@@ -1386,8 +1352,6 @@ const fr: Record<TranslationKeys, string> = {
   scanToJoin: 'Scannez pour rejoindre la file',
   qrCodeAgency: 'QR Code de l\'établissement',
   qrCodeScanHint: 'Les clients peuvent scanner ce code pour rejoindre la file',
-  queueProgress: 'Progression de la file',
-  lastRefreshed: 'Dernière mise à jour',
   autoRefreshActive: 'Actualisation auto active',
   toggleQueue: 'Activer/Désactiver la file',
   queueActive: 'File active',
@@ -1577,8 +1541,6 @@ const fr: Record<TranslationKeys, string> = {
   generalSettingsDesc: 'Paramètres généraux de l\'agence',
   manageAgencies: 'Gérer les agences',
   noCustomersWaiting: 'Aucun client en attente',
-  of: 'de',
-  page: 'page',
   past: 'Passé',
   previous: 'Précédent',
   pullToRefresh: 'Tirer pour actualiser',
@@ -1755,7 +1717,6 @@ const fr: Record<TranslationKeys, string> = {
   positionInQueue: 'Position dans la file',
   estimatedWaitKiosk: 'Attente estimée',
   minutesKiosk: 'minutes',
-  newTicket: 'Nouveau ticket',
   printTicket: 'Imprimer le ticket',
   ticketDescription: 'Imprimez ce ticket pour que le client puisse le scanner et suivre sa file.',
   scanToTrackQueue: 'Scannez le QR pour suivre votre file',
@@ -1817,7 +1778,6 @@ const fr: Record<TranslationKeys, string> = {
   kioskStepTicket: 'Ticket',
   joinQueueKiosk: 'Rejoindre la file',
   currentlyServingKiosk: 'En cours de service',
-  kioskModeEnabled: 'Mode borne activé',
   kioskModeDesc: 'Permettre aux clients de prendre des tickets depuis les bornes tactiles',
 
   // 0.6.104 — kiosk ticket action row (receipt choice + auto-return flow)
@@ -1900,7 +1860,6 @@ const fr: Record<TranslationKeys, string> = {
   addCounter: 'Ajouter un guichet',
   editCounter: 'Modifier le guichet',
   deleteCounter: 'Supprimer le guichet',
-  counterNumber: 'Numéro du guichet',
   counterName: 'Nom du guichet',
   counterNameAr: 'Nom (Arabe)',
   counterNameFr: 'Nom (Français)',
@@ -1950,7 +1909,6 @@ const fr: Record<TranslationKeys, string> = {
   avgWaitByHour: 'Attente moyenne par heure',
   noShowCount: 'Absences',
   rate: 'Taux',
-  last30Days: '30 derniers jours',
   last90Days: '90 derniers jours',
   totalReservations: 'Total réservations',
   cancelRate: "Taux d'annulation",
@@ -2107,7 +2065,6 @@ const fr: Record<TranslationKeys, string> = {
   nextInQueue: 'Prochain dans la file',
   completeService: 'Terminer le service',
   calledAt: 'Appelé à',
-  ticketCreated: 'Ticket créé',
   ticketCreatedDesc: 'Ticket de file créé avec succès',
   ticketPrinted: 'Ticket imprimé',
   positionTimeline: 'Chronologie de position',
@@ -2137,9 +2094,6 @@ const fr: Record<TranslationKeys, string> = {
   healthy: 'Sain',
   degraded: 'Dégradé',
   critical: 'Critique',
-  memoryUsage: 'Utilisation mémoire',
-  cpuUsage: 'Utilisation CPU',
-  diskUsage: 'Utilisation disque',
   apiResponseTime: 'Temps de réponse API',
   realtimeConnections: 'Connexions temps réel',
   connectionStability: 'Stabilité de connexion',
@@ -2247,7 +2201,6 @@ const fr: Record<TranslationKeys, string> = {
   minutesKioskShort: 'min',
   progressToServed: 'proche',
   copyPosition: 'Copier',
-  leaveQueueWarning: 'Vous perdrez :',
   leaveQueueIrreversible: 'Cette action est irréversible. Vous devrez rejoindre la file depuis le début.',
   yourEstimatedWait: 'Temps d\'attente estimé',
   autoRefreshKiosk: 'Mise à jour auto toutes les 30s',
@@ -2284,7 +2237,6 @@ const fr: Record<TranslationKeys, string> = {
   memoryUsage: 'Mémoire',
   cpuUsage: 'CPU',
   diskUsage: 'Disque',
-  dbConnections: 'Connexions DB',
   activeNow: 'Actifs maintenant',
   serverRegion: 'Région du serveur',
   regionAlgeria: 'Algérie',
@@ -2298,7 +2250,6 @@ const fr: Record<TranslationKeys, string> = {
   freePlan: 'Gratuit',
   basicPlan: 'Basique',
   proPlan: 'Pro',
-  enterprisePlan: 'Entreprise',
   noPlanData: 'Aucune donnée d\'abonnement disponible',
   createAnn: 'Créer',
   pinAnn: 'Épingler',
@@ -2355,8 +2306,6 @@ const fr: Record<TranslationKeys, string> = {
   last3Months: '3 derniers mois',
   allTime: 'Tout le temps',
   statusServed: 'Servi',
-  statusCancelled: 'Annulé',
-  statusNoShow: 'Absent',
   markAllRead: 'Tout marquer comme lu',
   allNotificationsRead: 'Tout est à jour !',
   noNotificationsDesc: 'Vous n\'avez aucune notification pour le moment. Nous vous informerons quand quelque chose se produit.',
@@ -2532,26 +2481,19 @@ const fr: Record<TranslationKeys, string> = {
   payMonthly: 'Payer mensuellement',
   payUpfrontDesc: 'Payez le prix total maintenant et obtenez une remise.',
   payMonthlyDesc: 'Étalez le coût sur la durée de votre abonnement.',
-  commitmentPeriod: 'Période d\'engagement',
-  months: 'mois',
   totalPrice: 'Prix total',
   monthlyExtra: 'Supplément mensuel',
   hardwareOrders: 'Commandes de matériel',
-  noHardwareOrders: 'Aucune commande de matériel pour l\'instant. Passez votre première commande ci-dessus.',
   placeOrder: 'Passer la commande',
-  quantity: 'Quantité',
   hardwareOrderPlaced: 'Commande de matériel passée avec succès. L\'administrateur va l\'examiner prochainement.',
   upfrontDiscount: 'Remise comptant',
   extraPercentage: 'Pourcentage supplémentaire',
   discountApplied: 'Remise appliquée',
-  totalBasePrice: 'Prix de base',
   selectCommitmentTier: 'Choisir une période d\'engagement',
   noHardwareSelected: 'Veuillez sélectionner au moins un produit avec une quantité supérieure à 0.',
   reviewing: 'En cours de révision',
   fulfilled: 'Livré',
 
-  enterprisePlanDesc:
-    'Besoin d\'un plan sur mesure pour un grand réseau ? Demandez un contrat entreprise personnalisé avec des fonctionnalités, du matériel et des SLA dédiés.',
   requestEnterprise: 'Demander un plan entreprise',
   enterpriseMessage: 'Message',
   enterpriseMessagePlaceholder:
@@ -3090,7 +3032,6 @@ const fr: Record<TranslationKeys, string> = {
   statusSuspended: 'Suspendu',
   statusCompleted: 'Terminé',
   statusCancelled: 'Annulé',
-  statusServing: 'En service',
   statusWaiting: 'En attente',
   statusCalled: 'Appelé',
   statusNoShow: 'Absent',
@@ -4307,7 +4248,6 @@ const fr: Record<TranslationKeys, string> = {
   logsVaultSearch: "Rechercher un UID…",
   logsVaultLoadFailed: "Échec du chargement des journaux",
   logsVaultNoFiles: "Aucun fichier dans ce dossier",
-  logsVaultTruncated: "Fichier trop volumineux — seule la première partie est affichée. Téléchargez pour le fichier complet.",
   logsVaultTruncated: "Fichier trop volumineux — seule la première partie est affichée. Téléchargez pour le fichier complet.",
   // ── Logs Manager (logs-2 / 0.6.19) — page d'analyse dédiée sous Database & Storage ──
   logsManagerTitle: "Gestionnaire de journaux",

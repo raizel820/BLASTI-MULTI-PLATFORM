@@ -39,6 +39,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { motion } from 'framer-motion'
+import { apiErrorText } from '@/lib/api-error-i18n'
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -216,7 +217,7 @@ export function SystemSettingsConfig() {
         setEditDialogOpen(false)
         fetchSettings(true)
       } else {
-        toast.error(data.error || 'Failed to save setting')
+        toast.error(apiErrorText(data.error, lang, ['فشل حفظ الإعداد', 'Échec de la sauvegarde', 'Failed to save setting']))
       }
     } catch (err) {
       toast.error(lang === 'ar' ? 'فشل حفظ الإعداد' : lang === 'fr' ? 'Échec de la sauvegarde' : 'Failed to save setting')
@@ -237,7 +238,7 @@ export function SystemSettingsConfig() {
         setDeletingKey('')
         fetchSettings(true)
       } else {
-        toast.error(data.error || 'Failed to delete setting')
+        toast.error(apiErrorText(data.error, lang, ['فشل حذف الإعداد', 'Échec de la suppression', 'Failed to delete setting']))
       }
     } catch {
       toast.error(lang === 'ar' ? 'فشل حذف الإعداد' : lang === 'fr' ? 'Échec de la suppression' : 'Failed to delete setting')
@@ -262,7 +263,7 @@ export function SystemSettingsConfig() {
         setBulkEntries([])
         fetchSettings(true)
       } else {
-        toast.error(data.error || 'Failed to bulk update')
+        toast.error(apiErrorText(data.error, lang, ['فشل التحديث المجمع', 'Échec de la mise à jour en masse', 'Failed to bulk update']))
       }
     } catch {
       toast.error(lang === 'ar' ? 'فشل التحديث المجمع' : lang === 'fr' ? 'Échec de la mise à jour en masse' : 'Failed to bulk update')

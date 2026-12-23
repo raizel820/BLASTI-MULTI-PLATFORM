@@ -5,6 +5,7 @@ import { healSessionFromCookie, applyHealedSession, isElectronSessionContext } f
 import { useState, useRef, useEffect, useMemo } from 'react';
 import { useAppStore } from '@/store/use-app-store';
 import { useLanguage } from '@/hooks/use-language';
+import { apiErrorText } from '@/lib/api-error-i18n';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -918,7 +919,7 @@ export function CreateAgencyForm({ onAgencyCreated }: CreateAgencyFormProps) {
           toast.error(catMsg);
           goToStep(0);
         } else {
-          toast.error(data.error || t('createAgencyFailed' as any));
+          toast.error(apiErrorText(data.error, lang, [t('createAgencyFailed' as any), t('createAgencyFailed' as any), t('createAgencyFailed' as any)]));
         }
         return;
       }

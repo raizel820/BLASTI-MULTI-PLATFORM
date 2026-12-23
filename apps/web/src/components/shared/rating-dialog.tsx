@@ -1,5 +1,6 @@
 'use client'
 import { apiFetch } from '@/lib/api-fetch';;
+import { apiErrorText } from '@/lib/api-error-i18n';
 
 import { useState } from 'react';
 import { useLanguage } from '@/hooks/use-language';
@@ -37,7 +38,7 @@ export function RatingDialog({
   reservationId,
   onSubmitted,
 }: RatingDialogProps) {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
   const [rating, setRating] = useState(0);
   const [hoveredStar, setHoveredStar] = useState(0);
   const [comment, setComment] = useState('');
@@ -73,7 +74,7 @@ export function RatingDialog({
         }, 1500);
       } else {
         const data = await res.json();
-        toast.error(data.error || t('error'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
       }
     } catch {
       toast.error(t('error'));

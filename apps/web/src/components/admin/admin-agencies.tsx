@@ -3,6 +3,7 @@ import { apiFetch } from '@/lib/api-fetch';;
 
 import { useState, useEffect } from 'react';
 import { useLanguage } from '@/hooks/use-language';
+import { apiErrorText } from '@/lib/api-error-i18n';
 // 0.6.158 — categories come from the AGENCY CATEGORIES MANAGER dictionary
 // (live rows), never a hardcoded inline array.
 import { useAgencyCategories } from '@/hooks/use-agency-categories';
@@ -213,7 +214,7 @@ export function AdminAgencies() {
         fetchAgencies();
       } else {
         const data = await res.json();
-        toast.error(data.error || t('error'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
       }
     } catch {
       toast.error(t('error'));
@@ -241,7 +242,7 @@ export function AdminAgencies() {
         fetchAgencies();
       } else {
         const data = await res.json();
-        toast.error(data.error || t('error'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
       }
     } catch {
       toast.error(t('error'));
@@ -387,7 +388,7 @@ export function AdminAgencies() {
         let msg = t('error');
         try {
           const errData = await res.json();
-          if (errData?.error) msg = String(errData.error);
+          if (errData?.error) msg = apiErrorText(String(errData.error), lang);
         } catch { /* no body */ }
         toast.error(msg);
       }
@@ -420,7 +421,7 @@ export function AdminAgencies() {
         let msg = t('error');
         try {
           const errData = await res.json();
-          if (errData?.error) msg = String(errData.error);
+          if (errData?.error) msg = apiErrorText(String(errData.error), lang);
         } catch { /* no body */ }
         setPlansError(msg);
       }
@@ -473,7 +474,7 @@ export function AdminAgencies() {
         let msg = t('error');
         try {
           const errData = await res.json();
-          if (errData?.error) msg = String(errData.error);
+          if (errData?.error) msg = apiErrorText(String(errData.error), lang);
         } catch { /* no body */ }
         toast.error(msg);
       }

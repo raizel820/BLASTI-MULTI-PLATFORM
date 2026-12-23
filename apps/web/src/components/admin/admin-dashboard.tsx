@@ -1144,15 +1144,15 @@ export function AdminDashboard() {
       >
         <div className="flex items-center gap-2 mb-3">
           <Sparkles className="h-4 w-4 text-cyan-600 dark:text-cyan-400" />
-          <h2 className="text-sm font-semibold text-foreground">{t('quickActions') || 'إجراءات سريعة'}</h2>
+          <h2 className="text-sm font-semibold text-foreground">{t('quickActions')}</h2>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           {[
-            { icon: Users, label: 'إدارة المستخدمين', view: 'admin-users', gradient: 'from-emerald-500 to-teal-600', shadow: 'shadow-emerald-500/25', hoverShadow: 'hover:shadow-emerald-500/40' },
+            { icon: Users, label: t('manageUsers'), view: 'admin-users', gradient: 'from-emerald-500 to-teal-600', shadow: 'shadow-emerald-500/25', hoverShadow: 'hover:shadow-emerald-500/40' },
             { icon: LifeBuoy, label: t('supportTickets' as import('@/i18n').TranslationKeys), view: 'admin-tickets', gradient: 'from-teal-500 to-emerald-600', shadow: 'shadow-teal-500/25', hoverShadow: 'hover:shadow-teal-500/40' },
-            { icon: Building2, label: 'المؤسسات', view: 'admin-agencies', gradient: 'from-teal-500 to-cyan-600', shadow: 'shadow-teal-500/25', hoverShadow: 'hover:shadow-teal-500/40' },
-            { icon: Settings, label: 'الإعدادات', view: 'admin-settings', gradient: 'from-cyan-500 to-emerald-600', shadow: 'shadow-cyan-500/25', hoverShadow: 'hover:shadow-cyan-500/40' },
-            { icon: FileText, label: 'سجل المراجعة', view: 'admin-audit', gradient: 'from-emerald-600 to-teal-500', shadow: 'shadow-emerald-500/25', hoverShadow: 'hover:shadow-emerald-500/40' },
+            { icon: Building2, label: t('agencies'), view: 'admin-agencies', gradient: 'from-teal-500 to-cyan-600', shadow: 'shadow-teal-500/25', hoverShadow: 'hover:shadow-teal-500/40' },
+            { icon: Settings, label: t('settings'), view: 'admin-settings', gradient: 'from-cyan-500 to-emerald-600', shadow: 'shadow-cyan-500/25', hoverShadow: 'hover:shadow-cyan-500/40' },
+            { icon: FileText, label: t('auditLogs'), view: 'admin-audit', gradient: 'from-emerald-600 to-teal-500', shadow: 'shadow-emerald-500/25', hoverShadow: 'hover:shadow-emerald-500/40' },
           ].map((action, idx) => {
             const Icon = action.icon;
             return (

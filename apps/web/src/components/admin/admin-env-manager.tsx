@@ -87,6 +87,7 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { apiErrorText } from '@/lib/api-error-i18n';
 import { motion } from 'framer-motion';
 
 // ─── Types (mirror routes/env-manager.ts payloads) ──────────────────────────
@@ -269,7 +270,7 @@ export function AdminEnvManager() {
       if (!res.ok) throw new Error(errTextOf(body) || 'failed');
       setConfig(unwrapPayload<EnvConfig>(body));
     } catch (error) {
-      toast.error(`${t('envManagerLoadFailed')}: ${(error as Error).message}`);
+      toast.error(`${t('envManagerLoadFailed')}: ${apiErrorText((error as Error).message, lang)}`);
     } finally {
       setLoading(false);
     }
@@ -338,7 +339,7 @@ export function AdminEnvManager() {
       if (!res.ok) throw new Error(errTextOf(body) || 'failed');
       const result = unwrapPayload<{ ok: boolean; message?: string }>(body);
       if (!result.ok) {
-        setEditValidationError(result.message || t('envManagerInvalidValue'));
+        setEditValidationError(result.message ? apiErrorText(result.message, lang) : t('envManagerInvalidValue'));
         return;
       }
       const currentMasked = editVar.secret ? editVar.maskedValue : editVar.value;
@@ -379,7 +380,7 @@ export function AdminEnvManager() {
       if (!res.ok) throw new Error(errTextOf(body) || 'failed');
       const result = unwrapPayload<{ ok: boolean; message?: string }>(body);
       if (!result.ok) {
-        toast.error(result.message || t('envManagerInvalidValue'));
+        toast.error(result.message ? apiErrorText(result.message, lang) : t('envManagerInvalidValue'));
         return;
       }
       queueChange({ key, action: 'set', value: addValue, secret: addSecret, newMasked: addSecret ? '••••••••' : addValue });
@@ -388,7 +389,7 @@ export function AdminEnvManager() {
       setAddValue('');
       setAddSecret(false);
     } catch (error) {
-      toast.error(`${t('envManagerActionFailed')}: ${(error as Error).message}`);
+      toast.error(`${t('envManagerActionFailed')}: ${apiErrorText((error as Error).message, lang)}`);
     } finally {
       setAddSaving(false);
     }
@@ -425,7 +426,7 @@ export function AdminEnvManager() {
       setRestartNotice({ api: result.restart.api, web: result.restart.web || result.requiresRebuild, requiresRebuild: result.requiresRebuild });
       await Promise.all([loadConfig(scope), loadBackups(scope), loadAudit()]);
     } catch (error) {
-      toast.error(`${t('envManagerSaveFailed')}: ${(error as Error).message}`);
+      toast.error(`${t('envManagerSaveFailed')}: ${apiErrorText((error as Error).message, lang)}`);
     } finally {
       setSaving(false);
     }
@@ -446,7 +447,7 @@ export function AdminEnvManager() {
         // The error text IS the controlled-restart instruction when the
         // supervisor does not allow self-exit — surface it in the banner.
         setRestartNotice((prev) => ({ api: service === 'api', web: service === 'web', requiresRebuild: false, instructions: errTextOf(body) }));
-        toast.error(errTextOf(body) || t('envManagerRestartFailed'));
+        toast.error(errTextOf(body) ? apiErrorText(errTextOf(body), lang) : t('envManagerRestartFailed'));
         setRestartOpen(false);
         return;
       }
@@ -454,7 +455,7 @@ export function AdminEnvManager() {
       setRestartOpen(false);
       setRestartNotice(null);
     } catch (error) {
-      toast.error(`${t('envManagerRestartFailed')}: ${(error as Error).message}`);
+      toast.error(`${t('envManagerRestartFailed')}: ${apiErrorText((error as Error).message, lang)}`);
     } finally {
       setRestarting(false);
     }
@@ -480,7 +481,7 @@ export function AdminEnvManager() {
       setTests((prev) => ({ ...prev, [target]: result }));
       void loadAudit();
     } catch (error) {
-      setTests((prev) => ({ ...prev, [target]: { ok: false, message: (error as Error).message, target } }));
+      setTests((prev) => ({ ...prev, [target]: { ok: false, message: apiErrorText((error as Error).message, lang), target } }));
     }
   };
 
@@ -493,7 +494,7 @@ export function AdminEnvManager() {
       if (!res.ok) throw new Error(errTextOf(body) || 'failed');
       setDiffRows({ backupFile: backup.file, rows: unwrapPayload<{ rows: DiffRow[] }>(body).rows || [] });
     } catch (error) {
-      toast.error(`${t('envManagerActionFailed')}: ${(error as Error).message}`);
+      toast.error(`${t('envManagerActionFailed')}: ${apiErrorText((error as Error).message, lang)}`);
     }
   };
 
@@ -514,7 +515,7 @@ export function AdminEnvManager() {
       setRestartNotice({ api: true, web: scope === 'web', requiresRebuild: scope === 'web' });
       await Promise.all([loadConfig(scope), loadBackups(scope), loadAudit()]);
     } catch (error) {
-      toast.error(`${t('envManagerRestoreFailed')}: ${(error as Error).message}`);
+      toast.error(`${t('envManagerRestoreFailed')}: ${apiErrorText((error as Error).message, lang)}`);
     } finally {
       setRestoring(false);
     }
@@ -837,7 +838,7 @@ export function AdminEnvManager() {
             )}
           </div>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setEditVar(null)}>Cancel</Button>
+            <Button variant="ghost" onClick={() => setEditVar(null)}>{t('cancel')}</Button>
             <Button onClick={() => void confirmEdit()} disabled={editValidating} className="gap-2">
               {editValidating && <Loader2 className="h-4 w-4 animate-spin" />}
               {t('envManagerQueueChange')}
@@ -887,7 +888,7 @@ export function AdminEnvManager() {
             </div>
           </div>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setAddOpen(false)}>Cancel</Button>
+            <Button variant="ghost" onClick={() => setAddOpen(false)}>{t('cancel')}</Button>
             <Button onClick={() => void confirmAdd()} disabled={addSaving || !addKey.trim()} className="gap-2">
               {addSaving && <Loader2 className="h-4 w-4 animate-spin" />}
               {t('envManagerQueueChange')}
@@ -935,7 +936,7 @@ export function AdminEnvManager() {
             </div>
           </div>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setSaveOpen(false)}>Cancel</Button>
+            <Button variant="ghost" onClick={() => setSaveOpen(false)}>{t('cancel')}</Button>
             <Button onClick={() => void submitSave()} disabled={saving || !savePassword} className="gap-2">
               {saving && <Loader2 className="h-4 w-4 animate-spin" />}
               {t('envManagerConfirmSave')}
@@ -968,7 +969,7 @@ export function AdminEnvManager() {
             </div>
           </div>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setRestartOpen(false)}>Cancel</Button>
+            <Button variant="ghost" onClick={() => setRestartOpen(false)}>{t('cancel')}</Button>
             <Button onClick={() => void submitRestart('api')} disabled={restarting || !restartPassword} className="gap-2">
               {restarting && <Loader2 className="h-4 w-4 animate-spin" />}
               {t('envManagerRestartApi')}
@@ -1000,7 +1001,7 @@ export function AdminEnvManager() {
             />
           </div>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={restoring}>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={restoring}>{t('cancel')}</AlertDialogCancel>
             <AlertDialogAction
               onClick={(e) => { e.preventDefault(); void submitRestore(); }}
               disabled={restoring || !restorePassword}

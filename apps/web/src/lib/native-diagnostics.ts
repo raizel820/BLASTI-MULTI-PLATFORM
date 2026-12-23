@@ -20,6 +20,7 @@
  */
 
 import { getNativePlugin, type NativePlugin } from './native-plugin';
+import { getCurrentLanguage } from '@/hooks/use-language';
 
 /** Shape returned by BlastiNativeStatus.getDiagnostics (all fields optional). */
 export interface NativeDiagnostics {
@@ -84,7 +85,7 @@ export async function clearNativeWebviewData(): Promise<boolean> {
 /**
  * Build a shareable multi-line diagnostic report (clipboard / Share sheet):
  * shell info + resolved server + the diag-log ring buffer tail. Plain text,
- * Arabic-labelled, safe to paste into a chat.
+ * labelled in the ACTIVE UI LANGUAGE, safe to paste into a chat.
  */
 export function buildDiagnosticsReport(input: {
   native: NativeDiagnostics;
@@ -99,20 +100,22 @@ export function buildDiagnosticsReport(input: {
 }): string {
   const lines: string[] = [];
   const n = input.native || {};
-  lines.push('— BLASTI تقرير التشخيص —');
-  if (input.errorLine) lines.push(`الخطأ: ${input.errorLine}`);
-  lines.push(`إصدار التطبيق: ${n.versionName || 'غير معروف'} (code ${n.versionCode ?? '?'})`);
-  if (n.deviceModel) lines.push(`الجهاز: ${n.manufacturer || ''} ${n.deviceModel}`.trim());
+  const lang = getCurrentLanguage();
+  const L = (ar: string, fr: string, en: string) => (lang === 'ar' ? ar : lang === 'fr' ? fr : en);
+  lines.push(L('— BLASTI تقرير التشخيص —', '— Rapport de diagnostic BLASTI —', '— BLASTI Diagnostics Report —'));
+  if (input.errorLine) lines.push(`${L('الخطأ:', 'Erreur :', 'Error:')} ${input.errorLine}`);
+  lines.push(`${L('إصدار التطبيق:', 'Version de l’app :', 'App version:')} ${n.versionName || L('غير معروف', 'inconnue', 'unknown')} (code ${n.versionCode ?? '?'})`);
+  if (n.deviceModel) lines.push(`${L('الجهاز:', 'Appareil :', 'Device:')} ${n.manufacturer || ''} ${n.deviceModel}`.trim());
   if (typeof n.androidSdk === 'number') lines.push(`Android SDK: ${n.androidSdk}`);
   if (n.userAgent) {
     const m = /Chrome\/([\d.]+)/.exec(n.userAgent);
     lines.push(`WebView: ${m ? `Chrome/${m[1]}` : n.userAgent.slice(0, 120)}`);
   }
-  if (n.pendingUpdateApk) lines.push('تحديث مُنزَّل بانتظار التثبيت: نعم');
-  lines.push(`السيرفر: ${input.serverUrl || 'غير محدد'} (${input.serverSource}, ${input.serverStatus})`);
-  lines.push(`قفل الاكتشاف: ${input.discoveryLocked ? 'مُقفل (نسخة الإنتاج)' : 'حُر'}`);
-  lines.push(`صحة الـAPI: ${input.apiHealth}`);
-  if (input.route) lines.push(`الصفحة: ${input.route}`);
-  if (input.diagTail) lines.push('— آخر الأحداث —', input.diagTail);
+  if (n.pendingUpdateApk) lines.push(L('تحديث مُنزَّل بانتظار التثبيت: نعم', 'Mise à jour téléchargée en attente d’installation : oui', 'Downloaded update awaiting install: yes'));
+  lines.push(`${L('السيرفر:', 'Serveur :', 'Server:')} ${input.serverUrl || L('غير محدد', 'non défini', 'not set')} (${input.serverSource}, ${input.serverStatus})`);
+  lines.push(`${L('قفل الاكتشاف:', 'Verrouillage de découverte :', 'Discovery lock:')} ${input.discoveryLocked ? L('مُقفل (نسخة الإنتاج)', 'verrouillé (version production)', 'locked (production build)') : L('حُر', 'libre', 'free')}`);
+  lines.push(`${L('صحة الـAPI:', 'Santé de l’API :', 'API health:')} ${input.apiHealth}`);
+  if (input.route) lines.push(`${L('الصفحة:', 'Page :', 'Page:')} ${input.route}`);
+  if (input.diagTail) lines.push(L('— آخر الأحداث —', '— Derniers événements —', '— Recent events —'), input.diagTail);
   return lines.join('\n');
 }

@@ -22,6 +22,8 @@ import { AccountUidChip } from '@/components/shared/account-log-tools';
 import { ImageUploadPreviewDialog } from '@/components/shared/image-upload-preview-dialog';
 import { registerAvatarOverrideFromFile } from '@/lib/avatar-override';
 import { apiFetch } from '@/lib/api-fetch';
+import { apiErrorText } from '@/lib/api-error-i18n';
+import { useLanguage } from '@/hooks/use-language';
 import type { TranslationKeys } from '@/i18n';
 
 interface ProfilePersonalInfoProps {
@@ -62,6 +64,7 @@ export function ProfilePersonalInfo({
 }: ProfilePersonalInfoProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const upload = useUpload({ type: 'avatar', maxSize: 2 * 1024 * 1024 });
+  const { lang } = useLanguage();
 
   // Task 2-d parity — picking a file now only VALIDATES + OPENS the preview
   // dialog (same UX as the Settings page card and the agency logo); the
@@ -128,7 +131,7 @@ export function ProfilePersonalInfo({
       }
     } else if (result.error) {
       // Keep the dialog open so the user can retry or cancel.
-      toast.error(result.error);
+      toast.error(apiErrorText(result.error, lang, ['تعذر رفع الصورة — حاول مجدداً', 'Impossible de téléverser l\u2019image — réessayez', 'Avatar upload failed — please try again']));
     }
   };
 

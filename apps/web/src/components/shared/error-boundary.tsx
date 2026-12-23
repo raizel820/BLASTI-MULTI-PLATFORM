@@ -29,7 +29,7 @@ interface ErrorBoundaryState {
 
 // Separate display component to use hooks inside class boundary
 function ErrorBoundaryFallback({ onReset, onGoHome, errorMessage }: { onReset: () => void; onGoHome: () => void; errorMessage?: string }) {
-  const { t } = useLanguage()
+  const { t, lang } = useLanguage()
   const [version, setVersion] = React.useState<string | null>(null)
 
   // The REAL installed version (native versionName inside the shell, null on
@@ -42,12 +42,20 @@ function ErrorBoundaryFallback({ onReset, onGoHome, errorMessage }: { onReset: (
   }, [])
 
   const copyReport = React.useCallback(async () => {
+    // Report labels follow the active UI language (inline ternaries — no new
+    // i18n keys for developer diagnostics).
+    const reportTitle = lang === 'ar' ? '— BLASTI تقرير خطأ —' : lang === 'fr' ? '— BLASTI rapport d\u2019erreur —' : '— BLASTI error report —'
+    const errorLabel = lang === 'ar' ? 'الخطأ' : lang === 'fr' ? 'Erreur' : 'Error'
+    const versionLabel = lang === 'ar' ? 'الإصدار' : lang === 'fr' ? 'Version' : 'Version'
+    const pageLabel = lang === 'ar' ? 'الصفحة' : lang === 'fr' ? 'Page' : 'Page'
+    const unknown = lang === 'ar' ? 'غير معروف' : lang === 'fr' ? 'inconnue' : 'Unknown'
+    const eventsLabel = lang === 'ar' ? '— آخر الأحداث —' : lang === 'fr' ? '— Derniers événements —' : '— Recent events —'
     const lines = [
-      '— BLASTI تقرير خطأ —',
-      `الخطأ: ${errorMessage || 'غير معروف'}`,
-      `الإصدار: ${version || 'غير معروف'}`,
-      `الصفحة: ${typeof window !== 'undefined' ? (window.location.hash || '/') : '/'}`,
-      '— آخر الأحداث —',
+      reportTitle,
+      `${errorLabel}: ${errorMessage || unknown}`,
+      `${versionLabel}: ${version || unknown}`,
+      `${pageLabel}: ${typeof window !== 'undefined' ? (window.location.hash || '/') : '/'}`,
+      eventsLabel,
       diagDump('error-boundary'),
     ]
     const report = lines.join('\n')
@@ -57,7 +65,7 @@ function ErrorBoundaryFallback({ onReset, onGoHome, errorMessage }: { onReset: (
     } catch {
       toast.error(t('diagCopyFailed'))
     }
-  }, [errorMessage, version, t])
+  }, [errorMessage, version, t, lang])
 
   return (
     <div className="flex items-center justify-center min-h-[60vh] p-6">

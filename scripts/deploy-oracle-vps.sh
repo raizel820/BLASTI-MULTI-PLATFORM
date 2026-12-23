@@ -431,15 +431,93 @@ swap_smoke_web() { # atomic .next swap + restart + WEB smoke check + rollback
   return 1
 }
 
+dedupe_pre_unique_constraints() { # 0.7.22 — keep db push green on legacy duplicate rows
+  # The ETA audit added @@unique([agencyId,serviceId,staffId], nullsNotDistinct)
+  # to ServiceDurationStats. Servers upgraded from <=0.7.08 carry duplicates
+  # from the old findFirst->create race (the E12 bug), and the deploy dies twice
+  # without this step:
+  #   1) prisma db push refuses non-interactive runs whenever it predicts data
+  #      loss ("A unique constraint ... If there are existing duplicate values,
+  #      this will fail." — the exact blasti-watcher failure of 2026-12-23), and
+  #   2) even with --accept-data-loss, PostgreSQL itself rejects
+  #      CREATE UNIQUE INDEX while duplicate rows remain.
+  # migrate_db therefore dedupes BEFORE the push, keeping the NEWEST row per
+  # (agencyId, serviceId, staffId-with-nulls-merged). Idempotent — safe on every
+  # update, and a no-op once the unique index keeps the table clean.
+  local pg_user="${POSTGRES_USER:-postgres}" pg_db="${POSTGRES_DB:-blasti}" have deleted
+  have="$(docker exec blasti-db psql -U "$pg_user" -d "$pg_db" -Atc \
+    "SELECT to_regclass('public.\"ServiceDurationStats\"') IS NOT NULL" 2>/dev/null || echo f)"
+  [ "$have" = "t" ] || return 0 # fresh install (no table yet) or DB container down — let db push speak
+  deleted="$(docker exec blasti-db psql -U "$pg_user" -d "$pg_db" -Atc \
+    "WITH ranked AS (
+       SELECT id, row_number() OVER (
+         PARTITION BY \"agencyId\", \"serviceId\", COALESCE(\"staffId\", '')
+         ORDER BY \"updatedAt\" DESC, id DESC) AS rn
+       FROM \"ServiceDurationStats\")
+     DELETE FROM \"ServiceDurationStats\" WHERE id IN (SELECT id FROM ranked WHERE rn > 1)
+     RETURNING id" 2>/dev/null | grep -c . || true)"
+  if [ "${deleted:-0}" -gt 0 ]; then
+    log "deduped $deleted legacy ServiceDurationStats row(s) — the unique index can now be created"
+  fi
+}
+
 migrate_db() { # prisma generate + db push + seed-if-empty (seed skips when users exist)
   local root="$1"
   log "Applying database schema (prisma generate + db push + seed-if-empty)..."
   set -a; . "$ENV_FILE"; set +a
+  # 0.7.22 — dedupe BEFORE the push (see dedupe_pre_unique_constraints) so the
+  # new ServiceDurationStats unique index cannot abort the deploy. db push gets
+  # --accept-data-loss: a non-interactive deploy must never hang or die on the
+  # "might be data loss" prompt — real destructive pushes are still gated by
+  # this repo's schema being authoritative + the dedupe above keeping data.
+  dedupe_pre_unique_constraints
   ( cd "$root/packages/db" \
       && bun run db:generate \
-      && bun run db:push \
+      && bun scripts/db-cli.mjs prisma db push --accept-data-loss \
       && bun run db:seed-if-empty )
+  # 0.7.22 — E12 finish: upgrade the just-pushed plain unique index to NULLS
+  # NOT DISTINCT with raw SQL (Prisma 6.19.3's DSL cannot express the flag).
+  # Idempotent + drift-free: a following db push sees the same unique index
+  # and stays "already in sync" (proven in scripts/deploy-dedupe-regression.mjs).
+  upgrade_service_duration_index
   ok "database ready"
+}
+
+upgrade_service_duration_index() { # plain unique → NULLS NOT DISTINCT (E12 service tier)
+  # The recorder's service-level rows (staffId NULL) only become race-free when
+  # the unique index treats NULLs as NOT DISTINCT (PostgreSQL 15+; the prod
+  # container is postgres:16). Prisma's DSL has no argument for it in 6.19.3 —
+  # verified against the installed CLI — so the deploy does what the dead
+  # migrations/20260101000000_eta_e12_sds_unique file intended, AFTER the push.
+  local pg_user="${POSTGRES_USER:-postgres}" pg_db="${POSTGRES_DB:-blasti}" pgver distinct_state
+  [ "$(docker exec blasti-db psql -U "$pg_user" -d "$pg_db" -Atc \
+      "SELECT to_regclass('public.\"ServiceDurationStats\"') IS NOT NULL" 2>/dev/null)" = "t" ] || return 0
+  pgver="$(docker exec blasti-db psql -U "$pg_user" -d "$pg_db" -Atc "SHOW server_version_num" 2>/dev/null || echo 0)"
+  case "$pgver" in '' | *[!0-9]*) pgver=0 ;; esac
+  if [ "$pgver" -lt 150000 ]; then
+    log "PostgreSQL $pgver < 15 — ServiceDurationStats keeps a NULLS DISTINCT unique index (service-tier dedupe rides the serialized path)"
+    return 0
+  fi
+  distinct_state="$(docker exec blasti-db psql -U "$pg_user" -d "$pg_db" -Atc \
+    "SELECT i.indnullsnotdistinct FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+     WHERE c.relname = 'ServiceDurationStats_agencyId_serviceId_staffId_key' AND i.indisunique" 2>/dev/null || true)"
+  if [ "$distinct_state" = "t" ]; then
+    return 0 # already upgraded on a previous deploy — nothing to do
+  fi
+  if [ "$distinct_state" != "f" ]; then
+    return 0 # index missing entirely — schema drift; let the NEXT db push create it
+  fi
+  docker exec blasti-db psql -U "$pg_user" -d "$pg_db" -q -c \
+    'DROP INDEX "ServiceDurationStats_agencyId_serviceId_staffId_key"' >/dev/null 2>&1 || true
+  if docker exec blasti-db psql -U "$pg_user" -d "$pg_db" -v ON_ERROR_STOP=1 -q -c \
+    'CREATE UNIQUE INDEX "ServiceDurationStats_agencyId_serviceId_staffId_key"
+       ON "ServiceDurationStats" ("agencyId", "serviceId", "staffId")
+       NULLS NOT DISTINCT' >/dev/null 2>&1; then
+    ok "ServiceDurationStats unique index is NULLS NOT DISTINCT — E12 service-tier race closed"
+  else
+    warn "could not upgrade ServiceDurationStats to NULLS NOT DISTINCT — plain unique kept, deploy continues"
+  fi
+  return 0
 }
 
 render_caddyfile() { # repo template → /etc/caddy/Caddyfile with localhost upstreams

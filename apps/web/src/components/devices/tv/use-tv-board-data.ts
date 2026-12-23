@@ -218,6 +218,7 @@ export function formatTvDuration(sec: number | null | undefined, lang: string): 
     if (min < 60) return `${min} د`;
     return `${Math.floor(min / 60)} س ${String(min % 60).padStart(2, '0')} د`;
   }
+  // fr and en share the same unit abbreviations (s / min / h).
   if (sec < 60) return `${sec} s`;
   const min = Math.round(sec / 60);
   if (min < 60) return `${min} min`;

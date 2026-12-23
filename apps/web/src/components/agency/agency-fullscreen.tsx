@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useAppStore } from '@/store/use-app-store';
 import { useLanguage } from '@/hooks/use-language';
+import { apiErrorText } from '@/lib/api-error-i18n';
 import { useRealtime } from '@/hooks/use-realtime';
 import { isRTL, type TranslationKeys } from '@/i18n';
 import { getProxiedUrl } from '@/lib/utils';
@@ -1028,7 +1029,7 @@ export function AgencyFullscreen() {
       }
       else {
         const data = await res.json();
-        let errorMsg: string = data.details || data.error || t('noQueue');
+        let errorMsg: string = apiErrorText(data.details || data.error, lang, [t('noQueue'), t('noQueue'), t('noQueue')]);
         // r21-8 — the control model's gates (403 codes) + the legacy one.
         if (data.error === 'OCCUPY_COUNTER_FIRST') errorMsg = t('occupyFirst');
         else if (data.error === 'COUNTER_CONTROL_REQUIRED') errorMsg = t('counterControlRequired');
@@ -1090,7 +1091,7 @@ export function AgencyFullscreen() {
         } else if (typeof data.error === 'string' && data.error.startsWith('PERMISSION_DENIED')) {
           toast.error(t('counterPermissionDenied'));
         } else {
-          toast.error(data.details || data.error || t('error'));
+          toast.error(apiErrorText(data.details || data.error, lang, [t('error'), t('error'), t('error')]));
         }
       }
     } catch {
@@ -1135,13 +1136,13 @@ export function AgencyFullscreen() {
           setControlDialog(null);
           toast.success(t('requestControlSent'));
         } else {
-          toast.error(data.error || t('error'));
+          toast.error(apiErrorText(data.error, lang, [t('error'), t('error'), t('error')]));
         }
       } else {
         const data = await res.json().catch(() => ({}));
         // Queue event log — control request failed (endpoint error included).
         try { logQueue('counter_control_requested', `Control request failed: ${data.error || 'rejected'}`, { agencyId, counterId, counterName }, 'error'); } catch { /* never block */ }
-        toast.error(data.error || t('error'));
+        toast.error(apiErrorText(data.error, lang, [t('error'), t('error'), t('error')]));
       }
     } catch {
       // Queue event log — control request network failure.
@@ -1176,7 +1177,7 @@ export function AgencyFullscreen() {
         const data = await res.json().catch(() => ({}));
         // Queue event log — force takeover failed (endpoint error included).
         try { logQueue('counter_assigned', `Force takeover failed: ${data.error || 'rejected'}`, { agencyId, counterId, counterName: controlDialog.counterName }, 'error'); } catch { /* never block */ }
-        toast.error(data.error || t('error'));
+        toast.error(apiErrorText(data.error, lang, [t('error'), t('error'), t('error')]));
       }
     } catch {
       // Queue event log — force takeover network failure.
@@ -1218,7 +1219,7 @@ export function AgencyFullscreen() {
         } else if (typeof data.error === 'string' && (data.error.startsWith('PERMISSION_DENIED') || data.error === 'NOT_COUNTER_OCCUPIER')) {
           toast.error(t('counterPermissionDenied'));
         } else {
-          toast.error(data.error || t('error'));
+          toast.error(apiErrorText(data.error, lang, [t('error'), t('error'), t('error')]));
         }
       }
     } catch {
@@ -1413,7 +1414,7 @@ export function AgencyFullscreen() {
         const data = await res.json();
         // Queue event log — walk-in creation failed (endpoint error included).
         try { logQueue('ticket_created_walkin', `Walk-in creation failed: ${data?.error || 'rejected'}`, { agencyId, serviceId: walkInServiceId, source: 'walkin' }, 'error'); } catch { /* never block */ }
-        toast.error(data.error || t('error'));
+        toast.error(apiErrorText(data.error, lang, [t('error'), t('error'), t('error')]));
       }
     } catch {
       // Queue event log — walk-in creation network failure.
@@ -2348,7 +2349,7 @@ export function AgencyFullscreen() {
                   <img src={ticketQrUrl} alt="QR" className="w-36 h-36 mx-auto" />
                 ) : (
                   <div className="w-36 h-36 mx-auto bg-gray-200 rounded-lg flex items-center justify-center">
-                    <span className="text-gray-400 text-xs">No QR</span>
+                    <span className="text-gray-400 text-xs">{lang === 'ar' ? 'لا يوجد رمز QR' : lang === 'fr' ? 'Pas de QR' : 'No QR'}</span>
                   </div>
                 )}
                 <p className="text-[10px] text-gray-500 dark:text-gray-400">{t('scanToTrackQueue') || 'Scan QR to track your queue'}</p>

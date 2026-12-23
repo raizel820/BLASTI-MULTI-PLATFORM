@@ -17,6 +17,7 @@ import {
   pinKioskLanBaseFromIp,
 } from '@/lib/kiosk-lan-base';
 import { apiFetch } from '@/lib/api-fetch';
+import { apiErrorText } from '@/lib/api-error-i18n';
 // 0.6.110 — QR claim deep-link base: the QR must encode an address the
 // customer's PHONE can open on the same WiFi — NOT the kiosk window's own
 // origin (inside the desktop shell that is http://127.0.0.1:3080, a loopback
@@ -739,18 +740,18 @@ export function DeviceKiosk() {
         try {
           logDevice('kiosk_auth_failed', `Kiosk authentication failed: ${data.error || 'rejected'}`, { deviceType: 'KIOSK', status: data.error ? 'INVALID' : undefined }, 'warn');
         } catch { /* never block the kiosk */ }
-        setCredError(data.error || 'Authentication failed');
+        setCredError(apiErrorText(data.error, lang, ['فشل تسجيل الدخول — تحقق من الرمز وحاول مجدداً', 'Échec de l\u2019authentification — vérifiez le code et réessayez', 'Authentication failed — check the code and try again']));
       }
     } catch {
       // 0.6.91 — device event stream: kiosk auth network failure.
       try {
         logDevice('kiosk_auth_failed', 'Kiosk authentication failed — network error', { deviceType: 'KIOSK' }, 'error');
       } catch { /* never block the kiosk */ }
-      setCredError('Network error');
+      setCredError(apiErrorText('Network error', lang));
     } finally {
       setCredLoading(false);
     }
-  }, [t, startDeviceHeartbeat]);
+  }, [t, lang, startDeviceHeartbeat]);
 
   // Restart heartbeat when LAN server is discovered
   useEffect(() => {
@@ -784,7 +785,7 @@ export function DeviceKiosk() {
       const res = await apiFetch(`/api/agency-devices/public/agency?code=${encodeURIComponent(code.trim())}`, { headers: fetchHeaders });
       const data = await res.json();
       if (!data.success) {
-        setError(data.error || 'Agency not found');
+        setError(apiErrorText(data.error, lang, ['الوكالة غير موجودة — تحقق من رمز الفرع', 'Agence introuvable — vérifiez le code de l\u2019agence', 'Agency not found — check the branch code']));
         setRetryCount((prev) => {
           const next = prev + 1;
           if (next >= MAX_RETRIES) {
@@ -850,7 +851,7 @@ export function DeviceKiosk() {
         startDeviceHeartbeat(deviceToken);
       }
     } catch {
-      setError('Network error');
+      setError(apiErrorText('Network error', lang));
       // 0.6.107 — OFFLINE-FIRST BOOT: when the agency fetch fails (desktop
       // rebooting, AP isolation, internet completely down) but this kiosk has
       // a saved cache for the SAME agency, adopt it immediately — services
@@ -882,7 +883,7 @@ export function DeviceKiosk() {
     } finally {
       setLoading(false);
     }
-  }, [deviceToken, lanServer, startDeviceHeartbeat, agencyCache]);
+  }, [deviceToken, lanServer, startDeviceHeartbeat, agencyCache, lang]);
 
   useEffect(() => { fetchAgencyRef.current = fetchAgency; }, [fetchAgency]);
 
@@ -1104,8 +1105,8 @@ export function DeviceKiosk() {
       return;
     }
     try { logDevice('kiosk_join_not_paired', `Join rejected — device not paired (code ${code || 'DEVICE_NOT_PAIRED'})`, { deviceType: 'KIOSK', status: 'PAIRING' }, 'warn'); } catch { /* never block */ }
-    setError(message || t('kioskPairingRequired') || 'This kiosk is not paired with the branch desktop — ask the administrator to pair it from the Device Manager, then reconnect.');
-  }, [t, handleForgetDevice]);
+    setError(message ? apiErrorText(message, lang) : (t('kioskPairingRequired') || 'This kiosk is not paired with the branch desktop — ask the administrator to pair it from the Device Manager, then reconnect.'));
+  }, [t, lang, handleForgetDevice]);
 
   const handleJoinQueue = async () => {
     if (!agency || !selectedService) return;
@@ -1133,7 +1134,7 @@ export function DeviceKiosk() {
         }
         // Queue event log — kiosk join failed (endpoint error included).
         try { logQueue('ticket_created_kiosk', `Kiosk join failed: ${data.error || 'rejected'}`, { agencyId: agency.id, serviceId: selectedService, deviceId: data.deviceId || deviceId || undefined, source: 'kiosk' }, 'error'); } catch { /* never block */ }
-        setError(data.error || 'Failed to join queue');
+        setError(apiErrorText(data.error, lang, ['تعذر الانضمام إلى الطابور — حاول مجدداً', 'Impossible de rejoindre la file — réessayez', 'Failed to join the queue — please try again']));
         return;
       }
       // Queue event log — kiosk ticket created (success; ticket identity from
@@ -1194,12 +1195,12 @@ export function DeviceKiosk() {
         if (!result?.success) {
           // Failure — keep the error visible; NO auto-return.
           toast.error(t('printerError'));
-          setPrintError(result?.message || t('printerErrorMessage'));
+          setPrintError(result?.message ? apiErrorText(result.message, lang, ['تعذر إرسال التذكرة إلى الطابعة', 'Impossible d\u2019envoyer le ticket à l\u2019imprimante', 'Could not send the ticket to the printer']) : t('printerErrorMessage'));
           return;
         }
         schedulePostPrintReset();
         return;
-      } catch { toast.error(t('printerError')); setPrintError('Failed to communicate with printer'); return; }
+      } catch { toast.error(t('printerError')); setPrintError(lang === 'ar' ? 'تعذر الاتصال بالطابعة' : lang === 'fr' ? 'Impossible de communiquer avec l\u2019imprimante' : 'Failed to communicate with printer'); return; }
     }
     // 0.6.78 → 0.6.114 — DIRECT PRINT ONLY (user requirement: "print receipt
     // button in kiosk should not open the receipt — directly print the
@@ -1600,7 +1601,7 @@ export function DeviceKiosk() {
           enterRemovedState('discover-register');
           return;
         }
-        const message = `Server returned ${res.status}${detail ? `: ${detail}` : ''}`;
+        const message = lang === 'ar' ? `أعاد الخادم الرمز ${res.status}${detail ? `: ${detail}` : ''}` : lang === 'fr' ? `Le serveur a répondu ${res.status}${detail ? `: ${detail}` : ''}` : `Server returned ${res.status}${detail ? `: ${detail}` : ''}`;
         console.error('[Kiosk Discovery] discover-register failed:', res.status, detail);
         // 0.6.112 — token-less waiting mode: the device stays pairable over
         // the LAN while the background loop retries the cloud register.
@@ -1610,19 +1611,19 @@ export function DeviceKiosk() {
       const data = await res.json();
       if (!adoptDiscoveryRegistration(data)) {
         // Server answered but did not mint an identity (success:false etc.).
-        enterWaitingFallback(data?.error || 'Discovery registration failed');
+        enterWaitingFallback(apiErrorText(data?.error, lang, ['فشل تسجيل الاكتشاف — ستستمر المحاولة تلقائياً', 'Échec de l\u2019enregistrement de découverte — nouvelle tentative automatique', 'Discovery registration failed — will keep retrying automatically']));
       }
     } catch (err: unknown) {
       const message = err instanceof Error
-        ? (err.name === 'AbortError' ? 'Connection timed out. Please check your network and try again.' : err.message)
-        : 'Network error — could not reach the server';
+        ? (err.name === 'AbortError' ? apiErrorText('Request timeout', lang) : apiErrorText(err.message, lang))
+        : apiErrorText('Network error', lang);
       console.warn('[Kiosk Discovery] discover-register threw — entering waiting mode:', message);
       // 0.6.112 — never dead-end: waiting mode + background re-register.
       enterWaitingFallback(message);
     } finally {
       setDiscoveryLoading(false);
     }
-  }, [discoverRegisterOnce, startDeviceHeartbeat]);
+  }, [discoverRegisterOnce, startDeviceHeartbeat, lang]);
   // ─── Accept Pairing Request ───────────────────────────────
   // 0.6.113 — HARDENED PAIRING PROTOCOL (user requirement: "kiosk do not
   // immediately get the token and right to access but first a final checking
@@ -1804,7 +1805,7 @@ export function DeviceKiosk() {
         if (data.success && data.agency) {
           acceptData = data;
         } else {
-          pairingDeclined(data.error || 'Pairing failed');
+          pairingDeclined(apiErrorText(data.error, lang, ['فشل الاقتران — حاول مجدداً', 'Échec de l\u2019appairage — réessayez', 'Pairing failed — please try again']));
           return;
         }
       }
@@ -1813,7 +1814,7 @@ export function DeviceKiosk() {
       // registration, so this kiosk gets NO token and NO access.
       if (acceptData && acceptData.registered === false) {
         try { logDevice('kiosk_accept_unregistered', 'accept-pairing reported registered:false — token withheld, kiosk stays waiting', { deviceType: 'KIOSK', status: 'PAIRING' }, 'warn'); } catch { /* never block */ }
-        pairingDeclined(acceptData.error || 'Registration failed — access not granted');
+        pairingDeclined(apiErrorText(acceptData.error, lang, ['فشل التسجيل — لم يتم منح الدخول', 'Échec de l\u2019enregistrement — accès non accordé', 'Registration failed — access not granted']));
         return;
       }
 
@@ -1913,15 +1914,15 @@ export function DeviceKiosk() {
         agency: (verifiedPayload && verifiedPayload.agency) || (acceptData ? acceptData.agency : null),
         services: (verifiedPayload && verifiedPayload.services) || (acceptData ? acceptData.services : []),
       })) {
-        pairingDeclined('Paired, but the agency configuration is unavailable — please retry');
+        pairingDeclined(lang === 'ar' ? 'تم الاقتران لكن إعدادات الوكالة غير متاحة — أعد المحاولة' : lang === 'fr' ? 'Appairé, mais la configuration de l\u2019agence est indisponible — réessayez' : 'Paired, but the agency configuration is unavailable — please retry');
       }
     } catch {
-      pairingDeclined('Network error during pairing');
+      pairingDeclined(apiErrorText('Network error', lang));
     } finally {
       pairingActionRef.current = false;
       setPairingActionId(null);
     }
-  }, [discoveryToken, t, startDeviceHeartbeat]);
+  }, [discoveryToken, t, lang, startDeviceHeartbeat]);
 
   // ─── Reject Pairing Request ───────────────────────────────
   const handleRejectPairing = useCallback(async (request: PairingRequest) => {
@@ -2153,7 +2154,7 @@ export function DeviceKiosk() {
             onClick={() => {
               void flushLogsNow({ manual: true }).then((res) => {
                 if (res.ok) toast.success(t('logsUploadedOk') || 'Logs uploaded');
-                else toast.error((t('logsUploadFailed') || 'Log upload failed') + (res.error ? ` (${res.error})` : ''));
+                else toast.error((t('logsUploadFailed') || 'Log upload failed') + (res.error ? ` (${apiErrorText(res.error, lang)})` : ''));
               });
             }}
             title={t('uploadLogsNow') || 'Upload logs now'}

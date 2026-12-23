@@ -18,6 +18,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { apiFetch } from '@/lib/api-fetch';
 import { useLanguage } from '@/hooks/use-language';
+import { apiErrorText } from '@/lib/api-error-i18n';
 import { type TranslationKeys } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -117,7 +118,7 @@ interface UnreconciledData {
 }
 
 export function AdminPaymentReconciliation() {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
 
   // Reconciliation state
   const [reconDate, setReconDate] = useState(new Date().toISOString().split('T')[0]);
@@ -150,7 +151,7 @@ export function AdminPaymentReconciliation() {
   // ── Run reconciliation ──
   const runReconciliation = async () => {
     if (!reconDate) {
-      toast.error('Please select a date');
+      toast.error(lang === 'ar' ? 'الرجاء اختيار تاريخ' : lang === 'fr' ? 'Veuillez sélectionner une date' : 'Please select a date');
       return;
     }
     setRunningRecon(true);
@@ -167,7 +168,7 @@ export function AdminPaymentReconciliation() {
         await fetchReport(reconDate);
       } else {
         const data = await res.json();
-        toast.error(data.error || 'Reconciliation failed');
+        toast.error(apiErrorText(data.error, lang, ['فشلت المطابقة', 'La réconciliation a échoué', 'Reconciliation failed']));
       }
     } catch {
       toast.error(t('reconciliationFailed' as TranslationKeys));

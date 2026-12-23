@@ -6,6 +6,7 @@ import { useIsMobile } from '@/hooks/use-mobile';
 import { SimpleMobileDashboard } from './dashboard/SimpleMobileDashboard';
 import { PhonePairingAgent } from './phone-pairing-agent';
 import { useLanguage } from '@/hooks/use-language';
+import { apiErrorText } from '@/lib/api-error-i18n';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -574,7 +575,7 @@ export function AgencyDashboard() {
         const data = await res.json();
         // Task 37-e: staff must operate from an occupied counter — surface the
         // authority errors as friendly messages instead of raw codes.
-        let errorMsg: string = data.details || data.error || t('noQueue');
+        let errorMsg: string = apiErrorText(data.details || data.error, lang, [t('noQueue'), t('noQueue'), t('noQueue')]);
         if (data.error === 'OCCUPY_COUNTER_FIRST') errorMsg = t('occupyFirst');
         else if (data.error === 'COUNTER_CONTROL_REQUIRED') errorMsg = t('counterControlRequired');
         else if (data.error === 'COUNTER_SETUP_REQUIRED') errorMsg = t('counterSetupRequiredTitle');
@@ -648,7 +649,7 @@ export function AgencyDashboard() {
         const data = await res.json();
         // Queue event log — action failed (endpoint error included).
         try { logQueue(slug, `${actionLabel} failed: ${data?.error || 'rejected'}`, { agencyId, ticketId: entryId }, 'error'); } catch { /* never block */ }
-        toast.error(data.error || t('error'));
+        toast.error(apiErrorText(data.error, lang, [t('error'), t('error'), t('error')]));
       }
     } catch {
       // Queue event log — action network failure.
@@ -953,7 +954,7 @@ export function AgencyDashboard() {
         const data = await res.json();
         // Queue event log — walk-in creation failed (endpoint error included).
         try { logQueue('ticket_created_walkin', `Walk-in creation failed: ${data?.error || 'rejected'}`, { agencyId, ...(walkInServiceId ? { serviceId: walkInServiceId } : {}), source: 'walkin' }, 'error'); } catch { /* never block */ }
-        toast.error(data.error || t('error'));
+        toast.error(apiErrorText(data.error, lang, [t('error'), t('error'), t('error')]));
       }
     } catch {
       // Queue event log — walk-in creation network failure.

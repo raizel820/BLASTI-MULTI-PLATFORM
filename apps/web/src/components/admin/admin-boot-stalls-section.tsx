@@ -18,6 +18,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Check, Hourglass, Loader2, RefreshCw } from 'lucide-react';
 import { apiFetch } from '@/lib/api-fetch';
+import { useLanguage } from '@/hooks/use-language';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -70,6 +71,7 @@ function unwrapData<T>(body: unknown): T | null {
 const REASONS = ['boot-timeout', 'boot-gate:max-wait-elapsed', 'boot-gate:db-not-ready'] as const;
 
 export function AdminBootStallsSection() {
+  const { lang } = useLanguage();
   const [payload, setPayload] = useState<{ entries: BootStallEntry[]; summary: BootStallSummary | null; truncated: boolean } | null>(null);
   const [loading, setLoading] = useState(true);
   const [reason, setReason] = useState('all');
@@ -200,7 +202,7 @@ export function AdminBootStallsSection() {
             <Select value={reason} onValueChange={setReason}>
               <SelectTrigger className="w-[190px] h-8 text-xs"><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All reasons</SelectItem>
+                <SelectItem value="all">{lang === 'ar' ? 'كل الأسباب' : lang === 'fr' ? 'Toutes les causes' : 'All reasons'}</SelectItem>
                 {REASONS.map((r) => (
                   <SelectItem key={r} value={r}>{r}</SelectItem>
                 ))}

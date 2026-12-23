@@ -13,6 +13,7 @@
  * open/closed badge, working hours, sponsored star.
  */
 import { apiFetch } from '@/lib/api-fetch';
+import { apiErrorText } from '@/lib/api-error-i18n';
 import { toLocalDateString } from '@/lib/date-utils';
 // Task 84 — IndexedDB stale-while-revalidate: favorites render instantly from
 // the last-known list (shared key with customer-home) and refresh silently.
@@ -211,7 +212,7 @@ export function CustomerFavorites() {
         if (data.error === 'SERVICE_SELECTION_REQUIRED') {
           toast.error(t('selectServiceRequired'));
         } else {
-          toast.error(data.error || t('error'));
+          toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
         }
       }
     } catch {

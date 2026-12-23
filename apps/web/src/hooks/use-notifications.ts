@@ -2,6 +2,8 @@
 
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { apiClient, isApiUnreachable, isBothUnreachable } from '@/lib/api-client';
+import { getCurrentLanguage } from '@/hooks/use-language';
+import { localizedText } from '@/lib/api-error-i18n';
 import { useRealtime } from './use-realtime';
 
 // ─── Types ─────────────────────────────────────────────────────────────────
@@ -149,7 +151,7 @@ export function useNotifications(userId?: string): UseNotificationsReturn {
       // Only log on first failure — don't spam console on every poll
       if (!append && !errorShownRef.current) {
         console.warn('[use-notifications] API fetch failed:', err);
-        setError('فشل تحميل الإشعارات');
+        setError(localizedText(getCurrentLanguage(), 'فشل تحميل الإشعارات', 'Échec du chargement des notifications', 'Failed to load notifications'));
         errorShownRef.current = true;
       }
     } finally {

@@ -509,20 +509,20 @@ export function AdminFaqManager() {
               {translationTab === 'ar' && (
                 <div className="space-y-3" dir="rtl">
                   <div className="space-y-1.5">
-                    <Label className="text-xs font-medium">{t('faqQuestion')} (العربية)</Label>
+                    <Label className="text-xs font-medium">{t('faqQuestion')} ({t('faqArabic')})</Label>
                     <Input
                       value={form.questionAr || ''}
                       onChange={(e) => setForm({ ...form, questionAr: e.target.value })}
-                      placeholder="أدخل السؤال بالعربية"
+                      placeholder={lang === 'ar' ? 'أدخل السؤال بالعربية' : lang === 'fr' ? 'Entrez la question en arabe' : 'Enter the question in Arabic'}
                       className="text-sm"
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <Label className="text-xs font-medium">{t('faqAnswer')} (العربية)</Label>
+                    <Label className="text-xs font-medium">{t('faqAnswer')} ({t('faqArabic')})</Label>
                     <Textarea
                       value={form.answerAr || ''}
                       onChange={(e) => setForm({ ...form, answerAr: e.target.value })}
-                      placeholder="أدخل الجواب بالعربية"
+                      placeholder={lang === 'ar' ? 'أدخل الجواب بالعربية' : lang === 'fr' ? 'Entrez la réponse en arabe' : 'Enter the answer in Arabic'}
                       className="text-sm min-h-[80px]"
                     />
                   </div>

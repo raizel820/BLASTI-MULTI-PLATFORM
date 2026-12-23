@@ -14,6 +14,7 @@
  * inline expansion for details (no two-card stack, no heavy animations).
  */
 import { apiFetch } from "@/lib/api-fetch";
+import { apiErrorText } from '@/lib/api-error-i18n';
 // Task 84 — IndexedDB stale-while-revalidate: history renders instantly from
 // the last-known list and refreshes silently.
 import { cacheGet, cacheSet, cacheKeyFor } from '@/lib/local-cache';
@@ -303,7 +304,7 @@ export function CustomerHistory() {
       } else {
         // Queue event log — history rejoin failed (endpoint error included).
         try { logQueue('ticket_created_online', `History rejoin failed: ${data?.error || 'rejected'}`, { agencyId: pendingRejoinItem.agencyId, serviceId: pendingRejoinItem.serviceId || undefined, source: 'online' }, 'error'); } catch { /* never block */ }
-        toast.error(data.error || t('error'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
       }
     } catch {
       // Queue event log — history rejoin network failure.

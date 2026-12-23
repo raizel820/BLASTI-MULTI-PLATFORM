@@ -26,6 +26,7 @@
  */
 
 import { apiFetch } from '@/lib/api-fetch';
+import { apiErrorText } from '@/lib/api-error-i18n';
 // 0.6.16 — revalidate the active ticket when the app resumes to the foreground
 // (close-and-reopen resumes the WebView without a remount; the socket may
 // have silently died while suspended → the ticket looked frozen until a
@@ -502,12 +503,16 @@ export function CustomerQueue() {
       const agency = (data?.agencyName as string) || '';
       const ahead = typeof data?.peopleAhead === 'number' ? data.peopleAhead : null;
       const body =
-        `Ticket ${ticket || '---'}${agency ? ` at ${agency}` : ''}` +
-        (ahead === null ? '' : ahead === 0 ? ' — You are next!' : ` — ~${ahead} ahead of you`);
+        `${lang === 'ar' ? 'التذكرة' : 'Ticket'} ${ticket || '---'}${agency ? (lang === 'ar' ? ` في ${agency}` : lang === 'fr' ? ` à ${agency}` : ` at ${agency}`) : ''}` +
+        (ahead === null
+          ? ''
+          : ahead === 0
+            ? (lang === 'ar' ? ' — أنت التالي!' : lang === 'fr' ? ' — Vous êtes le prochain !' : ' — You are next!')
+            : (lang === 'ar' ? ` — ~${ahead} أمامك` : lang === 'fr' ? ` — ~${ahead} devant vous` : ` — ~${ahead} ahead of you`));
       import('@/lib/notification-channel')
         .then(({ scheduleTurnNotification }) =>
           scheduleTurnNotification(
-            'دورك يقترب! / Your Turn is Approaching!',
+            lang === 'ar' ? 'دورك يقترب!' : lang === 'fr' ? 'Votre tour approche !' : 'Your turn is approaching!',
             body,
             ticket,
             undefined,
@@ -549,7 +554,7 @@ export function CustomerQueue() {
       fetchOnEvent.cancel();
       unsubscribers.forEach(unsub => unsub());
     };
-  }, [realtime, fetchReservations, soundMuted, t]);
+  }, [realtime, fetchReservations, soundMuted, t, lang]);
 
   // Reactivation: re-show alert ONCE when 10-min sleep expires
   useEffect(() => {
@@ -645,7 +650,7 @@ export function CustomerQueue() {
         const data = await res.json();
         // Queue event log — self-cancel failed (endpoint error included).
         try { logQueue('ticket_cancelled', `Self-cancel failed: ${data?.error || 'rejected'}`, { agencyId: target?.agencyId || undefined, ticketId: id }, 'error'); } catch { /* never block */ }
-        toast.error(data.error || t('error'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
       }
     } catch {
       // Queue event log — self-cancel network failure.
@@ -685,7 +690,7 @@ export function CustomerQueue() {
         const data = await res.json();
         // Queue event log — postpone failed (endpoint error included).
         try { logQueue('ticket_postponed', `Postpone failed: ${data?.error || 'rejected'}`, { ticketId: postponeResId, positions: postponePositions }, 'error'); } catch { /* never block */ }
-        toast.error(data.error || t('error'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
       }
     } catch {
       // Queue event log — postpone network failure.
@@ -720,7 +725,7 @@ export function CustomerQueue() {
         const data = await res.json();
         // Queue event log — reclaim failed (endpoint error included).
         try { logQueue('ticket_reclaimed', `Reclaim failed: ${data?.error || 'rejected'}`, { ticketId: id }, 'error'); } catch { /* never block */ }
-        toast.error(data.error || t('error'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
       }
     } catch {
       // Queue event log — reclaim network failure.
@@ -771,7 +776,7 @@ export function CustomerQueue() {
         const data = await res.json();
         // Queue event log — rating failed (endpoint error included).
         try { logQueue('ticket_rated', `Rating failed: ${data?.error || 'rejected'}`, { ticketId: resId, rating }, 'error'); } catch { /* never block */ }
-        toast.error(data.error || t('error'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
       }
     } catch {
       // Queue event log — rating network failure.

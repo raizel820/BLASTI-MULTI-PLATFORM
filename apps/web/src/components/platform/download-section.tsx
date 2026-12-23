@@ -52,11 +52,14 @@ function getOSLabel(os: string, fallback: string): string {
 // ─── QR Code Placeholder ──────────────────────────────────────────────────────
 
 function QRCodePlaceholder() {
+  const { lang } = useLanguage();
   return (
     <div className="w-28 h-28 bg-white dark:bg-gray-900 rounded-xl border-2 border-dashed border-gray-300 dark:border-gray-600 flex flex-col items-center justify-center gap-1">
       <QrCode className="h-8 w-8 text-gray-400 dark:text-gray-500" />
       <span className="text-[8px] text-gray-400 dark:text-gray-500 text-center leading-tight px-1">
-        Scan to<br />download
+        {lang === 'ar' ? 'امسح الرمز' : lang === 'fr' ? 'Scannez pour' : 'Scan to'}
+        <br />
+        {lang === 'ar' ? 'للتحميل' : lang === 'fr' ? 'télécharger' : 'download'}
       </span>
     </div>
   );
@@ -68,17 +71,21 @@ interface PlatformCardConfig {
   id: string;
   nameEn: string;
   nameAr: string;
+  nameFr: string;
   icon: typeof Globe;
   descriptionEn: string;
   descriptionAr: string;
+  descriptionFr: string;
   color: string;
   bgColor: string;
   borderColor: string;
   badgeColor: string;
   actionEn: string;
   actionAr: string;
+  actionFr: string;
   featuresEn: string[];
   featuresAr: string[];
+  featuresFr: string[];
   highlight?: boolean;
 }
 
@@ -87,49 +94,61 @@ const platformCards: PlatformCardConfig[] = [
     id: 'web',
     nameEn: 'Web App',
     nameAr: 'تطبيق الويب',
+    nameFr: 'Application Web',
     icon: Globe,
     descriptionEn: 'Access from any browser. No installation needed.',
     descriptionAr: 'الوصول من أي متصفح. لا حاجة للتثبيت.',
+    descriptionFr: 'Accès depuis n’importe quel navigateur. Aucune installation requise.',
     color: 'from-emerald-500 to-teal-600',
     bgColor: 'bg-emerald-50 dark:bg-emerald-950/30',
     borderColor: 'border-emerald-200 dark:border-emerald-800',
     badgeColor: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400',
     actionEn: 'Open Web App',
     actionAr: 'افتح تطبيق الويب',
+    actionFr: 'Ouvrir l’app Web',
     featuresEn: ['No installation', 'Works everywhere', 'Always up-to-date'],
     featuresAr: ['بدون تثبيت', 'يعمل في كل مكان', 'دائماً محدث'],
+    featuresFr: ['Aucune installation', 'Fonctionne partout', 'Toujours à jour'],
   },
   {
     id: 'desktop',
     nameEn: 'Desktop App',
     nameAr: 'تطبيق الحاسوب',
+    nameFr: 'Application de bureau',
     icon: Monitor,
     descriptionEn: 'Native desktop experience with system notifications and offline support.',
     descriptionAr: 'تجربة سطح مكتب أصلية مع إشعارات النظام ودعم عدم الاتصال.',
+    descriptionFr: 'Expérience de bureau native avec notifications système et prise en charge hors ligne.',
     color: 'from-violet-500 to-purple-600',
     bgColor: 'bg-violet-50 dark:bg-violet-950/30',
     borderColor: 'border-violet-200 dark:border-violet-800',
     badgeColor: 'bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-400',
     actionEn: 'Download for Desktop',
     actionAr: 'حمّل للحاسوب',
+    actionFr: 'Télécharger pour le bureau',
     featuresEn: ['System notifications', 'Keyboard shortcuts', 'Offline mode'],
     featuresAr: ['إشعارات النظام', 'اختصارات لوحة المفاتيح', 'وضع عدم الاتصال'],
+    featuresFr: ['Notifications système', 'Raccourcis clavier', 'Mode hors ligne'],
   },
   {
     id: 'mobile',
     nameEn: 'Mobile App',
     nameAr: 'تطبيق الهاتف',
+    nameFr: 'Application mobile',
     icon: Smartphone,
     descriptionEn: 'Take BLASTI with you. Push notifications & QR scanner.',
     descriptionAr: 'خذ بلاصتي معك. إشعارات فورية وماسح QR.',
+    descriptionFr: 'Emportez BLASTI avec vous. Notifications push et scanner QR.',
     color: 'from-orange-500 to-red-600',
     bgColor: 'bg-orange-50 dark:bg-orange-950/30',
     borderColor: 'border-orange-200 dark:border-orange-800',
     badgeColor: 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400',
     actionEn: 'Download for Mobile',
     actionAr: 'حمّل للهاتف',
+    actionFr: 'Télécharger pour mobile',
     featuresEn: ['Push notifications', 'QR scanner', 'Background updates'],
     featuresAr: ['إشعارات فورية', 'ماسح QR', 'تحديثات في الخلفية'],
+    featuresFr: ['Notifications push', 'Scanner QR', 'Mises à jour en arrière-plan'],
   },
 ];
 
@@ -138,7 +157,6 @@ const platformCards: PlatformCardConfig[] = [
 export function DownloadSection() {
   const { platform } = usePlatform();
   const { t, lang } = useLanguage();
-  const isArabic = lang === 'ar';
   const userOS = useMemo(() => detectUserOS(), []);
 
   // ── REAL installers published by the admin (Public Apps Settings) ──
@@ -189,19 +207,17 @@ export function DownloadSection() {
       (platformKey ? getVersion(platformKey) : null) ??
       (primaryDesktop?.key ? getVersion(primaryDesktop.key) : null);
     if (target && download(target.platform)) return;
-    toast.info(isArabic ? 'سيكون التحميل متاحاً قريباً!' : 'Download coming soon!');
+    toast.info(lang === 'ar' ? 'سيكون التحميل متاحاً قريباً!' : lang === 'fr' ? 'Le téléchargement sera bientôt disponible !' : 'Download coming soon!');
   };
 
   const handleMobileDownload = (channel: 'android' | 'android-debug' | 'ios') => {
     if (download(channel)) return;
     toast.info(
-      isArabic
-        ? channel === 'ios'
-          ? 'قريباً على App Store!'
-          : 'سيكون التحميل متاحاً قريباً!'
-        : channel === 'ios'
-          ? 'Coming soon to the App Store!'
-          : 'Download coming soon!'
+      lang === 'ar'
+        ? (channel === 'ios' ? 'قريباً على App Store!' : 'سيكون التحميل متاحاً قريباً!')
+        : lang === 'fr'
+          ? (channel === 'ios' ? 'Bientôt sur l’App Store !' : 'Le téléchargement sera bientôt disponible !')
+          : (channel === 'ios' ? 'Coming soon to the App Store!' : 'Download coming soon!')
     );
   };
 
@@ -217,9 +233,9 @@ export function DownloadSection() {
     const key = primaryDesktop?.key ?? '';
     const osName =
       key === 'mac' ? 'Mac' : key === 'windows' ? 'Windows' : key === 'linux' ? 'Linux' : '';
-    if (osName) return isArabic ? `حمّل لنظام ${osName}` : `Download for ${osName}`;
-    return isArabic ? 'حمّل للحاسوب' : 'Download for Desktop';
-  }, [primaryDesktop, isArabic]);
+    if (osName) return lang === 'ar' ? `حمّل لنظام ${osName}` : lang === 'fr' ? `Télécharger pour ${osName}` : `Download for ${osName}`;
+    return lang === 'ar' ? 'حمّل للحاسوب' : lang === 'fr' ? 'Télécharger pour le bureau' : 'Download for Desktop';
+  }, [primaryDesktop, lang]);
 
   return (
     <section className="py-20 px-4 bg-gradient-to-b from-gray-50 to-white dark:from-gray-900 dark:to-gray-950">
@@ -233,15 +249,17 @@ export function DownloadSection() {
           className="text-center mb-12"
         >
           <Badge variant="outline" className="mb-4 text-emerald-600 border-emerald-300 dark:border-emerald-700">
-            {isArabic ? 'متعدد المنصات' : 'Multi-Platform'}
+            {lang === 'ar' ? 'متعدد المنصات' : lang === 'fr' ? 'Multiplateforme' : 'Multi-Platform'}
           </Badge>
           <h2 className="text-3xl md:text-4xl font-bold text-foreground mb-4">
-            {isArabic ? 'BLASTI على كل الأجهزة' : 'BLASTI on Every Device'}
+            {lang === 'ar' ? 'BLASTI على كل الأجهزة' : lang === 'fr' ? 'BLASTI sur tous vos appareils' : 'BLASTI on Every Device'}
           </h2>
           <p className="text-lg text-muted-foreground max-w-2xl mx-auto">
-            {isArabic
+            {lang === 'ar'
               ? 'استخدم بلاصتي على الويب أو الحاسوب أو الهاتف — نفس الحساب، نفس البيانات'
-              : 'Use BLASTI on the web, desktop, or mobile — same account, same data'}
+              : lang === 'fr'
+                ? 'Utilisez BLASTI sur le web, le bureau ou le mobile — même compte, mêmes données'
+                : 'Use BLASTI on the web, desktop, or mobile — same account, same data'}
           </p>
 
           {/* DOWNLOAD ENGINE (0.7.20) — bandwidth-share status hint */}
@@ -261,7 +279,7 @@ export function DownloadSection() {
           >
             <span className="text-sm">{getPlatformIcon(platform.platform)}</span>
             <span className="text-sm font-medium text-emerald-700 dark:text-emerald-400">
-              {isArabic ? 'منصتك الحالية:' : 'Your platform:'} {getPlatformLabel(platform.platform)}
+              {lang === 'ar' ? 'منصتك الحالية:' : lang === 'fr' ? 'Votre plateforme actuelle :' : 'Your platform:'} {getPlatformLabel(platform.platform)}
             </span>
             {platform.isElectron && (
               <Badge variant="secondary" className="text-[9px] bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-400">
@@ -290,7 +308,7 @@ export function DownloadSection() {
                   {isHighlighted && (
                     <div className="absolute top-3 end-3 z-10">
                       <Badge className="bg-emerald-500 text-white text-[9px] font-bold shadow-md">
-                        {isArabic ? 'منصتك' : 'Your Platform'}
+                        {lang === 'ar' ? 'منصتك' : lang === 'fr' ? 'Votre plateforme' : 'Your Platform'}
                       </Badge>
                     </div>
                   )}
@@ -307,20 +325,22 @@ export function DownloadSection() {
                     {/* Title & Badge */}
                     <div className="flex items-center gap-2 mb-2">
                       <h3 className="text-xl font-bold text-foreground">
-                        {isArabic ? card.nameAr : card.nameEn}
+                        {lang === 'ar' ? card.nameAr : lang === 'fr' ? card.nameFr : card.nameEn}
                       </h3>
                       <Badge variant="secondary" className={`text-[10px] ${isAvailable ? card.badgeColor : 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400'}`}>
-                        {isAvailable ? (isArabic ? 'متاح' : 'Available') : (isArabic ? 'قريباً' : 'Coming Soon')}
+                        {isAvailable
+                          ? (lang === 'ar' ? 'متاح' : lang === 'fr' ? 'Disponible' : 'Available')
+                          : (lang === 'ar' ? 'قريباً' : lang === 'fr' ? 'Bientôt' : 'Coming Soon')}
                       </Badge>
                     </div>
 
                     <p className="text-sm text-muted-foreground mb-4">
-                      {isArabic ? card.descriptionAr : card.descriptionEn}
+                      {lang === 'ar' ? card.descriptionAr : lang === 'fr' ? card.descriptionFr : card.descriptionEn}
                     </p>
 
                     {/* Features */}
                     <ul className="space-y-2 mb-6 flex-1">
-                      {(isArabic ? card.featuresAr : card.featuresEn).map((feature, i) => (
+                      {(lang === 'ar' ? card.featuresAr : lang === 'fr' ? card.featuresFr : card.featuresEn).map((feature, i) => (
                         <li key={i} className="flex items-center gap-2 text-sm text-foreground/80">
                           <ChevronRight className="h-3.5 w-3.5 text-emerald-500 flex-shrink-0" />
                           {feature}
@@ -336,7 +356,7 @@ export function DownloadSection() {
                         onClick={handleWebApp}
                       >
                         <Globe className="h-4 w-4 me-2" />
-                        {isArabic ? card.actionAr : card.actionEn}
+                        {lang === 'ar' ? card.actionAr : lang === 'fr' ? card.actionFr : card.actionEn}
                       </Button>
                     )}
 
@@ -389,7 +409,7 @@ export function DownloadSection() {
                           onClick={() => handleMobileDownload('android')}
                         >
                           <GooglePlayLogo className="h-5 w-5 me-2" />
-                          {isArabic ? 'حمّل نسخة Android (رسمي)' : 'Get it on Android (Release)'}
+                          {lang === 'ar' ? 'حمّل نسخة Android (رسمي)' : lang === 'fr' ? 'Disponible sur Android (version officielle)' : 'Get it on Android (Release)'}
                         </Button>
                         {/* Debug APK channel — the CI-built debug package */}
                         <Button
@@ -401,7 +421,7 @@ export function DownloadSection() {
                         >
                           <AndroidLogo className="h-4 w-4 me-2" />
                           <FlaskConical className="h-3.5 w-3.5 me-1" />
-                          {isArabic ? 'تحميل نسخة Debug' : 'Download Debug APK'}
+                          {lang === 'ar' ? 'تحميل نسخة Debug' : lang === 'fr' ? 'Télécharger la version Debug' : 'Download Debug APK'}
                         </Button>
                         {/* App Store — iOS */}
                         <Button
@@ -412,7 +432,7 @@ export function DownloadSection() {
                           onClick={() => handleMobileDownload('ios')}
                         >
                           <AppleLogo className="h-4 w-4 me-2" />
-                          {isArabic ? 'حمّل من App Store' : 'Download on the App Store'}
+                          {lang === 'ar' ? 'حمّل من App Store' : lang === 'fr' ? 'Télécharger sur l’App Store' : 'Download on the App Store'}
                           {!mobileIos && <span className="text-[10px] text-muted-foreground ms-1">· {t('comingSoon')}</span>}
                         </Button>
                         {(mobileRelease || mobileDebug || mobileIos) && (
@@ -452,12 +472,14 @@ export function DownloadSection() {
                 </div>
                 <div className="flex-1">
                   <h4 className="font-semibold text-foreground mb-1">
-                    {isArabic ? 'واجهة برمجة موحدة' : 'Unified API Backend'}
+                    {lang === 'ar' ? 'واجهة برمجة موحدة' : lang === 'fr' ? 'API unifiée' : 'Unified API Backend'}
                   </h4>
                   <p className="text-sm text-muted-foreground">
-                    {isArabic
+                    {lang === 'ar'
                       ? 'جميع المنصات تتشارك نفس واجهة البرمجة. تطبيقات الويب والحاسوب والهاتف تتصل بنفس الخادم — كود واحد، كل المنصات.'
-                      : 'All platforms share the same API. The web, desktop (Electron), and mobile (Capacitor) apps all connect to the same backend — one codebase, every platform.'}
+                      : lang === 'fr'
+                        ? 'Toutes les plateformes partagent la même API. Les applications web, de bureau (Electron) et mobile (Capacitor) se connectent au même serveur — un seul code, toutes les plateformes.'
+                        : 'All platforms share the same API. The web, desktop (Electron), and mobile (Capacitor) apps all connect to the same backend — one codebase, every platform.'}
                   </p>
                 </div>
                 <div className="flex items-center gap-3 text-xs text-muted-foreground">

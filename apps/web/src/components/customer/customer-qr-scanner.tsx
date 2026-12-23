@@ -1,5 +1,6 @@
 'use client';
 import { apiFetch } from '@/lib/api-fetch';
+import { apiErrorText } from '@/lib/api-error-i18n';
 import { logQueue } from '@/lib/remote-logger';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useLanguage } from '@/hooks/use-language';
@@ -285,7 +286,7 @@ export function CustomerQrScanner({ open, onOpenChange, onAgencyFound }: Custome
       } else {
         // Queue event log — QR import failed (endpoint error included).
         try { logQueue('ticket_imported', `QR import failed: ${data?.error || 'rejected'}`, { source: 'import' }, 'error'); } catch { /* never block */ }
-        setWalkInImportError(data.error || t('invalidTicket'));
+        setWalkInImportError(data.error ? apiErrorText(data.error, lang) : t('invalidTicket'));
         setScannerState('error');
       }
     } catch {

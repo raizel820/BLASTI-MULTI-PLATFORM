@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { useLanguage } from '@/hooks/use-language';
+import { apiErrorText } from '@/lib/api-error-i18n';
 // 0.6.16 — revalidate view data when the app resumes to the foreground
 import { useResumeRefresh } from '@/lib/resume-refresh';
 import type { TranslationKeys } from '@/i18n';
@@ -518,7 +519,7 @@ export function AgencySettings() {
         fetchProfileLocation();
       } else {
         const data = await res.json().catch(() => null);
-        toast.error((data && data.error) || t('locationSaveFailed'));
+        toast.error(apiErrorText(data && data.error, lang, [t('locationSaveFailed'), t('locationSaveFailed'), t('locationSaveFailed')]));
       }
     } catch {
       toast.error(t('locationSaveFailed'));
@@ -556,7 +557,7 @@ export function AgencySettings() {
         fetchProfileLocation();
       } else {
         const data = await res.json().catch(() => null);
-        toast.error((data && data.error) || t('error'));
+        toast.error(apiErrorText(data && data.error, lang, [t('error'), t('error'), t('error')]));
       }
     } catch {
       toast.error(t('error'));
@@ -615,7 +616,7 @@ export function AgencySettings() {
         fetchStaff();
       } else {
         const data = await res.json();
-        toast.error(data.error || t('error'));
+        toast.error(apiErrorText(data.error, lang, [t('error'), t('error'), t('error')]));
       }
     } catch {
       toast.error(t('error'));
@@ -636,7 +637,7 @@ export function AgencySettings() {
         fetchStaff();
       } else {
         const data = await res.json();
-        toast.error(data.error || t('error'));
+        toast.error(apiErrorText(data.error, lang, [t('error'), t('error'), t('error')]));
       }
     } catch {
       toast.error(t('error'));
@@ -684,7 +685,7 @@ export function AgencySettings() {
         if (res.status === 409) {
           toast.error(t('usernameTaken'));
         } else {
-          toast.error(data.error || t('error'));
+          toast.error(apiErrorText(data.error, lang, [t('error'), t('error'), t('error')]));
         }
       }
     } catch {
@@ -703,7 +704,7 @@ export function AgencySettings() {
         fetchStaff();
       } else {
         const data = await res.json();
-        toast.error(data.error || t('error'));
+        toast.error(apiErrorText(data.error, lang, [t('error'), t('error'), t('error')]));
       }
     } catch {
       toast.error(t('error'));
@@ -768,7 +769,7 @@ export function AgencySettings() {
         setHasUnsavedChanges(false);
       } else {
         const data = await res.json();
-        toast.error(data.error || t('error'));
+        toast.error(apiErrorText(data.error, lang, [t('error'), t('error'), t('error')]));
       }
     } catch {
       toast.error(t('error'));
@@ -904,7 +905,7 @@ export function AgencySettings() {
         logout();
       } else {
         const data = await res.json();
-        toast.error(data.error || t('deleteAccountError'));
+        toast.error(apiErrorText(data.error, lang, [t('deleteAccountError'), t('deleteAccountError'), t('deleteAccountError')]));
       }
     } catch {
       toast.error(t('error'));
@@ -2112,11 +2113,11 @@ export function AgencySettings() {
               />
             </div>
             <div className="space-y-2">
-              <Label>{t('serviceName')} (العربية)</Label>
+              <Label>{t('serviceName')} {lang === 'ar' ? '(العربية)' : lang === 'fr' ? '(Arabe)' : '(Arabic)'}</Label>
               <Input
                 value={svcNameAr}
                 onChange={(e) => setSvcNameAr(e.target.value)}
-                placeholder="استشارة عامة"
+                placeholder={lang === 'ar' ? 'استشارة عامة' : lang === 'fr' ? 'Consultation générale' : 'General consultation'}
                 className="h-11"
                 dir="rtl"
               />

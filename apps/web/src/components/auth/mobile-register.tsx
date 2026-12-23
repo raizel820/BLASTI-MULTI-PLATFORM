@@ -19,7 +19,7 @@
  *     VerificationStep → setUser + setSessionToken +
  *     setNativeSessionToken — unconditional, Capacitor Bearer token).
  *
- * Local ar/en copy for mobile-specific strings (fr falls back to EN).
+ * Local trilingual copy (ar/fr/en) for mobile-specific strings.
  */
 
 import { useState, useMemo, useRef, useCallback, useEffect } from 'react';
@@ -29,6 +29,7 @@ import { type TranslationKeys } from '@/i18n';;
 import { useAppStore } from '@/store/use-app-store';
 import { useLanguage } from '@/hooks/use-language';
 import { useUpload } from '@/hooks/use-upload';
+import { apiErrorText } from '@/lib/api-error-i18n';
 import { getProxiedUrl } from '@/lib/utils';
 // 0.6.60 — FIELD-INCIDENT fix: client-side Algerian phone normalization +
 // validation (same rules as the server) — a bad number can no longer reach
@@ -65,7 +66,7 @@ import {
   composeLocationLabel,
 } from '@/components/shared/algeria-location-selects';
 
-// ─── Local bilingual copy (fr falls back to EN — global dicts untouched) ────
+// ─── Local trilingual copy (global dicts untouched) ────────────────────────
 
 const MOBILE_REGISTER_COPY = {
   ar: {
@@ -96,6 +97,35 @@ const MOBILE_REGISTER_COPY = {
     hidePassword: 'إخفاء كلمة المرور',
     pdpNote: 'وضع حماية البيانات مفعّل: يلزم اسم المستخدم وكلمة المرور والولاية والبلدية فقط — دون أي معلومات شخصية أخرى.',
     pdpUsernameRule: 'لا يجوز استخدام اسمك الحقيقي كاسم مستخدم في هذا الوضع.',
+  },
+  fr: {
+    tagline: 'Votre file d’attente, dans votre poche',
+    stepOf: (n: number) => `Étape ${n} sur 3`,
+    stepAccount: 'Compte',
+    stepProfile: 'Profil',
+    stepConfirm: 'Confirmation',
+    profilePhoto: 'Photo de profil',
+    optional: 'Facultatif',
+    takePhoto: 'Caméra',
+    fromGallery: 'Galerie',
+    chooseFile: 'Fichier',
+    orPickIcon: 'Ou choisissez un avatar prêt à l’emploi :',
+    pickIconAria: 'Choisir un avatar',
+    sizeHint: 'Jusqu’à 2 Mo · JPG · PNG',
+    cameraUnavailable: 'Impossible d’ouvrir la caméra — essayez la galerie ou un fichier',
+    uploadInProgress: 'Téléversement de la photo en cours — un instant',
+    reviewInfo: 'Vérifiez vos informations',
+    locationLabel: 'Wilaya / Commune',
+    termsLead: 'J’accepte',
+    creating: 'Création de votre compte…',
+    accountReady: 'Compte créé',
+    verifyTitle: 'Vérifiez votre compte',
+    verifySub: 'Saisissez les deux codes que nous vous avons envoyés',
+    agencyNote: 'Après l’inscription, vous créerez votre agence et renseignerez son adresse dans l’assistant de configuration.',
+    showPassword: 'Afficher le mot de passe',
+    hidePassword: 'Masquer le mot de passe',
+    pdpNote: 'Le mode protection des données est actif : seuls un nom d’utilisateur, un mot de passe, la wilaya et la commune sont requis — aucune autre information personnelle.',
+    pdpUsernameRule: 'Votre vrai nom ne peut pas être utilisé comme nom d’utilisateur dans ce mode.',
   },
   en: {
     tagline: 'Your queue, in your pocket',
@@ -131,6 +161,7 @@ const MOBILE_REGISTER_COPY = {
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const EMAIL_FIELD_COPY = {
   ar: { required: 'البريد الإلكتروني مطلوب', invalid: 'صيغة البريد الإلكتروني غير صحيحة' },
+  fr: { required: 'L’adresse e-mail est requise', invalid: 'Format d’adresse e-mail invalide' },
   en: { required: 'Email is required', invalid: 'Invalid email address format' },
 } as const;
 
@@ -202,8 +233,8 @@ export function MobileRegisterForm() {
   const { setUser, setView, setSessionToken } = useAppStore();
   const { t, lang } = useLanguage();
   const { platform } = usePlatform();
-  const copy = MOBILE_REGISTER_COPY[lang === 'ar' ? 'ar' : 'en'];
-  const emailCopy = EMAIL_FIELD_COPY[lang === 'ar' ? 'ar' : 'en'];
+  const copy = MOBILE_REGISTER_COPY[lang === 'ar' ? 'ar' : lang === 'fr' ? 'fr' : 'en'];
+  const emailCopy = EMAIL_FIELD_COPY[lang === 'ar' ? 'ar' : lang === 'fr' ? 'fr' : 'en'];
 
   // ── Form state (identical contract to the desktop RegisterForm) ──
   const [step, setStep] = useState<1 | 2 | 3>(1);
@@ -292,7 +323,7 @@ export function MobileRegisterForm() {
     onError: (error) => {
       // Keep the local preview when an upload fails (Round 15) — the user
       // still sees their pick; the toast explains the failure.
-      if (error !== 'Upload cancelled') toast.error(error);
+      if (error !== 'Upload cancelled') toast.error(apiErrorText(error, lang));
     },
   });
 
@@ -547,22 +578,22 @@ export function MobileRegisterForm() {
         if (data.code === 'CLOUD_UNREACHABLE' || /unreachab|network|failed to fetch|timed out|offline/i.test(errText)) {
           toast.error(t('accountNeedsInternet'));
         } else if (errLower.includes('username')) {
-          setFieldErrors((prev) => ({ ...prev, username: errText }));
-          toast.error(errText);
+          setFieldErrors((prev) => ({ ...prev, username: apiErrorText(errText, lang) }));
+          toast.error(apiErrorText(errText, lang));
         } else if (errLower.includes('email')) {
-          setFieldErrors((prev) => ({ ...prev, email: errText }));
-          toast.error(errText);
+          setFieldErrors((prev) => ({ ...prev, email: apiErrorText(errText, lang) }));
+          toast.error(apiErrorText(errText, lang));
         } else if (errLower.includes('phone')) {
-          setFieldErrors((prev) => ({ ...prev, phoneNumber: errText }));
+          setFieldErrors((prev) => ({ ...prev, phoneNumber: apiErrorText(errText, lang) }));
           // 0.6.60 — make the rejection unmissable (the inline label alone
           // was invisible in the desktop field incident).
-          toast.error(errText);
+          toast.error(apiErrorText(errText, lang));
         } else if (Number(data?.retryAfter) > 0) {
           // 0.6.60 — rate-limited: say HOW LONG instead of a bare error.
           const secs = Math.max(1, Math.ceil(Number(data.retryAfter)));
           toast.error(t('tooManyRequestsRetry' as any).replace('{seconds}', String(secs)), { duration: Math.min(12000, 4000 + secs * 1000) });
         } else {
-          toast.error(errText || t('error'));
+          toast.error(errText ? apiErrorText(errText, lang) : t('error'));
         }
       }
     } catch {

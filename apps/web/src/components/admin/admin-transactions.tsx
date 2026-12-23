@@ -4,6 +4,7 @@ import { apiFetch } from '@/lib/api-fetch';;
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useAppStore } from '@/store/use-app-store';
 import { useLanguage } from '@/hooks/use-language';
+import { apiErrorText } from '@/lib/api-error-i18n';
 import { translateStatus, translatePaymentMethod } from '@/lib/enum-i18n';
 import { ensureInvoice } from '@/lib/billing-client';
 import { Button } from '@/components/ui/button';
@@ -251,7 +252,7 @@ export function AdminTransactions() {
         fetchPayments();
       } else {
         const data = await res.json();
-        toast.error(data.error || t('error'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
       }
     } catch {
       toast.error(t('error'));
@@ -284,7 +285,7 @@ export function AdminTransactions() {
         fetchPayments();
       } else {
         const data = await res.json();
-        toast.error(data.error || t('error'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
       }
     } catch {
       toast.error(t('error'));
@@ -325,11 +326,11 @@ export function AdminTransactions() {
         }
         fetchPayments();
       } else if (res.status === 502) {
-        toast.error(data.detail ? `${t('txGatewayUnreachable')} — ${data.detail}` : t('txGatewayUnreachable'));
+        toast.error(data.detail ? `${t('txGatewayUnreachable')} — ${apiErrorText(String(data.detail), lang)}` : t('txGatewayUnreachable'));
       } else if (res.status === 409) {
-        toast.error(data.error || t('txRefusedPending'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('txRefusedPending'));
       } else {
-        toast.error(data.error || t('error'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
       }
     } catch {
       toast.error(t('error'));
@@ -375,11 +376,11 @@ export function AdminTransactions() {
         fetchPayments();
       } else if (res.status === 409 && /already completed/i.test(String(data.error || ''))) {
         // The gateway says the money moved — the endpoint settled it as PAID.
-        toast.warning(data.error || t('txCancelAlreadyPaid') || 'Payment already completed — settled as paid');
+        toast.warning(data.error ? apiErrorText(data.error, lang) : t('txCancelAlreadyPaid'));
         setCancelDialogOpen(false);
         fetchPayments();
       } else {
-        toast.error(data.error || t('error'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
       }
     } catch {
       toast.error(t('error'));
@@ -398,7 +399,7 @@ export function AdminTransactions() {
       toast.success(t('txInvoiceIssuedToast') || 'Invoice issued');
       fetchPayments();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
+      toast.error(apiErrorText(err instanceof Error ? err.message : String(err), lang));
     } finally {
       setInvoicingId(null);
     }

@@ -42,6 +42,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api-fetch';
+import { useLanguage } from '@/hooks/use-language';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -217,6 +218,7 @@ function PlatformChip({ platform }: { platform?: string }) {
 // ─── Component ───────────────────────────────────────────────────────────────
 
 export function AdminDeviceLogsSection() {
+  const { lang } = useLanguage();
   const [payload, setPayload] = useState<DevicePayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState<'events' | 'devices'>('events');
@@ -386,7 +388,7 @@ export function AdminDeviceLogsSection() {
             <Select value={event} onValueChange={setEvent}>
               <SelectTrigger className="w-[190px] h-8 text-xs"><SelectValue /></SelectTrigger>
               <SelectContent className="max-h-72">
-                <SelectItem value="all">All events</SelectItem>
+                <SelectItem value="all">{lang === 'ar' ? 'كل الأحداث' : lang === 'fr' ? 'Tous les événements' : 'All events'}</SelectItem>
                 {eventChoices.map((e) => <SelectItem key={e} value={e} className="font-mono text-xs">{e}</SelectItem>)}
               </SelectContent>
             </Select>

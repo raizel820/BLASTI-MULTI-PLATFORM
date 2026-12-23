@@ -40,55 +40,55 @@ function pipeSplit(text: string, lang: string): string {
 
 // ─── Legacy (pre-0.7.04) English rows ──────────────────────────────────────
 
-/** Exact-match titles the old server code shipped. */
-const LEGACY_TITLES: Record<string, { ar: string; fr: string }> = {
-  'Your Turn!': { ar: 'دورك الآن!', fr: 'C\u2019est votre tour !' },
-  'Service Completed': { ar: 'تمّت خدمتك', fr: 'Service terminé' },
-  'Reservation Cancelled': { ar: 'تمّ إلغاء الحجز', fr: 'Réservation annulée' },
-  'Missed Your Turn': { ar: 'فوّتَ دورك', fr: 'Vous avez raté votre tour' },
-  'Being Served': { ar: 'قيد الخدمة الآن', fr: 'En cours de service' },
-  'Reservation Update': { ar: 'تحديث الحجز', fr: 'Mise à jour de la réservation' },
-  'Queue Cancelled': { ar: 'تمّ إلغاء الدور', fr: 'File annulée' },
-  'Reservation Cancelled by Agency': { ar: 'ألغت الوكالة حجزك', fr: 'Réservation annulée par l\u2019agence' },
-  'Marked as No-Show': { ar: 'تمّ وضعك كـ"لم يحضر"', fr: 'Marqué comme absent' },
-  'Queue Called': { ar: 'تمّ نداء تذكرتك', fr: 'Votre ticket est appelé' },
-  'Fixed Time Enabled': { ar: 'تمّ تفعيل الوقت المحدّد', fr: 'Heure fixe activée' },
-  'Fixed Time Disabled': { ar: 'تمّ تعطيل الوقت المحدّد', fr: 'Heure fixe désactivée' },
-  'You Were Skipped': { ar: 'تمّ تخطّي تذكرتك', fr: 'Votre ticket a été passé' },
-  'Your Turn is Approaching': { ar: 'دورك يقترب', fr: 'Votre tour approche' },
-  'Offline Reservation Expired': { ar: 'انتهت صلاحية الحجز دون اتصال', fr: 'Réservation hors ligne expirée' },
-  'SMS Purchase Pending': { ar: 'طلب شراء رصيد SMS قيد المراجعة', fr: 'Achat de crédits SMS en attente' },
-  'SMS Credits Added': { ar: 'تمّت إضافة أرصدة SMS', fr: 'Crédits SMS ajoutés' },
-  'SMS Purchase Failed': { ar: 'فشل شراء رصيد SMS', fr: 'Échec de l\u2019achat de crédits SMS' },
-  'Support replied to your ticket': { ar: 'ردّ الدعم على تذكرتك', fr: 'Le support a répondu à votre ticket' },
-  'Ticket status updated': { ar: 'تمّ تحديث حالة تذكرتك', fr: 'Statut du ticket mis à jour' },
+/** Exact-match titles the old server code shipped (en = the raw stored title). */
+const LEGACY_TITLES: Record<string, { ar: string; fr: string; en: string }> = {
+  'Your Turn!': { ar: 'دورك الآن!', fr: 'C\u2019est votre tour !', en: 'Your Turn!' },
+  'Service Completed': { ar: 'تمّت خدمتك', fr: 'Service terminé', en: 'Service Completed' },
+  'Reservation Cancelled': { ar: 'تمّ إلغاء الحجز', fr: 'Réservation annulée', en: 'Reservation Cancelled' },
+  'Missed Your Turn': { ar: 'فوّتَ دورك', fr: 'Vous avez raté votre tour', en: 'Missed Your Turn' },
+  'Being Served': { ar: 'قيد الخدمة الآن', fr: 'En cours de service', en: 'Being Served' },
+  'Reservation Update': { ar: 'تحديث الحجز', fr: 'Mise à jour de la réservation', en: 'Reservation Update' },
+  'Queue Cancelled': { ar: 'تمّ إلغاء الدور', fr: 'File annulée', en: 'Queue Cancelled' },
+  'Reservation Cancelled by Agency': { ar: 'ألغت الوكالة حجزك', fr: 'Réservation annulée par l\u2019agence', en: 'Reservation Cancelled by Agency' },
+  'Marked as No-Show': { ar: 'تمّ وضعك كـ"لم يحضر"', fr: 'Marqué comme absent', en: 'Marked as No-Show' },
+  'Queue Called': { ar: 'تمّ نداء تذكرتك', fr: 'Votre ticket est appelé', en: 'Queue Called' },
+  'Fixed Time Enabled': { ar: 'تمّ تفعيل الوقت المحدّد', fr: 'Heure fixe activée', en: 'Fixed Time Enabled' },
+  'Fixed Time Disabled': { ar: 'تمّ تعطيل الوقت المحدّد', fr: 'Heure fixe désactivée', en: 'Fixed Time Disabled' },
+  'You Were Skipped': { ar: 'تمّ تخطّي تذكرتك', fr: 'Votre ticket a été passé', en: 'You Were Skipped' },
+  'Your Turn is Approaching': { ar: 'دورك يقترب', fr: 'Votre tour approche', en: 'Your Turn is Approaching' },
+  'Offline Reservation Expired': { ar: 'انتهت صلاحية الحجز دون اتصال', fr: 'Réservation hors ligne expirée', en: 'Offline Reservation Expired' },
+  'SMS Purchase Pending': { ar: 'طلب شراء رصيد SMS قيد المراجعة', fr: 'Achat de crédits SMS en attente', en: 'SMS Purchase Pending' },
+  'SMS Credits Added': { ar: 'تمّت إضافة أرصدة SMS', fr: 'Crédits SMS ajoutés', en: 'SMS Credits Added' },
+  'SMS Purchase Failed': { ar: 'فشل شراء رصيد SMS', fr: 'Échec de l\u2019achat de crédits SMS', en: 'SMS Purchase Failed' },
+  'Support replied to your ticket': { ar: 'ردّ الدعم على تذكرتك', fr: 'Le support a répondu à votre ticket', en: 'Support replied to your ticket' },
+  'Ticket status updated': { ar: 'تمّ تحديث حالة تذكرتك', fr: 'Statut du ticket mis à jour', en: 'Ticket status updated' },
   // 0.7.14 — rows the server wrote in plain English before the trilingual
   // conversion of every remaining call site.
-  'Reservation Confirmed': { ar: 'تمّ تأكيد الحجز', fr: 'Réservation confirmée' },
-  'Position Reclaimed': { ar: 'تمّ استعادة موقعك', fr: 'Position récupérée' },
-  'Turn Postponed': { ar: 'تمّ تأجيل دورك', fr: 'Votre tour a été reporté' },
-  'SMS Credits Approved': { ar: 'تمّت الموافقة على رصيد SMS', fr: 'Crédits SMS approuvés' },
-  'SMS Purchase Rejected': { ar: 'تمّ رفض طلب رصيد SMS', fr: 'Achat de crédits SMS rejeté' },
-  'Queue Updated': { ar: 'تمّ تحديث حجزك', fr: 'Réservation mise à jour' },
-  'Payment Confirmed': { ar: 'تمّ تأكيد الدفع', fr: 'Paiement confirmé' },
-  'Payment Failed': { ar: 'فشل الدفع', fr: 'Paiement échoué' },
-  'Review Reply': { ar: 'ردّ الوكالة على تقييمك', fr: 'L\u2019agence a répondu à votre avis' },
+  'Reservation Confirmed': { ar: 'تمّ تأكيد الحجز', fr: 'Réservation confirmée', en: 'Reservation Confirmed' },
+  'Position Reclaimed': { ar: 'تمّ استعادة موقعك', fr: 'Position récupérée', en: 'Position Reclaimed' },
+  'Turn Postponed': { ar: 'تمّ تأجيل دورك', fr: 'Votre tour a été reporté', en: 'Turn Postponed' },
+  'SMS Credits Approved': { ar: 'تمّت الموافقة على رصيد SMS', fr: 'Crédits SMS approuvés', en: 'SMS Credits Approved' },
+  'SMS Purchase Rejected': { ar: 'تمّ رفض طلب رصيد SMS', fr: 'Achat de crédits SMS rejeté', en: 'SMS Purchase Rejected' },
+  'Queue Updated': { ar: 'تمّ تحديث حجزك', fr: 'Réservation mise à jour', en: 'Queue Updated' },
+  'Payment Confirmed': { ar: 'تمّ تأكيد الدفع', fr: 'Paiement confirmé', en: 'Payment Confirmed' },
+  'Payment Failed': { ar: 'فشل الدفع', fr: 'Paiement échoué', en: 'Payment Failed' },
+  'Review Reply': { ar: 'ردّ الوكالة على تقييمك', fr: 'L\u2019agence a répondu à votre avis', en: 'Review Reply' },
 };
 
 /** Legacy ticket category names inside `New {category} ticket` titles. */
-const LEGACY_TICKET_CATEGORY: Record<string, { ar: string; fr: string }> = {
-  complaint: { ar: 'شكوى', fr: 'de réclamation' },
-  suggestion: { ar: 'اقتراح', fr: 'de suggestion' },
-  question: { ar: 'سؤال', fr: 'de question' },
-  note: { ar: 'ملاحظة', fr: 'de note' },
+const LEGACY_TICKET_CATEGORY: Record<string, { ar: string; fr: string; en: string }> = {
+  complaint: { ar: 'شكوى', fr: 'de réclamation', en: 'complaint' },
+  suggestion: { ar: 'اقتراح', fr: 'de suggestion', en: 'suggestion' },
+  question: { ar: 'سؤال', fr: 'de question', en: 'question' },
+  note: { ar: 'ملاحظة', fr: 'de note', en: 'note' },
 };
 
 /** Legacy ticket status words inside `Your ticket "..." is now {status}`. */
-const LEGACY_TICKET_STATUS: Record<string, { ar: string; fr: string }> = {
-  OPEN: { ar: 'مفتوحة', fr: 'ouverte' },
-  IN_PROGRESS: { ar: 'قيد المعالجة', fr: 'en cours' },
-  RESOLVED: { ar: 'تمّ حلّها', fr: 'résolue' },
-  CLOSED: { ar: 'مغلقة', fr: 'fermée' },
+const LEGACY_TICKET_STATUS: Record<string, { ar: string; fr: string; en: string }> = {
+  OPEN: { ar: 'مفتوحة', fr: 'ouverte', en: 'open' },
+  IN_PROGRESS: { ar: 'قيد المعالجة', fr: 'en cours', en: 'in progress' },
+  RESOLVED: { ar: 'تمّ حلّها', fr: 'résolue', en: 'resolved' },
+  CLOSED: { ar: 'مغلقة', fr: 'fermée', en: 'closed' },
 };
 
 interface LegacyBodyRule {
@@ -106,13 +106,21 @@ const LEGACY_BODIES: LegacyBodyRule[] = [
       if (l === 'ar') {
         return `توجّه إلى ${agency} - ${service}. تذكرتك: ${num}${counter ? ` اذهب إلى الشباك: ${counter}` : ''}`;
       }
-      return `Rendez-vous à ${agency} - ${service}. Votre ticket : ${num}${counter ? ` Allez au guichet : ${counter}` : ''}`;
+      if (l === 'fr') {
+        return `Rendez-vous à ${agency} - ${service}. Votre ticket : ${num}${counter ? ` Allez au guichet : ${counter}` : ''}`;
+      }
+      return `Please proceed to ${agency} - ${service}. Your ticket: ${num}${counter ? ` Counter: ${counter}` : ''}`;
     },
   },
   {
     // QUEUE_COMPLETED direct route
     re: /^Your visit at (.+) has been completed\.$/,
-    build: (m, l) => (l === 'ar' ? `تمّت زيارتك في ${m[1]}.` : `Votre visite à ${m[1]} est terminée.`),
+    build: (m, l) =>
+      l === 'ar'
+        ? `تمّت زيارتك في ${m[1]}.`
+        : l === 'fr'
+          ? `Votre visite à ${m[1]} est terminée.`
+          : `Your visit at ${m[1]} has been completed.`,
   },
   {
     // QUEUE_CANCELLED direct route
@@ -120,7 +128,9 @@ const LEGACY_BODIES: LegacyBodyRule[] = [
     build: (m, l) =>
       l === 'ar'
         ? `تمّ إلغاء حجزك ${m[1]} في ${m[2]}.`
-        : `Votre réservation ${m[1]} à ${m[2]} a été annulée.`,
+        : l === 'fr'
+          ? `Votre réservation ${m[1]} à ${m[2]} a été annulée.`
+          : `Your reservation ${m[1]} at ${m[2]} has been cancelled.`,
   },
   {
     // QUEUE_NO_SHOW direct route
@@ -128,7 +138,9 @@ const LEGACY_BODIES: LegacyBodyRule[] = [
     build: (m, l) =>
       l === 'ar'
         ? `فوّتَ تذكرتك ${m[1]} في ${m[2]}.`
-        : `Vous avez raté votre tour pour le ticket ${m[1]} à ${m[2]}.`,
+        : l === 'fr'
+          ? `Vous avez raté votre tour pour le ticket ${m[1]} à ${m[2]}.`
+          : `You missed your turn for ticket ${m[1]} at ${m[2]}.`,
   },
   {
     // QUEUE_SERVING
@@ -136,13 +148,19 @@ const LEGACY_BODIES: LegacyBodyRule[] = [
     build: (m, l) =>
       l === 'ar'
         ? `جارٍ تقديم الخدمة لك الآن في ${m[1]} - ${m[2]}.`
-        : `Vous êtes en cours de service à ${m[1]} - ${m[2]}.`,
+        : l === 'fr'
+          ? `Vous êtes en cours de service à ${m[1]} - ${m[2]}.`
+          : `You are now being served at ${m[1]} - ${m[2]}.`,
   },
   {
     // self-cancel
     re: /^Your reservation (.+) has been cancelled\.$/,
     build: (m, l) =>
-      l === 'ar' ? `تمّ إلغاء حجزك ${m[1]}.` : `Votre réservation ${m[1]} a été annulée.`,
+      l === 'ar'
+        ? `تمّ إلغاء حجزك ${m[1]}.`
+        : l === 'fr'
+          ? `Votre réservation ${m[1]} a été annulée.`
+          : `Your reservation ${m[1]} has been cancelled.`,
   },
   {
     // sync-push agency cancel
@@ -150,7 +168,9 @@ const LEGACY_BODIES: LegacyBodyRule[] = [
     build: (m, l) =>
       l === 'ar'
         ? `ألغت الوكالة حجزك #${m[1]} في ${m[2]}.`
-        : `Votre réservation n°${m[1]} à ${m[2]} a été annulée par l\u2019agence.`,
+        : l === 'fr'
+          ? `Votre réservation n°${m[1]} à ${m[2]} a été annulée par l\u2019agence.`
+          : `Your reservation #${m[1]} at ${m[2]} has been cancelled by the agency.`,
   },
   {
     // sync-push complete
@@ -158,7 +178,9 @@ const LEGACY_BODIES: LegacyBodyRule[] = [
     build: (m, l) =>
       l === 'ar'
         ? `تمّ وضع حجزك #${m[1]} في ${m[2]} كـ"تمّ". شكراً لزيارتك!`
-        : `Votre réservation n°${m[1]} à ${m[2]} a été marquée comme terminée. Merci de votre visite !`,
+        : l === 'fr'
+          ? `Votre réservation n°${m[1]} à ${m[2]} a été marquée comme terminée. Merci de votre visite !`
+          : `Your reservation #${m[1]} at ${m[2]} has been marked as completed. Thank you for your visit!`,
   },
   {
     // sync-push no-show
@@ -166,19 +188,29 @@ const LEGACY_BODIES: LegacyBodyRule[] = [
     build: (m, l) =>
       l === 'ar'
         ? `تمّ وضع حجزك #${m[1]} في ${m[2]} كـ"لم يحضر". تواصل مع الوكالة إن كان هذا خطأً.`
-        : `Votre réservation n°${m[1]} à ${m[2]} a été marquée comme absente. Contactez l\u2019agence s\u2019il s\u2019agit d\u2019une erreur.`,
+        : l === 'fr'
+          ? `Votre réservation n°${m[1]} à ${m[2]} a été marquée comme absente. Contactez l\u2019agence s\u2019il s\u2019agit d\u2019une erreur.`
+          : `Your reservation #${m[1]} at ${m[2]} has been marked as no-show. Please contact the agency if this is an error.`,
   },
   {
     // sync-push call
     re: /^Your number (.+) has been called\. Please proceed\.$/,
     build: (m, l) =>
-      l === 'ar' ? `رقمك ${m[1]} تمّ نداؤه. توجّه الآن.` : `Votre numéro ${m[1]} a été appelé. Veuillez avancer.`,
+      l === 'ar'
+        ? `رقمك ${m[1]} تمّ نداؤه. توجّه الآن.`
+        : l === 'fr'
+          ? `Votre numéro ${m[1]} a été appelé. Veuillez avancer.`
+          : `Your number ${m[1]} has been called. Please proceed.`,
   },
   {
     // fixed-time enable
     re: /^Your turn will not come before (.+)$/,
     build: (m, l) =>
-      l === 'ar' ? `لن يأتي دورك قبل ${m[1]}.` : `Votre tour n\u2019arrivera pas avant ${m[1]}.`,
+      l === 'ar'
+        ? `لن يأتي دورك قبل ${m[1]}.`
+        : l === 'fr'
+          ? `Votre tour n\u2019arrivera pas avant ${m[1]}.`
+          : `Your turn will not come before ${m[1]}`,
   },
   {
     // fixed-time disable
@@ -186,7 +218,9 @@ const LEGACY_BODIES: LegacyBodyRule[] = [
     build: (_m, l) =>
       l === 'ar'
         ? 'سيعود حجزك إلى الترتيب الطبيعي للدور.'
-        : 'Votre réservation suivra à nouveau l\u2019ordre normal de la file.',
+        : l === 'fr'
+          ? 'Votre réservation suivra à nouveau l\u2019ordre normal de la file.'
+          : 'Your reservation will follow normal queue order',
   },
   {
     // auto-skip warning
@@ -194,7 +228,9 @@ const LEGACY_BODIES: LegacyBodyRule[] = [
     build: (m, l) =>
       l === 'ar'
         ? `تمّ تخطّي تذكرتك ${m[1]} في ${m[2]} لأنك لم تستجب خلال ${m[3]} دقيقة. يمكنك استعادة موقعك إن وصلت قريباً.`
-        : `Votre ticket ${m[1]} à ${m[2]} a été passé car vous n\u2019avez pas répondu dans les ${m[3]} minutes. Vous pouvez toujours reprendre votre place si vous arrivez bientôt.`,
+        : l === 'fr'
+          ? `Votre ticket ${m[1]} à ${m[2]} a été passé car vous n\u2019avez pas répondu dans les ${m[3]} minutes. Vous pouvez toujours reprendre votre place si vous arrivez bientôt.`
+          : `Your ticket ${m[1]} at ${m[2]} was skipped because you did not respond within ${m[3]} minutes. You can still reclaim your position if you arrive soon.`,
   },
   {
     // turn approaching (peopleAhead === 0 variant)
@@ -202,7 +238,9 @@ const LEGACY_BODIES: LegacyBodyRule[] = [
     build: (m, l) =>
       l === 'ar'
         ? `تذكرتك ${m[1]} في ${m[2]} تقترب. أنت التالي!`
-        : `Votre ticket ${m[1]} à ${m[2]} arrive bientôt. Vous êtes le suivant !`,
+        : l === 'fr'
+          ? `Votre ticket ${m[1]} à ${m[2]} arrive bientôt. Vous êtes le suivant !`
+          : `Your ticket ${m[1]} at ${m[2]} is coming up soon. You are next!`,
   },
   {
     // turn approaching (peopleAhead > 0 variant)
@@ -210,7 +248,9 @@ const LEGACY_BODIES: LegacyBodyRule[] = [
     build: (m, l) =>
       l === 'ar'
         ? `تذكرتك ${m[1]} في ${m[2]} تقترب. يوجد قرابة ${m[3]} أمامك.`
-        : `Votre ticket ${m[1]} à ${m[2]} arrive bientôt. Environ ${m[3]} personne(s) devant vous.`,
+        : l === 'fr'
+          ? `Votre ticket ${m[1]} à ${m[2]} arrive bientôt. Environ ${m[3]} personne(s) devant vous.`
+          : `Your ticket ${m[1]} at ${m[2]} is coming up soon. Approximately ${m[3]} ahead of you.`,
   },
   {
     // offline reservation expired
@@ -218,7 +258,9 @@ const LEGACY_BODIES: LegacyBodyRule[] = [
     build: (m, l) =>
       l === 'ar'
         ? `تعذّرت مزامنة حجزك دون اتصال في ${m[1]} خلال 24 ساعة وتمّ إلغاؤه. أعد المحاولة عند توفّر الإنترنت.`
-        : `Votre réservation hors ligne à ${m[1]} n\u2019a pas pu être synchronisée dans les 24 heures et a été annulée. Réessayez dès que vous avez accès à Internet.`,
+        : l === 'fr'
+          ? `Votre réservation hors ligne à ${m[1]} n\u2019a pas pu être synchronisée dans les 24 heures et a été annulée. Réessayez dès que vous avez accès à Internet.`
+          : `Your offline reservation at ${m[1]} could not be synced within 24 hours and has been cancelled. Please try booking again when you have internet access.`,
   },
   {
     // SMS purchase pending
@@ -226,7 +268,9 @@ const LEGACY_BODIES: LegacyBodyRule[] = [
     build: (m, l) =>
       l === 'ar'
         ? `طلبك بقيمة ${m[1]} رصيد SMS (${m[2]} دج) قيد التحقق من الدفع. ستُضاف الأرصدة بعد الموافقة.`
-        : `Votre achat de ${m[1]} crédits SMS (${m[2]} DA) est en attente de vérification du paiement. Les crédits seront ajoutés une fois approuvés.`,
+        : l === 'fr'
+          ? `Votre achat de ${m[1]} crédits SMS (${m[2]} DA) est en attente de vérification du paiement. Les crédits seront ajoutés une fois approuvés.`
+          : `Your purchase of ${m[1]} SMS credits (${m[2]} DA) is pending payment verification. Credits will be added once approved.`,
   },
   {
     // SMS purchase confirmed
@@ -234,7 +278,9 @@ const LEGACY_BODIES: LegacyBodyRule[] = [
     build: (m, l) =>
       l === 'ar'
         ? `تمّ تأكيد شرائك لـ ${m[1]} رصيد SMS عبر شارجي وإضافتها إلى حسابك.`
-        : `Votre achat de ${m[1]} crédits SMS a été confirmé par Chargily et ajouté à votre compte.`,
+        : l === 'fr'
+          ? `Votre achat de ${m[1]} crédits SMS a été confirmé par Chargily et ajouté à votre compte.`
+          : `Your purchase of ${m[1]} SMS credits was confirmed by Chargily and added to your account.`,
   },
   {
     // SMS purchase failed
@@ -242,19 +288,19 @@ const LEGACY_BODIES: LegacyBodyRule[] = [
     build: (m, l) =>
       l === 'ar'
         ? `لم تكتمل عملية دفع ${m[1]} دج مقابل ${m[2]} رصيد SMS. لم يتم خصم أي مبلغ.`
-        : `Votre paiement de ${m[1]} DA pour ${m[2]} crédits SMS n\u2019a pas été finalisé. Aucun montant n\u2019a été débité.`,
+        : l === 'fr'
+          ? `Votre paiement de ${m[1]} DA pour ${m[2]} crédits SMS n\u2019a pas été finalisé. Aucun montant n\u2019a été débité.`
+          : `Your payment of ${m[1]} DA for ${m[2]} SMS credits was not completed. No charges were made.`,
   },
   {
     // ticket status changed — subject preserved (may itself contain pipes)
     re: /^Your ticket "(.+)" is now (.+)$/,
     build: (m, l) => {
       const [, subject, status] = m;
-      if (l === 'ar') {
-        const s = LEGACY_TICKET_STATUS[status];
-        return `تذكرتك "${subject}" أصبحت الآن ${s ? s.ar : status}`;
-      }
       const s = LEGACY_TICKET_STATUS[status];
-      return `Votre ticket « ${subject} » est maintenant ${s ? s.fr : status}`;
+      if (l === 'ar') return `تذكرتك "${subject}" أصبحت الآن ${s ? s.ar : status}`;
+      if (l === 'fr') return `Votre ticket « ${subject} » est maintenant ${s ? s.fr : status}`;
+      return `Your ticket "${subject}" is now ${s ? s.en : status}`;
     },
   },
   // ── 0.7.14 additions — rows written before the trilingual conversion ──
@@ -265,7 +311,8 @@ const LEGACY_BODIES: LegacyBodyRule[] = [
       const [, num, agency, service, date, wait] = m;
       const dateSuffix = date ? ` (${date})` : '';
       if (l === 'ar') return `تذكرتك ${num} لـ ${agency} - ${service}${dateSuffix}. الانتظار المقدّر: ${wait} دقيقة.`;
-      return `Votre ticket ${num} pour ${agency} - ${service}${dateSuffix}. Attente estimée : ${wait} minutes.`;
+      if (l === 'fr') return `Votre ticket ${num} pour ${agency} - ${service}${dateSuffix}. Attente estimée : ${wait} minutes.`;
+      return `Your ticket ${num} for ${agency} - ${service}${dateSuffix}. Estimated wait: ${wait} minutes.`;
     },
   },
   {
@@ -274,7 +321,9 @@ const LEGACY_BODIES: LegacyBodyRule[] = [
     build: (m, l) =>
       l === 'ar'
         ? `تمّت استعادة تذكرتك ${m[1]} في ${m[2]}. تمّت إعادة وضعك في قائمة الانتظار.`
-        : `Votre ticket ${m[1]} à ${m[2]} a été récupéré. Vous êtes replacé dans la file d\u2019attente.`,
+        : l === 'fr'
+          ? `Votre ticket ${m[1]} à ${m[2]} a été récupéré. Vous êtes replacé dans la file d\u2019attente.`
+          : `Your ticket ${m[1]} at ${m[2]} has been reclaimed. You have been placed back in the queue.`,
   },
   {
     // RECLAIM_SUCCESS — being served
@@ -282,7 +331,9 @@ const LEGACY_BODIES: LegacyBodyRule[] = [
     build: (m, l) =>
       l === 'ar'
         ? `تمّت استعادة تذكرتك ${m[1]} في ${m[2]}. أنت قيد الخدمة الآن، توجّه إلى الشباك.`
-        : `Votre ticket ${m[1]} à ${m[2]} a été récupéré. Vous êtes en cours de service. Veuillez vous présenter au guichet.`,
+        : l === 'fr'
+          ? `Votre ticket ${m[1]} à ${m[2]} a été récupéré. Vous êtes en cours de service. Veuillez vous présenter au guichet.`
+          : `Your ticket ${m[1]} at ${m[2]} has been reclaimed. You are now being served. Please proceed to the counter.`,
   },
   {
     // QUEUE_POSTPONED
@@ -290,7 +341,9 @@ const LEGACY_BODIES: LegacyBodyRule[] = [
     build: (m, l) =>
       l === 'ar'
         ? `تمّ تأجيل حجزك بمقدار ${m[1]} مركز. رقمك الجديد في الطابور: ${m[2]}`
-        : `Votre réservation a été reportée de ${m[1]} position(s). Nouveau numéro : ${m[2]}`,
+        : l === 'fr'
+          ? `Votre réservation a été reportée de ${m[1]} position(s). Nouveau numéro : ${m[2]}`
+          : `Your reservation has been postponed by ${m[1]} position(s). New queue number: ${m[2]}`,
   },
   {
     // SMS approved (manual admin path)
@@ -298,7 +351,9 @@ const LEGACY_BODIES: LegacyBodyRule[] = [
     build: (m, l) =>
       l === 'ar'
         ? `تمّت الموافقة على شرائك ${m[1]} رصيد SMS وإضافتها إلى حسابك.`
-        : `Votre achat de ${m[1]} crédits SMS a été approuvé et ajouté à votre compte.`,
+        : l === 'fr'
+          ? `Votre achat de ${m[1]} crédits SMS a été approuvé et ajouté à votre compte.`
+          : `Your purchase of ${m[1]} SMS credits has been approved and added to your account.`,
   },
   {
     // SMS rejected (manual admin path)
@@ -306,7 +361,9 @@ const LEGACY_BODIES: LegacyBodyRule[] = [
     build: (m, l) =>
       l === 'ar'
         ? `لم تتمّ الموافقة على شرائك ${m[1]} رصيد SMS. تواصل مع الدعم.`
-        : `Votre achat de ${m[1]} crédits SMS n\u2019a pas été approuvé. Veuillez contacter le support.`,
+        : l === 'fr'
+          ? `Votre achat de ${m[1]} crédits SMS n\u2019a pas été approuvé. Veuillez contacter le support.`
+          : `Your purchase of ${m[1]} SMS credits was not approved. Please contact support.`,
   },
   {
     // STATUS_UPDATED ("Queue Updated")
@@ -314,7 +371,9 @@ const LEGACY_BODIES: LegacyBodyRule[] = [
     build: (m, l) =>
       l === 'ar'
         ? `تمّ تحديث حجزك #${m[1]} في ${m[2]}.`
-        : `Votre réservation n°${m[1]} à ${m[2]} a été mise à jour.`,
+        : l === 'fr'
+          ? `Votre réservation n°${m[1]} à ${m[2]} a été mise à jour.`
+          : `Your reservation #${m[1]} at ${m[2]} has been updated.`,
   },
   {
     // realtime dispatched complete
@@ -322,7 +381,9 @@ const LEGACY_BODIES: LegacyBodyRule[] = [
     build: (m, l) =>
       l === 'ar'
         ? `تمّت خدمة حجزك #${m[1]} في ${m[2]}.`
-        : `Votre réservation n°${m[1]} à ${m[2]} a été complétée.`,
+        : l === 'fr'
+          ? `Votre réservation n°${m[1]} à ${m[2]} a été complétée.`
+          : `Your reservation #${m[1]} at ${m[2]} has been completed.`,
   },
   {
     // realtime dispatched no-show
@@ -330,7 +391,9 @@ const LEGACY_BODIES: LegacyBodyRule[] = [
     build: (m, l) =>
       l === 'ar'
         ? `تمّ وضع حجزك #${m[1]} في ${m[2]} كـ"لم يحضر".`
-        : `Votre réservation n°${m[1]} à ${m[2]} a été marquée comme absente.`,
+        : l === 'fr'
+          ? `Votre réservation n°${m[1]} à ${m[2]} a été marquée comme absente.`
+          : `Your reservation #${m[1]} at ${m[2]} was marked as no-show.`,
   },
   {
     // realtime generic update (no agency name)
@@ -338,7 +401,9 @@ const LEGACY_BODIES: LegacyBodyRule[] = [
     build: (m, l) =>
       l === 'ar'
         ? `تمّ تحديث حجزك #${m[1]}.`
-        : `Votre réservation n°${m[1]} a été mise à jour.`,
+        : l === 'fr'
+          ? `Votre réservation n°${m[1]} a été mise à jour.`
+          : `Your reservation #${m[1]} has been updated.`,
   },
   {
     // QUEUE_CALLED claim route with the Arabic counter suffix (legacy hybrid)
@@ -346,7 +411,9 @@ const LEGACY_BODIES: LegacyBodyRule[] = [
     build: (m, l) =>
       l === 'ar'
         ? `رقمك ${m[1]} تمّ نداؤه. توجّه الآن. اذهب إلى الشباك: ${m[2]}`
-        : `Votre numéro ${m[1]} a été appelé. Veuillez avancer. Allez au guichet : ${m[2]}`,
+        : l === 'fr'
+          ? `Votre numéro ${m[1]} a été appelé. Veuillez avancer. Allez au guichet : ${m[2]}`
+          : `Your number ${m[1]} has been called. Please proceed. Counter: ${m[2]}`,
   },
   {
     // realtime missed turn (status route — no agency name, no trailing period).
@@ -356,7 +423,9 @@ const LEGACY_BODIES: LegacyBodyRule[] = [
     build: (m, l) =>
       l === 'ar'
         ? `فوّتَ تذكرتك ${m[1]}.`
-        : `Vous avez raté votre tour pour le ticket ${m[1]}.`,
+        : l === 'fr'
+          ? `Vous avez raté votre tour pour le ticket ${m[1]}.`
+          : `You missed your turn for ticket ${m[1]}.`,
   },
   {
     // Chargily confirmed — hardware (legacy FR/EN dual string)
@@ -409,15 +478,13 @@ const LEGACY_BODIES: LegacyBodyRule[] = [
 export function localizeNotificationTitle(title: string, lang: string): string {
   if (!title) return title;
   const l = pickLang(lang);
-  if (l !== 'en') {
-    const exact = LEGACY_TITLES[title];
-    if (exact) return l === 'ar' ? exact.ar : exact.fr;
-    // `New {category} ticket` (TICKET_NEW admin rows)
-    const catMatch = title.match(/^New (complaint|suggestion|question|note) ticket$/);
-    if (catMatch) {
-      const c = LEGACY_TICKET_CATEGORY[catMatch[1]];
-      if (c) return l === 'ar' ? `تذكرة ${c.ar} جديدة` : `Nouveau ticket ${c.fr}`;
-    }
+  const exact = LEGACY_TITLES[title];
+  if (exact) return l === 'ar' ? exact.ar : l === 'fr' ? exact.fr : exact.en;
+  // `New {category} ticket` (TICKET_NEW admin rows)
+  const catMatch = title.match(/^New (complaint|suggestion|question|note) ticket$/);
+  if (catMatch) {
+    const c = LEGACY_TICKET_CATEGORY[catMatch[1]];
+    if (c) return l === 'ar' ? `تذكرة ${c.ar} جديدة` : l === 'fr' ? `Nouveau ticket ${c.fr}` : `New ${c.en} ticket`;
   }
   return pipeSplit(title, lang);
 }
@@ -426,15 +493,15 @@ export function localizeNotificationTitle(title: string, lang: string): string {
  * Localize a notification BODY. Legacy regexes run FIRST (they are
  * full-string anchored, so a pipe-delimited trilingual row can never be
  * mistaken for a legacy English row), then pipe-split, then raw.
+ * The legacy rules now cover all three languages — they also rescue English
+ * users from legacy `French / English` dual rows and Arabic counter suffixes.
  */
 export function localizeNotificationBody(message: string, lang: string): string {
   if (!message) return message;
   const l = pickLang(lang);
-  if (l !== 'en') {
-    for (const rule of LEGACY_BODIES) {
-      const m = message.match(rule.re);
-      if (m) return rule.build(m, l);
-    }
+  for (const rule of LEGACY_BODIES) {
+    const m = message.match(rule.re);
+    if (m) return rule.build(m, l);
   }
   return pipeSplit(message, lang);
 }

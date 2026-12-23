@@ -45,6 +45,7 @@ import { buildCloudUrl } from '@/lib/api-client';
 import { downloadAdminStorageFile, downloadAdminStorageBatch } from '@/lib/admin-download';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useLanguage } from '@/hooks/use-language';
+import { apiErrorText } from '@/lib/api-error-i18n';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -1064,7 +1065,7 @@ export function AdminStorageManager() {
         const serverError = typeof bodyRec?.error === 'string' ? bodyRec.error : '';
         if (res.status === 409 || serverError.includes('already exists')) toast.error(t('storageNewFolderConflict'));
         else if (res.status === 400) toast.error(t('storageNewFolderInvalid'));
-        else toast.error(serverError || t('storageNewFolderFailed'));
+        else toast.error(serverError ? apiErrorText(serverError, lang) : t('storageNewFolderFailed'));
       }
     } catch {
       toast.error(t('storageNewFolderFailed'));
@@ -1104,7 +1105,7 @@ export function AdminStorageManager() {
         fetchOverview(true);
       } else {
         const serverError = typeof data?.error === 'string' ? data.error : '';
-        toast.error(serverError || t('storageUploadFailed'));
+        toast.error(serverError ? apiErrorText(serverError, lang) : t('storageUploadFailed'));
       }
     } catch {
       toast.error(t('storageUploadFailed'));
@@ -1194,7 +1195,7 @@ export function AdminStorageManager() {
       } else {
         const serverError = typeof data?.error === 'string' ? data.error : '';
         if (res.status === 409 || serverError.includes('already exists')) toast.error(t('storageMoveConflict'));
-        else toast.error(serverError || t('storageMoveFailed'));
+        else toast.error(serverError ? apiErrorText(serverError, lang) : t('storageMoveFailed'));
       }
     } catch {
       toast.error(t('storageMoveFailed'));
@@ -1239,7 +1240,7 @@ export function AdminStorageManager() {
         if (navPath) fetchLevel(navPath, { force: true });
         fetchOverview(true);
       } else {
-        toast.error(bodyRec?.error as string || t('storageDeleteFailed'));
+        toast.error(bodyRec?.error ? apiErrorText(String(bodyRec.error), lang) : t('storageDeleteFailed'));
       }
     } catch {
       toast.error(t('storageDeleteFailed'));
@@ -1276,7 +1277,7 @@ export function AdminStorageManager() {
         fetchOverview(true);
       } else {
         const serverError = typeof data?.error === 'string' ? data.error : '';
-        toast.error(serverError || t('storageBatchDeleteFailed'));
+        toast.error(serverError ? apiErrorText(serverError, lang) : t('storageBatchDeleteFailed'));
       }
     } catch {
       toast.error(t('storageBatchDeleteFailed'));
@@ -1320,7 +1321,7 @@ export function AdminStorageManager() {
       } else {
         const serverError = typeof bodyRec?.error === 'string' ? bodyRec.error : '';
         if (serverError.includes('already exists')) toast.error(t('storageRenameConflict'));
-        else toast.error(serverError || t('storageRenameFailed'));
+        else toast.error(serverError ? apiErrorText(serverError, lang) : t('storageRenameFailed'));
       }
     } catch {
       toast.error(t('storageRenameFailed'));
@@ -1363,7 +1364,7 @@ export function AdminStorageManager() {
     try {
       const result = await downloadAdminStorageFile(file.storagePath, file.name);
       if (!result.ok) {
-        toast.error(result.error || t('storageDownloadFailed'));
+        toast.error(result.error ? apiErrorText(result.error, lang) : t('storageDownloadFailed'));
         return;
       }
       toast.success(t('storageDownloadStarted'));
@@ -1420,7 +1421,7 @@ export function AdminStorageManager() {
     const result = await downloadAdminStorageBatch(paths);
     setBatchZipDownloading(false);
     if (!result.ok) {
-      toast.error(result.error || t('storageDownloadBatchFailed'));
+      toast.error(result.error ? apiErrorText(result.error, lang) : t('storageDownloadBatchFailed'));
       return;
     }
     toast.success(t('storageDownloadBatchStarted', { count: String(paths.length) }));

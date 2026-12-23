@@ -14,6 +14,7 @@
  *  - Logout: store logout() + success toast
  */
 import { apiFetch } from '@/lib/api-fetch';
+import { apiErrorText } from '@/lib/api-error-i18n';
 import { logError } from '@/lib/remote-logger';
 import { registerAvatarOverrideFromFile } from '@/lib/avatar-override';
 import { markLocalAvatarMutation } from '@/lib/user-store-refresh';
@@ -231,7 +232,7 @@ export function CustomerSettings() {
         setTimeout(() => setProfileSaved(false), 2000);
       } else {
         const data = await res.json();
-        toast.error(data.error || t('error'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
       }
     } catch {
       toast.error(t('error'));
@@ -268,7 +269,7 @@ export function CustomerSettings() {
         setConfirmPassword('');
       } else {
         const data = await res.json();
-        toast.error(data.error === 'Current password is incorrect' ? t('wrongCurrentPassword') : (data.error || t('error')));
+        toast.error(data.error === 'Current password is incorrect' ? t('wrongCurrentPassword') : (data.error ? apiErrorText(data.error, lang) : t('error')));
       }
     } catch {
       toast.error(t('error'));
@@ -315,7 +316,7 @@ export function CustomerSettings() {
         toast.success(t('success'));
       } else {
         const data = await res.json().catch(() => null);
-        toast.error(data?.error || t('error'));
+        toast.error(data?.error ? apiErrorText(data?.error, lang) : t('error'));
       }
     } catch {
       toast.error(t('error'));
@@ -451,7 +452,7 @@ export function CustomerSettings() {
         logout();
       } else {
         const data = await res.json();
-        toast.error(data.error || t('deleteAccountError'));
+        toast.error(data.error ? apiErrorText(data.error, lang) : t('deleteAccountError'));
       }
     } catch {
       toast.error(t('error'));

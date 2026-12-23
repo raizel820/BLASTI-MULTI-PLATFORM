@@ -35,6 +35,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { apiFetch } from '@/lib/api-fetch';
 import { useLanguage } from '@/hooks/use-language';
+import { apiErrorText } from '@/lib/api-error-i18n';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -192,9 +193,13 @@ function unwrap<T>(body: unknown): T | null {
   return (body ?? null) as T | null;
 }
 
-function errText(body: unknown, fallback: string): string {
+function errText(body: unknown, fallback: string, lang?: 'ar' | 'fr' | 'en'): string {
   const b = body as { error?: string } | null;
-  return (b && typeof b.error === 'string' && b.error) || fallback;
+  const raw = (b && typeof b.error === 'string' && b.error) || '';
+  if (!raw) return fallback;
+  // i18n audit: raw English server errors are translated for fr/en users
+  // (already-Arabic raw passes through untouched inside apiErrorText).
+  return lang ? apiErrorText(raw, lang) : raw;
 }
 
 function timeAgo(iso: string | null, lang: string): string {
@@ -360,7 +365,7 @@ export function PlatformKeysTab({ onRegistryChanged }: { onRegistryChanged?: () 
         await loadLegacy();
         onRegistryChanged?.();
       } else {
-        toast.error(errText(body, t('aiManagerPlatformLoadFailed')));
+        toast.error(errText(body, t('aiManagerPlatformLoadFailed'), lang));
       }
     } catch {
       toast.error(t('aiManagerPlatformLoadFailed'));
@@ -444,7 +449,7 @@ export function PlatformKeysTab({ onRegistryChanged }: { onRegistryChanged?: () 
         }
         toast.success(t('aiManagerPlatformSaved'));
       } else {
-        toast.error(errText(respBody, t('aiManagerPlatformLoadFailed')));
+        toast.error(errText(respBody, t('aiManagerPlatformLoadFailed'), lang));
       }
     } catch {
       toast.error(t('aiManagerPlatformLoadFailed'));
@@ -464,7 +469,7 @@ export function PlatformKeysTab({ onRegistryChanged }: { onRegistryChanged?: () 
       const body = res.ok ? await res.json().catch(() => null) : null;
       const ok = Boolean((body as { success?: boolean })?.success);
       if (ok) toast.success(t('aiManagerPlatformTestOk'));
-      else toast.error(`${t('aiManagerPlatformTestFail')}: ${errText(body, '')}`.trim());
+      else toast.error(`${t('aiManagerPlatformTestFail')}: ${errText(body, '', lang)}`.trim());
       // The test outcome is recorded server-side — refresh the status boxes.
       await loadChannels();
     } catch {
@@ -497,7 +502,7 @@ export function PlatformKeysTab({ onRegistryChanged }: { onRegistryChanged?: () 
         setMapsInputs((prev) => ({ ...prev, [secret.key]: '' }));
         await loadMaps();
       } else {
-        toast.error(errText(respBody, t('aiManagerPlatformLoadFailed')));
+        toast.error(errText(respBody, t('aiManagerPlatformLoadFailed'), lang));
       }
     } catch {
       toast.error(t('aiManagerPlatformLoadFailed'));
@@ -533,7 +538,7 @@ export function PlatformKeysTab({ onRegistryChanged }: { onRegistryChanged?: () 
         toast.success(t('aiManagerPlatformSaved'));
         await loadChargily();
       } else {
-        toast.error(errText(respBody, t('aiManagerPlatformLoadFailed')));
+        toast.error(errText(respBody, t('aiManagerPlatformLoadFailed'), lang));
       }
     } catch {
       toast.error(t('aiManagerPlatformLoadFailed'));
@@ -550,7 +555,7 @@ export function PlatformKeysTab({ onRegistryChanged }: { onRegistryChanged?: () 
       const body = res.ok ? await res.json().catch(() => null) : null;
       const ok = Boolean((body as { success?: boolean })?.success);
       if (ok) toast.success(kind === 'connection' ? t('aiManagerPlatformTestOk') : t('aiManagerPlatformCheckoutOk'));
-      else toast.error(errText(body, t('aiManagerPlatformTestFail')));
+      else toast.error(errText(body, t('aiManagerPlatformTestFail'), lang));
     } catch {
       toast.error(t('aiManagerPlatformTestFail'));
     } finally {
