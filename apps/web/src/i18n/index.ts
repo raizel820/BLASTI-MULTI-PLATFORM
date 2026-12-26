@@ -75,10 +75,18 @@ const ADDITIONS_07180 = splitAdditions07180ByLanguage();
 // 0.7.20 — download engine UI strings (public landing download section)
 import { splitAdditions0720ByLanguage } from './0720-additions';
 const ADDITIONS_0720 = splitAdditions0720ByLanguage();
+// 0.7.24 — logs-manager cleanup (retention + password-gated full wipe) and
+// the Google Drive backup target (export/import/retention, ar|fr|en)
+import { splitAdditions07240ByLanguage } from './07240-additions';
+const ADDITIONS_07240 = splitAdditions07240ByLanguage();
+// 0.7.25 — performance monitoring engine (console + home stats card +
+// logs-manager monitoring tab), ar|fr|en
+import { splitAdditions07250ByLanguage } from './07250-additions';
+const ADDITIONS_07250 = splitAdditions07250ByLanguage();
 const ADDITIONS = {
-  ar: { ...ADDITIONS_06128.ar, ...ADDITIONS_06129.ar, ...ADDITIONS_06133.ar, ...ADDITIONS_06134.ar, ...ADDITIONS_06136.ar, ...ADDITIONS_06137.ar, ...ADDITIONS_06142.ar, ...ADDITIONS_06143.ar, ...ADDITIONS_06144.ar, ...ADDITIONS_06147.ar, ...ADDITIONS_06148.ar, ...ADDITIONS_06149.ar, ...ADDITIONS_06152.ar, ...ADDITIONS_06153.ar, ...ADDITIONS_06154.ar, ...ADDITIONS_06156.ar, ...ADDITIONS_06157.ar, ...ADDITIONS_06160.ar, ...ADDITIONS_06161.ar, ...ADDITIONS_06164.ar, ...ADDITIONS_06169.ar, ...ADDITIONS_0700.ar, ...ADDITIONS_07170.ar, ...ADDITIONS_07180.ar, ...ADDITIONS_0720.ar },
-  fr: { ...ADDITIONS_06128.fr, ...ADDITIONS_06129.fr, ...ADDITIONS_06133.fr, ...ADDITIONS_06134.fr, ...ADDITIONS_06136.fr, ...ADDITIONS_06137.fr, ...ADDITIONS_06142.fr, ...ADDITIONS_06143.fr, ...ADDITIONS_06144.fr, ...ADDITIONS_06147.fr, ...ADDITIONS_06148.fr, ...ADDITIONS_06149.fr, ...ADDITIONS_06152.fr, ...ADDITIONS_06153.fr, ...ADDITIONS_06154.fr, ...ADDITIONS_06156.fr, ...ADDITIONS_06157.fr, ...ADDITIONS_06160.fr, ...ADDITIONS_06161.fr, ...ADDITIONS_06164.fr, ...ADDITIONS_06169.fr, ...ADDITIONS_0700.fr, ...ADDITIONS_07170.fr, ...ADDITIONS_07180.fr, ...ADDITIONS_0720.fr },
-  en: { ...ADDITIONS_06128.en, ...ADDITIONS_06129.en, ...ADDITIONS_06133.en, ...ADDITIONS_06134.en, ...ADDITIONS_06136.en, ...ADDITIONS_06137.en, ...ADDITIONS_06142.en, ...ADDITIONS_06143.en, ...ADDITIONS_06144.en, ...ADDITIONS_06147.en, ...ADDITIONS_06148.en, ...ADDITIONS_06149.en, ...ADDITIONS_06152.en, ...ADDITIONS_06153.en, ...ADDITIONS_06154.en, ...ADDITIONS_06156.en, ...ADDITIONS_06157.en, ...ADDITIONS_06160.en, ...ADDITIONS_06161.en, ...ADDITIONS_06164.en, ...ADDITIONS_06169.en, ...ADDITIONS_0700.en, ...ADDITIONS_07170.en, ...ADDITIONS_07180.en, ...ADDITIONS_0720.en },
+  ar: { ...ADDITIONS_06128.ar, ...ADDITIONS_06129.ar, ...ADDITIONS_06133.ar, ...ADDITIONS_06134.ar, ...ADDITIONS_06136.ar, ...ADDITIONS_06137.ar, ...ADDITIONS_06142.ar, ...ADDITIONS_06143.ar, ...ADDITIONS_06144.ar, ...ADDITIONS_06147.ar, ...ADDITIONS_06148.ar, ...ADDITIONS_06149.ar, ...ADDITIONS_06152.ar, ...ADDITIONS_06153.ar, ...ADDITIONS_06154.ar, ...ADDITIONS_06156.ar, ...ADDITIONS_06157.ar, ...ADDITIONS_06160.ar, ...ADDITIONS_06161.ar, ...ADDITIONS_06164.ar, ...ADDITIONS_06169.ar, ...ADDITIONS_0700.ar, ...ADDITIONS_07170.ar, ...ADDITIONS_07180.ar, ...ADDITIONS_0720.ar, ...ADDITIONS_07240.ar, ...ADDITIONS_07250.ar },
+  fr: { ...ADDITIONS_06128.fr, ...ADDITIONS_06129.fr, ...ADDITIONS_06133.fr, ...ADDITIONS_06134.fr, ...ADDITIONS_06136.fr, ...ADDITIONS_06137.fr, ...ADDITIONS_06142.fr, ...ADDITIONS_06143.fr, ...ADDITIONS_06144.fr, ...ADDITIONS_06147.fr, ...ADDITIONS_06148.fr, ...ADDITIONS_06149.fr, ...ADDITIONS_06152.fr, ...ADDITIONS_06153.fr, ...ADDITIONS_06154.fr, ...ADDITIONS_06156.fr, ...ADDITIONS_06157.fr, ...ADDITIONS_06160.fr, ...ADDITIONS_06161.fr, ...ADDITIONS_06164.fr, ...ADDITIONS_06169.fr, ...ADDITIONS_0700.fr, ...ADDITIONS_07170.fr, ...ADDITIONS_07180.fr, ...ADDITIONS_0720.fr, ...ADDITIONS_07240.fr, ...ADDITIONS_07250.fr },
+  en: { ...ADDITIONS_06128.en, ...ADDITIONS_06129.en, ...ADDITIONS_06133.en, ...ADDITIONS_06134.en, ...ADDITIONS_06136.en, ...ADDITIONS_06137.en, ...ADDITIONS_06142.en, ...ADDITIONS_06143.en, ...ADDITIONS_06144.en, ...ADDITIONS_06147.en, ...ADDITIONS_06148.en, ...ADDITIONS_06149.en, ...ADDITIONS_06152.en, ...ADDITIONS_06153.en, ...ADDITIONS_06154.en, ...ADDITIONS_06156.en, ...ADDITIONS_06157.en, ...ADDITIONS_06160.en, ...ADDITIONS_06161.en, ...ADDITIONS_06164.en, ...ADDITIONS_06169.en, ...ADDITIONS_0700.en, ...ADDITIONS_07170.en, ...ADDITIONS_07180.en, ...ADDITIONS_0720.en, ...ADDITIONS_07240.en, ...ADDITIONS_07250.en },
 };
 
 export type TranslationKeys = ArTranslationKeys
@@ -108,6 +116,31 @@ export type TranslationKeys = ArTranslationKeys
   | 'chatLimitDaily' | 'chatLimitRetention' | 'chatRetentionLocal' | 'chatQuotaUsedToday'
   | 'adminSubAgencyChat' | 'adminSubAgencyChatHint' | 'adminSubAgencyChatShort'
   | 'downloadEngineBusyTitle' | 'downloadEngineBusyDesc'
+  // 0.7.24 — logs-manager cleanup + Google Drive backup target
+  | 'logsManagerTabDevices' | 'logsManagerTabQueue' | 'logsManagerTabBootStalls'
+  | 'logsCleanupTitle' | 'logsCleanupDesc' | 'logsCleanupRetentionBtn'
+  | 'logsCleanupWipeAllBtn' | 'logsCleanupOlderThan' | 'logsCleanupDaysUnit'
+  | 'logsCleanupPreviewTitle' | 'logsCleanupScopeVault' | 'logsCleanupScopeAnalysis'
+  | 'logsCleanupScopeDaily' | 'logsCleanupScopeTransactions' | 'logsCleanupScopeDevices'
+  | 'logsCleanupScopeQueue' | 'logsCleanupScopeDeployLogs' | 'logsCleanupScopeAudit'
+  | 'logsCleanupScopeJournal' | 'logsCleanupFilesUnit' | 'logsCleanupRowsUnit'
+  | 'logsCleanupPreviewOlder' | 'logsCleanupPreviewAll' | 'logsCleanupProtected'
+  | 'logsCleanupPasswordLabel' | 'logsCleanupPasswordHint' | 'logsCleanupRunRetention'
+  | 'logsCleanupRunAll' | 'logsCleanupAllWarning' | 'logsCleanupTypeToConfirm'
+  | 'logsCleanupDone' | 'logsCleanupDoneDetail' | 'logsCleanupJournalOk'
+  | 'logsCleanupJournalFail' | 'logsCleanupFailed' | 'logsCleanupInvalidPassword'
+  | 'logsCleanupConfirmTitle'
+  | 'backupTargetGdrive' | 'backupGdriveClientId' | 'backupGdriveClientSecret'
+  | 'backupGdriveRefreshToken' | 'backupGdriveRootFolder' | 'backupGdriveNote'
+  | 'backupGdriveStructure' | 'backupGdriveKeepDb' | 'backupGdriveRetentionDays'
+  | 'backupGdriveKeepMedia' | 'backupGdrivePushMedia' | 'backupGdrivePushLogs'
+  | 'backupGdrivePushConfigs' | 'backupGdriveBrowse' | 'backupGdriveImport'
+  | 'backupGdriveCleanOld' | 'backupGdriveBrowseTitle' | 'backupGdriveQuotaUsed'
+  | 'backupGdriveColSnapshot' | 'backupGdriveColStatus' | 'backupGdriveColSize'
+  | 'backupGdriveColCreated' | 'backupGdriveStatusComplete' | 'backupGdriveStatusDbOnly'
+  | 'backupGdriveStatusPartial' | 'backupGdriveStatusUnknown' | 'backupGdriveEmpty'
+  | 'backupGdriveImportStarted' | 'backupGdriveImportNote' | 'backupGdriveCleanStarted'
+  | 'backupGdriveCleanNote' | 'backupGdrivePushNowLabel' | 'backupGdriveLoadFailed'
   // 0.6.129 — first-session welcome dialog + account preferences
   | 'onboardingChannelTitle' | 'onboardingChannelDesc'
   | 'notifChannelAppOnly' | 'notifChannelAppOnlyDesc'
@@ -460,7 +493,13 @@ export type TranslationKeys = ArTranslationKeys
   | 'operatorHostingProvider' | 'operatorHostingCountry'
   | 'operatorAnpdpRef' | 'operatorCommunicationProviders'
   // 0.7.03 — shared-source legal identity (Billing ↔ Legal Affairs) + NIS
-  | 'operatorNis' | 'billingLegalSharedSource';
+  | 'operatorNis' | 'billingLegalSharedSource'
+  // 0.7.25 — Performance Monitoring Engine: console (perfMon.*), admin
+  // home-page stats card (homeStats.*) and the Logs Manager "Monitoring" tab
+  // (logsManagerTabMonitoring + monitoringTab*). Shipped via
+  // 07250-additions.ts in the ar|fr|en pipe format — union-registered as a
+  // keyof so every key in that file is accepted by the strict t() lookup.
+  | keyof typeof ADDITIONS_07250.ar;
 
 export type Language = 'ar' | 'fr' | 'en';
 

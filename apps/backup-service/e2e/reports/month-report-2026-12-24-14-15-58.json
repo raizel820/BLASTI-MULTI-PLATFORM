@@ -1,0 +1,20 @@
+{
+  "scenario": "production-month",
+  "virtualDays": 30,
+  "backupsByStatus": {
+    "succeeded": 817
+  },
+  "pushesSucceeded": 817,
+  "pushesFailedPermanently": 0,
+  "gcBlobsDeleted": 348,
+  "restorableSampleSize": 2,
+  "restorableSamplesOk": 2,
+  "dbDrills": 2,
+  "maxRpoSecondsDb": 0,
+  "maxRtoSeconds": 0.101,
+  "stuckJobsReaped": 0,
+  "quotaWarnings": 0,
+  "corruptionDetected": true,
+  "finalInvariantOk": true,
+  "notes": []
+}

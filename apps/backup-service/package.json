@@ -1,0 +1,18 @@
+{
+  "name": "@blasti/backup-service",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "BLASTI Vault - standalone backup & disaster recovery system for the VPS (independent of the BLASTI API). Scope: server-side data only (PostgreSQL, media files, logs, app artifacts, configs). Client devices (desktop SQLite, mobile) are OUT of scope by design.",
+  "scripts": {
+    "start": "bun src/index.ts",
+    "cli": "bun src/cli/main.ts",
+    "test": "bun test tests/",
+    "e2e": "bun e2e/run-month.ts",
+    "e2e:scenarios": "bun e2e/run-scenarios.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "bun": ">=1.3.0"
+  }
+}

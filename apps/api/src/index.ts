@@ -26,6 +26,17 @@ import { verifySessionToken, SessionToken } from './lib/auth'
 // Task 55-b — data-consumption recorder (contract agent-ctx/55-data-consumption-contract.md §2.2)
 import { recordDataUsage, classifyTrafficType, normalizeNetworkType, resolveAgencyIdFallback } from './lib/data-usage'
 import { startServerMetricsCollector, recordComponentRequest } from './lib/server-metrics'
+// 0.7.25 — SUPER_ADMIN performance monitoring engine (RED/USE metrics,
+// traces/logs/metrics observability, connection stability, E2E event latency)
+import { startPerfMonitor, recordRequest } from './lib/perf-monitor'
+import { stampRealtimeEvent, ackEvent, startEventLatencyEngine } from './lib/event-latency'
+import {
+  classifySocketKind,
+  noteConnect,
+  noteDisconnect,
+  updateSocketKind,
+  loadMaintenanceState,
+} from './lib/connection-monitor'
 import { decodeJwt } from 'jose'
 import { appendDeviceEvent } from './lib/device-event-log'
 import {
@@ -118,6 +129,7 @@ import { adminDbRoutes } from './routes/admin-db'
 import { adminStorageRoutes } from './routes/admin-storage'
 // Backup Manager — SUPER_ADMIN snapshots / auto-backups / external targets
 import { adminBackupRoutes } from './routes/admin-backups'
+import { adminMonitoringRoutes } from './routes/admin-monitoring'
 // System Reset — SUPER_ADMIN full/selective data reset (Backup Manager "Reset" card)
 import { adminResetRoutes } from './routes/admin-reset'
 // logs-1 — per-UID account log vault (ingestion from every app + admin browsing)
@@ -887,6 +899,23 @@ app.get('/stats', (c) => {
 
 // ─── API Routes ────────────────────────────────────────────────────────────
 
+// 0.7.25 — performance monitoring middleware: every /api request feeds the
+// RED metrics (count, duration, percentiles, errors). Mounted FIRST so the
+// measurement wraps all routes below it; /api/health stays out (probe noise).
+// A monitoring bug must never break a request — recordRequest never throws.
+app.use('/api/*', async (c, next) => {
+  const start = performance.now()
+  await next()
+  try {
+    const path = new URL(c.req.url).pathname
+    if (path !== '/api/health') {
+      recordRequest(path, c.req.method, c.res.status, performance.now() - start)
+    }
+  } catch {
+    /* monitoring never breaks the request */
+  }
+})
+
 app.route('/api/auth', authRoutes)
 app.route('/api/account-deletion', accountDeletionRoutes)
 app.route('/api/pdp-mode', pdpModeRoutes)
@@ -896,6 +925,7 @@ app.route('/api/admin/providers', adminProviderRoutes)
 app.route('/api/admin/db', adminDbRoutes)
 app.route('/api/admin/storage', adminStorageRoutes)
 app.route('/api/admin/backups', adminBackupRoutes)
+app.route('/api/admin/monitoring', adminMonitoringRoutes)
 // System Reset — POST /api/admin/reset (full or per-section, SUPER_ADMIN only)
 app.route('/api/admin/reset', adminResetRoutes)
 // logs-1 — account log vault: POST /api/logs (ingest), GET /api/logs[/uid[/file]] (admin browse)
@@ -1123,6 +1153,13 @@ function broadcastEvent(event: Record<string, unknown>): number {
   const type = event.type as string
   const timestamp = Date.now()
   totalEventsEmitted++
+
+  // 0.7.25 — E2E event-latency stamping: latency-sensitive kinds
+  // (queue:called / notification:your-turn / reservation:created …) carry an
+  // _e2e stamp so the receiving client can ack delivery and the monitoring
+  // engine can measure the full server→phone/desktop chain. Mutates
+  // event.data in place BEFORE the per-room serialization below.
+  stampRealtimeEvent(event)
 
   if (!type || !io) return 0
 
@@ -1587,6 +1624,12 @@ const agencyHeartbeats = new Map<string, AgencyHeartbeat>()
 io.on('connection', async (socket) => {
   totalConnections++
 
+  // 0.7.25 — connection stability monitor: provisional 'anon' at connect;
+  // authenticateSocket (below), the 'auth' upgrade and join:device refine
+  // the kind via updateSocketKind. Disconnects during a declared maintenance
+  // window (planned outage) are recorded as EXPECTED.
+  noteConnect(socket.id, classifySocketKind({ isDevice: false, authRole: null, hasAgencyRoom: false }))
+
   // ─── 0.7.17 — CHAT conversation rooms (registered FIRST) ────────────────
   // The connection handler awaits DB work (authenticateSocket + alert
   // cancellation) before the LATER handlers get registered — a client that
@@ -1595,6 +1638,15 @@ io.on('connection', async (socket) => {
   // therefore registered before any await, read LIVE auth state, and
   // join:conversation waits briefly for the handshake auth to resolve.
   ;(socket as any)._authReady = authenticateSocket(socket)
+    .then((user) => {
+      // 0.7.25 — refine the provisional connection kind once the handshake
+      // auth resolves (original connectedAt is preserved by the monitor)
+      if (user) {
+        updateSocketKind(socket.id, classifySocketKind({ isDevice: false, authRole: user.role, hasAgencyRoom: false }))
+      }
+      return user
+    })
+    .catch(() => null)
   // ─── 0.7.17 — CHAT conversation rooms ────────────────────────────
   // Membership is verified against the DB on every join (like join:agency);
   // the room name is namespaced conversation:<id> so no other room handler
@@ -1807,6 +1859,8 @@ io.on('connection', async (socket) => {
       const session = await verifySessionToken(token)
       ;(socket as any)._authUser = session
       ;(socket as any)._isAuthenticated = true
+      // 0.7.25 — auth upgrade refines the connection-monitor kind mid-session
+      updateSocketKind(socket.id, classifySocketKind({ isDevice: false, authRole: session.role, hasAgencyRoom: false }))
       ack?.({ ok: true })
       console.log(`[AUTH] Socket ${socket.id} authenticated via 'auth' upgrade (user: ${session.username}, role: ${session.role})`)
     } catch {
@@ -2098,6 +2152,14 @@ io.on('connection', async (socket) => {
     }
   })
 
+  socket.on('e2e:ack', (payload: unknown) => {
+    // 0.7.25 — delivery confirmation for the E2E event-latency engine. The
+    // client emits this the moment it RECEIVED AND PROCESSED a stamped event
+    // (payload._e2e = { id, kind, sentAt }); single clock = the server's.
+    const id = payload && typeof payload === 'object' ? String((payload as { id?: unknown }).id ?? '') : ''
+    if (id) ackEvent(id)
+  })
+
   socket.on('join:admin', () => {
     // Phase 1b: Only authenticated admins can join admin room
     if (isAuthenticated && authUser && authUser.role === 'SUPER_ADMIN') {
@@ -2122,6 +2184,11 @@ io.on('connection', async (socket) => {
 
   socket.on('disconnect', async (reason) => {
     console.log(`⚡ Disconnected: ${socket.id} (${reason}) (remaining: ${io.engine.clientsCount})`)
+    // 0.7.25 — connection monitor: classify this disconnect. Reasons in the
+    // expected set (client/server namespace disconnect) and disconnects inside
+    // a declared maintenance window are EXPECTED; everything else (transport
+    // close, ping timeout, transport error) is an unexpected drop.
+    noteDisconnect(socket.id, String(reason ?? 'unknown'))
 
     // Mark user as offline when they disconnect
     const disconnectUser = (socket as any)._authUser as SessionToken | null
@@ -2257,6 +2324,14 @@ httpServer.listen(PORT, HOST, async () => {
   // Server analyzer collector: 60s VPS resource samples + per-component
   // counters + boot outage records (SUPER ADMIN analytics → Server section).
   startServerMetricsCollector()
+  // 0.7.25 — performance monitoring engine: minute-flush perf samples
+  // (requests/percentiles/RPS/errors/saturation) + the E2E ack timeout sweep
+  // + the maintenance-window state (planned-outage exemption for the
+  // disconnect monitor). Order: maintenance state first, engines after.
+  void loadMaintenanceState()
+  startPerfMonitor()
+  startEventLatencyEngine()
+  console.log('   📊 Performance monitoring engine started (metrics + traces + e2e latency)')
   // 0.6.148 — runtime watchdog: event-loop lag probes, in-flight/stuck request
   // dumps, memory + leak-trend sampling, DB latency probe, 60s heartbeat line.
   // This is the evidence trail for the recurring "stuck on the loading screen

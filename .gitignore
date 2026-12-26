@@ -188,3 +188,19 @@ apps/mobile/android/local.properties
 apps/mobile/android/.idea/
 keeper.log
 pg-boot.log
+
+# vault runtime data + keys (MUST never be committed - keys are never backed up, spec 10.5)
+vault-data/
+.vault-keys/
+# k6 load-test binary (65MB, downloaded at provision time; falls back to $PATH)
+apps/api/bin/
+# vault/e2e scratch
+apps/backup-service/tmp/
+
+# embedded PG scratch (e2e/month boot) — never commit database dirs
+scripts/data/
+scripts/data.broken-*/
+scripts/postgres.log
+# e2e restore-target residue (scenario runs against the real repo root)
+.vault-restored/
+*.pre-restore

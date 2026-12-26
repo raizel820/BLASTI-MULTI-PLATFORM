@@ -32,11 +32,13 @@ import {
   Copy,
   CreditCard,
   Download,
+  Eraser,
   FileJson,
   FlaskConical,
   Hourglass,
   ListOrdered,
   Loader2,
+  LockKeyhole,
   RefreshCw,
   ScrollText,
   Search,
@@ -46,6 +48,7 @@ import {
   MonitorSmartphone,
   X,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import { apiFetch } from '@/lib/api-fetch';
 import { useLanguage } from '@/hooks/use-language';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -72,8 +75,13 @@ import { AdminDeviceLogsSection } from '@/components/admin/admin-device-logs-sec
 import { AdminQueueLogsSection } from '@/components/admin/admin-queue-logs-section';
 // 0.6.151 — BOOT-STALL STREAM (the stuck-loading ingest, finally readable).
 import { AdminBootStallsSection } from '@/components/admin/admin-boot-stalls-section';
+// 0.7.25 — durable monitoring stream (maintenance windows, unexpected
+// disconnects, k6 lifecycle + cleanup verdicts, backup/restore/push outcomes)
+import { AdminMonitoringLogsSection } from '@/components/admin/admin-monitoring-logs-section';
 import { AdminLogsExportDialog, type LogsExportScope } from '@/components/admin/admin-logs-export-dialog';
 import { LOG_TRIGGERS } from '@/lib/remote-logger';
+import { Label } from '@/components/ui/label';
+import { type TranslationKeys } from '@/i18n';
 
 // ─── Types (mirror apps/api/src/lib/logs-analyzer.ts payloads) ───────────────
 
@@ -133,6 +141,31 @@ interface ReportPayload {
   filters: Record<string, string | undefined>;
   summary: AnalysisSummary;
   bugs: ErrorRec[];
+}
+
+// 0.7.24 — cleanup preview (GET /api/logs/cleanup/preview) + result
+interface CleanupScopeStats { files: number; bytes: number; oldestAt: string | null }
+interface CleanupPreviewData {
+  olderThanDays: number;
+  scopes: {
+    vault: { all: CleanupScopeStats; older: CleanupScopeStats };
+    streams: Record<string, CleanupScopeStats>;
+    deployLogs: CleanupScopeStats;
+  };
+  auditDb: { total: number; older: number; oldestAt: string | null };
+  journalAvailable: boolean;
+}
+interface CleanupResultData {
+  mode: 'older' | 'all';
+  olderThanDays: number | null;
+  vaultFiles: number;
+  vaultBytes: number;
+  streamFiles: number;
+  streamBytes: number;
+  deployLogFiles: number;
+  deployLogBytes: number;
+  auditRowsDeleted: number;
+  journal: { ok: boolean; detail: string } | null;
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -299,6 +332,16 @@ const EMPTY_FILTERS: Filters = { q: '', uid: '', platform: '', role: '', appVers
 
 export function AdminLogsManager() {
   const { t } = useLanguage();
+  // parametrized t() — several 0.7.24 cleanup strings embed {days}/{files}/…
+  const tr = (k: TranslationKeys, params?: Record<string, string | number>) => {
+    let s: string = t(k) as string;
+    if (params) {
+      for (const [key, val] of Object.entries(params)) {
+        s = s.replaceAll(`{${key}}`, String(val));
+      }
+    }
+    return s;
+  };
 
   const [tab, setTab] = useState('overview');
   const [summary, setSummary] = useState<AnalysisSummary | null>(null);
@@ -326,10 +369,97 @@ export function AdminLogsManager() {
   const [exportScope, setExportScope] = useState<LogsExportScope | null>(null);
   const [exportDefaults, setExportDefaults] = useState<Partial<Record<string, string | string[]>>>({});
 
+  // ── 0.7.24 — LOGS CLEANUP (retention + launch-day full wipe) ──
+  const [cleanupOpen, setCleanupOpen] = useState(false);
+  const [cleanupMode, setCleanupMode] = useState<'retention' | 'all'>('retention');
+  const [cleanupDays, setCleanupDays] = useState(30);
+  const [cleanupPreview, setCleanupPreview] = useState<CleanupPreviewData | null>(null);
+  const [cleanupPreviewLoading, setCleanupPreviewLoading] = useState(false);
+  const [cleanupPassword, setCleanupPassword] = useState('');
+  const [cleanupConfirmText, setCleanupConfirmText] = useState('');
+  const [cleanupBusy, setCleanupBusy] = useState(false);
+  const [cleanupResult, setCleanupResult] = useState<CleanupResultData | null>(null);
+
   const openExport = (scope: LogsExportScope, defaults: Partial<Record<string, string | string[]>> = {}) => {
     setExportDefaults(defaults);
     setExportScope(scope);
   };
+
+  // ── 0.7.24 — cleanup handlers ────────────────────────────────────────────
+
+  const fetchCleanupPreview = useCallback(async (days: number) => {
+    setCleanupPreviewLoading(true);
+    try {
+      const res = await apiFetch(`/api/logs/cleanup/preview?olderThanDays=${encodeURIComponent(String(days))}`);
+      const body = await res.json().catch(() => null);
+      if (res.ok && body?.data) setCleanupPreview(body.data as CleanupPreviewData);
+      else setCleanupPreview(null);
+    } catch {
+      setCleanupPreview(null);
+    } finally {
+      setCleanupPreviewLoading(false);
+    }
+  }, []);
+
+  const openCleanupDialog = (mode: 'retention' | 'all') => {
+    setCleanupMode(mode);
+    setCleanupPassword('');
+    setCleanupConfirmText('');
+    setCleanupResult(null);
+    setCleanupOpen(true);
+    void fetchCleanupPreview(cleanupDays);
+  };
+
+  const runCleanup = async () => {
+    if (cleanupMode === 'all' && cleanupConfirmText !== 'WIPE-LOGS') return;
+    if (!cleanupPassword) {
+      toast.error(tr('logsCleanupPasswordLabel'));
+      return;
+    }
+    setCleanupBusy(true);
+    try {
+      const res = await apiFetch('/api/logs/cleanup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: cleanupMode === 'all' ? 'all' : 'older',
+          olderThanDays: cleanupMode === 'older' ? cleanupDays : undefined,
+          password: cleanupPassword,
+          confirm: cleanupMode === 'all' ? 'WIPE-LOGS' : undefined,
+        }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok || body?.success === false) {
+        const msg = String(body?.error || '');
+        toast.error(/password/i.test(msg) ? tr('logsCleanupInvalidPassword') : `${tr('logsCleanupFailed')}${msg ? ` — ${msg}` : ''}`);
+        return;
+      }
+      const data = body?.data as CleanupResultData | undefined;
+      const files = data ? data.vaultFiles + data.streamFiles + data.deployLogFiles : 0;
+      const bytes = data ? data.vaultBytes + data.streamBytes + data.deployLogBytes : 0;
+      toast.success(
+        tr('logsCleanupDoneDetail', {
+          files,
+          bytes: humanSize(bytes),
+          rows: data?.auditRowsDeleted ?? 0,
+          journal: data?.journal?.ok ? tr('logsCleanupJournalOk') : '',
+        }),
+        { description: tr('logsCleanupDone') },
+      );
+      setCleanupResult(data ?? null);
+      setCleanupPassword('');
+      setCleanupConfirmText('');
+      // every visible count just changed — refresh the console
+      void fetchSummary();
+      void fetchErrors();
+      if (tab === 'daily') void fetchDaily();
+    } catch {
+      toast.error(tr('logsCleanupFailed'));
+    } finally {
+      setCleanupBusy(false);
+    }
+  };
+
 
   const filtersRef = useRef(filters);
   useEffect(() => {
@@ -526,10 +656,13 @@ export function AdminLogsManager() {
           {/* 0.6.81 — REAL-TIME TRANSACTION STREAM (subscriptions/SMS/hardware funnel) */}
           <TabsTrigger value="transactions" className="gap-1"><CreditCard className="h-3.5 w-3.5" /><span className="hidden sm:inline">{t('logsManagerTabTransactions')}</span></TabsTrigger>
           {/* 0.6.91 — DEVICE EVENT STREAM (scanning / pairing / connections / kiosk mode) */}
-          <TabsTrigger value="devices" className="gap-1"><MonitorSmartphone className="h-3.5 w-3.5" /><span className="hidden sm:inline">Devices</span></TabsTrigger>
-          <TabsTrigger value="queue" className="gap-1"><ListOrdered className="h-3.5 w-3.5" /><span className="hidden sm:inline">Queue</span></TabsTrigger>
+          <TabsTrigger value="devices" className="gap-1"><MonitorSmartphone className="h-3.5 w-3.5" /><span className="hidden sm:inline">{t('logsManagerTabDevices')}</span></TabsTrigger>
+          <TabsTrigger value="queue" className="gap-1"><ListOrdered className="h-3.5 w-3.5" /><span className="hidden sm:inline">{t('logsManagerTabQueue')}</span></TabsTrigger>
           {/* 0.6.151 — BOOT-STALL STREAM (stuck-loading reports + verdict split) */}
-          <TabsTrigger value="boot-stalls" className="gap-1"><Hourglass className="h-3.5 w-3.5" /><span className="hidden sm:inline">Boot Stalls</span></TabsTrigger>
+          <TabsTrigger value="boot-stalls" className="gap-1"><Hourglass className="h-3.5 w-3.5" /><span className="hidden sm:inline">{t('logsManagerTabBootStalls')}</span></TabsTrigger>
+          {/* 0.7.25 — MONITORING STREAM (maintenance windows, unexpected
+              disconnects, k6 lifecycle + cleanup verdicts, backup outcomes) */}
+          <TabsTrigger value="monitoring" className="gap-1"><Activity className="h-3.5 w-3.5" /><span className="hidden sm:inline">{t('logsManagerTabMonitoring')}</span></TabsTrigger>
           <TabsTrigger value="raw" className="gap-1"><ScrollText className="h-3.5 w-3.5" /><span className="hidden sm:inline">{t('logsManagerTabRaw')}</span></TabsTrigger>
         </TabsList>
 
@@ -537,7 +670,24 @@ export function AdminLogsManager() {
         <TabsContent value="overview" className="space-y-4">
           {/* 0.6.66 — the ADVANCED EXPORT button (bordered, prominent): log
               types multi-select + analyze type + every filter in one dialog. */}
-          <div className="flex justify-end">
+          <div className="flex flex-wrap justify-end gap-2">
+            {/* 0.7.24 — LOGS CLEANUP: retention sweep + launch-day full wipe */}
+            <Button
+              variant="outline"
+              className="border-2 border-amber-400 dark:border-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 text-amber-700 dark:text-amber-300"
+              onClick={() => openCleanupDialog('retention')}
+            >
+              <Eraser className="h-4 w-4 me-1.5" />
+              {t('logsCleanupRetentionBtn')}
+            </Button>
+            <Button
+              variant="outline"
+              className="border-2 border-red-400 dark:border-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 text-red-700 dark:text-red-300"
+              onClick={() => openCleanupDialog('all')}
+            >
+              <AlertTriangle className="h-4 w-4 me-1.5" />
+              {t('logsCleanupWipeAllBtn')}
+            </Button>
             <Button
               variant="outline"
               className="border-2 border-violet-400 dark:border-violet-600 hover:bg-violet-50 dark:hover:bg-violet-950/40 text-violet-700 dark:text-violet-300"
@@ -872,6 +1022,11 @@ export function AdminLogsManager() {
           <AdminServerLogsSection />
         </TabsContent>
 
+        {/* ── Monitoring stream (0.7.25) ───────────────────────────── */}
+        <TabsContent value="monitoring" className="space-y-4">
+          <AdminMonitoringLogsSection />
+        </TabsContent>
+
         {/* ── Translation agent action trail (0.6.62) ─────────────────── */}
         <TabsContent value="agent" className="space-y-4">
           <AdminAgentLogsSection />
@@ -1027,6 +1182,208 @@ export function AdminLogsManager() {
         triggerOptions={[...ERROR_TRIGGERS, ...Object.keys(summary?.byTrigger ?? {})]}
         defaults={exportDefaults}
       />
+
+      {/* ── 0.7.24 — LOGS CLEANUP dialog (retention + full wipe) ────────── */}
+      <Dialog open={cleanupOpen} onOpenChange={(open) => { if (!open) { setCleanupOpen(false); setCleanupPassword(''); setCleanupConfirmText(''); } }}>
+        <DialogContent className="sm:max-w-2xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base font-semibold">
+              <Eraser className="h-5 w-5 text-amber-600" />
+              {t('logsCleanupTitle')}
+            </DialogTitle>
+            <DialogDescription className="text-sm leading-relaxed">{t('logsCleanupDesc')}</DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            {/* mode switch */}
+            <div className="grid grid-cols-2 gap-2 rounded-xl border bg-muted/30 p-1.5">
+              <button
+                type="button"
+                onClick={() => { setCleanupMode('retention'); void fetchCleanupPreview(cleanupDays); }}
+                className={`h-9 rounded-lg text-sm font-semibold transition-all ${cleanupMode === 'retention' ? 'bg-amber-600 text-white shadow-sm' : 'text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/40'}`}
+              >
+                {t('logsCleanupRetentionBtn')}
+              </button>
+              <button
+                type="button"
+                onClick={() => { setCleanupMode('all'); }}
+                className={`h-9 rounded-lg text-sm font-semibold transition-all ${cleanupMode === 'all' ? 'bg-red-600 text-white shadow-sm' : 'text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/40'}`}
+              >
+                {t('logsCleanupWipeAllBtn')}
+              </button>
+            </div>
+
+            {/* retention: days picker */}
+            {cleanupMode === 'retention' && (
+              <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 items-end">
+                <div className="space-y-1.5">
+                  <Label>{t('logsCleanupOlderThan')}</Label>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      type="number"
+                      min={1}
+                      max={3650}
+                      value={cleanupDays}
+                      onChange={(e) => {
+                        const v = Math.max(1, Math.min(3650, Number(e.target.value) || 1));
+                        setCleanupDays(v);
+                        void fetchCleanupPreview(v);
+                      }}
+                      className="w-28"
+                    />
+                    <span className="text-sm text-muted-foreground">{t('logsCleanupDaysUnit')}</span>
+                  </div>
+                </div>
+                <Select
+                  value={String(cleanupDays)}
+                  onValueChange={(v) => { setCleanupDays(Number(v)); void fetchCleanupPreview(Number(v)); }}
+                >
+                  <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="7">7 {t('logsCleanupDaysUnit')}</SelectItem>
+                    <SelectItem value="14">14 {t('logsCleanupDaysUnit')}</SelectItem>
+                    <SelectItem value="30">30 {t('logsCleanupDaysUnit')}</SelectItem>
+                    <SelectItem value="60">60 {t('logsCleanupDaysUnit')}</SelectItem>
+                    <SelectItem value="90">90 {t('logsCleanupDaysUnit')}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
+            {/* preview table */}
+            <div className="rounded-lg border overflow-hidden">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{t('logsCleanupPreviewTitle')}</TableHead>
+                    <TableHead className="text-end">
+                      {cleanupMode === 'retention'
+                        ? tr('logsCleanupPreviewOlder', { days: cleanupDays })
+                        : t('logsCleanupPreviewAll')}
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {cleanupPreviewLoading || !cleanupPreview ? (
+                    <TableRow><TableCell colSpan={2} className="py-6 text-center"><Loader2 className="h-4 w-4 animate-spin mx-auto" /></TableCell></TableRow>
+                  ) : (
+                    <>
+                      {(
+                        [
+                          ['logsCleanupScopeVault', cleanupMode === 'retention' ? cleanupPreview.scopes.vault.older : cleanupPreview.scopes.vault.all],
+                          ['logsCleanupScopeAnalysis', cleanupPreview.scopes.streams['_analysis'] ?? { files: 0, bytes: 0, oldestAt: null }],
+                          ['logsCleanupScopeDaily', cleanupPreview.scopes.streams['_daily'] ?? { files: 0, bytes: 0, oldestAt: null }],
+                          ['logsCleanupScopeTransactions', cleanupPreview.scopes.streams['_transactions'] ?? { files: 0, bytes: 0, oldestAt: null }],
+                          ['logsCleanupScopeDevices', cleanupPreview.scopes.streams['_devices'] ?? { files: 0, bytes: 0, oldestAt: null }],
+                          ['logsCleanupScopeQueue', cleanupPreview.scopes.streams['_queue'] ?? { files: 0, bytes: 0, oldestAt: null }],
+                          ['logsCleanupScopeDeployLogs', cleanupPreview.scopes.deployLogs],
+                        ] as Array<[TranslationKeys, CleanupScopeStats]>
+                      ).map(([labelKey, st]) => (
+                        <TableRow key={labelKey}>
+                          <TableCell className="text-sm">{t(labelKey)}</TableCell>
+                          <TableCell className="text-end text-sm whitespace-nowrap" dir="ltr">
+                            {st.files > 0 ? `${st.files} ${t('logsCleanupFilesUnit')} · ${humanSize(st.bytes)}` : '—'}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                      <TableRow>
+                        <TableCell className="text-sm">{t('logsCleanupScopeAudit')}</TableCell>
+                        <TableCell className="text-end text-sm whitespace-nowrap" dir="ltr">
+                          {cleanupMode === 'retention'
+                            ? `${cleanupPreview.auditDb.older} ${t('logsCleanupRowsUnit')}`
+                            : `${cleanupPreview.auditDb.total} ${t('logsCleanupRowsUnit')}`}
+                        </TableCell>
+                      </TableRow>
+                      {cleanupPreview.journalAvailable && (
+                        <TableRow>
+                          <TableCell className="text-sm">{t('logsCleanupScopeJournal')}</TableCell>
+                          <TableCell className="text-end text-sm" dir="ltr">{cleanupMode === 'retention' ? `≤ ${cleanupDays}d` : 'ALL'}</TableCell>
+                        </TableRow>
+                      )}
+                    </>
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+
+            <p className="text-xs text-muted-foreground flex items-start gap-1.5">
+              <LockKeyhole className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+              {t('logsCleanupProtected')}
+            </p>
+
+            {/* full-wipe warning */}
+            {cleanupMode === 'all' && (
+              <div className="rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-4 py-3 space-y-2">
+                <p className="text-sm font-medium text-red-700 dark:text-red-300 flex items-start gap-2">
+                  <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
+                  {t('logsCleanupAllWarning')}
+                </p>
+              </div>
+            )}
+
+            {/* password */}
+            <div className="space-y-1.5">
+              <Label htmlFor="logs-cleanup-password">{t('logsCleanupPasswordLabel')}</Label>
+              <Input
+                id="logs-cleanup-password"
+                type="password"
+                value={cleanupPassword}
+                onChange={(e) => setCleanupPassword(e.target.value)}
+                autoComplete="current-password"
+                dir="ltr"
+              />
+              <p className="text-[11px] text-muted-foreground">{t('logsCleanupPasswordHint')}</p>
+            </div>
+
+            {/* full-wipe typed confirm */}
+            {cleanupMode === 'all' && (
+              <div className="space-y-2">
+                <p className="text-sm text-muted-foreground">{t('logsCleanupTypeToConfirm')}</p>
+                <Input
+                  value={cleanupConfirmText}
+                  onChange={(e) => setCleanupConfirmText(e.target.value)}
+                  placeholder="WIPE-LOGS"
+                  className="h-10 font-mono"
+                  dir="ltr"
+                />
+              </div>
+            )}
+
+            {/* result summary */}
+            {cleanupResult && (
+              <div className="rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 px-4 py-3 text-sm space-y-1">
+                <p className="font-medium text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
+                  <Check className="h-4 w-4" />
+                  {t('logsCleanupDone')}
+                </p>
+                <p className="text-xs text-emerald-700/80 dark:text-emerald-300/80" dir="ltr">
+                  {cleanupResult.vaultFiles + cleanupResult.streamFiles + cleanupResult.deployLogFiles} {t('logsCleanupFilesUnit')} ·
+                  {` ${humanSize(cleanupResult.vaultBytes + cleanupResult.streamBytes + cleanupResult.deployLogBytes)} `}·
+                  {` ${cleanupResult.auditRowsDeleted} ${t('logsCleanupRowsUnit')}`}
+                </p>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <Button variant="outline" onClick={() => { setCleanupOpen(false); setCleanupPassword(''); setCleanupConfirmText(''); }} disabled={cleanupBusy}>
+                {t('cancel' as TranslationKeys)}
+              </Button>
+              <Button
+                className={cleanupMode === 'all' ? 'bg-red-600 hover:bg-red-700 text-white' : 'bg-amber-600 hover:bg-amber-700 text-white'}
+                onClick={runCleanup}
+                disabled={
+                  cleanupBusy ||
+                  !cleanupPassword ||
+                  (cleanupMode === 'all' && cleanupConfirmText !== 'WIPE-LOGS')
+                }
+              >
+                {cleanupBusy ? <Loader2 className="h-4 w-4 animate-spin me-2" /> : <Eraser className="h-4 w-4 me-2" />}
+                {cleanupMode === 'all' ? t('logsCleanupRunAll') : t('logsCleanupRunRetention')}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

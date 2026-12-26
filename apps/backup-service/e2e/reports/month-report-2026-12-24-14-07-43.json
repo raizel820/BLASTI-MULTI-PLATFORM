@@ -1,0 +1,25 @@
+{
+  "scenario": "production-month",
+  "virtualDays": 30,
+  "backupsByStatus": {
+    "succeeded": 5293
+  },
+  "pushesSucceeded": 5280,
+  "pushesFailedPermanently": 0,
+  "gcBlobsDeleted": 348,
+  "restorableSampleSize": 2,
+  "restorableSamplesOk": 0,
+  "dbDrills": 2,
+  "maxRpoSecondsDb": 0,
+  "maxRtoSeconds": 120.025,
+  "stuckJobsReaped": 0,
+  "quotaWarnings": 0,
+  "corruptionDetected": false,
+  "finalInvariantOk": false,
+  "notes": [
+    "day10 restore did not heal",
+    "final db restore failed",
+    "final media restore incomplete",
+    "corrupted phone values still present"
+  ]
+}

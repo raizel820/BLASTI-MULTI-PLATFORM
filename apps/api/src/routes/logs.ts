@@ -1,14 +1,18 @@
 import { Hono } from 'hono'
 import type { Context } from 'hono'
-import { requireAuth, requireRole, authErrorResponse } from '../lib/auth'
+import { execFile } from 'child_process'
+import { promisify } from 'util'
+import { AuthError, requireAuth, requireRole, authErrorResponse } from '../lib/auth'
 import { db } from '@blasti/db'
+import { verifyPassword } from '../lib/password'
+import { STORAGE_ROOT } from '../lib/storage'
 import {
   enforceRateLimit,
   LOGS_INGEST_RATE_LIMIT,
   isRateLimitError,
   rateLimitErrorResponse,
 } from '../lib/rate-limit'
-import { normalizeTrigger } from '../lib/logs-analyzer'
+import { normalizeTrigger, resetAnalyzerState } from '../lib/logs-analyzer'
 import { collectServerSnapshot } from './server-logs'
 
 /**
@@ -88,6 +92,7 @@ import {
 } from '../lib/queue-event-log'
 
 const app = new Hono()
+const execFileAsync = promisify(execFile)
 
 // ─── Storage layout ──────────────────────────────────────────────────────────
 
@@ -1777,6 +1782,296 @@ app.get('/analysis', async (c) => {
   const result = queryErrors(analysisFiltersFromQuery(c))
   return c.json({ success: true, ...result, summary: analysisSummary() })
 })
+
+// ─── 0.7.24 — Logs Manager CLEANUP (SUPER_ADMIN + password re-auth) ──────────
+// The launch-day cleanup + rolling-retention engine:
+//   GET  /cleanup/preview?olderThanDays=30 — per-scope file/byte/row counts so
+//          the UI can show exactly what a cleanup would remove
+//   POST /cleanup                          — { mode: 'older'|'all',
+//          olderThanDays?, password } — deletes EVERYTHING the Logs Manager
+//          owns, without exception:
+//            · account vault folders (UID / anon-* / device-* / admin-* /
+//              user-* — every platform stream + legacy files + manual snaps)
+//            · _analysis (error index) + _daily (daily aggregates)
+//            · _transactions / _devices / _queue event streams
+//            · VPS deploy-log files under STORAGE_ROOT/logs
+//            · AuditLog DB rows (all — or older than the retention cutoff)
+//            · systemd journal (journalctl --vacuum-time, best-effort)
+//   Safety: requires the SUPER_ADMIN's PASSWORD (fresh re-auth, not just the
+//   session cookie) + an explicit mode; 'all' additionally requires
+//   confirm === 'WIPE-LOGS'. The cleanup itself is recorded in AuditLog AFTER
+//   the purge, so the record survives the wipe.
+
+const LOG_STREAM_DIRS = ['_analysis', '_daily', '_transactions', '_devices', '_queue'] as const
+const MAX_OLDER_THAN_DAYS = 3650
+
+interface ScopeStats { files: number; bytes: number; oldestAt: string | null }
+
+function dirStats(dir: string, cutoffMs: number | null): ScopeStats {
+  const out: ScopeStats = { files: 0, bytes: 0, oldestAt: null }
+  const walk = (p: string) => {
+    let entries: fs.Dirent[]
+    try { entries = fs.readdirSync(p, { withFileTypes: true }) } catch { return }
+    for (const e of entries) {
+      const full = path.join(p, e.name)
+      if (e.isDirectory()) { walk(full); continue }
+      if (!e.isFile()) continue
+      let st: fs.Stats
+      try { st = fs.statSync(full) } catch { continue }
+      if (cutoffMs !== null && st.mtimeMs > cutoffMs) continue
+      out.files++
+      out.bytes += st.size
+      const iso = st.mtime.toISOString()
+      if (!out.oldestAt || iso < out.oldestAt) out.oldestAt = iso
+    }
+  }
+  walk(dir)
+  return out
+}
+
+/** Delete files (recursively) older than cutoffMs — null deletes everything. */
+function purgeDir(dir: string, cutoffMs: number | null): { files: number; bytes: number } {
+  let files = 0
+  let bytes = 0
+  const walk = (p: string) => {
+    let entries: fs.Dirent[]
+    try { entries = fs.readdirSync(p, { withFileTypes: true }) } catch { return }
+    for (const e of entries) {
+      const full = path.join(p, e.name)
+      if (e.isDirectory()) { walk(full); continue }
+      if (!e.isFile()) continue
+      let st: fs.Stats
+      try { st = fs.statSync(full) } catch { continue }
+      if (cutoffMs !== null && st.mtimeMs > cutoffMs) continue
+      try {
+        bytes += st.size
+        fs.unlinkSync(full)
+        files++
+      } catch { /* raced */ }
+    }
+  }
+  walk(dir)
+  if (cutoffMs === null) {
+    // full wipe — the whole tree goes away (streams start fresh)
+    try { fs.rmSync(dir, { recursive: true, force: true }) } catch { /* raced */ }
+  } else {
+    // prune empty subdirectories left behind by the retention sweep
+    const prune = (p: string) => {
+      try {
+        for (const e of fs.readdirSync(p, { withFileTypes: true })) {
+          if (e.isDirectory()) prune(path.join(p, e.name))
+        }
+        if (fs.readdirSync(p).length === 0 && path.resolve(p) !== path.resolve(dir)) {
+          fs.rmdirSync(p)
+        } else if (fs.readdirSync(p).length === 0 && path.resolve(p) === path.resolve(dir)) {
+          // keep the root dir itself — streams recreate children lazily
+        }
+      } catch { /* raced */ }
+    }
+    prune(dir)
+  }
+  return { files, bytes }
+}
+
+async function vacuumJournal(days: number): Promise<{ ok: boolean; detail: string }> {
+  // 'all' → vacuum to 1 second (journal keeps its own active-file minimum);
+  // 'older' → vacuum to N days. Best-effort: needs root on most VPS setups.
+  const spec = days <= 0 ? '1s' : `${days}d`
+  try {
+    await execFileAsync('journalctl', ['--vacuum-time=' + spec], { timeout: 30_000 })
+    return { ok: true, detail: `journalctl --vacuum-time=${spec}` }
+  } catch (err) {
+    return { ok: false, detail: String((err as Error).message || err).slice(0, 200) }
+  }
+}
+
+app.get('/cleanup/preview', async (c) => {
+  try { await requireRole(c, 'SUPER_ADMIN') } catch (error) {
+    const err = authErrorResponse(error)
+    return c.json({ success: false, error: err.error }, err.status as any)
+  }
+  const daysRaw = Number(c.req.query('olderThanDays') ?? 30)
+  const olderThanDays = Number.isFinite(daysRaw) && daysRaw >= 1
+    ? Math.min(Math.floor(daysRaw), MAX_OLDER_THAN_DAYS)
+    : 30
+  const cutoffMs = Date.now() - olderThanDays * 24 * 60 * 60 * 1000
+  const root = logRoot()
+
+  const vaultAll = dirStats(root, null)
+  const vaultOlder = dirStats(root, cutoffMs)
+  const streams: Record<string, ScopeStats> = {}
+  for (const d of LOG_STREAM_DIRS) {
+    streams[d] = dirStats(path.join(root, d), null)
+  }
+  const deployLogs = dirStats(path.join(STORAGE_ROOT, 'logs'), null)
+
+  let auditTotal = 0
+  let auditOlder = 0
+  let auditOldest: string | null = null
+  try {
+    auditTotal = await db.auditLog.count()
+    auditOlder = await db.auditLog.count({ where: { createdAt: { lt: new Date(cutoffMs) } } })
+    const oldest = await db.auditLog.findFirst({ orderBy: { createdAt: 'asc' }, select: { createdAt: true } })
+    auditOldest = oldest?.createdAt?.toISOString() ?? null
+  } catch { /* DB unavailable — counts stay 0 */ }
+
+  let journalAvailable = false
+  try {
+    await execFileAsync('journalctl', ['--version'], { timeout: 5_000 })
+    journalAvailable = true
+  } catch { journalAvailable = false }
+
+  return c.json({
+    success: true,
+    data: {
+      olderThanDays,
+      scopes: {
+        vault: { all: vaultAll, older: vaultOlder },
+        streams,
+        deployLogs,
+      },
+      auditDb: { total: auditTotal, older: auditOlder, oldestAt: auditOldest },
+      journalAvailable,
+      protectedScopes: ['backups', 'uploads/media storage', 'application database', 'app versions'],
+    },
+  })
+})
+
+app.post('/cleanup', async (c) => {
+  const user = await requireRole(c, 'SUPER_ADMIN').catch(() => null)
+  if (!user) {
+    const err = authErrorResponse(new AuthError('Super-admin access required', 403))
+    return c.json({ success: false, error: err.error }, err.status as any)
+  }
+  const body = await c.req.json().catch(() => null) as {
+    mode?: string
+    olderThanDays?: number
+    password?: string
+    confirm?: string
+  } | null
+  if (!body || (body.mode !== 'older' && body.mode !== 'all')) {
+    return c.json({ success: false, error: 'mode must be "older" or "all"' }, 400)
+  }
+  // PASSWORD RE-AUTH — the session alone is not enough for a destructive purge.
+  if (typeof body.password !== 'string' || body.password.length === 0) {
+    return c.json({ success: false, error: 'Admin password is required' }, 401)
+  }
+  const acct = await db.user.findUnique({
+    where: { id: user.id },
+    select: { passwordHash: true },
+  })
+  if (!acct?.passwordHash) {
+    return c.json({ success: false, error: 'Admin account has no password set' }, 403)
+  }
+  const passwordOk = await verifyPassword(body.password, acct.passwordHash)
+  if (!passwordOk) {
+    return c.json({ success: false, error: 'Invalid admin password' }, 403)
+  }
+  if (body.mode === 'all' && body.confirm !== 'WIPE-LOGS') {
+    return c.json({ success: false, error: 'Full wipe requires confirm === "WIPE-LOGS"' }, 400)
+  }
+
+  const olderThanDays = body.mode === 'older'
+    ? Math.max(1, Math.min(Math.floor(Number(body.olderThanDays) || 30), MAX_OLDER_THAN_DAYS))
+    : 0
+  const cutoffMs = body.mode === 'older'
+    ? Date.now() - olderThanDays * 24 * 60 * 60 * 1000
+    : null
+  const root = logRoot()
+
+  const result = {
+    mode: body.mode as 'older' | 'all',
+    olderThanDays: body.mode === 'older' ? olderThanDays : null,
+    vaultFiles: 0,
+    vaultBytes: 0,
+    streamFiles: 0,
+    streamBytes: 0,
+    deployLogFiles: 0,
+    deployLogBytes: 0,
+    auditRowsDeleted: 0,
+    journal: null as { ok: boolean; detail: string } | null,
+    at: new Date().toISOString(),
+  }
+
+  // 1. account vault folders — every directory that is not an internal stream
+  try {
+    const entries = fs.readdirSync(root, { withFileTypes: true })
+    for (const e of entries) {
+      if (!e.isDirectory() || e.name.startsWith('_')) continue
+      const res = purgeDir(path.join(root, e.name), cutoffMs)
+      result.vaultFiles += res.files
+      result.vaultBytes += res.bytes
+    }
+    // legacy loose ndjson files in the root itself
+    const legacy = purgeRootLooseFiles(root, cutoffMs)
+    result.vaultFiles += legacy.files
+    result.vaultBytes += legacy.bytes
+  } catch { /* root missing — nothing to purge */ }
+
+  // 2. internal streams (_analysis / _daily / _transactions / _devices / _queue)
+  for (const d of LOG_STREAM_DIRS) {
+    const res = purgeDir(path.join(root, d), cutoffMs)
+    result.streamFiles += res.files
+    result.streamBytes += res.bytes
+  }
+
+  // 3. VPS deploy-log files (STORAGE_ROOT/logs)
+  try {
+    const res = purgeDir(path.join(STORAGE_ROOT, 'logs'), cutoffMs)
+    result.deployLogFiles = res.files
+    result.deployLogBytes = res.bytes
+  } catch { /* best-effort */ }
+
+  // 4. AuditLog rows — ALL (launch-day wipe) or older-than-cutoff (retention)
+  try {
+    const del = await db.auditLog.deleteMany(
+      cutoffMs === null ? {} : { where: { createdAt: { lt: new Date(cutoffMs) } } },
+    )
+    result.auditRowsDeleted = del.count
+  } catch { /* DB hiccup — files are already gone; report 0 */ }
+
+  // 5. systemd journal — vacuum AFTER the file purge so both sides agree
+  result.journal = await vacuumJournal(body.mode === 'all' ? 0 : olderThanDays)
+
+  // 6. the in-memory analyzer holds the OLD fingerprints — reset it so the
+  // next flush cannot resurrect the deleted index files
+  resetAnalyzerState()
+
+  // 7. record the cleanup AFTER the purge — this audit row intentionally
+  // survives the wipe (it is the proof the purge happened)
+  try {
+    await db.auditLog.create({
+      data: {
+        userId: user.id,
+        action: body.mode === 'all' ? 'LOGS_CLEANUP_ALL' : 'LOGS_CLEANUP_RETENTION',
+        entityType: 'LOGS',
+        entityId: 'logs-manager',
+        details: JSON.stringify(result).slice(0, 2000),
+      },
+    })
+  } catch { /* audit row is best-effort */ }
+
+  return c.json({ success: true, data: result })
+})
+
+/** Legacy loose YYYY-MM-DD.ndjson files sitting directly in the vault root. */
+function purgeRootLooseFiles(root: string, cutoffMs: number | null): { files: number; bytes: number } {
+  let files = 0
+  let bytes = 0
+  try {
+    for (const e of fs.readdirSync(root, { withFileTypes: true })) {
+      if (!e.isFile() || !e.name.endsWith('.ndjson')) continue
+      const full = path.join(root, e.name)
+      let st: fs.Stats
+      try { st = fs.statSync(full) } catch { continue }
+      if (cutoffMs !== null && st.mtimeMs > cutoffMs) continue
+      bytes += st.size
+      fs.unlinkSync(full)
+      files++
+    }
+  } catch { /* raced */ }
+  return { files, bytes }
+}
 
 // ─── Admin browsing (SUPER_ADMIN) ────────────────────────────────────────────
 

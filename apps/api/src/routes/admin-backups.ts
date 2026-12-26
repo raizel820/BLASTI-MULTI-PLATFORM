@@ -54,7 +54,10 @@ import {
   pushBackupToTarget,
   testAzureTarget,
   testExternalPostgres,
+  testGdriveTarget,
   testS3Target,
+  gdriveListSnapshots,
+  gdriveImportSnapshot,
   validateTargetInput,
   type TargetConfig,
 } from '../lib/backup-targets'
@@ -109,6 +112,9 @@ async function probeTarget(target: TargetConfig): Promise<void> {
       return
     case 'd1':
       // no cheap probe without side effects — credentials validated at push
+      return
+    case 'gdrive':
+      await testGdriveTarget(target)
       return
   }
 }
@@ -323,6 +329,17 @@ app.post('/targets', async (c) => {
     databaseId: body.databaseId,
     apiToken: body.apiToken,
     url: body.url,
+    // 0.7.24 — Google Drive target fields
+    clientId: typeof body.clientId === 'string' ? body.clientId.trim() : undefined,
+    clientSecret: typeof body.clientSecret === 'string' ? body.clientSecret.trim() : undefined,
+    refreshToken: typeof body.refreshToken === 'string' ? body.refreshToken.trim() : undefined,
+    rootFolder: typeof body.rootFolder === 'string' && body.rootFolder.trim() ? body.rootFolder.trim().slice(0, 80) : undefined,
+    driveKeepLastN: typeof body.driveKeepLastN === 'number' && body.driveKeepLastN >= 1 ? Math.min(Math.floor(body.driveKeepLastN), 365) : undefined,
+    driveRetentionDays: typeof body.driveRetentionDays === 'number' && body.driveRetentionDays >= 1 ? Math.min(Math.floor(body.driveRetentionDays), 3650) : undefined,
+    driveMediaKeepLastN: typeof body.driveMediaKeepLastN === 'number' && body.driveMediaKeepLastN >= 1 ? Math.min(Math.floor(body.driveMediaKeepLastN), 365) : undefined,
+    pushMedia: body.pushMedia === false ? false : undefined,
+    pushLogs: body.pushLogs === false ? false : undefined,
+    pushConfigs: body.pushConfigs === false ? false : undefined,
   }
   const check = validateTargetInput(input)
   if (!check.ok) return c.json({ success: false, error: check.error }, 400)
@@ -365,6 +382,20 @@ app.patch('/targets/:id', async (c) => {
   if (typeof body.name === 'string' && body.name.trim()) patch.name = body.name.trim().slice(0, 80)
   if (typeof body.autoPush === 'boolean') patch.autoPush = body.autoPush
   if (typeof body.prefix === 'string') patch.prefix = body.prefix
+  // 0.7.24 — Google Drive per-type retention + component toggles
+  if (typeof body.rootFolder === 'string' && body.rootFolder.trim()) patch.rootFolder = body.rootFolder.trim().slice(0, 80)
+  if (body.driveKeepLastN === null || (typeof body.driveKeepLastN === 'number' && body.driveKeepLastN >= 1)) {
+    patch.driveKeepLastN = body.driveKeepLastN === null ? null : Math.min(Math.floor(body.driveKeepLastN), 365)
+  }
+  if (body.driveRetentionDays === null || (typeof body.driveRetentionDays === 'number' && body.driveRetentionDays >= 1)) {
+    patch.driveRetentionDays = body.driveRetentionDays === null ? null : Math.min(Math.floor(body.driveRetentionDays), 3650)
+  }
+  if (body.driveMediaKeepLastN === null || (typeof body.driveMediaKeepLastN === 'number' && body.driveMediaKeepLastN >= 1)) {
+    patch.driveMediaKeepLastN = body.driveMediaKeepLastN === null ? null : Math.min(Math.floor(body.driveMediaKeepLastN), 365)
+  }
+  if (typeof body.pushMedia === 'boolean') patch.pushMedia = body.pushMedia
+  if (typeof body.pushLogs === 'boolean') patch.pushLogs = body.pushLogs
+  if (typeof body.pushConfigs === 'boolean') patch.pushConfigs = body.pushConfigs
   const updated = updateTarget(id, patch)
   if (!updated) return c.json({ success: false, error: 'Target not found' }, 404)
   await auditLog.userAction({
@@ -457,6 +488,124 @@ app.post('/targets/:id/push', async (c) => {
     })
 
   return c.json({ success: true, data: { accepted: true, backupId: entry.id } }, 202)
+})
+
+// ─── 0.7.24 — Google Drive: browse / import / apply-retention ───────────────
+
+/** GET /targets/:id/drive/browse — snapshots stored on Drive + storage quota. */
+app.get('/targets/:id/drive/browse', async (c) => {
+  await requireAdmin(c)
+  const s = getState()
+  const target = s.targets.find((t) => t.id === c.req.param('id'))
+  if (!target) return c.json({ success: false, error: 'Target not found' }, 404)
+  if (target.type !== 'gdrive') {
+    return c.json({ success: false, error: 'Not a Google Drive target' }, 400)
+  }
+  try {
+    const { snapshots, quota } = await gdriveListSnapshots(target)
+    return c.json({ success: true, data: { snapshots, quota, rootFolder: target.rootFolder || 'BLASTI_BACKUPS' } })
+  } catch (err) {
+    return c.json({ success: false, error: String((err as Error).message || err).slice(0, 400) }, 400)
+  }
+})
+
+/** POST /targets/:id/drive/import — download a Drive snapshot into the local
+ * registry (SHA-256 verified) so the normal restore flow can take over. */
+app.post('/targets/:id/drive/import', async (c) => {
+  const user = await requireAdmin(c)
+  if (isBusy()) {
+    return c.json({ success: false, error: 'A backup/restore job is already running' }, 409)
+  }
+  const s = getState()
+  const target = s.targets.find((t) => t.id === c.req.param('id'))
+  if (!target) return c.json({ success: false, error: 'Target not found' }, 404)
+  if (target.type !== 'gdrive') {
+    return c.json({ success: false, error: 'Not a Google Drive target' }, 400)
+  }
+  const body = await c.req.json().catch(() => ({}))
+  const snapshotId = typeof body.snapshotId === 'string' ? body.snapshotId.trim() : ''
+  if (!/^[A-Za-z0-9_.-]{1,80}$/.test(snapshotId)) {
+    return c.json({ success: false, error: 'snapshotId is required (snapshot name on Drive)' }, 400)
+  }
+
+  void runPushJob({
+    label: `Drive import ${snapshotId} ← ${target.name}`,
+    targetName: target.name,
+    fn: () => gdriveImportSnapshot(target, snapshotId),
+  })
+    .then((result) => {
+      void auditLog.userAction({
+        userId: user.id,
+        action: 'BACKUP_IMPORT',
+        entityType: 'BACKUP_TARGET',
+        entityId: target.id,
+        details: { snapshotId, ...(result as Record<string, unknown>) },
+      })
+    })
+    .catch((err) => {
+      console.error('[backups] drive import failed:', err)
+    })
+
+  return c.json({ success: true, data: { accepted: true, snapshotId } }, 202)
+})
+
+/** POST /targets/:id/drive/cleanup — run the per-type retention rules NOW
+ * (database keep-N / retention-days, media keep-N, logs 14, configs 10). */
+app.post('/targets/:id/drive/cleanup', async (c) => {
+  const user = await requireAdmin(c)
+  if (isBusy()) {
+    return c.json({ success: false, error: 'A backup/restore job is already running' }, 409)
+  }
+  const s = getState()
+  const target = s.targets.find((t) => t.id === c.req.param('id'))
+  if (!target) return c.json({ success: false, error: 'Target not found' }, 404)
+  if (target.type !== 'gdrive') {
+    return c.json({ success: false, error: 'Not a Google Drive target' }, 400)
+  }
+  const body = await c.req.json().catch(() => ({}))
+  // optional one-shot overrides (otherwise the stored target rules apply)
+  if (typeof body.driveKeepLastN === 'number' && body.driveKeepLastN >= 1) {
+    updateTarget(target.id, { driveKeepLastN: Math.min(Math.floor(body.driveKeepLastN), 365) })
+  }
+  if (typeof body.driveRetentionDays === 'number' && body.driveRetentionDays >= 1) {
+    updateTarget(target.id, { driveRetentionDays: Math.min(Math.floor(body.driveRetentionDays), 3650) })
+  }
+  if (typeof body.driveMediaKeepLastN === 'number' && body.driveMediaKeepLastN >= 1) {
+    updateTarget(target.id, { driveMediaKeepLastN: Math.min(Math.floor(body.driveMediaKeepLastN), 365) })
+  }
+  const effective = getState().targets.find((t) => t.id === target.id)!
+
+  void runPushJob({
+    label: `Drive cleanup ← ${target.name}`,
+    targetName: target.name,
+    fn: async () => {
+      const { gdriveQuota, gdApplyRetention, gdRootFolderId, gdEnsureFolder, gdReadCatalog } = await import('../lib/backup-targets')
+      const rootId = await gdRootFolderId(effective)
+      const systemId = await gdEnsureFolder(effective, rootId, 'system')
+      const dbId = await gdEnsureFolder(effective, rootId, 'database')
+      const mediaId = await gdEnsureFolder(effective, rootId, 'media')
+      const logsId = await gdEnsureFolder(effective, rootId, 'logs')
+      const configsId = await gdEnsureFolder(effective, rootId, 'configs')
+      const { catalog, catalogFileId } = await gdReadCatalog(effective, systemId)
+      const purged = await gdApplyRetention(effective, { systemId, dbId, mediaId, logsId, configsId }, catalog, catalogFileId)
+      const quota = await gdriveQuota(effective)
+      return { purged, quota }
+    },
+  })
+    .then((result) => {
+      void auditLog.userAction({
+        userId: user.id,
+        action: 'BACKUP_DRIVE_CLEANUP',
+        entityType: 'BACKUP_TARGET',
+        entityId: target.id,
+        details: result as Record<string, unknown>,
+      })
+    })
+    .catch((err) => {
+      console.error('[backups] drive cleanup failed:', err)
+    })
+
+  return c.json({ success: true, data: { accepted: true } }, 202)
 })
 
 export const adminBackupRoutes = app

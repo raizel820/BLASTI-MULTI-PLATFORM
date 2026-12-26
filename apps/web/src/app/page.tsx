@@ -174,6 +174,11 @@ const AdminLogsManager = lazyNamed(() => import('@/components/admin/admin-logs-m
 // Backup Manager — SUPER_ADMIN snapshots / auto-backups / external targets
 // (download, restore, migrate to S3-R2/Azure/D1/external Postgres).
 const AdminBackupManager = lazyNamed(() => import('@/components/admin/admin-backup-manager'), 'AdminBackupManager');
+// 0.7.25 — Performance Monitoring Engine console: live request metrics
+// (count/avg/P50/P95/P99/RPS/errors), saturation + resources, traces/logs/
+// metrics, realtime E2E event latency, connection stability with planned-
+// outage exclusion, k6 LOAD/STRESS/SPIKE/SOAK runner + automatic cleanup.
+const AdminPerformanceMonitor = lazyNamed(() => import('@/components/admin/admin-performance-monitor'), 'AdminPerformanceMonitor');
 
 // Shared (eagerly imported — lightweight)
 import { AgencyAuthorityGate } from '@/components/agency/agency-authority-gate';
@@ -554,6 +559,9 @@ const ViewRouter = memo(function ViewRouter() {
             // Backup Manager — snapshots, auto-backups, external targets.
             case 'admin-backups':
               return <AdminBackupManager />;
+            // 0.7.25 — Performance Monitoring Engine console
+            case 'admin-monitoring':
+              return <AdminPerformanceMonitor />;
             // Chargily payment result — NO role gate: renders for every role
             // and self-handles the logged-out case (generic result + login
             // CTA, no polling when unauthenticated).
@@ -1012,6 +1020,8 @@ export default function Home() {
     'admin-storage': t('storageManagerTitle') + ' - BLASTI',
     // logs-2 (0.6.19): Logs Manager page title.
     'admin-logs-manager': t('logsManagerTitle') + ' - BLASTI',
+    // 0.7.25 — Performance Monitoring Engine page title
+    'admin-monitoring': t('perfMon.title') + ' - BLASTI',
     'payment-result': t('paymentResultTitle') + ' - BLASTI',
     };
     document.title = titles[currentView] || 'BLASTI';

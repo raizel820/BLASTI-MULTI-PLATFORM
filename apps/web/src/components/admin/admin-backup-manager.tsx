@@ -146,7 +146,7 @@ interface BackupSettings {
   nextRunAt?: string | null;
 }
 
-type TargetType = 's3' | 'azure-blob' | 'd1' | 'postgres';
+type TargetType = 's3' | 'azure-blob' | 'd1' | 'postgres' | 'gdrive';
 
 interface Target {
   id: string;
@@ -167,14 +167,40 @@ interface Target {
   accountId?: string;
   databaseId?: string;
   url?: string;
+  // 0.7.24 — Google Drive (masked secrets never round-trip from the API)
+  clientId?: string;
+  rootFolder?: string;
+  driveKeepLastN?: number | null;
+  driveRetentionDays?: number | null;
+  driveMediaKeepLastN?: number | null;
+  pushMedia?: boolean;
+  pushLogs?: boolean;
+  pushConfigs?: boolean;
 }
 
 interface RunningJob {
-  kind: 'backup' | 'restore' | 'push';
+  kind: 'backup' | 'restore' | 'push' | 'import';
   label: string;
   startedAt: string;
   backupId?: string;
   targetName?: string;
+}
+
+// 0.7.24 — Drive snapshot rows (GET /targets/:id/drive/browse)
+interface GdSnapshotRow {
+  snapshotId: string;
+  createdAt: string;
+  appVersion: string;
+  rowCount: number;
+  status: 'COMPLETE' | 'DB_ONLY' | 'PARTIAL' | 'UNKNOWN';
+  dbBytes: number;
+  mediaBytes: number;
+  components: string[];
+}
+interface GdBrowseData {
+  snapshots: GdSnapshotRow[];
+  quota: { usage: number; limit: number | null };
+  rootFolder: string;
 }
 
 interface Overview {
@@ -247,6 +273,13 @@ export function AdminBackupManager() {
   const [testingTargetId, setTestingTargetId] = useState<string | null>(null);
   const [pushingTargetId, setPushingTargetId] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+
+  // ── 0.7.24 — Google Drive browse / import / clean ──
+  const [driveDialogTarget, setDriveDialogTarget] = useState<Target | null>(null);
+  const [driveBrowse, setDriveBrowse] = useState<GdBrowseData | null>(null);
+  const [driveBrowseLoading, setDriveBrowseLoading] = useState(false);
+  const [driveImportingId, setDriveImportingId] = useState<string | null>(null);
+  const [driveCleaning, setDriveCleaning] = useState(false);
 
   // ── system reset state ──
   const [resetMode, setResetMode] = useState<'full' | 'selective'>('selective');
@@ -457,6 +490,19 @@ export function AdminBackupManager() {
           databaseId: newTarget.databaseId,
           apiToken: newTarget.apiToken,
         });
+      } else if (newTargetType === 'gdrive') {
+        Object.assign(payload, {
+          clientId: newTarget.clientId,
+          clientSecret: newTarget.clientSecret,
+          refreshToken: newTarget.refreshToken,
+          rootFolder: newTarget.rootFolder || undefined,
+          driveKeepLastN: newTarget.driveKeepLastN ? Number(newTarget.driveKeepLastN) : undefined,
+          driveRetentionDays: newTarget.driveRetentionDays ? Number(newTarget.driveRetentionDays) : undefined,
+          driveMediaKeepLastN: newTarget.driveMediaKeepLastN ? Number(newTarget.driveMediaKeepLastN) : undefined,
+          pushMedia: newTarget.pushMedia !== 'false',
+          pushLogs: newTarget.pushLogs !== 'false',
+          pushConfigs: newTarget.pushConfigs !== 'false',
+        });
       } else {
         Object.assign(payload, { url: newTarget.url });
       }
@@ -536,6 +582,74 @@ export function AdminBackupManager() {
     }
   };
 
+  // ── 0.7.24 — Google Drive: browse / import / apply-retention ──────────
+
+  const browseDrive = async (target: Target) => {
+    setDriveDialogTarget(target);
+    setDriveBrowseLoading(true);
+    setDriveBrowse(null);
+    try {
+      const res = await apiFetch(`/api/admin/backups/targets/${target.id}/drive/browse`);
+      const json = await res.json().catch(() => null);
+      if (!res.ok || json?.success === false) {
+        toast.error(json?.error || tr('backupGdriveLoadFailed'));
+        setDriveDialogTarget(null);
+        return;
+      }
+      setDriveBrowse(json.data as GdBrowseData);
+    } catch {
+      toast.error(tr('backupGdriveLoadFailed'));
+      setDriveDialogTarget(null);
+    } finally {
+      setDriveBrowseLoading(false);
+    }
+  };
+
+  const importFromDrive = async (target: Target, snapshotId: string) => {
+    setDriveImportingId(snapshotId);
+    try {
+      const res = await apiFetch(`/api/admin/backups/targets/${target.id}/drive/import`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ snapshotId }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || json?.success === false) {
+        toast.error(json?.error || tr('backupGdriveLoadFailed'));
+        return;
+      }
+      toast.success(tr('backupGdriveImportStarted'));
+      await fetchOverview(true);
+    } catch {
+      toast.error(tr('backupGdriveLoadFailed'));
+    } finally {
+      setDriveImportingId(null);
+    }
+  };
+
+  const cleanDrive = async (target: Target) => {
+    setDriveCleaning(true);
+    try {
+      const res = await apiFetch(`/api/admin/backups/targets/${target.id}/drive/cleanup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || json?.success === false) {
+        toast.error(json?.error || tr('backupGdriveLoadFailed'));
+        return;
+      }
+      toast.success(tr('backupGdriveCleanStarted'));
+      // refresh the browse list once the job finishes (poll while busy)
+      setTimeout(() => { if (driveDialogTarget?.id === target.id) void browseDrive(target); }, 4000);
+    } catch {
+      toast.error(tr('backupGdriveLoadFailed'));
+    } finally {
+      setDriveCleaning(false);
+    }
+  };
+
   const toggleResetSection = (id: string, checked: boolean) => {
     setResetSections((prev) => (checked ? [...prev, id] : prev.filter((s) => s !== id)));
   };
@@ -601,6 +715,8 @@ export function AdminBackupManager() {
         return `${tg.databaseId?.slice(0, 8)}…`;
       case 'postgres':
         return tg.url?.replace(/:\/\/([^:]+):([^@]+)@/, '://$1:••••@') ?? '';
+      case 'gdrive':
+        return `${tg.rootFolder || 'BLASTI_BACKUPS'} · ${tg.clientId?.slice(0, 24)}…`;
     }
   };
 
@@ -608,9 +724,22 @@ export function AdminBackupManager() {
     switch (type) {
       case 'postgres':
         return <Database className="h-4 w-4" />;
+      case 'gdrive':
+        return <CloudUpload className="h-4 w-4" />;
       default:
         return <CloudUpload className="h-4 w-4" />;
     }
+  };
+
+  const driveStatusBadge = (status: GdSnapshotRow['status']) => {
+    const map = {
+      COMPLETE: { label: tr('backupGdriveStatusComplete'), cls: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' },
+      DB_ONLY: { label: tr('backupGdriveStatusDbOnly'), cls: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300' },
+      PARTIAL: { label: tr('backupGdriveStatusPartial'), cls: 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300' },
+      UNKNOWN: { label: tr('backupGdriveStatusUnknown'), cls: 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300' },
+    } as const;
+    const v = map[status];
+    return <Badge className={`text-xs ${v.cls}`}>{v.label}</Badge>;
   };
 
   // ─── render ─────────────────────────────────────────────────────────────
@@ -1062,8 +1191,24 @@ export function AdminBackupManager() {
                       ) : (
                         <CloudUpload className="h-4 w-4" />
                       )}
-                      <span className="text-xs">{tg.type === 'postgres' ? tr('backupMigrate') : tr('backupPushNow')}</span>
+                      <span className="text-xs">{tg.type === 'postgres' ? tr('backupMigrate') : tg.type === 'gdrive' ? tr('backupGdrivePushNowLabel') : tr('backupPushNow')}</span>
                     </Button>
+                    {tg.type === 'gdrive' && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="text-emerald-700 border-emerald-300 hover:bg-emerald-50 dark:text-emerald-400 dark:border-emerald-800 dark:hover:bg-emerald-950"
+                        onClick={() => void browseDrive(tg)}
+                        disabled={driveBrowseLoading && driveDialogTarget?.id === tg.id}
+                      >
+                        {driveBrowseLoading && driveDialogTarget?.id === tg.id ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <ExternalLink className="h-4 w-4" />
+                        )}
+                        <span className="text-xs">{tr('backupGdriveBrowse')}</span>
+                      </Button>
+                    )}
                     <Button
                       variant="outline"
                       size="sm"
@@ -1208,6 +1353,7 @@ export function AdminBackupManager() {
                   <SelectItem value="azure-blob">{tr('backupTargetAzure')}</SelectItem>
                   <SelectItem value="d1">{tr('backupTargetD1')}</SelectItem>
                   <SelectItem value="postgres">{tr('backupTargetPostgres')}</SelectItem>
+                  <SelectItem value="gdrive">{tr('backupTargetGdrive')}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -1376,6 +1522,105 @@ export function AdminBackupManager() {
                   <p className="text-xs text-muted-foreground">{tr('backupUrlHint')}</p>
                 </div>
                 <p className="text-xs text-muted-foreground">{tr('backupPgNote')}</p>
+              </>
+            )}
+
+            {newTargetType === 'gdrive' && (
+              <>
+                <div className="space-y-1.5">
+                  <Label>{tr('backupGdriveClientId')}</Label>
+                  <Input
+                    dir="ltr"
+                    value={newTarget.clientId ?? ''}
+                    onChange={(e) => setNewTarget({ ...newTarget, clientId: e.target.value })}
+                    placeholder="1234567890-xxxx.apps.googleusercontent.com"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>{tr('backupGdriveClientSecret')}</Label>
+                  <Input
+                    dir="ltr"
+                    type="password"
+                    value={newTarget.clientSecret ?? ''}
+                    onChange={(e) => setNewTarget({ ...newTarget, clientSecret: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>{tr('backupGdriveRefreshToken')}</Label>
+                  <Input
+                    dir="ltr"
+                    type="password"
+                    value={newTarget.refreshToken ?? ''}
+                    onChange={(e) => setNewTarget({ ...newTarget, refreshToken: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>{tr('backupGdriveRootFolder')}</Label>
+                  <Input
+                    dir="ltr"
+                    value={newTarget.rootFolder ?? ''}
+                    onChange={(e) => setNewTarget({ ...newTarget, rootFolder: e.target.value })}
+                    placeholder="BLASTI_BACKUPS"
+                  />
+                </div>
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="space-y-1.5">
+                    <Label>{tr('backupGdriveKeepDb')}</Label>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={365}
+                      value={newTarget.driveKeepLastN ?? '14'}
+                      onChange={(e) => setNewTarget({ ...newTarget, driveKeepLastN: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>{tr('backupGdriveKeepMedia')}</Label>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={365}
+                      value={newTarget.driveMediaKeepLastN ?? '5'}
+                      onChange={(e) => setNewTarget({ ...newTarget, driveMediaKeepLastN: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>{tr('backupGdriveRetentionDays')}</Label>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={3650}
+                      value={newTarget.driveRetentionDays ?? ''}
+                      onChange={(e) => setNewTarget({ ...newTarget, driveRetentionDays: e.target.value })}
+                      placeholder="—"
+                    />
+                  </div>
+                </div>
+                <div className="rounded-lg border px-3 py-2 space-y-2">
+                  <label className="flex items-center justify-between text-sm cursor-pointer">
+                    <span>{tr('backupGdrivePushMedia')}</span>
+                    <Switch
+                      checked={newTarget.pushMedia !== 'false'}
+                      onCheckedChange={(v) => setNewTarget({ ...newTarget, pushMedia: v ? 'true' : 'false' })}
+                    />
+                  </label>
+                  <label className="flex items-center justify-between text-sm cursor-pointer">
+                    <span>{tr('backupGdrivePushLogs')}</span>
+                    <Switch
+                      checked={newTarget.pushLogs !== 'false'}
+                      onCheckedChange={(v) => setNewTarget({ ...newTarget, pushLogs: v ? 'true' : 'false' })}
+                    />
+                  </label>
+                  <label className="flex items-center justify-between text-sm cursor-pointer">
+                    <span>{tr('backupGdrivePushConfigs')}</span>
+                    <Switch
+                      checked={newTarget.pushConfigs !== 'false'}
+                      onCheckedChange={(v) => setNewTarget({ ...newTarget, pushConfigs: v ? 'true' : 'false' })}
+                    />
+                  </label>
+                </div>
+                <p className="text-xs text-muted-foreground">{tr('backupGdriveNote')}</p>
+                <p className="text-xs text-muted-foreground">{tr('backupGdriveStructure')}</p>
               </>
             )}
 
@@ -1572,6 +1817,116 @@ export function AdminBackupManager() {
             <Button variant="outline" className="w-full" onClick={() => setResetResult(null)}>
               {t('cancel' as TranslationKeys)}
             </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+      {/* ── 0.7.24 — Google Drive browse / import / clean dialog ── */}
+      <Dialog
+        open={!!driveDialogTarget}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDriveDialogTarget(null);
+            setDriveBrowse(null);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-3xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base font-semibold">
+              <CloudUpload className="h-5 w-5 text-emerald-600" />
+              {tr('backupGdriveBrowseTitle')}
+              {driveDialogTarget ? ` — ${driveDialogTarget.name}` : ''}
+            </DialogTitle>
+            <DialogDescription className="text-sm leading-relaxed space-y-1">
+              {tr('backupGdriveImportNote')}
+              <br />
+              {tr('backupGdriveCleanNote', {
+                db: String(driveDialogTarget?.driveKeepLastN ?? 14),
+                media: String(driveDialogTarget?.driveMediaKeepLastN ?? 5),
+              })}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            {/* quota bar */}
+            {driveBrowse?.quota && (
+              <div className="flex items-center justify-between text-sm rounded-lg border px-3 py-2" dir="ltr">
+                <span className="text-muted-foreground">{tr('backupGdriveQuotaUsed')}</span>
+                <span className="font-mono">
+                  {formatBytes(driveBrowse.quota.usage)}
+                  {driveBrowse.quota.limit !== null ? ` / ${formatBytes(driveBrowse.quota.limit)}` : ''}
+                </span>
+              </div>
+            )}
+
+            {driveBrowseLoading ? (
+              <div className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin" /></div>
+            ) : driveBrowse && driveBrowse.snapshots.length === 0 ? (
+              <p className="text-sm text-muted-foreground py-8 text-center">{tr('backupGdriveEmpty')}</p>
+            ) : driveBrowse ? (
+              <div className="rounded-lg border max-h-80 overflow-y-auto">
+                <Table>
+                  <TableHeader className="sticky top-0 bg-background">
+                    <TableRow>
+                      <TableHead>{tr('backupGdriveColSnapshot')}</TableHead>
+                      <TableHead>{tr('backupGdriveColStatus')}</TableHead>
+                      <TableHead>{tr('backupGdriveColSize')}</TableHead>
+                      <TableHead>{tr('backupGdriveColCreated')}</TableHead>
+                      <TableHead className="text-end">{tr('backupColActions')}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {driveBrowse.snapshots.map((snap) => (
+                      <TableRow key={snap.snapshotId}>
+                        <TableCell className="max-w-48">
+                          <p className="font-medium text-xs font-mono truncate" dir="ltr" title={snap.snapshotId}>{snap.snapshotId}</p>
+                          <p className="text-[11px] text-muted-foreground">v{snap.appVersion} · {snap.rowCount} rows</p>
+                        </TableCell>
+                        <TableCell>{driveStatusBadge(snap.status)}</TableCell>
+                        <TableCell className="text-sm whitespace-nowrap" dir="ltr">
+                          {formatBytes(snap.dbBytes)}
+                          {snap.mediaBytes > 0 && (
+                            <span className="text-muted-foreground"> + {formatBytes(snap.mediaBytes)}</span>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-sm whitespace-nowrap">
+                          {formatDateTime(snap.createdAt, language)}
+                        </TableCell>
+                        <TableCell className="text-end">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="text-emerald-700 border-emerald-300 hover:bg-emerald-50 dark:text-emerald-400 dark:border-emerald-800 dark:hover:bg-emerald-950"
+                            onClick={() => driveDialogTarget && void importFromDrive(driveDialogTarget, snap.snapshotId)}
+                            disabled={driveImportingId === snap.snapshotId || overview?.busy}
+                          >
+                            {driveImportingId === snap.snapshotId ? (
+                              <Loader2 className="h-4 w-4 animate-spin me-1" />
+                            ) : (
+                              <Download className="h-4 w-4 me-1" />
+                            )}
+                            <span className="text-xs">{tr('backupGdriveImport')}</span>
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            ) : null}
+
+            {/* clean-old per retention rules */}
+            <div className="flex justify-end">
+              <Button
+                variant="outline"
+                className="border-2 border-amber-400 dark:border-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 text-amber-700 dark:text-amber-300"
+                onClick={() => driveDialogTarget && void cleanDrive(driveDialogTarget)}
+                disabled={driveCleaning || overview?.busy}
+              >
+                {driveCleaning ? <Loader2 className="h-4 w-4 animate-spin me-1.5" /> : <Eraser className="h-4 w-4 me-1.5" />}
+                {tr('backupGdriveCleanOld')}
+              </Button>
+            </div>
           </div>
         </DialogContent>
       </Dialog>

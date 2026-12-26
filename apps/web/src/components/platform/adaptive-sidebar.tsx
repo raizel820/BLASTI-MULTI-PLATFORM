@@ -75,6 +75,7 @@ import {
   Bot,
   HardDrive,
   ScrollText,
+  Activity,
   ChevronDown,
   ChevronRight,
   ChevronLeft,
@@ -666,6 +667,9 @@ export function AdaptiveAdminSidebar({ open, onClose }: { open: boolean; onClose
         // into its own page here (realtime analysis + severity + reports).
         { view: 'admin-logs-manager', icon: ScrollText, label: t('logsManagerTitle') },
         { view: 'admin-backups', icon: DatabaseBackup, label: t('backupManagerTitle') },
+        // 0.7.25 — Performance Monitoring Engine console (RED/USE + traces
+        // + e2e latency + k6 load tests with automatic residue cleanup)
+        { view: 'admin-monitoring', icon: Activity, label: t('perfMon.title') },
       ],
     },
     // Task 5: the old monolithic "Platform Settings" long-scroll page became

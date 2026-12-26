@@ -1,0 +1,38 @@
+[Unit]
+Description=BLASTI Vault - standalone backup & disaster recovery service
+Documentation=file:///opt/blasti/apps/backup-service/README.md
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=blasti
+Group=blasti
+WorkingDirectory=/opt/blasti/apps/backup-service
+# data dir holds vault.db + the local encrypted repo; keys MUST stay outside it
+Environment=BLASTI_VAULT_DIR=/var/lib/blasti-vault
+Environment=BLASTI_VAULT_KEYS_DIR=/etc/blasti-vault/keys
+Environment=BLASTI_VAULT_PORT=3010
+# admin token for the API/panel (generate: openssl rand -hex 24)
+EnvironmentFile=-/etc/blasti-vault/vault.env
+# BLASTI's own DATABASE_URL for the PostgreSQL adapter
+EnvironmentFile=-/opt/blasti/apps/api/.env
+ExecStart=/usr/local/bin/bun /opt/blasti/apps/backup-service/src/index.ts
+Restart=always
+RestartSec=5
+# resource caps: the vault must never starve the BLASTI API (spec 14)
+CPUWeight=40
+MemoryMax=1G
+IOSchedulingClass=idle
+Nice=5
+
+# hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/blasti-vault
+ReadOnlyPaths=/etc/blasti-vault/keys
+PrivateTmp=yes
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

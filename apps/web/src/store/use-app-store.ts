@@ -234,6 +234,7 @@ export type ViewName =
   // (download, restore, migrate to S3/R2/Azure/D1/external Postgres).
   // Lives in the '__data_storage_group__' sidebar group next to admin-db.
   | 'admin-backups'
+  | 'admin-monitoring'
   | 'kiosk'
   | 'agency-fullscreen'
   | 'agency-fullscreen-history';
@@ -479,6 +480,8 @@ const viewHashMap: Record<ViewName, string> = {
   'admin-db': '#/admin/db',
   'admin-storage': '#/admin/storage',
   'admin-backups': '#/admin/backups',
+  // 0.7.25 — Performance Monitoring Engine console
+  'admin-monitoring': '#/admin/monitoring',
   'kiosk': '#/kiosk',
   'agency-fullscreen': '#/agency/fullscreen',
   'agency-fullscreen-history': '#/agency/fullscreen/history',
@@ -714,6 +717,8 @@ const VALID_VIEW_NAMES: Set<string> = new Set<string>([
   // persisted-state sanitization too: a reload while on any of them used to
   // bounce the user back to the landing page (sanitizeViewName → 'landing').
   'admin-logs-manager', 'admin-backups',
+  // 0.7.25 — Performance Monitoring Engine (survives persisted-state sanitization)
+  'admin-monitoring',
   'admin-legal',
   'admin-agencies-management', 'admin-category-manager', 'admin-category-language',
   'admin-translation-agent', 'admin-tickets',

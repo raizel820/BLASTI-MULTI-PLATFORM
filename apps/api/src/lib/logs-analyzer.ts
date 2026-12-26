@@ -390,6 +390,23 @@ function atomicWrite(file: string, content: string): void {
   } catch { /* best-effort */ }
 }
 
+/**
+ * 0.7.24 — Logs Manager cleanup: drop the WHOLE in-memory analysis state
+ * (fingerprint index + daily aggregates + pending flush). Without this, a
+ * cleanup that deletes _analysis/_daily would be undone by the next debounced
+ * flush re-writing index.json from memory. Must be called AFTER the on-disk
+ * purge so the analyzer starts from a clean slate.
+ */
+export function resetAnalyzerState(): void {
+  if (flushTimer) {
+    clearTimeout(flushTimer)
+    flushTimer = null
+  }
+  dirty = false
+  errors.clear()
+  dailies.clear()
+}
+
 async function flush(): Promise<void> {
   if (!dirty) return
   dirty = false

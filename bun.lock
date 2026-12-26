@@ -17,7 +17,7 @@
     },
     "apps/api": {
       "name": "@blasti/api",
-      "version": "0.7.16",
+      "version": "0.7.24",
       "dependencies": {
         "@blasti/binary-delta": "workspace:*",
         "@blasti/core": "workspace:*",
@@ -40,9 +40,13 @@
         "typescript": "^5",
       },
     },
+    "apps/backup-service": {
+      "name": "@blasti/backup-service",
+      "version": "1.0.0",
+    },
     "apps/desktop": {
       "name": "@blasti/desktop",
-      "version": "0.7.16",
+      "version": "0.7.24",
       "dependencies": {
         "@blasti/binary-delta": "workspace:*",
         "@blasti/eta-core": "workspace:*",
@@ -65,7 +69,7 @@
     },
     "apps/mobile": {
       "name": "@blasti/mobile",
-      "version": "0.7.16",
+      "version": "0.7.24",
       "dependencies": {
         "@capacitor/app": "^8.0.0",
         "@capacitor/camera": "^8.0.0",
@@ -88,7 +92,7 @@
     },
     "apps/web": {
       "name": "@blasti/web",
-      "version": "0.7.16",
+      "version": "0.7.24",
       "dependencies": {
         "@fontsource-variable/noto-sans-arabic": "^5.3.1",
         "@nozbe/watermelondb": "^0.28.0",
@@ -206,6 +210,8 @@
     "@babel/types": ["@babel/types@7.29.7", "", { "dependencies": { "@babel/helper-string-parser": "^7.29.7", "@babel/helper-validator-identifier": "^7.29.7" } }, "sha512-4zBIxpPzowiZpusoFkyGVwakdRJUyuH5PxQ/PrqghfdFWWasvnCdPfQXHrenDai+gyLARulZjZowCOj6fjT4pA=="],
 
     "@blasti/api": ["@blasti/api@workspace:apps/api"],
+
+    "@blasti/backup-service": ["@blasti/backup-service@workspace:apps/backup-service"],
 
     "@blasti/binary-delta": ["@blasti/binary-delta@workspace:packages/binary-delta"],
 

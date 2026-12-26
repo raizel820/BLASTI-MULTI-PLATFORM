@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  :root {
+    --text: #111827; --text-sub: #6B7280; --border: #E5E7EB; --connector: #94A3B8;
+  }
+  body {
+    font-family: 'DejaVu Sans', sans-serif;
+    background: #FFFFFF; color: var(--text);
+    -webkit-font-smoothing: antialiased;
+  }
+  #root { width: fit-content; min-width: 1240px; margin: 0 auto; padding: 44px 40px; background: #FFFFFF; }
+
+  .flow-title { font-size: 26px; font-weight: 700; text-align: center; color: #172540; }
+  .flow-subtitle { font-size: 14px; color: var(--text-sub); text-align: center; margin-top: 8px; margin-bottom: 34px; line-height: 1.7; }
+
+  .phase-group { background: #F8FAFC; border-radius: 14px; padding: 18px 22px 20px; border: 1px solid #E2E8F0; }
+  .phase-title { font-size: 17px; font-weight: 700; padding: 10px 16px; border-radius: 8px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: baseline; }
+  .phase-title .en { font-size: 12.5px; font-weight: 600; opacity: .75; }
+  .phase-1 .phase-title { background: #F8FAFC; color: #334155; border-right: 4px solid #94A3B8; }
+  .phase-2 .phase-title { background: #F1F5F9; color: #334155; border-right: 4px solid #7B8FA3; }
+  .phase-3 .phase-title { background: #E8EDF3; color: #2D4156; border-right: 4px solid #6B809A; }
+  .phase-4 .phase-title { background: #E2E8F0; color: #283C52; border-right: 4px solid #5B7590; }
+  .phase-5 .phase-title { background: #DAE1EB; color: #23364D; border-right: 4px solid #4B6A87; }
+  .phase-6 .phase-title { background: #D2DAE5; color: #1E3048; border-right: 4px solid #3B5F7D; }
+
+  .boxes { display: flex; flex-wrap: wrap; gap: 12px; }
+  .box {
+    background: #FFFFFF; border: 1.6px solid #B6C2D2; border-radius: 9px;
+    padding: 12px 16px; flex: 1 1 240px; min-width: 235px; max-width: 600px;
+    box-shadow: 0 1px 2px rgba(15,23,42,.05);
+  }
+  .box .bt { font-size: 14.5px; font-weight: 700; color: #1E3048; line-height: 1.5; }
+  .box .bd { font-size: 12.5px; color: #5B6B7C; margin-top: 5px; line-height: 1.75; }
+  .box .bd b { color: #2D4156; }
+  .box.accent { background: #FFF7ED; border-color: #E0A45C; }
+  .box.accent .bt { color: #92400E; }
+  .box.accent .bd { color: #8A5A2B; }
+  .box.blue { background: #EFF6FF; border-color: #5B7A99; }
+  .box.green { background: #F0FDF4; border-color: #4A9B6E; }
+
+  .duo { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .quad { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .subcard {
+    background: #FFFFFF; border: 1.6px solid #B6C2D2; border-radius: 10px;
+    padding: 13px 16px;
+  }
+  .subcard .bt { font-size: 14.5px; font-weight: 700; color: #1E3048; }
+  .subcard .bd { font-size: 12.5px; color: #5B6B7C; margin-top: 6px; line-height: 1.8; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .chip {
+    font-size: 11.5px; font-weight: 600; color: #33475C;
+    background: #F1F5F9; border: 1px solid #CBD5E1; border-radius: 20px; padding: 2.5px 10px;
+  }
+  .chip.hot { background: #EFF6FF; border-color: #93B0C9; color: #1E3A5F; }
+
+  .arrow { text-align: center; color: var(--connector); font-size: 21px; margin: 9px 0; line-height: 1; }
+  .arrow .alabel { font-size: 12px; color: #7B8FA3; vertical-align: 3px; margin-right: 10px; }
+
+  .invariants {
+    display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 26px;
+    padding: 14px 18px; background: #F9FAFB; border: 1px solid #E5E7EB; border-radius: 10px;
+  }
+  .inv { font-size: 12.5px; font-weight: 600; color: #23364D; display: flex; align-items: center; gap: 7px; }
+  .inv::before { content: ""; width: 9px; height: 9px; border-radius: 2px; background: #4B6A87; display: inline-block; }
+  .legend { display: flex; gap: 22px; justify-content: center; margin-top: 14px; }
+  .lg { display: flex; align-items: center; gap: 7px; font-size: 12px; color: #4B5563; }
+  .lg .d { width: 12px; height: 12px; border-radius: 3px; border: 2px solid; }
+</style>
+</head>
+<body>
+<div id="root">
+  <div class="flow-title">BLASTI — المعمارية المستهدفة (v2) لنظام النسخ الاحتياطي والتعافي من الكوارث</div>
+  <div class="flow-subtitle">فصل كامل: مصادر مستقلة ← أوركسترا مركزية ← مزودو تخزين ← استعادة مستقلة عن BLASTI API — تحقيق وثيقة المتطلبات الـ17 دون إعادة كتابة المكوّنات السليمة</div>
+
+  <div class="phase-group phase-1">
+    <div class="phase-title"><span>1 · واجهة الإدارة والوصول</span><span class="en">ADMIN UI · REST v1/v2 · CLI</span></div>
+    <div class="boxes">
+      <div class="box"><div class="bt">واجهة الإدارة الحالية + تبويب Sources &amp; Policies</div><div class="bd">تبقى كل التبويبات الحالية؛ يضاف عرض <b>آخر نسخة ناجحة لكل مصدر</b>، النسخ المنتظرة للرفع، الحصص، وRPO/RTO المقاس</div></div>
+      <div class="box"><div class="bt">REST v1 — المسارات الـ15 محفوظة كما هي</div><div class="bd">12 أساسية + 3 مسارات Drive — بلا أي تغيير في الـ payloads (توافق خلفي تعهد الخطة)</div></div>
+      <div class="box"><div class="bt">REST v2 — /sources · /policies · /jobs</div><div class="bd">مسارات جديدة فقط؛ في المرحلة 3 تعمل proxy نحو worker المستقل</div></div>
+      <div class="box"><div class="bt">CLI تشغيلي (blasti-backup)</div><div class="bd">إدارة ومراقبة من الطرفية دون الواجهة — متطلب التشغيل المستقل</div></div>
+    </div>
+  </div>
+  <div class="arrow">↓</div>
+
+  <div class="phase-group phase-2">
+    <div class="phase-title"><span>2 · Backup Orchestrator — المركز الحاكم</span><span class="en">لا SQL · لا آليات محركات · لا اتصال بوجهة مباشرة</span></div>
+    <div class="boxes">
+      <div class="box"><div class="bt">SourceRegistry + سياسة مستقلة لكل مصدر</div><div class="bd">جدولة (ساعية/يومية/أسبوعية/شهرية GFS) · مكوّنات مشمولة · احتفاظ مستقل · دفع تلقائي لوجهات متعددة</div></div>
+      <div class="box"><div class="bt">Persistent Job Queue</div><div class="bd">lease بمهلة لكل نوع مهمة · <b>sweep عند الإقلاع يفك runningJob العالق</b> · إلغاء/إيقاف مؤقت · منع تضارب النسخ والاستعادة والحذف</div></div>
+      <div class="box"><div class="bt">Retry/Backoff + طابور دفع منتظر</div><div class="bd">احترام Retry-After · فشل الدفع لا يفقد النسخة المحلية ولا تاريخ المنتظرة · الإكمال عند عودة الاتصال</div></div>
+      <div class="box"><div class="bt">Retention Engine + GC بعدّ مرجعي</div><div class="bd">لا حذف ملف مرجعه نسخة حية · استثناء نسخ pinned · حد حصة تخزين وتنبيه قبل التجاوز · كل حذف مُدقَّق</div></div>
+      <div class="box"><div class="bt">مراقبة وتنبيهات</div><div class="bd">فحص سلامة دوري للنسخ المخزنة · رصد مفقود/تالف · انتهاء توكنات · إشعار المسؤول عند فشل مهم · سجل أحداث مستقل</div></div>
+    </div>
+  </div>
+  <div class="arrow">↓<span class="alabel">يسجّل المصادر ويستدعيها</span></div>
+
+  <div class="phase-group phase-3">
+    <div class="phase-title"><span>3 · مصادر البيانات — SourceRegistry</span><span class="en">فصل تام عن الوجهات · كل مصدر بإستراتيجيته الأصلية</span></div>
+    <div class="quad">
+      <div class="subcard"><div class="bt">DatabaseSource ← Database Adapters</div>
+        <div class="bd">كل Adapter يملك اتساقه ونسخه واستعادته وفحص توافقه — ولا يُضاف محرك جديد إلا بAdapter دون تعديل المحرك المركزي</div>
+        <div class="chips"><span class="chip hot">PostgreSQL — الأول (المحرك الحالي مغلّفاً)</span><span class="chip hot">SQLite — الثاني (قاعدة سطح المكتب)</span><span class="chip">MySQL</span><span class="chip">MariaDB</span><span class="chip">MongoDB</span><span class="chip">Redis</span><span class="chip">MSSQL</span></div>
+      </div>
+      <div class="subcard"><div class="bt">MediaSource ← ContentStore متمايز المحتوى</div>
+        <div class="bd">SHA-256 هو الهوية (<b>إعادة التسمية لا تكرر الملف</b>) · Dedup حقيقي مع عد مرجعي · إصدارات الملفات المعدلة · سماح ≥30 يوماً للمحذوفة · فهرسة متدفقة للوسائط الكبيرة</div>
+        <div class="chips"><span class="chip">صور · فيديو · صوت</span><span class="chip">PDF · مستندات</span><span class="chip">رفع المستخدمين</span><span class="chip">ملفات الوكالات</span></div>
+      </div>
+      <div class="subcard"><div class="bt">LogsSource — 11 مصدراً قابل للتوسيع</div>
+        <div class="bd">تنقية كلمات المرور والتوكنات والـ PII قبل الأرشفة · فصل التشغيلي عن الأمني/التدقيقي · ضغط حسب المصدر والتاريخ · احتفاظ مستقل لكل نوع · <b>فشل السجلات لا يُفشل النسخة</b> (partial لا failed) · المفقودات تظهر في التقرير</div>
+        <div class="chips"><span class="chip">server</span><span class="chip">journald</span><span class="chip">docker</span><span class="chip">caddy</span><span class="chip">postgres</span><span class="chip">api</span><span class="chip">web</span><span class="chip">android</span><span class="chip">windows</span><span class="chip">security</span><span class="chip">audit</span></div>
+      </div>
+      <div class="subcard"><div class="bt">Config/AppSource — بناء المنصة كاملة</div>
+        <div class="bd">إصدارات منشورة فعلياً (APK · AAB · EXE · Installers) · سجل Migrations · Docker Compose · Caddy · PG · Systemd · Cron · سكربتات · شبكة · <b>أسرار مشفرة</b> · استثناء build cache والاعتماديات القابلة لإعادة الإنشاء</div>
+        <div class="chips"><span class="chip">آخر 5 إصدارات + المحمية</span><span class="chip">إعدادات تاريخية متعددة</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="arrow">↓<span class="alabel">مكوّنات متدفقة عبر ArtifactSink</span></div>
+
+  <div class="phase-group phase-4">
+    <div class="phase-title"><span>4 · Backup Pipeline — متدفق، لا تحميل كامل في RAM</span><span class="en">gzip → AES-256-GCM → SHA-256 → Manifest</span></div>
+    <div class="boxes">
+      <div class="box"><div class="bt">ضغط متدفق</div><div class="bd">القاعدة والوسائط تُقرأ وتُكتب بالتدفق — لا Buffer كامل أبداً</div></div>
+      <div class="box"><div class="bt">تشفير AES-256-GCM قبل الرفع</div><div class="bd">متدفق · keyId يدعم الدوران · <b>المفتاح خارج الوجهات وخارج state.json مع escrow</b></div></div>
+      <div class="box"><div class="bt">SHA-256 قبل وبعد التشفير</div><div class="bd">هوية المحتوى للـ dedup + تحقق سلامة المكوّن كما خُزّن</div></div>
+      <div class="box"><div class="bt">Manifest v2</div><div class="bd">المصدر · المحرك وإصداره · آلية النسخ والاتساق · المكوّنات · التشفير · الاعتماديات المتبادلة</div></div>
+      <div class="box accent"><div class="bt">بوابة التحقق قبل COMPLETE</div><div class="bd">عدّ سجلات/جداول + سلامة الأرشيف + مطابقة المكوّنات الإلزامية — وإلا الحالة <b>partial/failed</b> لا complete</div></div>
+    </div>
+  </div>
+  <div class="arrow">↓<span class="alabel">Artifacts مشفرة (blasti-backup/2)</span></div>
+
+  <div class="phase-group phase-5">
+    <div class="phase-title"><span>5 · StorageProviderRegistry — الوجهات</span><span class="en">upload · download · list · delete · verify · resumable</span></div>
+    <div class="duo">
+      <div class="subcard" style="background:#F8FAFC;">
+        <div class="bt">OBJECT_STORE — نسخ أمان حقيقية</div>
+        <div class="bd">كل مزود: رفع/تنزيل/سرد/حذف/تحقق + resumable حيث مدعوم + إدارة حصة + تجديد توكنات + تعامل مع حدود المعدل — <b>النسخة الواحدة تُرفع لعدة مزودين مستقلين</b></div>
+        <div class="chips"><span class="chip hot">Google Drive (القائم مغلّفاً)</span><span class="chip">S3</span><span class="chip">Cloudflare R2</span><span class="chip">Azure Blob</span><span class="chip">Local Storage</span></div>
+        <div class="chips" style="margin-top:8px;"><span class="chip" style="background:#FFF7ED;border-color:#E0A45C;color:#92400E;">+ نسخة ثانية مقاومة للعبث: مزود مستقل بصلاحية رفع فقط / Object Lock — فصل صلاحية الرفع عن الحذف</span></div>
+      </div>
+      <div class="subcard" style="background:#F8FAFC;">
+        <div class="bt">REPLICATION_TARGET — إعادة بناء حية (ليست نسخ أمان)</div>
+        <div class="bd">إعادة تصنيف معمارية: تكرار البيانات على هدف حي بلا تاريخ — لا تُحتسب نسخة أمان مستقلة بذاتها</div>
+        <div class="chips"><span class="chip">Cloudflare D1 (تحويل SQLite)</span><span class="chip">PostgreSQL خارجي (هجرة بيانات)</span></div>
+        <div class="bd" style="margin-top:8px;">المزود لا يفسّر المحتوى ولا يقرر الحذف أبداً — الحذف قرار الأوركسترا عبر عد مرجعي مُدقَّق فقط</div>
+      </div>
+    </div>
+  </div>
+  <div class="arrow">↓<span class="alabel">تنزيل متدفق + استئناف بعد الانقطاع</span></div>
+
+  <div class="phase-group phase-6">
+    <div class="phase-title"><span>6 · الاستعادة والتعافي من الكوارث</span><span class="en">Restore Engine · Selective Restore · DR Bootstrap</span></div>
+    <div class="boxes">
+      <div class="box"><div class="bt">Restore Engine</div><div class="bd">preflight توافق إصدار/مخطط → نسخة أمان pre-restore → استعادة ذرّية → تحقق فعلي → تسجيل النتيجة ومدتها</div></div>
+      <div class="box"><div class="bt">استعادة انتقائية</div><div class="bd">وسائط دون قاعدة بيانات · قاعدة دون وسائط · <b>ملف أو مجموعة ملفات مفردة</b> · سجلات وإعدادات مستقلة</div></div>
+      <div class="box green"><div class="bt">DR Bootstrap مستقل تماماً عن BLASTI</div><div class="bd">يسحب من الوجهة · يفك التشفير بمفاتيح Recovery Bundle (خارج الخادم وخارج Drive) · يبني المنصة كاملة على VPS جديدة — <b>حتى لو كانت خدمات BLASTI كلها ساقطة</b></div></div>
+      <div class="box blue"><div class="bt">blasti-backup.service — عملية منفصلة (المرحلة 3)</div><div class="bd">جدولة وتنفيذ ومراقبة مستمرة <b>حتى عند توقف apps/api بالكامل</b> · حدود موارد مستقلة · apps/api تستهلكه عبر proxy</div></div>
+    </div>
+  </div>
+
+  <div class="invariants">
+    <div class="inv">المفتاح خارج النسخ المشفرة — escrow إلزامي</div>
+    <div class="inv">الحذف عبر عد مرجعي فقط — لا حذف من المزوّد</div>
+    <div class="inv">لا مكوّن بلا مدخل في Manifest</div>
+    <div class="inv">سقف ذاكرة لكل مهمة — فصل عن عملية API</div>
+    <div class="inv">نسخة v1 القديمة تبقى قابلة للاستيراد والاستعادة</div>
+  </div>
+  <div class="legend">
+    <div class="lg"><div class="d" style="border-color:#5B7A99;background:#EFF6FF;"></div>Adapter الأول (PostgreSQL)</div>
+    <div class="lg"><div class="d" style="border-color:#E0A45C;background:#FFF7ED;"></div>بوابة/ضمانة أمنية</div>
+    <div class="lg"><div class="d" style="border-color:#4A9B6E;background:#F0FDF4;"></div>استقلالية التعافي من الكوارث</div>
+    <div class="lg"><div class="d" style="border-color:#B6C2D2;background:#FFFFFF;"></div>مكوّن (قائم مغلّف أو جديد)</div>
+  </div>
+</div>
+</body>
+</html>

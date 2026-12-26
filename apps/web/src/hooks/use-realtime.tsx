@@ -517,6 +517,20 @@ export function useRealtime(options?: UseRealtimeOptions) {
       socket.on('connect_error', onConnecting)
       socket.on('reconnect_failed', onReconnectFailed)
 
+      // 0.7.25 — E2E delivery ack for the performance monitoring engine:
+      // stamped realtime events carry payload.data._e2e; the web shell (this
+      // hook also runs in the Capacitor mobile WebView) acks the instant the
+      // event is received, so the engine measures the REAL server→client
+      // delivery chain ("call next" → phone, online booking → agency screen).
+      const E2E_ACK_EVENTS = ['queue:called', 'notification:your-turn', 'notification:turn-approaching', 'reservation:created']
+      const e2eAck = (payload: { data?: { _e2e?: { id?: string } } }) => {
+        const id = payload?.data?._e2e?.id
+        if (id) socket.emit('e2e:ack', { id })
+      }
+      for (const evt of E2E_ACK_EVENTS) {
+        socket.on(evt, e2eAck as SocketHandler)
+      }
+
       if (!socket.connected) {
         socket.connect()
         setConnectionStatus('connecting')
@@ -538,6 +552,10 @@ export function useRealtime(options?: UseRealtimeOptions) {
         socket.off('reconnect_attempt', onConnecting)
         socket.off('connect_error', onConnecting)
         socket.off('reconnect_failed', onReconnectFailed)
+        // 0.7.25 — E2E ack listeners share the same lifecycle
+        for (const evt of E2E_ACK_EVENTS) {
+          socket.off(evt, e2eAck as SocketHandler)
+        }
 
         releaseSocket()
         socketRef.current = null
@@ -933,7 +951,17 @@ export function useAgencyRealtime(agencyId: string | null) {
     socket.on('reconnect_attempt', onConnecting)
     socket.on('connect_error', onConnecting)
 
-    // Event listeners for agency-relevant events
+    // 0.7.25 — E2E delivery ack (agency shell): see useRealtime — same
+    // stamp-and-ack protocol, so agency screens measure their own delivery
+    // latency for queue:called / reservation:created.
+    const E2E_ACK_EVENTS = ['queue:called', 'notification:your-turn', 'notification:turn-approaching', 'reservation:created']
+    const e2eAck = (payload: { data?: { _e2e?: { id?: string } } }) => {
+      const id = payload?.data?._e2e?.id
+      if (id) socket.emit('e2e:ack', { id })
+    }
+    for (const evt of E2E_ACK_EVENTS) {
+      socket.on(evt, e2eAck as SocketHandler)
+    }
     const agencyEvents = [
       'queue:created', 'queue:updated', 'queue:called', 'queue:completed',
       'queue:no-show', 'queue:cancelled', 'queue:joined', 'queue:walk-in',
@@ -968,6 +996,10 @@ export function useAgencyRealtime(agencyId: string | null) {
       socket.off('disconnect', onDisconnect)
       socket.off('reconnect_attempt', onConnecting)
       socket.off('connect_error', onConnecting)
+      // 0.7.25 — E2E ack listeners share the same lifecycle
+      for (const evt of E2E_ACK_EVENTS) {
+        socket.off(evt, e2eAck as SocketHandler)
+      }
 
       for (const evt of agencyEvents) {
         socket.off(evt, handleEvent as SocketHandler)

@@ -99,7 +99,7 @@ export interface BackupSettings {
   autoPush: boolean
 }
 
-export type TargetType = 's3' | 'azure-blob' | 'd1' | 'postgres'
+export type TargetType = 's3' | 'azure-blob' | 'd1' | 'postgres' | 'gdrive'
 
 export interface TargetConfig {
   id: string
@@ -128,6 +128,29 @@ export interface TargetConfig {
   apiToken?: string
   // postgres (Neon / Supabase / RDS / any connection string)
   url?: string
+  // ── 0.7.24 — Google Drive (OAuth2 refresh-token flow, Drive REST v3) ──
+  /** OAuth2 client id of the Google Cloud project backing the Drive account */
+  clientId?: string
+  /** OAuth2 client secret (stored in state.json, masked in every API response) */
+  clientSecret?: string
+  /** long-lived OAuth2 refresh token with drive.file scope */
+  refreshToken?: string
+  /** root folder NAME created/used on Drive (default BLASTI_BACKUPS) */
+  rootFolder?: string
+  // ── retention rules are PER DATA TYPE (BLASTI data profile: the database
+  // snapshot is small and frequent; the media archive is huge and rare) ──
+  /** database snapshots kept on Drive (default 14) */
+  driveKeepLastN?: number | null
+  /** delete database snapshots older than N days (null = keep forever) */
+  driveRetentionDays?: number | null
+  /** media (files) archives kept on Drive — fewer, they are the biggest (default 5) */
+  driveMediaKeepLastN?: number | null
+  /** push the uploaded-files (media) archive into media/ (default true when the archive exists) */
+  pushMedia?: boolean
+  /** archive the server logs directory into logs/ (small, default true) */
+  pushLogs?: boolean
+  /** archive deployment configs into configs/ (tiny, default true) */
+  pushConfigs?: boolean
 }
 
 export interface TableMeta {
@@ -162,7 +185,7 @@ export interface BackupEntry extends BackupManifest {
 }
 
 export interface RunningJob {
-  kind: 'backup' | 'restore' | 'push'
+  kind: 'backup' | 'restore' | 'push' | 'import'
   label: string
   startedAt: string
   backupId?: string

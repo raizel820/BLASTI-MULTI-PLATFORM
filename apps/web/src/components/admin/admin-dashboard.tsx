@@ -73,6 +73,11 @@ import { toast } from 'sonner';
 import { motion, AnimatePresence } from 'framer-motion';
 // 0.7.02 — PDP Mode quick-access card (Admin → dashboard discoverability)
 import { AdminPdpDashboardCard } from './admin-pdp-card';
+// 0.7.25 — Statistics & Performance Indicators card: the admin HOME-page
+// block surfacing the monitoring engine's headline numbers (request quality,
+// real service delivery times, saturation, unexpected disconnects, backup
+// health). Configurable from the monitoring console (homeStats config).
+import AdminHomeStats from './admin-home-stats';
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 
@@ -1010,6 +1015,9 @@ export function AdminDashboard() {
 
       {/* ═══ 0.7.02 — PDP Mode quick-access card (discoverability fix) ═══ */}
       <AdminPdpDashboardCard />
+
+      {/* ═══ 0.7.25 — Statistics & Performance Indicators (home page) ═══ */}
+      <AdminHomeStats />
 
       {/* ═══ Auto-refresh & Export Bar ═══ */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
