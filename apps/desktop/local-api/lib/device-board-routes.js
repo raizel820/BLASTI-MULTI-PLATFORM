@@ -446,7 +446,7 @@ function registerDeviceBoardRoutes(app, ctx) {
       const agencyCode = body.agencyCode
       if (!agencyCode) return c.json({ success: false, error: 'Agency code is required' }, 400)
 
-      const deviceType = ['KIOSK', 'TV', 'DISPLAY', 'PRINTER', 'APP'].includes(body.deviceType) ? body.deviceType : 'KIOSK'
+      const deviceType = ['KIOSK', 'TV', 'DISPLAY', 'PRINTER', 'APP', 'PHONE'].includes(body.deviceType) ? body.deviceType : 'KIOSK'
       const connectionType = ['LAN', 'WIFI', 'CABLE', 'MANUAL'].includes(body.connectionType) ? body.connectionType : 'LAN'
       const deviceName = typeof body.deviceName === 'string' && body.deviceName.trim() ? body.deviceName.trim().slice(0, 100) : 'Auto-Kiosk'
       const deviceFingerprint = typeof body.deviceFingerprint === 'string' ? body.deviceFingerprint.slice(0, 200) : null
@@ -462,6 +462,19 @@ function registerDeviceBoardRoutes(app, ctx) {
         : null
 
       if (existingDevice) {
+        if (existingDevice.status === 'DISABLED') {
+          return c.json({ success: false, error: 'DEVICE_REMOVED_BY_MANAGER', removed: true }, 409)
+        }
+        const callerToken =
+          c.req.header('X-Device-Token') ||
+          (c.req.header('Authorization') || '').replace(/^Bearer\s+/i, '').trim()
+        const tokenMatches = Boolean(callerToken && existingDevice.deviceToken && callerToken === existingDevice.deviceToken)
+        const heartbeatFresh = existingDevice.lastHeartbeatAt
+          ? (Date.now() - new Date(existingDevice.lastHeartbeatAt).getTime()) < 150_000
+          : false
+        if (!tokenMatches && existingDevice.status === 'ONLINE' && heartbeatFresh) {
+          return c.json({ success: false, error: 'DEVICE_IN_USE' }, 409)
+        }
         let token = existingDevice.deviceToken
         if (!token) {
           token = crypto.randomBytes(32).toString('hex')
@@ -712,10 +725,12 @@ function registerDeviceBoardRoutes(app, ctx) {
       if (!cmd || cmd.deviceId !== device.id) {
         return c.json({ success: false, error: 'Command not found' }, 404)
       }
+      const validStatuses = ['DELIVERED', 'COMPLETED', 'FAILED']
+      const nextStatus = validStatuses.includes(body.status) ? body.status : 'COMPLETED'
       const updated = await db.deviceCommand.update({
         where: { id: commandId },
         data: {
-          status: body.status === 'DELIVERED' ? 'DELIVERED' : 'PENDING',
+          status: nextStatus,
           deliveredAt: new Date(),
         },
       })
@@ -1991,6 +2006,11 @@ function registerDeviceBoardRoutes(app, ctx) {
 
   function hostPrintLimiterCheck(ip) {
     const now = Date.now()
+    if (hostPrintLimiter.size > 500) {
+      for (const [k, v] of hostPrintLimiter) {
+        if (now - v.windowStart > HOST_PRINT_WINDOW_MS) hostPrintLimiter.delete(k)
+      }
+    }
     const entry = hostPrintLimiter.get(ip) || { count: 0, windowStart: now }
     if (now - entry.windowStart > HOST_PRINT_WINDOW_MS) { entry.count = 0; entry.windowStart = now }
     entry.count += 1
@@ -2006,7 +2026,8 @@ function registerDeviceBoardRoutes(app, ctx) {
     const db = getDb()
     let isDeviceCaller = false
     if (db && token) {
-      try { isDeviceCaller = !!(await db.agencyDevice.findFirst({ where: { deviceToken: token, status: { not: 'DISABLED' } } })) } catch { /* not a device */ }
+      // 0.8.00 SECURITY: require paired (agencyId != null) + non-DISABLED device
+      try { isDeviceCaller = !!(await db.agencyDevice.findFirst({ where: { deviceToken: token, status: { not: 'DISABLED' }, agencyId: { not: null } } })) } catch { /* not a device */ }
     }
     if (!isDeviceCaller) {
       // 0.7.16 (audit P1-6): this file LIVES in lib/ — the old
@@ -2052,9 +2073,8 @@ function registerDeviceBoardRoutes(app, ctx) {
     const db = getDb()
     let callerRow = null
     if (db && token) {
-      // 0.7.16 (audit P1-3): a DISABLED (revoked) device must never pass —
-      // same gate printAuth and requireDeviceAuth already apply.
-      try { callerRow = await db.agencyDevice.findFirst({ where: { deviceToken: token, status: { not: 'DISABLED' } } }) } catch { /* not a device */ }
+      // 0.8.00 SECURITY: require paired (agencyId != null) + non-DISABLED device
+      try { callerRow = await db.agencyDevice.findFirst({ where: { deviceToken: token, status: { not: 'DISABLED' }, agencyId: { not: null } } }) } catch { /* not a device */ }
     }
     let isDeviceCaller = !!callerRow
     if (!isDeviceCaller) {

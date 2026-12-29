@@ -201,7 +201,11 @@ async function resolveCallerSelectedPrinter(db, deviceRow) {
       : (deviceRow.printerConfig || {})
     const wantedId = cfg && typeof cfg.defaultPrinterDeviceId === 'string' ? cfg.defaultPrinterDeviceId : ''
     if (!wantedId) return null
-    const printerRow = await db.agencyDevice.findUnique({ where: { id: wantedId } })
+    // 0.8.00 SECURITY (P0 IDOR): enforce same-agency printer ownership
+    const callerAgencyId = deviceRow.agencyId || null
+    const printerRow = await db.agencyDevice.findFirst({
+      where: callerAgencyId ? { id: wantedId, agencyId: callerAgencyId } : { id: wantedId },
+    })
     if (!printerRow || printerRow.type !== 'PRINTER') return null
     const pCfg = typeof printerRow.printerConfig === 'string'
       ? JSON.parse(printerRow.printerConfig || '{}')
@@ -209,7 +213,13 @@ async function resolveCallerSelectedPrinter(db, deviceRow) {
     const cupsName = pCfg.cupsName || pCfg.osPrinterName || printerRow.name || null
     if (pCfg.attachment === 'USB' && pCfg.hostIp) {
       const myIp = ctxRefs.getLanIp && ctxRefs.getLanIp()
-      const isHere = pCfg.hostIp === myIp || pCfg.hostIp === '127.0.0.1' || pCfg.hostIp === 'localhost'
+      const myInst = ctxRefs.getInstanceId && ctxRefs.getInstanceId()
+      const isHere =
+        pCfg.hostIp === myIp ||
+        pCfg.hostIp === '127.0.0.1' ||
+        pCfg.hostIp === 'localhost' ||
+        pCfg.hostIp === '::1' ||
+        (myInst && pCfg.hostInstanceId && pCfg.hostInstanceId === myInst)
       if (isHere) return { mode: 'os-print', cupsName }
       return {
         mode: 'host-forward',
@@ -256,9 +266,16 @@ async function handleRelayedPrintJob(spec) {
     } else if (sel && sel.mode === 'host-forward') {
       // The selected printer is physically attached to ANOTHER branch PC —
       // trigger the print THERE (one hop, then that host's serial queue).
+      // 0.8.00 SECURITY: never forward caller's own deviceToken to another host;
+      // pass hostPort & original jobId so dedup works on secondary hops.
+      if (!sel.token) {
+        return { ok: false, status: 409, payload: { success: false, error: 'Target printer host is not paired with its own token' } }
+      }
       const fwd = await require('./print-relay-sender').submitPrintJob({
         hostIp: sel.hostIp,
-        token: sel.token || deviceRow.deviceToken || '',
+        hostPort: sel.hostPort,
+        jobId: typeof body.jobId === 'string' ? body.jobId : undefined,
+        token: sel.token,
         ticket,
         escposBase64,
         printerName: sel.cupsName || undefined,

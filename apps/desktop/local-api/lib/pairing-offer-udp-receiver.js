@@ -69,6 +69,13 @@ function startPairingOfferUdpReceiver(opts) {
       try { offer = JSON.parse(buf.toString('utf8')) } catch { return }
       if (!offer || offer.type !== 'blasti-pairing-offer') return // foreign noise
 
+      // 0.8.00 SECURITY: reject spoofed cross-IP offers where claimed managerIp
+      // does not match the actual UDP sender address.
+      if (offer.managerIp && String(offer.managerIp).trim() !== String(rinfo.address).trim()) {
+        log(`pairing-offer UDP rejected: managerIp mismatch (${offer.managerIp} !== ${rinfo.address})`)
+        return
+      }
+
       // ACK FIRST — the manager resolves "delivered" on this datagram; the
       // forwarding is best-effort behind it (the HTTP route + 5s device
       // poll + socket room are the durable surfaces).
@@ -94,10 +101,13 @@ function startPairingOfferUdpReceiver(opts) {
       // route performs the orphan match/create, lands the PAIRING_REQUEST in
       // the store this PC polls, broadcasts into the pre-pairing socket room
       // and pops the native Accept/Reject dialog.
-      const forwardBody = { ...offer, type: undefined }
+      const forwardBody = { ...offer, managerIp: offer.managerIp || rinfo.address, type: undefined }
       fetch(`${origin}/api/agency-devices/public/pairing-offer`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-blasti-udp-sender': String(rinfo.address || ''),
+        },
         body: JSON.stringify(forwardBody),
       })
         .then((res) => res.json().catch(() => null))

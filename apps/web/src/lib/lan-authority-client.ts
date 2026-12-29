@@ -306,7 +306,8 @@ export function getLanAuthorityOverride(): { baseUrl: string; master: LanMasterI
   if (typeof window === 'undefined') return null;
   if (!state || !state.active) return null;
   if (isExpired()) {
-    clearLanAuthority('join-expired');
+    // 0.8.00 FIX: avoid firing subscribers synchronously inside a getter
+    queueMicrotask(() => clearLanAuthority('join-expired'));
     return null;
   }
   if (!hasFreshContact() && !cloudUnreachable) return null;
@@ -381,8 +382,16 @@ export function handleNotMasterResponse(master: LanMasterHint): void {
     safeLog('lan-repoint', `409 NOT_MASTER hint for ${master.ip}:${master.port} IGNORED — not joined to any LAN master (attacker-repoint guard)`, { hint: { ip: master.ip, port: master.port } });
     return;
   }
-  if (!/^10\./.test(master.ip) && !/^192\.168\./.test(master.ip) && !/^172\.(1[6-9]|2\d|3[01])\./.test(master.ip)) {
-    safeLog('lan-repoint', `409 NOT_MASTER hint for ${master.ip}:${master.port} IGNORED — not an RFC1918 private address (attacker-repoint guard)`, { hint: { ip: master.ip, port: master.port } });
+  // 0.8.00 SECURITY (P0 SSRF): strict dotted-quad IPv4 (0..255) + RFC1918 + valid port
+  const ipMatch = master.ip.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  const octets = ipMatch ? [Number(ipMatch[1]), Number(ipMatch[2]), Number(ipMatch[3]), Number(ipMatch[4])] : null;
+  const isStrictRfc1918 = Boolean(
+    octets &&
+    octets.every((o) => Number.isInteger(o) && o >= 0 && o <= 255) &&
+    (octets[0] === 10 || (octets[0] === 192 && octets[1] === 168) || (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31))
+  );
+  if (!isStrictRfc1918 || !Number.isInteger(master.port) || master.port < 1 || master.port > 65535) {
+    safeLog('lan-repoint', `409 NOT_MASTER hint for ${master.ip}:${master.port} IGNORED — not a valid RFC1918 private address/port (attacker-repoint guard)`, { hint: { ip: master.ip, port: master.port } });
     return;
   }
   const sameNode = !!state?.active && (
@@ -393,6 +402,8 @@ export function handleNotMasterResponse(master: LanMasterHint): void {
     markMasterContact();
     return;
   }
+  // 0.8.00 FIX (P0): a different master has its OWN HMAC secret — never keep the
+  // old master's lanToken when repointing (would guarantee 401 failures).
   state = {
     active: true,
     master: {
@@ -402,10 +413,10 @@ export function handleNotMasterResponse(master: LanMasterHint): void {
       name: master.name ?? null,
       term: master.term ?? null,
     },
-    lanToken: state?.active ? state.lanToken : null,
-    joinedAt: state?.active ? state.joinedAt : null,
+    lanToken: null,
+    joinedAt: null,
     lastMasterContactAt: Date.now(),
-    expiresAt: state?.active ? state.expiresAt : null,
+    expiresAt: null,
     role: 'FOLLOWER',
   };
   persist();

@@ -158,7 +158,7 @@ const DEVICE_SELECT_FIELDS = {
 
 const BRANCH_SELECT = { id: true, name: true, nameAr: true, nameFr: true }
 
-const DEVICE_TYPES = ['TV', 'KIOSK', 'DISPLAY', 'PRINTER', 'APP']
+const DEVICE_TYPES = ['TV', 'KIOSK', 'DISPLAY', 'PRINTER', 'APP', 'PHONE']
 const CONNECTION_TYPES = ['LAN', 'WIFI', 'CABLE', 'MANUAL']
 const SCREEN_LAYOUTS = ['QUEUE_BOARD', 'TICKET_PRINTER', 'SERVICE_SELECTOR', 'CUSTOM', 'TV_CLASSIC', 'TV_COUNTERS', 'TV_FOCUS', 'TV_MINIMAL']
 const DEVICE_STATUSES = ['ONLINE', 'OFFLINE', 'PAIRING', 'DISABLED', 'UPDATING']
@@ -744,8 +744,9 @@ function buildEscposTicket({ title, subtitle, ticketNumber, lines = [], qrData, 
   const GS = 0x1d
   const chunks = []
   const push = (...bytes) => chunks.push(Buffer.from(bytes))
-  const text = (s) => chunks.push(Buffer.from(String(s == null ? '' : s), 'latin1'))
-  const textLine = (s) => { text(String(s == null ? '' : s).slice(0, widthCols)); push(0x0a) }
+  const sanitizeEscposText = (s) => String(s == null ? '' : s).replace(/[\x00-\x1f\x7f]/g, ' ')
+  const text = (s) => chunks.push(Buffer.from(sanitizeEscposText(s), 'latin1'))
+  const textLine = (s) => { text(sanitizeEscposText(s).slice(0, widthCols)); push(0x0a) }
   const sep = () => textLine('-'.repeat(Math.max(16, Math.min(48, widthCols))))
 
   // init — reset styles
@@ -928,10 +929,26 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
   // a kiosk may look up its agency's printer via ?agencyId= without a staff
   // session; a staff request without the query goes through full auth).
   const defaultPrinterAuth = async (c, next) => {
-    if (c.req.query('agencyId')) {
-      if (typeof getDb === 'function') c.set('db', getDb())
-      await next()
-      return
+    const queryAgencyId = c.req.query('agencyId')
+    if (queryAgencyId) {
+      const db = typeof getDb === 'function' ? getDb() : null
+      if (!db) return c.json({ success: false, error: 'Local database not ready' }, 503)
+      // 0.8.00 SECURITY (P0): require a valid non-disabled device token bound to
+      // the requested agency (or fall through to staff session auth).
+      const bearer = (c.req.header('Authorization') || '').replace(/^Bearer\s+/i, '').trim()
+      const rawTok = c.req.header('X-Device-Token') || bearer
+      if (rawTok) {
+        const dev = await db.agencyDevice.findFirst({
+          where: { deviceToken: rawTok, status: { not: 'DISABLED' }, agencyId: queryAgencyId },
+          select: { id: true, agencyId: true },
+        }).catch(() => null)
+        if (dev) {
+          c.set('db', db)
+          await next()
+          return
+        }
+      }
+      return authMiddleware(c, next)
     }
     return authMiddleware(c, next)
   }
@@ -1673,7 +1690,11 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
     const printerDeviceId = typeof body.printerDeviceId === 'string' ? body.printerDeviceId : ''
     if (printerDeviceId) {
       try {
-        const printerRow = await db.agencyDevice.findUnique({ where: { id: printerDeviceId } })
+        const printerRow = await db.agencyDevice.findFirst({
+          where: kioskDevice && kioskDevice.agencyId
+            ? { id: printerDeviceId, agencyId: kioskDevice.agencyId }
+            : { id: printerDeviceId },
+        })
         const cfg = printerRow && typeof printerRow.printerConfig === 'string'
           ? JSON.parse(printerRow.printerConfig || '{}')
           : (printerRow && printerRow.printerConfig) || {}
@@ -1688,6 +1709,7 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
           // compat route (:3080), two bounded rounds, real print outcome back.
           const fwd = await printRelaySender.submitPrintJob({
             hostIp: cfg.hostIp,
+            hostPort,
             token: hostToken,
             ticket: body.ticket || undefined,
             escposBase64: body.escposBase64 || undefined,

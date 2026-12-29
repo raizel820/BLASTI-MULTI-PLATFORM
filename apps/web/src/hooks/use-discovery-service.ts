@@ -221,6 +221,8 @@ export function useDiscoveryService(agencyId: string | undefined): DiscoveryServ
   const startScan = useCallback(async () => {
     // 0.7.16 (audit F-11): clear any previous poll interval FIRST — a failed
     // start used to leave the previous interval running with no new owner.
+    wasScanningRef.current = false;
+    scanPollFailuresRef.current = 0;
     if (pollTimerRef.current) {
       clearInterval(pollTimerRef.current);
       pollTimerRef.current = undefined;
@@ -251,7 +253,11 @@ export function useDiscoveryService(agencyId: string | undefined): DiscoveryServ
             elapsed: 0,
           });
         }
-        // Start polling
+        // Start polling only if still mounted
+        if (!mountedRef.current) return;
+        wasScanningRef.current = true;
+        scanPollFailuresRef.current = 0;
+        if (pollTimerRef.current) clearInterval(pollTimerRef.current);
         pollTimerRef.current = setInterval(() => {
           pollScanStatus();
           pollDevices();
@@ -273,6 +279,8 @@ export function useDiscoveryService(agencyId: string | undefined): DiscoveryServ
     } catch {
       // Silent
     }
+    wasScanningRef.current = false;
+    scanPollFailuresRef.current = 0;
     if (pollTimerRef.current) {
       clearInterval(pollTimerRef.current);
       pollTimerRef.current = undefined;

@@ -63,7 +63,9 @@ function localIpv4s() {
 /** RFC1918 / loopback IPv4 check (strings like '192.168.1.10'). */
 function isPrivateIpv4(host) {
   if (!host || !/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return false
-  const [a, b] = host.split('.').map((n) => parseInt(n, 10))
+  const octets = host.split('.').map((n) => parseInt(n, 10))
+  if (octets.some((o) => !Number.isInteger(o) || o < 0 || o > 255)) return false
+  const [a, b] = octets
   if (a === 127 || a === 10) return true
   if (a === 192 && b === 168) return true
   if (a === 172 && b >= 16 && b <= 31) return true

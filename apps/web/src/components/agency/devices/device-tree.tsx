@@ -256,7 +256,8 @@ export function DeviceTreeCard({
   const saveDefaultTv = useCallback(async (dev: AgencyDevice, makeDefault: boolean) => {
     setDefaultTvBusyId(dev.id);
     try {
-      const res = await apiFetch(deviceApi('/discovery/default-tv'), {
+      const qs = !makeDefault && dev.branchId ? `?branchId=${encodeURIComponent(dev.branchId)}` : '';
+      const res = await apiFetch(deviceApi(`/discovery/default-tv${qs}`), {
         method: makeDefault ? 'POST' : 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         ...(makeDefault ? { body: JSON.stringify({ deviceId: dev.id }) } : {}),

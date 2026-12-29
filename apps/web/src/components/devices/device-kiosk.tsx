@@ -372,18 +372,29 @@ export function DeviceKiosk() {
         // local API (GET /api/discover answers with the blasti marker) — a
         // passive forger fails the probe and the accept stays cloud-side.
         try {
-          const base = `http://${offerManagerIp}:${offerManagerPort || 3080}`;
+          // 0.8.00 SECURITY (P0 anti-MITM): validate strict RFC1918 IPv4 & port
+          const ipMatch = offerManagerIp.trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+          const octets = ipMatch ? [Number(ipMatch[1]), Number(ipMatch[2]), Number(ipMatch[3]), Number(ipMatch[4])] : null;
+          const isSafePrivateIp = Boolean(
+            octets &&
+            octets.every((o) => Number.isInteger(o) && o >= 0 && o <= 255) &&
+            (octets[0] === 10 || (octets[0] === 192 && octets[1] === 168) || (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31))
+          );
+          const safePort = Number(offerManagerPort) || 3080;
+          if (!isSafePrivateIp || !Number.isInteger(safePort) || safePort < 1 || safePort > 65535) return;
+          const base = `http://${offerManagerIp.trim()}:${safePort}`;
           const pin = async () => {
             try {
               const ctl = new AbortController();
               const timer = setTimeout(() => ctl.abort(), 2500);
               const probe = await fetch(`${base}/api/discover`, { signal: ctl.signal });
               clearTimeout(timer);
-              const probeData = await probe.json().catch(() => null);
-              const marker = probeData && (
-                probeData.service === 'blasti-local' ||
-                (probeData.data && probeData.data.service === 'blasti-local') ||
-                probeData.name || probeData.instanceId || probeData.uid
+              const probeData = probe.ok ? await probe.json().catch(() => null) : null;
+              // 0.8.00 SECURITY: strict blasti-local service marker only (no generic name/uid bypass)
+              const marker = Boolean(
+                probeData &&
+                (probeData.service === 'blasti-local' ||
+                  (probeData.data && probeData.data.service === 'blasti-local'))
               );
               if (!marker) return; // not a BLASTI manager — never pin it
             } catch { return; /* probe failed — never pin an unverified host */ }

@@ -318,7 +318,7 @@ export function PhonePairingAgent() {
       if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
       realtime.emit('leave:pairing-wait', { deviceId: stored?.id, fingerprint });
     };
-  }, [active, paired, realtime, startHeartbeat]);
+  }, [active, paired, realtime, realtime.isConnected, startHeartbeat]);
 
   // ─── Cleanup on logout / unmount ──────────────────────────────────────────
   useEffect(() => {
@@ -375,24 +375,42 @@ export function PhonePairingAgent() {
       // both stores — capture the REAL id here so it can be persisted.
       let acceptedDeviceId = '';
       if (request.managerIp && typeof request.managerIp === 'string') {
-        try {
-          const base = `http://${request.managerIp}:${request.managerPort || 3080}`;
-          const ctl = new AbortController();
-          const timer = setTimeout(() => ctl.abort(), 6000);
-          const directRes = await fetch(`${base}/api/agency-devices/device/accept-pairing`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-            // 0.6.126 — fingerprint rides the accept (bootstrap auth path).
-            body: JSON.stringify({ commandId: request.id, agencyId: request.agencyId, fingerprint: fingerprintRef.current || getStableDeviceFingerprint() }),
-            signal: ctl.signal,
-          });
-          clearTimeout(timer);
-          const directData = await directRes.json().catch(() => null);
-          if (directRes.ok && directData && directData.success) {
-            settled = true;
-            acceptedDeviceId = (directData.device && typeof directData.device.id === 'string' && directData.device.id) || '';
-          }
-        } catch { /* LAN unreachable — across-stores accept still runs */ }
+        // 0.8.00 SECURITY (P0 anti-MITM): validate strict private RFC1918 IPv4,
+        // port range, AND /api/discover service marker BEFORE sending Bearer token.
+        const ipMatch = request.managerIp.trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+        const octets = ipMatch ? [Number(ipMatch[1]), Number(ipMatch[2]), Number(ipMatch[3]), Number(ipMatch[4])] : null;
+        const isSafePrivateIp = Boolean(
+          octets &&
+          octets.every((o) => Number.isInteger(o) && o >= 0 && o <= 255) &&
+          (octets[0] === 10 || (octets[0] === 192 && octets[1] === 168) || (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31))
+        );
+        const targetPort = Number(request.managerPort) || 3080;
+        if (isSafePrivateIp && Number.isInteger(targetPort) && targetPort >= 1 && targetPort <= 65535) {
+          try {
+            const base = `http://${request.managerIp.trim()}:${targetPort}`;
+            const probeRes = await fetch(`${base}/api/discover`, { signal: AbortSignal.timeout(2500) });
+            const probeJson = probeRes.ok ? await probeRes.json().catch(() => null) : null;
+            const isBlastiServer = Boolean(
+              probeJson?.service === 'blasti-local' ||
+              probeJson?.data?.service === 'blasti-local'
+            );
+            if (!isBlastiServer) throw new Error('Untrusted LAN host');
+            const ctl = new AbortController();
+            const timer = setTimeout(() => ctl.abort(), 6000);
+            const directRes = await fetch(`${base}/api/agency-devices/device/accept-pairing`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+              body: JSON.stringify({ commandId: request.id, agencyId: request.agencyId, fingerprint: fingerprintRef.current || getStableDeviceFingerprint() }),
+              signal: ctl.signal,
+            });
+            clearTimeout(timer);
+            const directData = await directRes.json().catch(() => null);
+            if (directRes.ok && directData && directData.success) {
+              settled = true;
+              acceptedDeviceId = (directData.device && typeof directData.device.id === 'string' && directData.device.id) || '';
+            }
+          } catch { /* LAN unreachable or untrusted — across-stores accept still runs */ }
+        }
       }
       if (!settled) {
         const res = await deviceApiAcrossStores('/api/agency-devices/device/accept-pairing', {

@@ -322,8 +322,12 @@ export function useLanMode() {
       if (globalLanServer) {
         healthCheck(globalLanServer.ip, globalLanServer.port).then(ok => {
           if (ok) {
-            // 0.6.23: a live beacon refreshes the LAN-authority 30s contact window.
-            markMasterContact();
+            // 0.8.00 FIX: only refresh the override contact TTL when this
+            // health check actually reached the active override master itself.
+            const cur = getLanAuthoritySnapshot();
+            if (!cur.active || !cur.master || (cur.master.ip === globalLanServer.ip && (cur.master.port || 3080) === (globalLanServer.port || 3080))) {
+              markMasterContact();
+            }
           } else {
             // 0.6.23: master lost — wipe the join (logs lan-master-lost) and
             // re-discover; a new master may be found and re-joined below.

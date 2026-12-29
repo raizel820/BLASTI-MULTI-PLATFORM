@@ -2328,14 +2328,31 @@ function httpsProbe(
 
 // ─── UPnP device description fetch ──────────────────────────────────────────
 
-/** Fetch and parse the UPnP device description XML at `locationUrl`. */
-async function fetchUpnpDescription(locationUrl) {
+/** Fetch and parse the UPnP device description XML at `locationUrl` safely (LAN-only, no redirect, 64KB cap). */
+async function fetchUpnpDescription(locationUrl, expectedIp) {
+  let u
+  try {
+    u = new URL(locationUrl)
+  } catch {
+    return null
+  }
+  if (u.protocol !== 'http:' || u.username || u.password) return null
+  if (expectedIp && u.hostname !== expectedIp) return null
+  const m = u.hostname.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+  if (!m) return null
+  const octets = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])]
+  if (octets.some((o) => !Number.isInteger(o) || o < 0 || o > 255)) return null
+  const [a, b] = octets
+  const isPrivate = a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31)
+  if (!isPrivate) return null
+
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 2000)
   try {
-    const res = await fetch(locationUrl, { signal: controller.signal })
+    const res = await fetch(u.href, { signal: controller.signal, redirect: 'manual' })
     clearTimeout(timer)
-    const xml = await res.text()
+    if (!res.ok) return null
+    const xml = (await res.text()).slice(0, 65_536)
     return {
       friendlyName: extractXmlTag(xml, 'friendlyName'),
       manufacturer: extractXmlTag(xml, 'manufacturer'),
@@ -2786,7 +2803,7 @@ async function queryWindowsPrinters(_isAborted) {
   // manually taken offline (state shows as "offline" instead of "unknown").
   return new Promise((resolve) => {
     const ps = `Get-Printer | Select-Object Name, PortName, PrinterStatus, Type, WorkOffline, Shared, ShareName, DriverName | ConvertTo-Json`
-    const child = spawn('powershell.exe', ['-NoProfile', '-Command', ps], { timeout: 5000 })
+    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { timeout: 5000 })
     let out = ''
     child.stdout.on('data', (d) => { out += d.toString() })
     child.on('error', () => resolve([]))
@@ -3066,20 +3083,28 @@ function cleanMdnsName(name) {
 // actually REACH them; this table makes the RESULT read "IRIS TV" /
 // "Stream System TV" instead of "Smart TV @ ip" and fills manufacturer.
 const TV_BRANDS = [
-  // Algerian / Maghreb market brands
-  'iris', 'stream system', 'stream', 'condor', 'enie', 'thomson', 'nasco',
-  'histar', 'cemax', 'saturn', 'newstar',
-  // Global brands commonly sold locally
-  'skyworth', 'haier', 'hisense', 'tcl', 'vestel', 'telefunken',
-  'schneider', 'polaroid', 'saba', 'logik', 'vitron', 'toshiba',
+  // Algerian / Maghreb market brands (0.8.00 expanded)
+  'iris', 'stream system', 'stream tv', 'condor', 'brandt', 'geant', 'géant',
+  'raylan', 'starsat', 'star sat', 'eniem', 'enie', 'cobra', 'ace',
+  'thomson', 'nasco', 'histar', 'cemax', 'saturn', 'newstar',
+  // Arabic localized names broadcast by Algerian Smart TVs
+  'كوندور', 'ايريس', 'إيريس', 'براندت', 'جيون', 'ستارسات', 'انيام', 'إنيام',
+  'ستريم', 'رايلان', 'كوبرا', 'ايس',
+  // Global & OEM brands commonly sold locally
+  'skyworth', 'haier', 'hisense', 'vidaa', 'tcl', 'vestel', 'telefunken',
+  'samsung', 'lg', 'sony', 'bravia', 'philips', 'roku', 'panasonic', 'sharp',
+  'vizio', 'firetv', 'schneider', 'polaroid', 'saba', 'logik', 'vitron', 'toshiba',
 ]
 // Generic platform keywords — LOWER priority than real brands: a TV named
 // "Condor Android TV" must read "Condor", not "Android TV".
-const TV_PLATFORM_KEYWORDS = ['android tv', 'google tv', 'chromecast', 'xiaomi tv', 'mi tv']
+const TV_PLATFORM_KEYWORDS = ['android tv', 'google tv', 'chromecast', 'xiaomi tv', 'mi tv', 'webos', 'tizen']
 
 /** Display-casing exceptions (brands that read best in fixed casing). */
 const TV_BRAND_DISPLAY = {
-  iris: 'IRIS', tcl: 'TCL', saba: 'SABA', enie: 'Enie',
+  iris: 'IRIS', tcl: 'TCL', saba: 'SABA', enie: 'Enie', eniem: 'ENIEM',
+  geant: 'Géant', 'géant': 'Géant', starsat: 'StarSat', 'star sat': 'StarSat',
+  brandt: 'Brandt', raylan: 'Raylan', cobra: 'Cobra', ace: 'ACE',
+  vidaa: 'VIDAA', lg: 'LG', webos: 'webOS', tizen: 'Tizen', firetv: 'Fire TV',
   'android tv': 'Android TV', 'google tv': 'Google TV',
   'xiaomi tv': 'Xiaomi TV', 'mi tv': 'Mi TV', chromecast: 'Chromecast',
 }
@@ -3213,7 +3238,7 @@ function classifyDeviceSignals(input) {
   // app running in KIOSK mode from the desktop / counter-PC shell.
   // 0.6.92: the mobile app's UDP pairing beacon arrives with mode 'phone' —
   // classified as a PHONE device so the manager's card reads "BLASTI app".
-  const isBlasti = joined.includes('blasti') || joined.includes('blast') || !!input.blastiMode
+  const isBlasti = joined.includes('blasti') || !!input.blastiMode
   if (isBlasti) {
     const kioskMode = input.blastiMode === 'kiosk' || /kiosk/i.test(joined)
     const phoneMode = input.blastiMode === 'phone'
@@ -3235,14 +3260,15 @@ function classifyDeviceSignals(input) {
         || `Printer @ ${input.ip}`
       return { category: 'UPNP', type: 'PRINTER', name }
     }
-    // TV detection within UPnP
-    const tvHints = ['tv', 'television', 'samsung', 'lg ', 'roku', 'chromecast', 'cast', 'dlna', 'media', 'renderer', 'bravia', 'sharp', 'android tv']
+    // TV detection within UPnP (0.8.00: includes all Algerian & global TV brands)
+    const tvHints = ['tv', 'television', 'samsung', 'lg ', 'roku', 'chromecast', 'cast', 'dlna', 'media', 'renderer', 'bravia', 'sharp', 'android tv', 'google tv', 'vidaa', 'webos', 'tizen', 'hisense', 'tcl', 'philips', 'condor', 'iris', 'brandt', 'geant', 'géant', 'raylan', 'starsat', 'eniem', 'cobra', 'stream system']
     if (tvHints.some((h) => joined.includes(h))) {
+      const detectedBrand = detectTvBrand(joined)
       const name = safeFriendlyName
         || input.upnpModelName
         || bestSecondaryName
-        || (macInfo.vendor ? `${macInfo.vendor} TV` : `Smart TV @ ${input.ip}`)
-      return { category: 'UPNP', type: 'TV', name }
+        || (detectedBrand ? `${detectedBrand} TV` : (macInfo.vendor ? `${macInfo.vendor} TV` : `Smart TV @ ${input.ip}`))
+      return { category: 'UPNP', type: 'TV', name, ...(detectedBrand ? { manufacturer: detectedBrand } : {}) }
     }
     // Router/gateway in UPnP
     const routerHints = ['router', 'modem', 'gateway', 'wanrouter', 'wlan', 'internetgatewaydevice']
@@ -4048,7 +4074,7 @@ async function runDiscoveryScan(
         // Fetch UPnP descriptions in parallel (limited concurrency)
         return await Promise.all(
           ssdpRecords.slice(0, 32).map(async (r) => {
-            const desc = await fetchUpnpDescription(r.location)
+            const desc = await fetchUpnpDescription(r.location, r.ip)
             return { ssdp: r, desc }
           }),
         )

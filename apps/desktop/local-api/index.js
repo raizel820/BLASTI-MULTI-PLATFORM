@@ -14693,7 +14693,7 @@ async function startLocalApi(dbPath, port, options) {
           // 0.7.16 (audit P1-3): a DISABLED (revoked) device must never
           // authenticate the print-relay / voice listeners — parity with
           // printAuth + requireDeviceAuth.
-          const row = await db.agencyDevice.findFirst({ where: { deviceToken: token, status: { not: 'DISABLED' } } })
+          const row = await db.agencyDevice.findFirst({ where: { deviceToken: token, status: { not: 'DISABLED' }, agencyId: { not: null } } })
           if (row) return { deviceRow: row }
         }
       } catch { /* not a device token */ }

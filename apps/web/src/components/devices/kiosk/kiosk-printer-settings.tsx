@@ -158,7 +158,7 @@ export function KioskPrinterSettings({ open, onOpenChange, deviceToken, t, lang 
               <button
                 type="button"
                 onClick={() => onOpenChange(false)}
-                aria-label="close"
+                aria-label={t('close') || 'Close'}
                 className="p-2 rounded-xl hover:bg-muted transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center"
               >
                 <X className="h-4 w-4" />

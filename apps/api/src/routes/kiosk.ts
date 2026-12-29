@@ -26,7 +26,7 @@ import { assertOperational, checkPlanBenefit, planLimitResponse, resolveAgencyPl
 
 const app = new Hono()
 
-// POST /kiosk/join — Kiosk join queue (public, unauthenticated)
+// POST /kiosk/join — Kiosk join queue (requires valid paired device token)
 app.post('/join', async (c) => {
   let clientIp: string | undefined
   // Task 4-a — captured early so the catch-block failure event can carry the
@@ -34,6 +34,25 @@ app.post('/join', async (c) => {
   let kioskJoinAgencyId: string | null = null
   try {
     clientIp = enforceRateLimit(c, KIOSK_RATE_LIMIT)
+
+    // 0.8.00 SECURITY: /kiosk/join previously bypassed ALL device pairing/auth
+    // checks enforced on /api/agency-devices/public/join-queue. Require a
+    // valid non-disabled paired device token bound to the target agency.
+    const rawToken =
+      c.req.header('X-Device-Token') ||
+      (c.req.header('Authorization') || '').replace(/^Bearer\s+/i, '').trim()
+    if (!rawToken) {
+      if (clientIp) recordFailedRequest(clientIp)
+      return c.json({ success: false, error: 'Device authentication required' }, 401)
+    }
+    const authDevice = await db.agencyDevice.findUnique({
+      where: { deviceToken: rawToken },
+      select: { id: true, agencyId: true, status: true },
+    })
+    if (!authDevice || !authDevice.agencyId || authDevice.status === 'DISABLED') {
+      if (clientIp) recordFailedRequest(clientIp)
+      return c.json({ success: false, error: 'Invalid or revoked device token' }, 401)
+    }
 
     const body = await c.req.json()
     const validation = validateBody(kioskJoinSchema, body)
@@ -43,6 +62,10 @@ app.post('/join', async (c) => {
     }
 
     const { agencyId, serviceId, customerName } = validation.data
+    if (authDevice.agencyId !== agencyId) {
+      if (clientIp) recordFailedRequest(clientIp)
+      return c.json({ success: false, error: 'Device does not belong to this agency' }, 403)
+    }
     kioskJoinAgencyId = agencyId
 
     const agency = await db.agency.findUnique({

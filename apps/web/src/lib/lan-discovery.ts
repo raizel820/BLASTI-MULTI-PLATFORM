@@ -320,7 +320,8 @@ async function deriveCandidateSubnets(candidateIps: string[] = []): Promise<stri
   // derived subnets (same wall time — ~one sweep), and scanSubnet
   // early-exits on the first MASTER hit, so the common subnets cost nothing
   // when a derived subnet answers first.
-  const COMMON_FALLBACK_SUBNETS = ['192.168.0', '192.168.1', '10.0.0'];
+  // 0.8.00 FIX: include common Algerian ISP / mobile hotspot / office subnets
+  const COMMON_FALLBACK_SUBNETS = ['192.168.0', '192.168.1', '192.168.100', '192.168.8', '192.168.2', '192.168.43', '10.0.0', '172.16.0'];
   for (const subnet of COMMON_FALLBACK_SUBNETS) {
     if (!subnets.includes(subnet)) subnets.push(subnet);
   }

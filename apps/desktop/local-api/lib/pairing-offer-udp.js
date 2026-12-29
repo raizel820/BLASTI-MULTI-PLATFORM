@@ -66,10 +66,14 @@ function sendPairingOfferUdp(ip, payload, opts) {
       const body = { type: 'blasti-pairing-offer', ...(payload && typeof payload === 'object' ? payload : {}) }
       const msg = Buffer.from(JSON.stringify(body), 'utf8')
       sock = dgram.createSocket({ type: 'udp4', reuseAddr: true })
-      sock.on('message', (buf) => {
+      sock.on('message', (buf, rinfo) => {
         try {
+          if (rinfo && rinfo.address !== ip) return // 0.8.00 SECURITY: verify ACK came from target IP
           const j = JSON.parse(buf.toString('utf8'))
-          if (j && j.type === 'blasti-pairing-offer-ack') acked = true
+          const expectedCmd = payload && payload.commandId ? String(payload.commandId) : ''
+          if (j && j.type === 'blasti-pairing-offer-ack' && (!expectedCmd || String(j.commandId || '') === expectedCmd)) {
+            acked = true
+          }
         } catch { /* foreign noise on the port — ignore */ }
         if (acked) finish(true)
       })

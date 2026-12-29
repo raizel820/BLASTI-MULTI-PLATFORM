@@ -255,11 +255,13 @@ app.post('/report', async (c) => {
     const isPrivateLanIp = (ip: string): boolean => {
       const m = ip.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
       if (!m) return false
-      const [a, b] = [Number(m[1]), Number(m[2])]
-      if (a === 10 || a === 127) return true
+      const octets = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])]
+      if (octets.some((o) => !Number.isInteger(o) || o < 0 || o > 255)) return false
+      const [a, b] = octets
+      // 0.8.00 SECURITY: reject loopback (127/8) & link-local/metadata (169.254/16)
+      if (a === 10) return true
       if (a === 192 && b === 168) return true
       if (a === 172 && b >= 16 && b <= 31) return true
-      if (a === 169 && b === 254) return true
       return false
     }
     const safeIp = ipAddress && isPrivateLanIp(ipAddress) ? ipAddress : null
@@ -348,7 +350,7 @@ app.get('/', async (c) => {
         return c.json({ success: false, error: 'Authentication required' }, 401)
       }
       const device = await db.agencyDevice.findUnique({ where: { deviceToken }, select: { agencyId: true, status: true } })
-      if (!device || !device.agencyId) {
+      if (!device || !device.agencyId || device.status === 'DISABLED') {
         return c.json({ success: false, error: 'Authentication required' }, 401)
       }
       agencyId = device.agencyId

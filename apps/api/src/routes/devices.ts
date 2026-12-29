@@ -12,7 +12,7 @@ app.post('/', async (c) => {
     const user = await requireAuth(c)
     const userId = user.id
 
-    const body = await c.req.json()
+    const body = await c.req.json().catch(() => ({}))
     const validation = validateBody(deviceRegistrationSchema, body)
     if (validation.error) {
       return c.json({ success: false, error: validation.error.error, details: validation.error.details }, 400)
@@ -78,7 +78,7 @@ app.delete('/', async (c) => {
     const user = await requireAuth(c)
     const userId = user.id
 
-    const body = await c.req.json()
+    const body = await c.req.json().catch(() => ({}))
     const { deviceId } = body as { deviceId?: string }
 
     if (!deviceId) return c.json({ success: false, error: 'deviceId is required' }, 400)

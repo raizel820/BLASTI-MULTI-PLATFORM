@@ -162,18 +162,19 @@ function resolvePrinterName(printers, wanted) {
   const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '')
   const want = String(wanted).trim()
   const wantNorm = norm(want)
+  if (!wantNorm) return null
   // 1) exact
   const exact = printers.find((p) => p && p.name === want)
   if (exact) return exact.name
   // 2) case-insensitive
   const ci = printers.find((p) => p && typeof p.name === 'string' && p.name.trim().toLowerCase() === want.toLowerCase())
   if (ci) return ci.name
-  // 3) normalized
-  const normalized = printers.find((p) => p && typeof p.name === 'string' && norm(p.name) === wantNorm)
-  if (normalized) return normalized.name
-  // 4) unique prefix / containment (skip virtual queues — never a target)
+  // 3) normalized (skip virtual queues)
   const real = printers.filter((p) => p && typeof p.name === 'string' && p.name.trim()
     && !isVirtualLikePrinterName(p.name))
+  const normalized = real.find((p) => norm(p.name) === wantNorm)
+  if (normalized) return normalized.name
+  // 4) unique prefix / containment (skip virtual queues — never a target)
   const prefixHits = real.filter((p) => {
     const n = norm(p.name)
     return n.startsWith(wantNorm) || wantNorm.startsWith(n)
@@ -191,8 +192,8 @@ function resolvePrinterName(printers, wanted) {
  *  discovery-scanner module from os-print): OneNote / PDF / XPS / fax names
  *  must never be picked as a fuzzy print target. */
 function isVirtualLikePrinterName(name) {
-  const s = String(name || '').toLowerCase()
-  return /\bonenote\b|\bpdf\b|\bxps\b|\bfax\b|document\s+writer/.test(s)
+  const s = String(name || '').toLowerCase().trim()
+  return /\bonenote\b|print\s+to\s+pdf|\b(?:adobe|microsoft|cute|do|nova|free|bullzip|primo|nitro|foxit|pdf24)\s*pdf\b|\bpdf\s*(?:creator|writer|converter|printer|driver|element|995)\b|\bmicrosoft\s+xps\b|\bxps\s+document\s+writer\b|\b(?:microsoft|windows)\s+fax\b|\bfax\s+and\s+scan\b|^fax$|document\s+writer/.test(s)
 }
 
 /** Raw ESC/POS through CUPS (`lp -o raw`) — Linux / macOS hosts. */
@@ -201,10 +202,17 @@ function printEscposRaw(buffer, cupsName) {
   const os = require('os')
   const fs = require('fs')
   const path = require('path')
+  const safeName = String(cupsName || '').trim().slice(0, 120)
+  if (!safeName || safeName.startsWith('-') || /[\x00-\x1f\x7f]/.test(safeName)) {
+    return { ok: false, error: 'Invalid printer queue name' }
+  }
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0 || buffer.length > 512 * 1024) {
+    return { ok: false, error: 'Invalid or oversized raw print payload' }
+  }
   const tmp = path.join(os.tmpdir(), `blasti-print-${Date.now()}-${Math.floor(Math.random() * 1e6)}.bin`)
   try {
-    fs.writeFileSync(tmp, buffer)
-    const res = spawnSync('lp', ['-d', String(cupsName).slice(0, 120), '-o', 'raw', tmp], { timeout: 15_000 })
+    fs.writeFileSync(tmp, buffer, { mode: 0o600 })
+    const res = spawnSync('lp', ['-d', safeName, '-o', 'raw', tmp], { timeout: 15_000 })
     if (res.status === 0) return { ok: true, via: 'cups-raw' }
     return { ok: false, error: (res.stderr && res.stderr.toString().slice(0, 200)) || 'lp failed' }
   } catch (err) {
@@ -246,6 +254,9 @@ async function printLocalTicket({ printerName, cupsName, ticket, escposBase64 })
   }
   // 2) Spooler path (HTML receipt) — works on every platform. The QR is
   //    generated LOCALLY (0.6.122) — offline receipts keep their QR.
+  if (escposBase64 && (!ticket || typeof ticket !== 'object')) {
+    return { ok: false, error: 'Raw ESC/POS without ticket payload is not supported on Windows spooler' }
+  }
   const t = ticket && typeof ticket === 'object' ? ticket : {}
   const qrDataUrl = await receiptQrDataUrl(t.qrData)
   const html = buildReceiptHtml({ ...t, qrDataUrl })

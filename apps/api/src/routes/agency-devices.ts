@@ -191,7 +191,7 @@ const createDeviceSchema = z.object({
   name: z.string().min(1).max(100),
   nameAr: z.string().max(100).optional(),
   nameFr: z.string().max(100).optional(),
-  type: z.enum(['TV', 'KIOSK', 'DISPLAY', 'PRINTER', 'APP'], { message: 'Invalid device type' }).default('TV'),
+  type: z.enum(['TV', 'KIOSK', 'DISPLAY', 'PRINTER', 'APP', 'PHONE'], { message: 'Invalid device type' }).default('TV'),
   connectionType: z.enum(['LAN', 'WIFI', 'CABLE', 'MANUAL'], { message: 'Invalid connection type' }).default('LAN'),
   ipAddress: z.string().max(50).optional(),
   port: z.number().int().min(1).max(65535).optional(),
@@ -210,7 +210,7 @@ const updateDeviceSchema = z.object({
   name: z.string().min(1).max(100).optional(),
   nameAr: z.string().max(100).optional(),
   nameFr: z.string().max(100).optional(),
-  type: z.enum(['TV', 'KIOSK', 'DISPLAY', 'PRINTER', 'APP'], { message: 'Invalid device type' }).optional(),
+  type: z.enum(['TV', 'KIOSK', 'DISPLAY', 'PRINTER', 'APP', 'PHONE'], { message: 'Invalid device type' }).optional(),
   status: z.enum(['ONLINE', 'OFFLINE', 'PAIRING', 'DISABLED', 'UPDATING'], { message: 'Invalid status' }).optional(),
   connectionType: z.enum(['LAN', 'WIFI', 'CABLE', 'MANUAL'], { message: 'Invalid connection type' }).optional(),
   ipAddress: z.string().max(50).optional(),
@@ -254,7 +254,8 @@ const syncDeviceSchema = z.object({
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
 function generatePairingCode(): string {
-  return crypto.randomBytes(2).toString('hex').toUpperCase()
+  // 0.8.00 SECURITY: 32-bit (8 hex chars) parity with Desktop Local API
+  return crypto.randomBytes(4).toString('hex').toUpperCase()
 }
 
 // ─── Pairing brute-force guard (0.6.74) ────────────────────────────────────
@@ -874,7 +875,10 @@ app.post('/public/join-queue', async (c) => {
     // Generate import token so customer can scan QR to claim reservation into their app
     let importToken = ''
     try {
-      const QR_SECRET = process.env.NEXTAUTH_SECRET || 'blast1-qr-dev-key'
+      const QR_SECRET = process.env.NEXTAUTH_SECRET || (process.env.NODE_ENV === 'production' ? '' : 'blast1-qr-dev-key')
+      if (!QR_SECRET) {
+        return c.json({ success: false, error: 'Server secret not configured' }, 500)
+      }
       const exp = Math.floor(Date.now() / 1000) + (30 * 60) // 30 min expiry
       const payload = JSON.stringify({ reservationId: reservation.id, agencyId, customerId: customerName?.trim() || 'Anonymous', exp })
       const sig = crypto.createHmac('sha256', QR_SECRET).update(payload).digest('hex')
@@ -1542,9 +1546,29 @@ app.post('/public/discover-register', async (c) => {
     }
 
     if (existingDevice) {
-      // Refresh the row to the surface that is announcing NOW.
+      // 0.8.00 SECURITY (P0): never hand out an existing device's live
+      // deviceToken from a public unauthenticated endpoint when the row is
+      // disabled, already paired to an agency, or actively online.
+      if (existingDevice.status === 'DISABLED') {
+        return c.json({ success: false, error: 'DEVICE_REMOVED_BY_MANAGER', removed: true }, 409)
+      }
       const now = new Date()
       const wasUnpaired = !existingDevice.agencyId
+      const callerToken =
+        c.req.header('X-Device-Token') ||
+        (c.req.header('Authorization') || '').replace(/^Bearer\s+/i, '').trim()
+      const tokenMatches = Boolean(
+        callerToken &&
+        existingDevice.deviceToken &&
+        callerToken.length === existingDevice.deviceToken.length &&
+        crypto.timingSafeEqual(Buffer.from(callerToken), Buffer.from(existingDevice.deviceToken)),
+      )
+      const heartbeatFresh = existingDevice.lastHeartbeatAt
+        ? (now.getTime() - new Date(existingDevice.lastHeartbeatAt).getTime()) < 150_000
+        : false
+      if (!tokenMatches && (!wasUnpaired || (existingDevice.status === 'ONLINE' && heartbeatFresh))) {
+        return c.json({ success: false, error: 'DEVICE_IN_USE' }, 409)
+      }
       await db.agencyDevice.update({
         where: { id: existingDevice.id },
         data: {
@@ -1552,8 +1576,6 @@ app.post('/public/discover-register', async (c) => {
           name: effectiveName,
           connectionType: connectionType || 'LAN',
           ...(deviceType === 'KIOSK' ? { screenLayout: 'SERVICE_SELECTOR', offlineCapable: true } : {}),
-          // An unpaired row must stay visible in /unpaired — restore PAIRING
-          // when an older run left it OFFLINE.
           ...(wasUnpaired && existingDevice.status !== 'PAIRING'
             ? { status: 'PAIRING', statusChangedAt: now }
             : {}),
@@ -1754,7 +1776,12 @@ app.post('/public/adopt-pairing-token', async (c) => {
     }
     let payload: Record<string, unknown> = {}
     try { payload = JSON.parse(command.payload) } catch { /* malformed — fail closed */ }
-    if (!payload.adoptionNonce || payload.adoptionNonce !== nonce) {
+    const expectedNonce = typeof payload.adoptionNonce === 'string' ? payload.adoptionNonce : ''
+    const nonceMatch =
+      expectedNonce.length > 0 &&
+      expectedNonce.length === nonce.length &&
+      crypto.timingSafeEqual(Buffer.from(expectedNonce), Buffer.from(nonce))
+    if (!nonceMatch) {
       return c.json({ success: false, error: 'Invalid adoption nonce' }, 403)
     }
     // The redeemer must be the announced device: its fingerprint must match
@@ -1770,9 +1797,17 @@ app.post('/public/adopt-pairing-token', async (c) => {
       return c.json({ success: false, error: 'This device carries no adoptable token' }, 409)
     }
 
-    // Consume the nonce (single-use) BEFORE releasing the token.
+    // Atomic single-use redemption: only the FIRST update matching the exact
+    // old payload succeeds; concurrent replays get 409.
+    const oldPayload = command.payload
     payload.adoptedAt = new Date().toISOString()
-    await db.deviceCommand.update({ where: { id: command.id }, data: { payload: JSON.stringify(payload) } })
+    const consumed = await db.deviceCommand.updateMany({
+      where: { id: command.id, status: 'PENDING', payload: oldPayload },
+      data: { payload: JSON.stringify(payload) },
+    })
+    if (consumed.count === 0) {
+      return c.json({ success: false, error: 'This adoption nonce was already redeemed' }, 409)
+    }
 
     if (clientIp) recordSuccessfulRequest(clientIp)
     return c.json({ success: true, deviceToken: device.deviceToken, deviceId: command.deviceId })
@@ -2304,13 +2339,23 @@ app.post('/device/accept-pairing', async (c) => {
       }
     }
 
+    // 0.8.00 SECURITY: verify optional branchId actually belongs to this agency
+    let verifiedBranchId: string | null = null
+    if (branchId) {
+      const br = await db.branch.findFirst({ where: { id: branchId, agencyId }, select: { id: true } })
+      if (!br) {
+        return c.json({ success: false, error: 'Branch does not belong to this agency' }, 403)
+      }
+      verifiedBranchId = br.id
+    }
+
     // Update device to belong to this agency
     const now = new Date()
     const updatedDevice = await db.agencyDevice.update({
       where: { id: device.id },
       data: {
         agencyId,
-        branchId: branchId || null,
+        branchId: verifiedBranchId,
         status: 'ONLINE',
         statusChangedAt: now,
         connectedAt: now,
@@ -4017,7 +4062,18 @@ app.post('/:id/cast', async (c) => {
     }
     const body = await c.req.json().catch(() => ({}))
     const origin = new URL(c.req.url).origin
-    let url = `${origin}/?mode=device&type=TV&agencyId=${user.agencyId}`
+    const params = new URLSearchParams({
+      mode: 'device',
+      type: 'TV',
+      agencyId: user.agencyId,
+    })
+    if (existing.screenLayout && existing.screenLayout !== 'QUEUE_BOARD') {
+      params.set('layout', existing.screenLayout)
+    }
+    if (existing.branchId) {
+      params.set('branchId', existing.branchId)
+    }
+    let url = `${origin}/?${params.toString()}`
     if (body && typeof body.url === 'string' && /^https?:\/\//.test(body.url)) url = body.url
     const command = await db.deviceCommand.create({
       data: {
@@ -4742,8 +4798,9 @@ function buildEscposTicket({ title, subtitle, ticketNumber, lines = [], qrData, 
   const GS = 0x1d
   const chunks: Buffer[] = []
   const push = (...bytes: number[]) => chunks.push(Buffer.from(bytes))
-  const text = (s: unknown) => chunks.push(Buffer.from(String(s == null ? '' : s), 'latin1'))
-  const textLine = (s: unknown) => { text(String(s == null ? '' : s).slice(0, widthCols)); push(0x0a) }
+  const sanitizeEscposText = (s: unknown) => String(s == null ? '' : s).replace(/[\x00-\x1f\x7f]/g, ' ')
+  const text = (s: unknown) => chunks.push(Buffer.from(sanitizeEscposText(s), 'latin1'))
+  const textLine = (s: unknown) => { text(sanitizeEscposText(s).slice(0, widthCols)); push(0x0a) }
   const sep = () => textLine('-'.repeat(Math.max(16, Math.min(48, widthCols))))
 
   // init — reset styles
@@ -5492,7 +5549,7 @@ const printAuth: MiddlewareHandler<AgencyDevicesEnv> = async (c, next) => {
       // 0.7.00 (audit D3): DISABLED devices can no longer authenticate — the
       // 0.6.126 T1-5 fix only covered requireDeviceAuth, leaving the print
       // path open to revoked kiosks.
-      const device = await db.agencyDevice.findFirst({ where: { deviceToken, status: { not: 'DISABLED' } } })
+      const device = await db.agencyDevice.findFirst({ where: { deviceToken, status: { not: 'DISABLED' }, agencyId: { not: null } } })
       if (device) {
         c.set('printDevice', device)
         await next()
@@ -5597,10 +5654,18 @@ app.post('/discovery/print', printAuth, async (c) => {
     let ip = printBody.ip
     let port = printBody.port
 
-    // 0.6.103 — an explicit loopback target means a USB printer card reached
-    // the CLOUD API: the printer hangs off a branch PC's USB port, the cloud
-    // can never raw-TCP it. Answer with the actionable LAN-mode error.
-    if (ip === '127.0.0.1' || ip === 'localhost' || ip === '::1') {
+    // 0.8.00 SECURITY: block loopback, unspecified, link-local & metadata IPs
+    const isBlockedRawTarget = (rawIp: string | undefined): boolean => {
+      if (!rawIp) return false
+      const lower = rawIp.trim().toLowerCase()
+      if (lower === 'localhost' || lower === '::1' || lower.startsWith('::ffff:127.')) return true
+      const m = lower.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+      if (!m) return false
+      const o = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])]
+      if (o.some((x) => !Number.isInteger(x) || x < 0 || x > 255)) return true
+      return o[0] === 0 || o[0] === 127 || (o[0] === 169 && o[1] === 254)
+    }
+    if (isBlockedRawTarget(ip)) {
       return c.json({
         success: false,
         error: 'USB_PRINTER_NEEDS_LAN — this printer is attached to a branch PC; print via the branch desktop (LAN mode) so the OS print service receives the job',
@@ -5608,27 +5673,28 @@ app.post('/discovery/print', printAuth, async (c) => {
       }, 409)
     }
 
-    // 0.6.100 — USB-attached printers (cascade peripherals) cannot be raw-TCP
-    // printed from the CLOUD: the printer hangs off a branch PC's USB port.
-    // 0.6.105 — instead of failing with USB_PRINTER_NEEDS_LAN, the job is now
-    // RELAYED over the agency realtime room to the active BLASTI desktop app
-    // on the printer-host machine, which prints it in the background.
+    const callerAgencyId = kioskDevice?.agencyId || (await safeAuthAgencyId(c))
+    if (!callerAgencyId) {
+      return c.json({ success: false, error: 'No agency context for printing' }, 403)
+    }
+
     if (printBody.printerDeviceId) {
       try {
-        const printerRow = await db.agencyDevice.findUnique({ where: { id: printBody.printerDeviceId } })
-        if (printerRow && printerRow.type === 'PRINTER') {
+        const printerRow = await db.agencyDevice.findFirst({
+          where: { id: printBody.printerDeviceId, agencyId: callerAgencyId },
+        })
+        if (!printerRow) {
+          return c.json({ success: false, error: 'Printer not found for this agency' }, 404)
+        }
+        if (printerRow.type === 'PRINTER') {
           const cfg = typeof printerRow.printerConfig === 'string'
             ? JSON.parse(printerRow.printerConfig || '{}')
             : (printerRow.printerConfig || {}) as Record<string, unknown>
           if (cfg && cfg.attachment === 'USB') {
-            const relayAgencyId = kioskDevice?.agencyId || (await safeAuthAgencyId(c))
-            if (!relayAgencyId) {
-              return c.json({ success: false, error: 'No agency context for the print relay' }, 403)
-            }
             const hostInstanceId = typeof cfg.hostInstanceId === 'string' ? cfg.hostInstanceId
               : (typeof cfg.hostFingerprint === 'string' ? cfg.hostFingerprint : undefined)
             const hostIp = typeof cfg.hostIp === 'string' ? cfg.hostIp : undefined
-            const relayJobId = relayPrintJobToAgencyRoom(relayAgencyId, {
+            const relayJobId = relayPrintJobToAgencyRoom(callerAgencyId, {
               printerDeviceId: printerRow.id,
               printerName: (typeof cfg.cupsName === 'string' && cfg.cupsName)
                 || (typeof cfg.osPrinterName === 'string' && cfg.osPrinterName)
@@ -5679,10 +5745,13 @@ app.post('/discovery/print', printAuth, async (c) => {
       if (assignedId) {
         let assignedUsed = false
         try {
-          const printerRow = await db.agencyDevice.findUnique({ where: { id: assignedId } })
+          const printerRow = await db.agencyDevice.findFirst({
+            where: { id: assignedId, agencyId: kioskAgencyId },
+          })
           if (printerRow && printerRow.type === 'PRINTER') {
             const pcfg = parseJSON(printerRow.printerConfig) as Record<string, unknown>
-            const hostIp = typeof pcfg.hostIp === 'string' ? pcfg.hostIp : ''
+            const rawHostIp = typeof pcfg.hostIp === 'string' ? pcfg.hostIp : ''
+            const hostIp = isBlockedRawTarget(rawHostIp) ? '' : rawHostIp
             const hostInstanceId = typeof pcfg.hostInstanceId === 'string' ? pcfg.hostInstanceId
               : (typeof pcfg.hostFingerprint === 'string' ? pcfg.hostFingerprint : undefined)
             const relayJob = (extraNote?: string) => {
@@ -6143,12 +6212,14 @@ async function resolveDefaultTv(agencyId: string, branchId?: string | null) {
     const branchTv = await db.agencyDevice.findFirst({
       where: { agencyId, type: { in: ['TV', 'DISPLAY'] }, isDefaultDisplay: true, branchId },
       orderBy: { updatedAt: 'desc' },
+      select: DEVICE_SELECT,
     }).catch(() => null)
     if (branchTv) return branchTv
   }
   return db.agencyDevice.findFirst({
     where: { agencyId, type: { in: ['TV', 'DISPLAY'] }, isDefaultDisplay: true },
     orderBy: { updatedAt: 'desc' },
+    select: DEVICE_SELECT,
   }).catch(() => null)
 }
 
@@ -6200,6 +6271,7 @@ app.post('/discovery/default-tv', async (c) => {
     const defaultTv = await db.agencyDevice.update({
       where: { id: target.id },
       data: { isDefaultDisplay: true },
+      select: DEVICE_SELECT,
     }).catch(() => null)
     if (!defaultTv) {
       return c.json({ success: false, error: 'Failed to set default TV' }, 500)

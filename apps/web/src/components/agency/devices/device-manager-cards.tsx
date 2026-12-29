@@ -70,7 +70,7 @@ export function ManagerDeviceCard({
 }) {
   const { t } = useLanguage();
   const typeCfg = DEVICE_TYPE_CONFIG[device.type] ?? DEVICE_TYPE_CONFIG.APP;
-  const statusCfg = STATUS_CONFIG[device.status];
+  const statusCfg = STATUS_CONFIG[device.status] ?? STATUS_CONFIG.OFFLINE;
   const Icon = typeCfg.icon;
   const isTvLike = device.type === 'TV' || device.type === 'DISPLAY';
   const isKiosk = device.type === 'KIOSK';
@@ -268,8 +268,8 @@ export function ManagerDeviceCard({
           </p>
 
           {/* Quick actions */}
-          <div className="flex items-center gap-1.5">
-            <Button variant="outline" size="sm" className="h-7 flex-1 gap-1 text-xs" disabled={busy || device.status === 'OFFLINE'} onClick={onQuickRefresh}>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button variant="outline" size="sm" className="h-8 flex-1 min-w-[78px] gap-1 text-xs" disabled={busy || device.status === 'OFFLINE' || device.status === 'DISABLED'} onClick={onQuickRefresh}>
               {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
               {getLocalizedString('تحديث', 'Rafraîchir', 'Refresh', lang)}
             </Button>
@@ -295,7 +295,9 @@ export function ManagerDeviceCard({
                     : getLocalizedString('تعيين كشاشة افتراضية', 'Définir écran par défaut', 'Set as default screen', lang)}
                 >
                   {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Star className={`h-3 w-3 ${isDefaultTv ? 'fill-amber-400 text-amber-500' : ''}`} />}
-                  {getLocalizedString('افتراضية', 'Défaut', 'Default', lang)}
+                  {isDefaultTv
+                    ? getLocalizedString('افتراضية ✓', 'Défaut ✓', 'Default ✓', lang)
+                    : getLocalizedString('افتراضية', 'Défaut', 'Default', lang)}
                 </Button>
                 {/* 0.6.96 — direct cast: the TV's BLASTI board app navigates to
                     the board (CAST_URL command) — no browser, no Chromecast tab. */}

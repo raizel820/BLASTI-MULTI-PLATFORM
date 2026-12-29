@@ -656,6 +656,32 @@ export function KioskMethodSelect({
                 )}
               </div>
             </motion.button>
+
+            {/* Option 3: Scan QR code (0.8.00 UX fix — wires previously dead onSelectQr prop) */}
+            <motion.button
+              initial={{ opacity: 0, x: 30 }}
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ delay: 0.2, duration: 0.3 }}
+              whileHover={{ scale: 1.02 }}
+              whileTap={{ scale: 0.98 }}
+              onClick={onSelectQr}
+              className="w-full p-3.5 rounded-2xl border-2 border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-start transition-colors group"
+            >
+              <div className="flex items-center gap-3">
+                <div className="h-11 w-11 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center shadow-md shadow-emerald-200 flex-shrink-0">
+                  <ScanLine className="h-6 w-6 text-white" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="font-bold text-emerald-700 text-base">
+                    {t('kioskMethodQrTitle') || 'Scan QR Code'}
+                  </p>
+                  <p className="text-gray-500 dark:text-gray-400 text-xs mt-0.5 line-clamp-1">
+                    {t('kioskMethodQrDesc') || 'Scan the branch QR code to pair instantly'}
+                  </p>
+                </div>
+                <ArrowLeft className="h-5 w-5 text-emerald-300 group-hover:text-emerald-500 flex-shrink-0 -rotate-180" />
+              </div>
+            </motion.button>
           </div>
         </div>
       </div>

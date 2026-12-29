@@ -40,10 +40,14 @@ const KEYWORD_PATTERNS = [
   /\bonenote\b/i,
   /send\s+to\s+onenote/i,
   /print\s+to\s+pdf/i,
-  /\bpdf\b/i,
-  /\bxps\b/i,
+  /\b(?:adobe|microsoft|cute|do|nova|free|bullzip|primo|nitro|foxit|pdf24)\s*pdf\b/i,
+  /\bpdf\s*(?:creator|writer|converter|printer|driver|element|995)\b/i,
+  /\bmicrosoft\s+xps\b/i,
+  /\bxps\s+document\s+writer\b/i,
   /document\s+writer/i,
-  /\bfax\b/i,
+  /\b(?:microsoft|windows)\s+fax\b/i,
+  /\bfax\s+and\s+scan\b/i,
+  /^fax$/i,
 ]
 
 /** True when `name` identifies a virtual / software printer queue that must

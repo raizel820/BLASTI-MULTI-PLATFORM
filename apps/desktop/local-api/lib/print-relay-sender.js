@@ -79,8 +79,19 @@ async function submitPrintJob(opts) {
   const log = opts && typeof opts.log === 'function' ? opts.log : null
   const jobId = (opts && opts.jobId) || `pr-${Date.now()}-${Math.floor(Math.random() * 1e6)}`
 
-  if (!hostIp || !/^(\d{1,3}\.){3}\d{1,3}$/.test(String(hostIp))) {
-    return { ok: false, error: 'no master/host LAN address', host: hostIp || null, attempts: 0 }
+  // 0.8.00 SECURITY: strict RFC1918 IPv4 check (reject invalid octets + public IPs)
+  const ipMatch = String(hostIp || '').match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+  const ipOctets = ipMatch ? [Number(ipMatch[1]), Number(ipMatch[2]), Number(ipMatch[3]), Number(ipMatch[4])] : null
+  const isStrictPrivate = Boolean(
+    ipOctets &&
+    ipOctets.every((o) => Number.isInteger(o) && o >= 0 && o <= 255) &&
+    (ipOctets[0] === 10 ||
+      ipOctets[0] === 127 ||
+      (ipOctets[0] === 192 && ipOctets[1] === 168) ||
+      (ipOctets[0] === 172 && ipOctets[1] >= 16 && ipOctets[1] <= 31))
+  )
+  if (!isStrictPrivate) {
+    return { ok: false, error: 'invalid or non-LAN master/host address', host: hostIp || null, attempts: 0 }
   }
 
   const body = {
@@ -93,7 +104,11 @@ async function submitPrintJob(opts) {
   }
   const headers = token ? { Authorization: 'Bearer ' + token } : {}
 
-  const ports = printRelayTargetPorts()
+  const configuredPort = opts && Number(opts.hostPort) > 0 && Number(opts.hostPort) <= 65535 ? Number(opts.hostPort) : 0
+  const basePorts = printRelayTargetPorts()
+  const ports = configuredPort > 0 && !basePorts.includes(configuredPort)
+    ? [configuredPort, ...basePorts]
+    : basePorts
   let attempts = 0
   let lastError = 'all print-relay ports unreachable'
   for (let round = 1; round <= rounds; round++) {
@@ -129,13 +144,13 @@ async function submitPrintJob(opts) {
  * beacons (deviceType 'phone') are no longer print targets, and the master
  * no longer relays its kiosk's jobs to a random peer.
  */
-function resolveMasterPcAddress() {
+function resolveMasterPcAddress(expectedAgencyId) {
   try {
     const authority = require('./lan-authority')
     const snap = typeof authority.statusSnapshot === 'function' ? authority.statusSnapshot() : null
     if (snap && snap.role === 'MASTER' && snap.lanIp) {
       return {
-        ip: snap.lanIp,
+        ip: '127.0.0.1',
         port: Number(snap.lanPort) > 0 ? snap.lanPort : BLASTI_LAN_PORTS.HTTP_API,
         name: snap.name || null,
         via: 'self-master',
@@ -148,7 +163,9 @@ function resolveMasterPcAddress() {
     const beacons = typeof authority.getLiveBlastiBeacons === 'function' ? authority.getLiveBlastiBeacons() : []
     const isPrintableDesktop = (b) => {
       const t = String((b && b.deviceType) || '').toLowerCase()
-      return !t || (t !== 'kiosk' && t !== 'phone')
+      if (!t || t === 'kiosk' || t === 'phone') return false
+      if (expectedAgencyId && b.agencyId && b.agencyId !== expectedAgencyId) return false
+      return true
     }
     for (const b of beacons) {
       const ip = b.ip || b.lanIp

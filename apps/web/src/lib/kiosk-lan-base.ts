@@ -58,7 +58,9 @@ const KIOSK_LAN_BASE_KEY = 'blasti_kiosk_lan_base';
 /** RFC1918 / loopback IPv4 (same guard the desktop's lan-origin.js uses). */
 function isPrivateIpv4(host: string): boolean {
   if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return false;
-  const [a, b] = host.split('.').map((n) => parseInt(n, 10));
+  const octets = host.split('.').map((n) => parseInt(n, 10));
+  if (octets.some((o) => !Number.isInteger(o) || o < 0 || o > 255)) return false;
+  const [a, b] = octets;
   if (a === 127 || a === 10) return true;
   if (a === 192 && b === 168) return true;
   if (a === 172 && b >= 16 && b <= 31) return true;
@@ -87,8 +89,10 @@ export function setKioskLanBase(base: string | null): void {
       console.warn('[KioskLAN] refusing to persist non-private API base:', base);
       return;
     }
-    window.localStorage.setItem(KIOSK_LAN_BASE_KEY, base.replace(/\/+$/, ''));
-    console.log('[KioskLAN] device API base pinned to LAN desktop:', base);
+    // 0.8.00 SECURITY: persist u.origin only (strips any userinfo/path/query injection)
+    const safeOrigin = u.origin;
+    window.localStorage.setItem(KIOSK_LAN_BASE_KEY, safeOrigin);
+    console.log('[KioskLAN] device API base pinned to LAN desktop:', safeOrigin);
   } catch {
     /* malformed base — ignore */
   }

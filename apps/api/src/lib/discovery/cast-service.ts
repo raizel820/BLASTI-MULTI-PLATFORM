@@ -66,12 +66,37 @@ export interface CastProtocolInfo {
  * manufacturer, mDNS service, SSDP location and open ports. The frontend uses
  * this to show the user which cast buttons to render.
  */
+function isStrictPrivateLanIpv4(ip: string): boolean {
+  if (!ip) return false;
+  const m = String(ip).trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return false;
+  const octets = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+  if (octets.some((o) => !Number.isInteger(o) || o < 0 || o > 255)) return false;
+  const [a, b] = octets;
+  if (a === 10) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  return false;
+}
+
+function isSameHostHttpUrl(rawUrl: string, targetIp: string): boolean {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    if (u.username || u.password) return false;
+    return u.hostname === targetIp && isStrictPrivateLanIpv4(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export function detectCastProtocols(target: CastTarget): CastProtocolInfo[] {
   const man = (target.manufacturer || '').toLowerCase();
   const svc = (target.mdnsService || '').toLowerCase();
   const port = target.port || 0;
-  const isSamsung = man.includes('samsung') || svc.includes('samsung') || port === 8001 || port === 9197;
-  const isLg = man.includes('lg ') || man.includes('lge') || man.includes('webos') || svc.includes('webos') || svc.includes('lg') || port === 3000;
+  const isSamsung = man.includes('samsung') || svc.includes('samsung') || port === 8001 || port === 8002 || port === 9197;
+  // 0.8.00 FIX: removed bare port === 3000 check (collides with BLASTI API & dev servers)
+  const isLg = man.includes('lg ') || man.includes('lge') || man.includes('webos') || svc.includes('webos') || svc.includes('_lg_dial');
   const isRoku = man.includes('roku') || port === 8060;
   // DLNA MediaRenderer is supported by almost every smart TV — we confirm by
   // the presence of an SSDP location (discovered via UPnP M-SEARCH in the
@@ -157,14 +182,13 @@ interface DlnaServiceUrls {
  * UPnP discovery handshake defined by the UPnP Device Architecture spec.
  */
 async function resolveDlnaServices(ssdpLocation: string, ip: string): Promise<DlnaServiceUrls | null> {
-  // Collect all candidate device-description URLs to try.
-  // Start with the SSDP location (most reliable when the TV was discovered
-  // via UPnP M-SEARCH), then add common fallback paths/ports.
+  // 0.8.00 SECURITY: strict RFC1918 LAN IP guard prevents SSRF to metadata/internal/public hosts
+  if (!isStrictPrivateLanIpv4(ip)) return null;
+
   const candidates: string[] = [];
-  if (ssdpLocation && ssdpLocation.startsWith('http')) {
+  if (ssdpLocation && isSameHostHttpUrl(ssdpLocation, ip)) {
     candidates.push(ssdpLocation);
   }
-  // Common DLNA device-description paths across TV manufacturers.
   const commonPaths = [
     '/xml/deviceDescription.xml',
     '/desc.xml',
@@ -180,14 +204,14 @@ async function resolveDlnaServices(ssdpLocation: string, ip: string): Promise<Dl
     }
   }
 
-  // Try candidates in parallel batches of 10 with a 3s per-request timeout.
-  // First parseable UPnP description wins. Total worst-case ~9s.
   const tryCandidate = async (url: string): Promise<DlnaServiceUrls | null> => {
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(3000) });
+      const res = await fetch(url, { signal: AbortSignal.timeout(3000), redirect: 'manual' });
       if (!res.ok) return null;
       const xml = await res.text();
-      return parseDlnaServices(xml, ip);
+      if (xml.length > 131_072) return null;
+      const origin = new URL(url).origin;
+      return parseDlnaServices(xml, ip, origin);
     } catch {
       return null;
     }
@@ -203,26 +227,29 @@ async function resolveDlnaServices(ssdpLocation: string, ip: string): Promise<Dl
   return null;
 }
 
-/** Parse a UPnP device-description XML and extract service control URLs. */
-function parseDlnaServices(xml: string, ip: string): DlnaServiceUrls | null {
-  const baseURL = extractBaseURL(xml) || `http://${ip}`;
+/** Parse a UPnP device-description XML and extract service control URLs safely. */
+function parseDlnaServices(xml: string, ip: string, fallbackOrigin?: string): DlnaServiceUrls | null {
+  const baseURL = extractBaseURL(xml) || fallbackOrigin || `http://${ip}`;
+  const blocks = xml.split(/<\/service>/i);
 
-  // Find AVTransport service block
-  const avTransportMatch = xml.match(/<service>[\s\S]*?<serviceType>urn:schemas-upnp-org:service:AVTransport:1<\/serviceType>[\s\S]*?<\/service>/i);
-  const renderingMatch = xml.match(/<service>[\s\S]*?<serviceType>urn:schemas-upnp-org:service:RenderingControl:1<\/serviceType>[\s\S]*?<\/service>/i);
-
-  const controlUrl = (block: string | undefined | null): string | null => {
-    if (!block) return null;
-    const m = block.match(/<controlURL>([^<]+)<\/controlURL>/i);
-    if (!m) return null;
-    return resolveUrl(baseURL, m[1].trim());
+  const findControl = (typeRe: RegExp): string | null => {
+    for (const block of blocks) {
+      const idx = block.search(/<service(?:\s|>)/i);
+      if (idx < 0) continue;
+      const slice = block.slice(idx);
+      if (!typeRe.test(slice)) continue;
+      const m = slice.match(/<controlURL>([^<]+)<\/controlURL>/i);
+      if (!m) continue;
+      const resolved = resolveUrl(baseURL, m[1].trim());
+      if (isSameHostHttpUrl(resolved, ip)) return resolved;
+    }
+    return null;
   };
 
-  const avTransportControlUrl = controlUrl(avTransportMatch?.[0]);
+  const avTransportControlUrl = findControl(/<serviceType>urn:schemas-upnp-org:service:AVTransport:[12]<\/serviceType>/i);
   if (!avTransportControlUrl) return null;
 
-  const renderingControlUrl = controlUrl(renderingMatch?.[0]) || undefined;
-
+  const renderingControlUrl = findControl(/<serviceType>urn:schemas-upnp-org:service:RenderingControl:1<\/serviceType>/i) || undefined;
   const friendly = xml.match(/<friendlyName>([^<]+)<\/friendlyName>/i);
 
   return {
@@ -556,20 +583,17 @@ export async function castToTv(
   preferred?: CastProtocol,
 ): Promise<CastResult> {
   const protocols = detectCastProtocols(target);
-  // Order: preferred → brand-native → DLNA → URL fallback.
-  // 'google-cast' and 'airplay' are INFORMATIONAL entries (the actual session
-  // is driven by the browser/OS) — they must never enter the executable order,
-  // otherwise they'd short-circuit the real protocols via the default branch.
-  const executable: CastProtocol[] = ['dlna', 'samsung-tizen', 'lg-webos', 'roku-ecp'];
+  // 0.8.00 FIX: brand-native protocols run BEFORE DLNA fallback, and cloud
+  // refuses unverified fake success for unexecuted protocols.
+  const executable: CastProtocol[] = ['samsung-tizen', 'lg-webos', 'roku-ecp', 'dlna'];
   const order: CastProtocol[] = [];
   if (preferred) order.push(preferred);
-  for (const p of protocols) {
-    if (p.available && !order.includes(p.protocol) && executable.includes(p.protocol)) {
-      order.push(p.protocol);
-    }
+  for (const proto of executable) {
+    if (order.includes(proto)) continue;
+    const info = protocols.find((p) => p.protocol === proto);
+    if (info?.available) order.push(proto);
   }
   if (!order.includes('dlna')) order.push('dlna');
-  order.push('url');
 
   for (const proto of order) {
     let result: CastResult;
@@ -578,9 +602,18 @@ export async function castToTv(
       case 'samsung-tizen': result = await castViaSamsungTizen(target, mediaUrl); break;
       case 'lg-webos': result = await castViaLgWebOS(target, mediaUrl); break;
       case 'roku-ecp': result = await castViaRokuEcp(target, mediaUrl); break;
+      case 'google-cast':
+        result = {
+          success: false,
+          protocol: 'google-cast',
+          message: 'Direct Google Cast (CASTv2) requires the branch desktop PC on the same LAN.',
+          mediaUrl,
+          acknowledged: false,
+        };
+        break;
       case 'url':
       default:
-        result = { success: true, protocol: 'url', message: 'Open the URL on the TV browser.', mediaUrl, acknowledged: false };
+        result = { success: false, protocol: 'url', message: 'Open the URL on the TV browser.', mediaUrl, acknowledged: false };
         break;
     }
     if (result.success) return result;

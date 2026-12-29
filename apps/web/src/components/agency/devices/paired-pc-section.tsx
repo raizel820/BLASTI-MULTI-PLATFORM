@@ -262,10 +262,16 @@ export function PairedPCSection({
       realtime.subscribe('queue:completed', debounced),
       realtime.subscribe('queue:no-show', debounced),
       realtime.subscribe('queue:cancelled', debounced),
-      realtime.subscribe('device:status-changed', fetchTopology),
+      realtime.subscribe('agency-device:connected', fetchTopology),
+      realtime.subscribe('agency-device:disconnected', fetchTopology),
+      realtime.subscribe('agency-device:revoked', fetchTopology),
+      realtime.subscribe('agency-device:updated', fetchTopology),
       realtime.subscribe('device:registered', fetchTopology),
     ];
-    return () => unsubs.forEach((u) => u());
+    return () => {
+      if (refreshTimer.current) { clearTimeout(refreshTimer.current); refreshTimer.current = null; }
+      unsubs.forEach((u) => u());
+    };
   }, [agencyId, fetchCounters, fetchTopology, realtime]);
 
   // ── Scope resolution ────────────────────────────────────────────────────────
@@ -295,15 +301,19 @@ export function PairedPCSection({
     [counters],
   );
 
-  /** Master PC display for ONE branch: branch-local live master → global → local snapshot. */
+  /** Master PC display for ONE branch: branch-local live master → unscoped agency master. */
   const masterForBranch = useCallback((branchId: string): CurrentMaster | null => {
     const local = nodes.find((n) => n.role === 'MASTER' && n.online && (n.branchId ?? null) === branchId);
     if (local) {
       return { instanceId: local.instanceId, name: local.name, ipAddress: local.ipAddress, lanPort: local.lanPort, term: local.term, online: true };
     }
-    if (currentMaster && !currentMaster.online) return null;
-    return currentMaster;
-  }, [nodes, currentMaster]);
+    // 0.8.00 FIX: never display Branch A's master as Branch B's master
+    const unscopedMaster = nodes.find((n) => n.role === 'MASTER' && n.online && !n.branchId);
+    if (unscopedMaster) {
+      return { instanceId: unscopedMaster.instanceId, name: unscopedMaster.name, ipAddress: unscopedMaster.ipAddress, lanPort: unscopedMaster.lanPort, term: unscopedMaster.term, online: true };
+    }
+    return null;
+  }, [nodes]);
 
   const hasAnyContent =
     registeredPCs.length > 0 || nodes.length > 0 || counters.length > 0 || lanStatus !== null;

@@ -945,8 +945,12 @@ export function DeviceManager() {
             screenLayout: tvCastLayout,
           }),
         });
-        const saveData = await saveRes.json();
-        if (saveData.success) setSavedTvIps((prev) => new Set(prev).add(device.ip));
+        const saveData = await saveRes.json().catch(() => null);
+        if (!saveRes.ok || !saveData?.success) {
+          toast.error((saveData && saveData.error) || getLocalizedString('فشل حفظ التلفاز', 'Échec de l\'enregistrement du téléviseur', 'Failed to save TV', lang));
+          return;
+        }
+        setSavedTvIps((prev) => new Set(prev).add(device.ip));
       }
       const res = await apiFetch(deviceApi('/discovery/default-tv'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -969,11 +973,13 @@ export function DeviceManager() {
     } finally { setBusyDeviceId(null); }
   };
 
-  const handleClearDefaultTv = async () => {
-    if (!defaultTvDevice) return;
-    setBusyDeviceId(defaultTvDevice.id);
+  const handleClearDefaultTv = async (target?: AgencyDevice) => {
+    const dev = target || defaultTvDevice;
+    if (!dev) return;
+    setBusyDeviceId(dev.id);
     try {
-      const res = await apiFetch(deviceApi('/discovery/default-tv'), { method: 'DELETE' });
+      const qs = dev.branchId ? `?branchId=${encodeURIComponent(dev.branchId)}` : '';
+      const res = await apiFetch(deviceApi(`/discovery/default-tv${qs}`), { method: 'DELETE' });
       const data = await res.json().catch(() => null);
       if (res.ok && (!data || data.success !== false)) {
         toast.success(getLocalizedString('تم إلغاء الشاشة الافتراضية', 'Écran par défaut retiré', 'Default screen cleared', lang));
@@ -1298,7 +1304,11 @@ export function DeviceManager() {
       }
       const res = await apiFetch(`${API_BASE}/discovery/probe`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ip: device.ip, port: device.port, timeout: 3000 }),
+        body: JSON.stringify({
+          ip: device.ip,
+          ...(device.port && device.port > 0 ? { port: device.port } : {}),
+          timeoutMs: 3000,
+        }),
       });
       const data = await res.json();
       if (data.reachable) toast.success(getLocalizedString('الطابعة متصلة', 'Imprimante joignable', 'Printer reachable', lang));
@@ -1844,7 +1854,7 @@ export function DeviceManager() {
                             connecting={connectingId === d.id}
                             connectVerified={connectResults[d.id]}
                             printingTest={printingTestId === d.id}
-                            registeredPeripheral={registeredPeripheralKeys.has(d.id)}
+                            registeredPeripheral={registeredPeripheralKeys.has(`host:${d.hostIp || d.ip}|name:${d.name}`)}
                             savedAsDevice={(() => { const k = printerDeviceKey(d); return !!k && savedPrinterKeys.has(k); })()}
                             onSaveTv={() => handleSaveTv(d)}
                             onCast={() => handleCastTv(d)}
@@ -1883,7 +1893,7 @@ export function DeviceManager() {
                             connecting={connectingId === d.id}
                             connectVerified={connectResults[d.id]}
                             printingTest={printingTestId === d.id}
-                            registeredPeripheral={registeredPeripheralKeys.has(d.id)}
+                            registeredPeripheral={registeredPeripheralKeys.has(`host:${d.hostIp || d.ip}|name:${d.name}`)}
                             savedAsDevice={(() => { const k = printerDeviceKey(d); return !!k && savedPrinterKeys.has(k); })()}
                             onSaveTv={() => handleSaveTv(d)}
                             onCast={() => handleCastTv(d)}
@@ -2002,7 +2012,7 @@ export function DeviceManager() {
                 busy={busyDeviceId === device.id}
                 printers={registeredPrinters}
                 isDefaultTv={device.isDefaultDisplay === true}
-                onSetDefaultTv={() => (device.isDefaultDisplay ? handleClearDefaultTv() : handleSetDefaultTvRegistered(device))}
+                onSetDefaultTv={() => (device.isDefaultDisplay ? handleClearDefaultTv(device) : handleSetDefaultTvRegistered(device))}
                 onSetDefaultPrinter={(printerId) => handleSetKioskDefaultPrinter(device, printerId)}
                 onQuickRefresh={() => sendCommand(device, 'REFRESH')}
                 onPreview={() => setTvPreviewDevice(device)}
