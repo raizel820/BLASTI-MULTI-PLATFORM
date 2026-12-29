@@ -2731,14 +2731,16 @@ app.post('/device/sync', async (c) => {
       return c.json({ success: true, syncedCount: 0, message: 'Offline sync not yet implemented' })
     }
 
-    // Fetch current queue status for the agency/branch
+    // Fetch current queue status for the agency/branch (0.8.00 P0 fix: Reservation uses joinedAt, no branchId)
+    if (!device.agencyId) {
+      return c.json({ success: true, syncedCount: 0, queueStatus: { waitingCount: 0, servedTodayCount: 0, totalPending: 0 } })
+    }
     const todayStart = new Date()
     todayStart.setHours(0, 0, 0, 0)
 
     const waitingCount = await db.reservation.count({
       where: {
         agencyId: device.agencyId,
-        branchId: device.branchId ?? null,
         status: 'WAITING',
       },
     })
@@ -2746,9 +2748,8 @@ app.post('/device/sync', async (c) => {
     const servedTodayCount = await db.reservation.count({
       where: {
         agencyId: device.agencyId,
-        branchId: device.branchId ?? null,
-        status: { in: ['SERVED', 'NO_SHOW', 'CANCELLED'] },
-        createdAt: { gte: todayStart },
+        status: { in: ['COMPLETED', 'NO_SHOW', 'CANCELLED'] },
+        joinedAt: { gte: todayStart },
       },
     })
 
@@ -3507,9 +3508,12 @@ app.delete('/:id', async (c) => {
   try {
     const user = await requireAuth(c)
 
-    // Build query: SUPER_ADMIN can delete any device; agency staff can only delete their own
+    // 0.8.00 SECURITY (P0): SUPER_ADMIN can delete any device; agency staff/owner MUST have a resolved agencyId.
     const whereClause: any = { id: c.req.param('id') }
-    if (user.agencyId) {
+    if (user.role !== 'SUPER_ADMIN') {
+      if (user.role === 'CUSTOMER' || !user.agencyId) {
+        return c.json({ success: false, error: 'Forbidden — agency access required' }, 403)
+      }
       whereClause.agencyId = user.agencyId
     }
 
@@ -3575,8 +3579,14 @@ app.post('/delete-by-fingerprint', async (c) => {
     if (!fingerprint) {
       return c.json({ success: false, error: 'fingerprint required' }, 400)
     }
+    // 0.8.00 SECURITY (P0): block CUSTOMER and unscoped non-admin users (IDOR fix).
     const whereClause: any = { deviceFingerprint: fingerprint }
-    if (user.agencyId) whereClause.agencyId = user.agencyId
+    if (user.role !== 'SUPER_ADMIN') {
+      if (user.role === 'CUSTOMER' || !user.agencyId) {
+        return c.json({ success: false, error: 'Forbidden — agency access required' }, 403)
+      }
+      whereClause.agencyId = user.agencyId
+    }
     const rows = await dbRaw.agencyDevice.findMany({ where: whereClause, select: { id: true, name: true, type: true, ipAddress: true, agencyId: true } })
     let deleted = 0
     for (const row of rows) {
@@ -3617,7 +3627,10 @@ app.post('/delete-by-fingerprint', async (c) => {
 // on the unpaired strip; also called by the desktop proxy).
 app.post('/tombstones/clear', async (c) => {
   try {
-    await requireAuth(c)
+    const user = await requireAuth(c)
+    if (user.role !== 'SUPER_ADMIN' && (user.role === 'CUSTOMER' || !user.agencyId)) {
+      return c.json({ success: false, error: 'Forbidden — agency access required' }, 403)
+    }
     const body = await c.req.json().catch(() => ({}))
     const fingerprint = typeof body.fingerprint === 'string' ? body.fingerprint.trim().slice(0, 200) : ''
     if (!fingerprint) {

@@ -89,6 +89,9 @@ async function handleSmsDlr(c: Parameters<Parameters<typeof app.post>[1]>[0]) {
   // Signature enforcement — only when the admin stored a signing secret.
   const cfg = await getProviderConfig('SMS')
   const signingSecret = cfg?.extra?.webhookSigningSecret || process.env.SMS_WEBHOOK_SECRET
+  if (!signingSecret && process.env.NODE_ENV === 'production' && process.env.ALLOW_UNSIGNED_WEBHOOKS !== '1') {
+    return c.json({ success: false, error: 'Webhook signing secret not configured' }, 503)
+  }
   if (signingSecret) {
     const signature =
       c.req.header('X-Webhook-Signature') || c.req.header('x-webhook-signature') || ''
@@ -173,6 +176,9 @@ app.post('/whatsapp', async (c) => {
   // App Secret is configured. SHA-256 = '<hex>' digest form.
   const waCfg = await getProviderConfig('WHATSAPP')
   const appSecret = waCfg?.extra?.metaAppSecret
+  if (!appSecret && process.env.NODE_ENV === 'production' && process.env.ALLOW_UNSIGNED_WEBHOOKS !== '1') {
+    return c.json({ success: false, error: 'WhatsApp webhook secret not configured' }, 503)
+  }
   if (appSecret) {
     const received = (c.req.header('X-Hub-Signature-256') || '').replace(/^sha256=/i, '')
     if (!verifyHmac(rawBody, appSecret, received)) {

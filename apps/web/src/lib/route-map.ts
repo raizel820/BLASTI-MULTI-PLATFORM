@@ -113,6 +113,7 @@ export const viewToUrl: Record<ViewName, string> = {
   // 0.6.156 — Environment Manager. Role guard inherited from the `admin-`
   'admin-settings-env': '/admin/settings/environment',
   'admin-settings-financial': '/admin/settings/financial',
+  'admin-monitoring': '/admin/monitoring',
   // r21-6 — unified Payment Center. Role guard inherited from the `admin-`
   // prefix branch in getAllowedRolesForView (SUPER_ADMIN only).
   'admin-payment-settings': '/admin/payment-settings',

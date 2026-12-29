@@ -253,6 +253,12 @@ export function CustomerNotifications() {
   const [activeFilter, setActiveFilter] = useState<FilterType>('all');
   const [transitioningIds, setTransitioningIds] = useState<Set<string>>(new Set());
   const refreshTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  // 0.8.00 (P0 fix): avoid putting `notifications` in fetchNotifications deps
+  // which previously triggered an infinite refetch loop on every response.
+  const hasNotificationsRef = useRef(false);
+  useEffect(() => {
+    hasNotificationsRef.current = notifications.length > 0;
+  }, [notifications.length]);
   const isRtl = lang === 'ar';
 
   const fetchNotifications = useCallback(async (showRefresh = false) => {
@@ -262,7 +268,7 @@ export function CustomerNotifications() {
     // Task 84 — instant paint from the last-known list on initial load only
     // (the 30s auto-refresh + realtime events own the list afterwards).
     const notifKey = cacheKeyFor('/api/notifications', { userId: user.id });
-    const cachedNotifs = notifications.length === 0 && !showRefresh
+    const cachedNotifs = !hasNotificationsRef.current && !showRefresh
       ? await cacheGet<{ notifications?: typeof notifications }>(notifKey)
       : null;
     if (cachedNotifs?.data?.notifications?.length) {
@@ -278,13 +284,13 @@ export function CustomerNotifications() {
         setNotifications(data.notifications ?? []);
       } else {
         // Only set error on initial load (not background refresh)
-        if (!showRefresh && notifications.length === 0 && !cachedNotifs?.data?.notifications?.length) {
+        if (!showRefresh && !hasNotificationsRef.current && !cachedNotifs?.data?.notifications?.length) {
           setFetchError(true);
         }
       }
     } catch {
       // Only set error on initial load (not background refresh)
-      if (!showRefresh && notifications.length === 0 && !cachedNotifs?.data?.notifications?.length) {
+      if (!showRefresh && !hasNotificationsRef.current && !cachedNotifs?.data?.notifications?.length) {
         setFetchError(true);
       }
     } finally {
@@ -293,7 +299,7 @@ export function CustomerNotifications() {
       }
       setLoading(false);
     }
-  }, [user?.id, notifications.length, notifications]);
+  }, [user?.id]);
 
   // 0.6.16 — resume revalidation nonce: the 30s auto-refresh is intentionally
   // paused while hidden, so a resume is the moment the list MUST revalidate.

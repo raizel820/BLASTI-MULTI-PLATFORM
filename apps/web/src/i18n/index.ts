@@ -187,7 +187,7 @@ export type TranslationKeys = ArTranslationKeys
   | 'updateMsgPlaceholderEn' | 'updateMsgPlaceholderAr' | 'updateMsgPlaceholderFr'
   | 'updateMsgPreview' | 'updateMsgSave' | 'updateMsgSaved' | 'updateMsgSaveHint'
   | 'updateMsgReset' | 'updateMsgResetHint'
-  | 'updateMsgLoadFailed' | 'updateMsgSaveFailed'
+  | 'updateMsgLoadFailed' | 'updateMsgSaveFailed' | 'showPassword' | 'hideQR'
   | 'publicAppPushDefaultHint' | 'publicAppPushDefaultInsert'
   | 'signingSecTitle' | 'signingSecEncrypted' | 'signingSecNotEncrypted'
   | 'signingSecOutsideRepo' | 'signingSecMasterKey' | 'signingSecMasterKeyFile'

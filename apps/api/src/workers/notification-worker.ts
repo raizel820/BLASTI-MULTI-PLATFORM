@@ -17,21 +17,31 @@ let workerInterval: ReturnType<typeof setInterval> | null = null
 
 // ─── Public API ──────────────────────────────────────────────────────────────
 
+let isProcessingJobs = false
+
 export function startNotificationWorker(): void {
   if (workerInterval) return // Already running
 
   console.log('[notification-worker] Starting background worker (30s interval)')
 
   workerInterval = setInterval(async () => {
+    if (isProcessingJobs) return
+    isProcessingJobs = true
     try {
       await processPendingJobs()
     } catch (error) {
       console.error('[notification-worker] Error processing jobs:', error)
+    } finally {
+      isProcessingJobs = false
     }
   }, POLL_INTERVAL_MS)
+  workerInterval.unref?.()
 
   // Process immediately on start
-  processPendingJobs().catch(console.error)
+  isProcessingJobs = true
+  processPendingJobs()
+    .catch(console.error)
+    .finally(() => { isProcessingJobs = false })
 }
 
 export function stopNotificationWorker(): void {
@@ -209,9 +219,9 @@ async function processPendingJobs(): Promise<number> {
 
       if (effectiveChannel === 'WHATSAPP') {
         // For now, WhatsApp sends are not implemented — fall back to SMS
-        // TODO: integrate WhatsApp Business API when available
+        // 0.8.00 (P1): match SMS branch so sponsored agencies are never double-charged.
         console.log(`[notification-worker] WhatsApp not yet available — falling back to SMS for job ${job.id}`)
-        sendResult = await sendSms(targetPhone, message, userId)
+        sendResult = await sendSms(targetPhone, message, agency.sponsorSms ? undefined : userId)
       } else {
         // SMS or BOTH — send via SMS
         sendResult = await sendSms(targetPhone, message, agency.sponsorSms ? undefined : userId)

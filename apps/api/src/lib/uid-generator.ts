@@ -39,7 +39,7 @@ export function uidPrefixForRole(role: string): string | null {
 export function uidWilayaSegment(wilaya: string | null | undefined): string {
   if (!wilaya) return '00'
   const normalized = String(wilaya).trim().padStart(2, '0')
-  return /^(0[1-9]|[1-5][0-8])$/.test(normalized) ? normalized : '00'
+  return /^(0[1-9]|[1-4][0-9]|5[0-8])$/.test(normalized) ? normalized : '00'
 }
 
 /** Build the full UID string from its parts. */

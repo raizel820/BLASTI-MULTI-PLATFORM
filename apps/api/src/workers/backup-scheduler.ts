@@ -28,21 +28,29 @@ const POLL_INTERVAL_MS = 60_000 // 1 minute
 
 let workerInterval: ReturnType<typeof setInterval> | null = null
 
+let isBackupTicking = false
+
 export function startBackupScheduler(): void {
   if (workerInterval) return // Already running
 
   console.log('[backup-scheduler] Starting auto-backup worker (60s interval)')
 
   workerInterval = setInterval(async () => {
+    if (isBackupTicking) return
+    isBackupTicking = true
     try {
       await tick()
     } catch (error) {
       console.error('[backup-scheduler] tick error:', error)
+    } finally {
+      isBackupTicking = false
     }
   }, POLL_INTERVAL_MS)
+  workerInterval.unref?.()
 
   // Evaluate once at startup (a due run may have been missed while down)
-  tick().catch(console.error)
+  isBackupTicking = true
+  tick().catch(console.error).finally(() => { isBackupTicking = false })
 }
 
 export function stopBackupScheduler(): void {

@@ -329,7 +329,8 @@ app.get('/', async (c) => {
 // PUT /transactions/:id/review — Review (approve/reject) a transaction
 app.put('/:id/review', async (c) => {
   try {
-    const user = await requireAuth(c)
+    // 0.8.00 SECURITY (P0): manual transaction review is SUPER_ADMIN-only.
+    const user = await requireAdmin(c)
     const id = c.req.param('id')
     const body = await c.req.json()
     const transactionReviewSchema = z.object({ status: z.enum(['APPROVED', 'REJECTED']), rejectionReason: z.string().max(500).optional() })
@@ -342,6 +343,9 @@ app.put('/:id/review', async (c) => {
 
     const existingTransaction = await db.transaction.findUnique({ where: { id } })
     if (!existingTransaction) return c.json({ success: false, error: 'Transaction not found' }, 404)
+    if (existingTransaction.providerRef) {
+      return c.json({ success: false, error: 'Gateway-owned transactions cannot be manually approved or rejected' }, 409)
+    }
 
     const reviewedBy = user.id
 
@@ -382,21 +386,36 @@ app.put('/:id/review', async (c) => {
       // agencies. Mirror chargily-fulfill.ts: link the plan row from the
       // transaction's plan snapshot ("BASIC (3m)" → "BASIC") and stamp
       // startsAt + expiry from the (Nm) period / billingCycle.
-      const approvedPlanName = existingTransaction.planName || existingTransaction.plan
-      const approvedPlanRow = approvedPlanName
-        ? await db.subscriptionPlan.findFirst({ where: { name: approvedPlanName.split(' (')[0].trim() } })
+      // 0.8.00 (P1): Resolve plan by canonical `plan` key (not displayName `planName`)
+      // and stack remaining active subscription days when renewing/upgrading.
+      const approvedPlanKey = (existingTransaction.plan || existingTransaction.planName || '').split(' (')[0].trim()
+      const approvedPlanRow = approvedPlanKey
+        ? await db.subscriptionPlan.findFirst({ where: { name: approvedPlanKey } })
         : null
-      const { subscriptionExpiresAt: approvedExpiry } = computeSubscriptionExpiry(
-        existingTransaction.planName || null,
+      const currentAgency = await db.agency.findUnique({
+        where: { id: existingTransaction.agencyId },
+        select: { subscriptionStatus: true, subscriptionExpiresAt: true },
+      })
+      const now = new Date()
+      const baseStart =
+        currentAgency?.subscriptionStatus === 'ACTIVE' &&
+        currentAgency.subscriptionExpiresAt &&
+        currentAgency.subscriptionExpiresAt.getTime() > now.getTime()
+          ? currentAgency.subscriptionExpiresAt
+          : now
+      const { subscriptionExpiresAt: rawExpiry } = computeSubscriptionExpiry(
+        existingTransaction.planName || existingTransaction.plan || null,
         approvedPlanRow?.billingCycle ?? null,
       )
+      const durationMs = rawExpiry ? Math.max(0, rawExpiry.getTime() - now.getTime()) : 0
+      const approvedExpiry = rawExpiry ? new Date(baseStart.getTime() + durationMs) : null
       await db.agency.update({
         where: { id: existingTransaction.agencyId },
         data: {
           subscriptionStatus: 'ACTIVE',
           subscriptionTier: existingTransaction.plan,
           subscriptionPlanId: approvedPlanRow?.id ?? null,
-          subscriptionStartsAt: new Date(),
+          subscriptionStartsAt: now,
           subscriptionExpiresAt: approvedExpiry,
         },
       })

@@ -484,7 +484,7 @@ async function handleVerify(c: Context, token: string) {
   } catch (error) {
     if (isRateLimitError(error)) {
       const rl = rateLimitErrorResponse(error)
-      return c.json({ success: false, error: rl.error }, rl.status as any)
+      return c.json(rl.data, rl.status as any, rl.headers)
     }
     throw error
   }

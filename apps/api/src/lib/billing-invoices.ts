@@ -640,7 +640,7 @@ export async function ensureInvoiceForHardwareOrder(
           legalServicePhone: true, legalName: true, legalAddress: true,
         },
       },
-      items: { include: { product: { select: { name: true, sku: true, category: true } } } },
+      items: { include: { product: { select: { name: true, category: true } } } },
     },
   })
   if (!order) return null
@@ -656,7 +656,7 @@ export async function ensureInvoiceForHardwareOrder(
     commitmentMonths: order.commitmentMonths ?? null,
     items: order.items.map((i) => ({
       name: i.product?.name || 'Hardware item',
-      sku: i.product?.sku || '',
+      sku: '',
       category: i.product?.category || '',
       quantity: i.quantity,
       unitPrice: i.unitPrice,

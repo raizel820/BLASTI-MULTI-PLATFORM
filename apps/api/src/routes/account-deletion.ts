@@ -266,28 +266,30 @@ app.post('/verify', async (c) => {
     const identifier = normalizeIdentifier(parsed.data.identifier)
     if (!identifier) return c.json({ success: false, error: 'Provide a valid email address or phone number' }, 400)
 
-    // Locate the pending request WITHOUT trusting the client-supplied id:
-    // match by code hash over the store (the code is the capability).
+    // 0.8.00 SECURITY (P1): look up the pending request by userId FIRST so
+    // failed verification codes actually increment `attempts` and enforce MAX_VERIFY_ATTEMPTS.
+    const user = await findUserByIdentifier(identifier.kind, identifier.value)
+    if (!user) {
+      return c.json({ success: false, error: 'Invalid or expired verification code' }, 403)
+    }
     const codeHash = sha256(parsed.data.code.trim())
     let matched: { id: string; req: DeletionRequest } | null = null
     for (const [id, req] of requests) {
-      if (req.identifierKind !== identifier.kind) continue
+      if (req.userId !== user.id || req.identifierKind !== identifier.kind) continue
       if (req.expiresAt <= Date.now()) continue
-      if (safeEqual(req.codeHash, codeHash)) { matched = { id, req }; break }
+      matched = { id, req }
+      break
     }
     if (!matched) {
       return c.json({ success: false, error: 'Invalid or expired verification code' }, 403)
     }
-    // The code must belong to the identifier's account.
-    const user = await findUserByIdentifier(identifier.kind, identifier.value)
-    if (!user || user.id !== matched.req.userId) {
-      return c.json({ success: false, error: 'Invalid or expired verification code' }, 403)
-    }
-
     matched.req.attempts += 1
     if (matched.req.attempts > MAX_VERIFY_ATTEMPTS) {
       requests.delete(matched.id)
       return c.json({ success: false, error: 'Too many attempts — start the request again' }, 429)
+    }
+    if (!safeEqual(matched.req.codeHash, codeHash)) {
+      return c.json({ success: false, error: 'Invalid or expired verification code' }, 403)
     }
 
     matched.req.verified = true

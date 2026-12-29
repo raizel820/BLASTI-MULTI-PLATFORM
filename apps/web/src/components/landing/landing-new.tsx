@@ -83,14 +83,14 @@ const COPY = {
     en: 'Dedicated landing pages… for every field in Algeria',
   },
   heroSubtitle: {
-    ar: 'ملف صفحات هبوط كاملة ومصممة لصناف الخمسة: الأطباء، العيادات، المحاماة، الحلاقة، والبنوك — نصوص دقيقة لكل مهنة، صور جاهزة، ومقاطع متحركة تشرح الفرق في يوم واحد.',
+    ar: 'صفحات تعريفية متكاملة ومصممة للأصناف الخمسة: الأطباء، العيادات، المحاماة، الحلاقة، والبنوك — محتوى واضح لكل نشاط مع أمثلة عملية.',
     fr: 'Un dossier complet de pages d\u2019accueil pour les cinq secteurs : médecins, cliniques, avocats, coiffeurs et banques — un vocabulaire précis, des visuels prêts et des vidéos qui montrent la différence en une journée.',
     en: 'A complete set of landing pages for the five fields: doctors, clinics, lawyers, barbers and banks — precise vocabulary for each trade, ready-made visuals and videos showing the difference in one day.',
   },
   ctaPrimary: { ar: 'أنشئ حساب مؤسستك الآن', fr: 'Créez le compte de votre institution', en: 'Create your organization account' },
   ctaSecondary: { ar: 'استكشف الأصناف', fr: 'Explorer les secteurs', en: 'Explore the categories' },
   trustChips: [
-    { title: { ar: 'قلّة انتظار', fr: 'Moins d\u2019attente', en: 'Less waiting' }, text: { ar: 'الزبون يحضور عند اقتراب دوره', fr: 'Le client arrive quand son tour approche', en: 'Customers arrive as their turn nears' } },
+    { title: { ar: 'قلّة انتظار', fr: 'Moins d\u2019attente', en: 'Less waiting' }, text: { ar: 'الزبون يحضر عند اقتراب دوره', fr: 'Le client arrive quand son tour approche', en: 'Customers arrive as their turn nears' } },
     { title: { ar: 'شفافية تامة', fr: 'Transparence totale', en: 'Total transparency' }, text: { ar: 'لا معارك ولا خلافات على الدور', fr: 'Ni disputes ni favoritisme', en: 'No fights over turns' } },
     { title: { ar: 'دقيقة بالثانية', fr: 'Précis à la seconde', en: 'Minute by minute' }, text: { ar: 'تتبع الطابور لحظة بلحظة', fr: 'Suivez la file en direct', en: 'Track the queue live' } },
   ],
@@ -116,7 +116,7 @@ const COPY = {
   stepsTitle: { ar: 'خطوات البدء السريع', fr: 'Démarrage rapide', en: 'Quick start' },
   ctaTitle: { ar: 'جاهز لتجربته؟', fr: 'Prêt à l\u2019essayer ?', en: 'Ready to try it?' },
   ctaSub: {
-    ar: 'أنشئ حسابك المجاني أو حمّل التطبيق — وأنتقل إلى طابور يعمل من أجلك.',
+    ar: 'أنشئ حسابك المجاني أو حمّل التطبيق — وانتقل إلى طابور يعمل من أجلك.',
     fr: 'Créez votre compte gratuit ou téléchargez l\u2019application — et laissez la file travailler pour vous.',
     en: 'Create your free account or download the app — and let the queue work for you.',
   },

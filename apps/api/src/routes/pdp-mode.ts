@@ -482,7 +482,8 @@ app.get('/admin', async (c) => {
 app.post('/admin', async (c) => {
   try {
     const admin = await requireAdmin(c)
-    const body = await c.req.json()
+    const body = await c.req.json().catch(() => null)
+    if (!body) return c.json({ success: false, error: 'Invalid JSON body' }, 400)
     const { data, error } = validateBody(toggleSchema, body)
     if (error) {
       return c.json({ success: false, error: error.error, details: error.details }, 400)

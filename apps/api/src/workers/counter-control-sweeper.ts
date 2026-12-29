@@ -84,10 +84,22 @@ async function runSweepPass(): Promise<void> {
   }
 }
 
+let isSweepingControl = false
+
+async function runSweepPassSafe(): Promise<void> {
+  if (isSweepingControl) return
+  isSweepingControl = true
+  try {
+    await runSweepPass()
+  } finally {
+    isSweepingControl = false
+  }
+}
+
 export function startCounterControlSweeper(): void {
   if (timer) return
   timer = setInterval(() => {
-    runSweepPass().catch((error) => {
+    runSweepPassSafe().catch((error) => {
       console.error('[counter-control-sweeper] sweep failed:', error)
     })
   }, SWEEP_INTERVAL_MS)
@@ -96,7 +108,7 @@ export function startCounterControlSweeper(): void {
   console.log(`[counter-control-sweeper] registered (interval=60s, request-window=60s, crash-ttl=${CONTROL_CRASH_TTL_MS / 1000}s, ttl-autofree=REMOVED)`)
   // One pass at boot so a restart resolves any takeover requests left pending
   // while offline (no control is ever freed — r25).
-  runSweepPass().catch((error) => {
+  runSweepPassSafe().catch((error) => {
     console.error('[counter-control-sweeper] boot sweep failed:', error)
   })
 }

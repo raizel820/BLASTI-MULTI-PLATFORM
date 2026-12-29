@@ -1242,7 +1242,7 @@ const fr: Record<TranslationKeys, string> = {
   faqChangePlanAnswer: 'Oui, vous pouvez passer à un forfait supérieur à tout moment. La différence sera calculée au prorata.',
   faqExpiry: 'Que se passe-t-il quand l\'abonnement expire ?',
   faqExpiryAnswer: 'Votre compte revient au forfait gratuit. Toutes les données sont conservées pendant 30 jours.',
- faqFreeTrial: 'Y a-t-il un essai gratuit ?',
+  faqFreeTrial: 'Y a-t-il un essai gratuit ?',
   faqFreeTrialAnswer: 'Oui ! Tous les nouveaux comptes bénéficient d\'un essai gratuit de 14 jours du forfait Premium.',
   faqRefund: 'Puis-je obtenir un remboursement ?',
   faqRefundAnswer: 'Le remboursement est disponible sous 7 jours après l\'achat si le service n\'a pas été utilisé.',

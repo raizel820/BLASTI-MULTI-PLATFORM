@@ -389,6 +389,8 @@ const ViewRouter = memo(function ViewRouter() {
               return <CustomerProfile />;
             case 'customer-notifications':
               return <CustomerNotifications />;
+            case 'kiosk':
+              return <DeviceKiosk />;
             case 'customer-favorites':
               return <CustomerFavorites />;
             // Task 86: full-screen search — join flows hand off to home via
@@ -599,6 +601,7 @@ export default function Home() {
   const currentView = useAppStore((s) => s.currentView);
   const sidebarOpen = useAppStore((s) => s.sidebarOpen);
   const toggleSidebar = useAppStore((s) => s.toggleSidebar);
+  const closeSidebar = useAppStore((s) => s.closeSidebar);
   const setView = useAppStore((s) => s.setView);
   const setPendingAgencyCode = useAppStore((s) => s.setPendingAgencyCode);
   const pendingAgencyCode = useAppStore((s) => s.pendingAgencyCode);
@@ -1273,8 +1276,8 @@ export default function Home() {
     <PlatformFrame>
     <div className="min-h-dvh flex bg-gray-50 dark:bg-gray-950" dir={isRTL(lang) ? 'rtl' : 'ltr'}>
       {/* Sidebar for agency/admin — adaptive to platform */}
-      {isAgency && <AdaptiveAgencySidebar open={sidebarOpen} onClose={toggleSidebar} />}
-      {isAdmin && <AdaptiveAdminSidebar open={sidebarOpen} onClose={toggleSidebar} />}
+      {isAgency && <AdaptiveAgencySidebar open={sidebarOpen} onClose={closeSidebar} />}
+      {isAdmin && <AdaptiveAdminSidebar open={sidebarOpen} onClose={closeSidebar} />}
 
       {/* Main Content */}
       {/* 0.6.51 mobile audit — on phone browsers (platform.isMobile) the agency

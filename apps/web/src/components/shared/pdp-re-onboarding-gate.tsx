@@ -330,7 +330,7 @@ export function PdpReOnboardingGate() {
               {emailInput && (
                 <div className="space-y-1.5">
                   <Label htmlFor="pdp-onboard-email" className="text-xs font-semibold">
-                    <Mail className="mr-1 inline h-3.5 w-3.5" />{t('pdpOnboardEmailLabel')}
+                    <Mail className="me-1 inline h-3.5 w-3.5" />{t('pdpOnboardEmailLabel')}
                   </Label>
                   <Input
                     id="pdp-onboard-email"
@@ -346,7 +346,7 @@ export function PdpReOnboardingGate() {
               {phoneInput && (
                 <div className="space-y-1.5">
                   <Label htmlFor="pdp-onboard-phone" className="text-xs font-semibold">
-                    <Phone className="mr-1 inline h-3.5 w-3.5" />{t('pdpOnboardPhoneLabel')}
+                    <Phone className="me-1 inline h-3.5 w-3.5" />{t('pdpOnboardPhoneLabel')}
                   </Label>
                   <Input
                     id="pdp-onboard-phone"

@@ -1386,41 +1386,7 @@ export function AdminDashboard() {
               </div>
             </motion.div>
 
-            {/* Quick Actions Grid */}
-            <motion.div
-              initial={{ opacity: 0, y: 15 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.08 }}
-            >
-              <div className="flex items-center gap-2 mb-3">
-                <Zap className="h-4 w-4 text-emerald-600" />
-                <h2 className="text-sm font-semibold text-foreground">{t('quickActions')}</h2>
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-                {[
-                  { icon: Building2, label: t('addAgency'), view: 'admin-agencies', gradient: 'from-emerald-500 to-teal-600', shadow: 'shadow-emerald-500/20' },
-                  { icon: Users, label: t('manageUsers'), view: 'admin-users', gradient: 'from-teal-500 to-emerald-600', shadow: 'shadow-teal-500/20' },
-                  { icon: CreditCard, label: t('viewTransactions'), view: 'admin-billing-manager', gradient: 'from-amber-500 to-orange-500', shadow: 'shadow-amber-500/20' },
-                  { icon: BarChart3, label: t('viewAnalytics'), view: 'admin-analytics', gradient: 'from-rose-500 to-pink-500', shadow: 'shadow-rose-500/20' },
-                  { icon: ClipboardList, label: t('auditLogsPage'), view: 'admin-audit', gradient: 'from-gray-600 to-gray-700', shadow: 'shadow-gray-500/20' },
-                  { icon: Crown, label: t('manageSubscriptionPlans'), view: 'admin-subscription-plans', gradient: 'from-amber-400 to-amber-600', shadow: 'shadow-amber-500/20' },
-                ].map((action) => {
-                  const Icon = action.icon;
-                  return (
-                    <motion.button
-                      key={action.view}
-                      whileHover={{ scale: 1.03, y: -2 }}
-                      whileTap={{ scale: 0.97 }}
-                      onClick={() => setView(action.view as import('@/store/use-app-store').ViewName)}
-                      className={`flex flex-col items-center gap-2 p-3 rounded-xl bg-gradient-to-br ${action.gradient} text-white font-medium shadow-lg transition-all duration-200 hover:shadow-xl ${action.shadow} text-xs`}
-                    >
-                      <Icon className="h-5 w-5 flex-shrink-0" />
-                      <span className="truncate text-center">{action.label}</span>
-                    </motion.button>
-                  );
-                })}
-              </div>
-            </motion.div>
+            {/* 0.8.00 — duplicate Quick Actions Grid removed (kept top Quick Actions Section + actions tab). */}
 
             {/* Daily Reservations Trend Chart */}
             <motion.div

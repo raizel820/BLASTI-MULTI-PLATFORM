@@ -3131,3 +3131,54 @@ model ChatSetting {
   e2eeByDefault    Boolean  @default(false)
   updatedAt        DateTime @updatedAt
 }
+
+// ─── 0.7.25 / 0.8.00 — Performance Monitoring & Load Testing ────────────────
+
+/// One-minute rolled-up runtime & request latency sample (perf-monitor.ts).
+model PerfSample {
+  id             String   @id @default(cuid())
+  at             DateTime @unique
+  requests       Int      @default(0)
+  errors4xx      Int      @default(0)
+  errors5xx      Int      @default(0)
+  avgMs          Float    @default(0)
+  p50Ms          Float    @default(0)
+  p95Ms          Float    @default(0)
+  p99Ms          Float    @default(0)
+  rps            Float    @default(0)
+  errorRatePct   Float    @default(0)
+  cpuPct         Float    @default(0)
+  ramUsedMb      Float    @default(0)
+  eventLoopLagMs Float    @default(0)
+  dbLatencyMs    Float    @default(0)
+  inflight       Int      @default(0)
+  socketsActive  Int      @default(0)
+  connConnects   Int      @default(0)
+  connDisconnects Int     @default(0)
+  connUnexpected Int      @default(0)
+  eventLatency   Json?
+  connByKind     Json?
+
+  @@index([at])
+}
+
+/// Persisted load-test run record (loadtest/runner.ts & admin-monitoring.ts).
+model LoadTestRun {
+  id             String    @id @default(cuid())
+  type           String
+  engine         String    @default("builtin")
+  status         String    @default("RUNNING")
+  config         Json
+  startedAt      DateTime  @default(now())
+  finishedAt     DateTime?
+  durationSec    Int?
+  summary        Json?
+  cleanupStatus  String?
+  cleanupDetails Json?
+  error          String?
+  triggeredBy    String
+  createdAt      DateTime  @default(now())
+
+  @@index([createdAt])
+  @@index([status])
+}

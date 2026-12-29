@@ -206,7 +206,7 @@ function sanitizeEntry(raw: IncomingEntry): Record<string, unknown> | null {
     // 0.6.81 — the transaction channel survives sanitization so the ingest
     // mirror can route these entries into the dedicated tx stream.
     raw.channel === 'transactions' || raw.channel === 'device' || raw.channel === 'queue'
-    ? (raw.channel as 'transactions' | 'device' | 'queue')
+    ? { channel: raw.channel as 'transactions' | 'device' | 'queue' }
     : {}
   ) }
 }

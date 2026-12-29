@@ -51,7 +51,7 @@ export function warmCoreCaches(): void {
       if (role === 'CUSTOMER') {
         paths.push(
           '/api/agencies',
-          '/api/user/notifications?take=20',
+          '/api/notifications?take=20',
           '/api/reservations',
           // First-paint payloads of the hottest customer views:
           '/api/reservations/active',
@@ -64,7 +64,7 @@ export function warmCoreCaches(): void {
           '/api/agency/services',
           '/api/agency/queue',
           '/api/agency/branches',
-          '/api/user/notifications?take=20',
+          '/api/notifications?take=20',
           // Dashboard widgets + announcement banner:
           '/api/agency/activity',
           '/api/agency/announcements',
@@ -72,7 +72,7 @@ export function warmCoreCaches(): void {
       } else if (role === 'SUPER_ADMIN') {
         paths.push(
           '/api/stats',
-          '/api/user/notifications?take=20',
+          '/api/notifications?take=20',
         );
       }
 

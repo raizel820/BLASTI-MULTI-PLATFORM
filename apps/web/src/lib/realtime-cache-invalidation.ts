@@ -37,9 +37,9 @@ const EVENT_PREFIXES: Record<string, string[]> = {
   'reservation:updated': ['/api/reservations', '/api/customer', '/api/agency', '/api/stats'],
   'reservation:cancelled': ['/api/reservations', '/api/customer', '/api/agency', '/api/stats'],
   // Notifications
-  'notification:new': ['/api/user/notifications', '/api/notifications', '/api/admin/notifications'],
-  'notification:turn-approaching': ['/api/user/notifications', '/api/notifications'],
-  'notification:your-turn': ['/api/user/notifications', '/api/notifications'],
+  'notification:new': ['/api/notifications', '/api/admin/notifications'],
+  'notification:turn-approaching': ['/api/notifications'],
+  'notification:your-turn': ['/api/notifications'],
   // Payments (0.6.95 — instant subscription activation): excluded from the
   // Google Play edition (0.8.00) so no payment markers ship in the AAB.
   ...(IN_APP_PAYMENTS_ENABLED

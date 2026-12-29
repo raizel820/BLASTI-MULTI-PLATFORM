@@ -577,7 +577,7 @@ app.post('/register', async (c) => {
     // (personal fields optional, values discarded), normal → registerSchema
     // (unchanged strict contract).
     const rawRole = (body as { role?: string } | null)?.role
-    const pdpActive = (rawRole === 'CUSTOMER' || rawRole === 'AGENCY_OWNER') && await isPdpModeEnabled()
+    const pdpActive = (rawRole === undefined || rawRole === 'CUSTOMER' || rawRole === 'AGENCY_OWNER') && await isPdpModeEnabled()
     const validation = validateBody(pdpActive ? registerSchemaPdp : registerSchema, body)
     if (validation.error) {
       return c.json(
@@ -647,7 +647,7 @@ app.post('/register', async (c) => {
     // padStart is defense in depth for unpadded '1'..'9' style clients. An
     // invalid/empty commune is dropped rather than stored.
     const registerWilaya = regData.wilaya
-      ? (regData.wilaya.padStart(2, '0').match(/^(0[1-9]|[1-5][0-8])$/) ? regData.wilaya.padStart(2, '0') : undefined)
+      ? (regData.wilaya.padStart(2, '0').match(/^(0[1-9]|[1-4][0-9]|5[0-8])$/) ? regData.wilaya.padStart(2, '0') : undefined)
       : undefined
     const registerCommune = regData.commune?.trim() || undefined
     // Task 2-c — normalize on write: the avatar is stored as the canonical
@@ -897,7 +897,9 @@ app.post('/register', async (c) => {
         userAgent: pdpActive ? null : c.req.header('user-agent'),
       })
 
-      // If agency code provided and role is AGENCY_OWNER, link to agency
+      // 0.8.00 SECURITY (P0): Never auto-attach a newly registered user as
+      // OWNER of an existing agency solely via its public customCode (QR/directory).
+      // Linking additional owners requires an explicit invitation / owner approval.
       let agencyId: string | undefined
       let agencyName: string | undefined
       let agencyNameAr: string | undefined
@@ -905,19 +907,13 @@ app.post('/register', async (c) => {
       if (agencyCode && role === 'AGENCY_OWNER') {
         const agency = await db.agency.findUnique({
           where: { customCode: agencyCode.toUpperCase() },
+          select: { id: true, name: true, nameAr: true, nameFr: true },
         })
         if (agency) {
-          await db.agencyStaff.create({
-            data: {
-              userId: user.id,
-              agencyId: agency.id,
-              role: 'OWNER',
-            },
-          })
-          agencyId = agency.id
-          agencyName = agency.name
-          agencyNameAr = agency.nameAr ?? undefined
-          agencyNameFr = agency.nameFr ?? undefined
+          return c.json(
+            { success: false, error: 'Cannot join an existing agency via public code during registration. Ask the agency owner to invite you.' },
+            403,
+          )
         }
       }
 
@@ -1241,7 +1237,7 @@ app.post('/verify', async (c) => {
         return c.json({ success: false, error: conflicts[0], conflicts, results }, 409)
       }
 
-      // Agency link (AGENCY_OWNER + code) — resolves the owner's UID fallback.
+      // 0.8.00 SECURITY (P0): Block auto-attaching as OWNER via public customCode.
       let pendingAgencyId: string | null = null
       let pendingAgencyWilaya: string | null = null
       if (refreshed.agencyCode && refreshed.role === 'AGENCY_OWNER') {
@@ -1250,8 +1246,10 @@ app.post('/verify', async (c) => {
           select: { id: true, wilaya: true },
         })
         if (agency) {
-          pendingAgencyId = agency.id
-          pendingAgencyWilaya = agency.wilaya
+          return c.json(
+            { success: false, error: 'Cannot join an existing agency via public code. Ask the agency owner to invite you.' },
+            403,
+          )
         }
       }
 
@@ -1748,7 +1746,8 @@ app.post('/account/verification/issue', async (c) => {
       return c.json({ success: false, error: 'NO_CONTACT_ON_FILE' }, 400)
     }
 
-    const ip = getConnInfo(c)?.remote?.address
+    let ip: string | undefined
+    try { ip = getConnInfo(c)?.remote?.address } catch { ip = getClientIp(c) || undefined }
     const purpose: VerificationPurpose = channel === 'email' ? 'EMAIL_VERIFY' : 'PHONE_VERIFY'
     const r = await issueVerification({
       userId: user.id,

@@ -7467,7 +7467,7 @@ export async function handleDowngrade(
   //    have an explicit maxCounters field, we use maxStaff as a proxy (one counter
   //    per staff member is a reasonable default). If a dedicated maxCounters is
   //    added to SubscriptionPlan in the future, swap this out.
-  const maxCounters = (targetPlan as Record<string, unknown>)?.maxCounters as number | undefined ?? maxStaff;
+  const maxCounters = (targetPlan as Record<string, unknown>)?.maxCountersPerBranch as number | undefined ?? maxStaff;
 
   // Count currently active counters for this agency
   const activeCounters = await db.counter.findMany({
@@ -7478,7 +7478,7 @@ export async function handleDowngrade(
     orderBy: { createdAt: 'desc' }, // deactivate newest first, keep oldest
   });
 
-  if (activeCounters.length > maxCounters) {
+  if (maxCounters >= 0 && activeCounters.length > maxCounters) {
     const excess = activeCounters.length - maxCounters;
     const countersToDeactivate = activeCounters.slice(0, excess); // newest first
     const idsToDeactivate = countersToDeactivate.map((c) => c.id);

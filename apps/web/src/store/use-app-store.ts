@@ -355,6 +355,7 @@ interface AppState {
   setView: (view: ViewName) => void;
   goBack: () => void;
   toggleSidebar: () => void;
+  closeSidebar: () => void;
   logout: () => void;
   setPendingAgencyCode: (code: string | null) => void;
   setOnboarded: (v: boolean) => void;
@@ -727,6 +728,7 @@ const VALID_VIEW_NAMES: Set<string> = new Set<string>([
   // 0.6.157 — Posters Manager (survives persisted-state sanitization).
   'admin-posters-manager',
   'agency-support', 'customer-support',
+  'agency-branches-profile', 'agency-chat',
   'kiosk', 'agency-fullscreen', 'agency-fullscreen-history',
 ]);
 
@@ -1022,6 +1024,8 @@ export const useAppStore = create<AppState>()(
 
       toggleSidebar: () =>
         set((state) => ({ sidebarOpen: !state.sidebarOpen })),
+      closeSidebar: () =>
+        set({ sidebarOpen: false }),
 
       setPendingAgencyCode: (code) => set({ pendingAgencyCode: code }),
 

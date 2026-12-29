@@ -79,7 +79,7 @@ const MIME_BY_EXT: Record<string, string> = {
   pdf: 'application/pdf',
 }
 
-const ALLOWED_EXTENSIONS = new Set(Object.keys(MIME_BY_EXT))
+const ALLOWED_EXTENSIONS = new Set(Object.keys(MIME_BY_EXT).filter((ext) => ext !== 'svg'))
 
 function mimeForFilename(name: string): string {
   const ext = (name.split('.').pop() || '').toLowerCase()
@@ -245,6 +245,27 @@ async function authorizePrivateDownload(
   storagePath: string,
 ): Promise<Response | null> {
   if (!PRIVATE_BUCKETS.has(bucket)) return null
+  if (bucket === 'chat') {
+    // 0.8.00 SECURITY (P1): enforce ChatMember verification — never expose chat
+    // attachments to non-members via the generic upload route.
+    try {
+      const user = await requireAuth(c)
+      if (user.role === 'SUPER_ADMIN') return null
+      const att = await db.chatAttachment.findFirst({
+        where: { storagePath },
+        select: { message: { select: { conversationId: true } } },
+      })
+      if (!att) return c.json({ success: false, error: 'Access denied' }, 403)
+      const member = await db.chatMember.findFirst({
+        where: { conversationId: att.message.conversationId, userId: user.id },
+        select: { id: true },
+      })
+      return member ? null : c.json({ success: false, error: 'Access denied' }, 403)
+    } catch (error) {
+      const err = authErrorResponse(error)
+      return c.json({ success: err.success, error: err.error }, err.status as any)
+    }
+  }
   try {
     const user = await requireAuth(c)
     if (user.role === 'SUPER_ADMIN') return null
@@ -312,14 +333,17 @@ async function fileResponse(
   if (req && clientHasCurrent(req, etag, lastModified)) {
     return notModified(etag, lastModified, isPrivate)
   }
+  const isSvg = name.toLowerCase().endsWith('.svg')
+  const forceDownload = isPrivate || isSvg
   return new Response(new Uint8Array(data), {
     status: 200,
     headers: {
       'Content-Type': mimeForFilename(name),
       'Content-Length': String(data.length),
       'Cache-Control': isPrivate ? 'private, no-store' : 'public, max-age=31536000, immutable',
-      'Content-Disposition': isPrivate ? 'attachment' : 'inline',
+      'Content-Disposition': forceDownload ? 'attachment' : 'inline',
       'X-Content-Type-Options': 'nosniff',
+      ...(isSvg ? { 'Content-Security-Policy': "sandbox; default-src 'none'" } : {}),
       ETag: etag,
       'Last-Modified': lastModified,
     },
@@ -471,7 +495,7 @@ app.delete('/asset', async (c) => {
 
 app.delete('/', async (c) => {
   try {
-    await requireAuth(c)
+    const user = await requireAuth(c)
     const body = await c.req.json().catch(() => ({}))
     const url = body?.url as string | undefined
 
@@ -482,6 +506,21 @@ app.delete('/', async (c) => {
     // Canonical + legacy shapes — anything the URL parser recognizes.
     const storagePath = storagePathFromUrl(url)
     if (storagePath) {
+      // 0.8.00 SECURITY (P0): enforce ownership/admin check before deleting any file.
+      const asset = await db.fileAsset.findFirst({
+        where: { storagePath, deletedAt: null },
+        select: { id: true, ownerId: true, agencyId: true },
+      })
+      const isAdmin = user.role === 'SUPER_ADMIN'
+      if (!isAdmin) {
+        if (!asset) {
+          return c.json({ success: false, error: 'Forbidden — file ownership cannot be verified' }, 403)
+        }
+        const ownsFile = asset.ownerId === user.id || (Boolean(user.agencyId) && asset.agencyId === user.agencyId)
+        if (!ownsFile) {
+          return c.json({ success: false, error: 'Forbidden — you do not own this file' }, 403)
+        }
+      }
       const { deleteByStoragePath } = await import('../lib/storage')
       const deleted = await deleteByStoragePath(storagePath)
       // Tombstone + remove the registry row content reference (best-effort).
@@ -498,12 +537,16 @@ app.delete('/', async (c) => {
     }
 
     // Legacy shape (pre-Task-23 /uploads/... paths pointing at the web app's
-    // public dir) — best effort, kept tolerant for old stored URLs.
+    // public dir) — restricted to SUPER_ADMIN only.
     if (url.startsWith('/uploads/') || url.startsWith('/public/uploads/')) {
+      if (user.role !== 'SUPER_ADMIN') {
+        return c.json({ success: false, error: 'Forbidden — legacy file deletion requires admin access' }, 403)
+      }
       const publicDir = path.join(process.cwd(), '..', 'web', 'public')
       const filePath = path.join(publicDir, url.startsWith('/public/') ? url.slice('/public'.length) : url)
       const resolved = path.resolve(filePath)
-      if (!resolved.startsWith(path.resolve(publicDir))) {
+      const publicRoot = path.resolve(publicDir) + path.sep
+      if (!resolved.startsWith(publicRoot)) {
         return c.json({ success: false, error: 'Access denied — path traversal blocked' }, 403)
       }
       if (fs.existsSync(resolved)) {

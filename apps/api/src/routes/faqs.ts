@@ -4,19 +4,34 @@ import { enforceRateLimit, PUBLIC_RATE_LIMIT, isRateLimitError, rateLimitErrorRe
 
 const app = new Hono()
 
-// GET / — Public FAQ (no localization) → /api/faq
+// GET / — Public FAQ (supports ?category= and ?lang= on both /api/faq and /api/faqs)
 app.get('/', async (c) => {
   let clientIp: string | undefined
   try {
     clientIp = enforceRateLimit(c, PUBLIC_RATE_LIMIT)
 
+    const category = c.req.query('category')
+    const lang = c.req.query('lang')
+    const where: Record<string, unknown> = { isActive: true }
+    if (category) where.category = category
+
     const faqs = await db.fAQ.findMany({
-      where: { isActive: true },
+      where,
       orderBy: [{ order: 'asc' }, { createdAt: 'desc' }],
     })
 
+    const out = lang
+      ? faqs.map((faq) => ({
+          id: faq.id,
+          question: lang === 'ar' && faq.questionAr ? faq.questionAr : lang === 'fr' && faq.questionFr ? faq.questionFr : faq.question,
+          answer: lang === 'ar' && faq.answerAr ? faq.answerAr : lang === 'fr' && faq.answerFr ? faq.answerFr : faq.answer,
+          category: faq.category,
+          order: faq.order,
+        }))
+      : faqs
+
     if (clientIp) recordSuccessfulRequest(clientIp)
-    return c.json({ faqs })
+    return c.json({ faqs: out })
   } catch (error: unknown) {
     if (isRateLimitError(error)) {
       // Rate limiting IS the punishment — a 429 must NOT also feed the

@@ -361,8 +361,8 @@ app.get('/handle-downgrades', async (c) => {
       const plan = agency.subscriptionPlan
       if (!plan) continue
 
-      // Check if agency has more active services than the plan allows
-      if (agency.services.length > plan.maxServices) {
+      // Check if agency has more active services than the plan allows (0.8.00 P0: ignore -1 unlimited!)
+      if (plan.maxServices >= 0 && agency.services.length > plan.maxServices) {
         const excess = agency.services.length - plan.maxServices
         // Soft-lock the MOST RECENTLY created excess services
         const toLock = agency.services.slice(0, excess)
@@ -375,8 +375,8 @@ app.get('/handle-downgrades', async (c) => {
         }
       }
 
-      // Check if agency has more active staff than the plan allows
-      if (agency.staff.length > plan.maxStaff) {
+      // Check if agency has more active staff than the plan allows (0.8.00 P0: ignore -1 unlimited!)
+      if (plan.maxStaff >= 0 && agency.staff.length > plan.maxStaff) {
         const excess = agency.staff.length - plan.maxStaff
         const toLock = agency.staff.slice(0, excess)
         for (const staff of toLock) {

@@ -293,7 +293,7 @@ app.get('/admin/consents', async (c) => {
   try {
     await requireAdmin(c)
 
-    const take = Math.min(Number(c.req.query('limit')) || 100, 500)
+    const take = Math.max(1, Math.min(Number(c.req.query('limit')) || 100, 500))
     const records = await db.consentRecord.findMany({
       orderBy: { consentedAt: 'desc' },
       take,

@@ -536,7 +536,7 @@ export function AgencyFullscreenHistory() {
       {/* ─── Content ────────────────────────────────────────────────── */}
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
         {/* ─── Left Panel (List) ──────────────────────────────────────── */}
-        <div className={`${isMobile ? 'w-full' : 'w-[55%]'} flex flex-col min-h-0 border-r-0 lg:border-r border-gray-800`}>
+        <div className={`${isMobile ? 'w-full' : 'w-[55%]'} flex flex-col min-h-0 border-e-0 lg:border-e border-gray-800`}>
           {/* Search + Filters */}
           <div className="shrink-0 border-b border-gray-800 bg-gray-950/80 backdrop-blur-sm">
             {/* Search */}

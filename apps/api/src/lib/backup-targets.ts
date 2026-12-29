@@ -779,7 +779,7 @@ async function gdFindChild(
 }
 
 /** Create-or-find a folder by name under parentId. */
-async function gdEnsureFolder(target: TargetConfig, parentId: string, name: string): Promise<string> {
+export async function gdEnsureFolder(target: TargetConfig, parentId: string, name: string): Promise<string> {
   const existing = await gdFindChild(target, parentId, name, true)
   if (existing) return existing
   const created = await gdJson(
@@ -795,7 +795,7 @@ async function gdEnsureFolder(target: TargetConfig, parentId: string, name: stri
   return String(created.id)
 }
 
-async function gdRootFolderId(target: TargetConfig): Promise<string> {
+export async function gdRootFolderId(target: TargetConfig): Promise<string> {
   const rootName = (target.rootFolder || GD_ROOT_DEFAULT).trim() || GD_ROOT_DEFAULT
   // root may live anywhere — search unparented + any parent, folder mime
   const q = encodeURIComponent(
@@ -979,7 +979,7 @@ interface GdHistoryEvent { at: string; event: string; snapshotId?: string; detai
 
 const GD_HISTORY_MAX = 500
 
-async function gdReadCatalog(target: TargetConfig, systemFolderId: string): Promise<{ catalog: GdCatalog; catalogFileId: string | null }> {
+export async function gdReadCatalog(target: TargetConfig, systemFolderId: string): Promise<{ catalog: GdCatalog; catalogFileId: string | null }> {
   const files = await gdQueryFiles(target, [`'${gdEscapeName(systemFolderId)}' in parents`, `name = 'catalog.json'`])
   if (files.length === 0) {
     return { catalog: { version: 1, updatedAt: new Date().toISOString(), snapshots: {} }, catalogFileId: null }
