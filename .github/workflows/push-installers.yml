@@ -498,7 +498,7 @@ jobs:
       # failed trigger is a warning, never a job failure (the periodic
       # blasti-watcher.timer stays the fallback).
       # ─────────────────────────────────────────────────────────────────────
-      - name: Trigger legacy single-node refresh (opt-in only)
+      - name: Trigger dual-node refresh (opt-in)
         if: always() && steps.upload.outputs.uploaded == 'true' && inputs.trigger_legacy_rebuild == true
         env:
           BLASTI_API_URL: ${{ secrets.BLASTI_API_URL }}

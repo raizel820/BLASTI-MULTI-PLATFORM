@@ -794,6 +794,9 @@ const deployTriggerSchema = z.object({
     .max(200)
     .regex(/^[^"'\\$`<>;|&]*$/, 'reason must not contain shell/quote characters')
     .optional(),
+  deployOracle: z.boolean().optional(),
+  deployNational: z.boolean().optional(),
+  pushMirror: z.boolean().optional(),
 })
 
 /** True when something (watcher / manual / CI rebuild) holds the update lock. */
@@ -848,33 +851,66 @@ async function startServerUpdate(opts: {
   source: string
   commit: string | null
   dryRun?: boolean
+  deployOracle?: boolean
+  deployNational?: boolean
+  pushMirror?: boolean
 }): Promise<RebuildStart> {
   const { source, commit, dryRun } = opts
   const repoRoot = findRepoRoot()
   if (!repoRoot) throw new Error('no_repo: this server does not serve from a git checkout')
-  const scriptPath = path.join(repoRoot, 'scripts', 'deploy-oracle-vps.sh')
+
+  // 0.8.00 — DUAL-NODE MODE (BLASTI_ROLE=national):
+  // NEVER run the legacy single-node deploy-oracle-vps.sh (`next build`) on
+  // the 2 GB Algeria National Node. Run trigger-dual-node-update.sh instead:
+  // triggers Oracle static export build via x-deploy-token, updates API here,
+  // pulls verified SHA-256 export, and pushes Channel 9.4 mirror snapshot.
+  const isNationalNode = (process.env.BLASTI_ROLE || '').trim().toLowerCase() === 'national'
+  const dualScriptPath = path.join(repoRoot, 'scripts', 'trigger-dual-node-update.sh')
+  const useDualNode = isNationalNode && fs.existsSync(dualScriptPath)
+
+  const scriptPath = useDualNode
+    ? dualScriptPath
+    : path.join(repoRoot, 'scripts', 'deploy-oracle-vps.sh')
   if (!fs.existsSync(scriptPath)) {
-    throw new Error('missing_script: scripts/deploy-oracle-vps.sh not found in the checkout')
+    throw new Error(`missing_script: ${useDualNode ? 'scripts/trigger-dual-node-update.sh' : 'scripts/deploy-oracle-vps.sh'} not found in the checkout`)
   }
 
   const logDir = path.join(STORAGE_ROOT, 'logs')
   fs.mkdirSync(logDir, { recursive: true })
   const logFile = path.join(logDir, `deploy-${new Date().toISOString().replace(/[:.]/g, '-')}.log`)
 
+  const inner = useDualNode
+    ? [
+        `set -euo pipefail`,
+        `exec >>"${logFile}" 2>&1`,
+        `bash "${scriptPath}"`,
+      ].join('\n')
+    : buildRebuildInnerScript(scriptPath, logFile, source, commit)
+
+  const extraEnv: Array<[string, string]> = useDualNode
+    ? [
+        ['DEPLOY_SOURCE', source],
+        ['DEPLOY_COMMIT', commit ?? ''],
+        ['DEPLOY_ORACLE', opts.deployOracle === false ? '0' : '1'],
+        ['DEPLOY_NATIONAL', opts.deployNational === false ? '0' : '1'],
+        ['DEPLOY_PUSH_MIRROR', opts.pushMirror === false ? '0' : '1'],
+        ['ORACLE_DEPLOY_URL', (process.env.ORACLE_DEPLOY_URL || 'https://downloads.blastidz.online').trim()],
+      ]
+    : []
+
   if (dryRun) {
-    fs.writeFileSync(logFile, buildRebuildInnerScript(scriptPath, logFile, source, commit) + '\n(dry run: nothing was executed)\n')
+    fs.writeFileSync(logFile, inner + '\n(dry run: nothing was executed)\n')
     return { started: false, reason: 'dry_run', logFile }
   }
-
-  const inner = buildRebuildInnerScript(scriptPath, logFile, source, commit)
 
   // Preferred launch path: a transient systemd unit in its own cgroup.
   try {
     const args = [
       '--collect',
       `--unit=${REBUILD_UNIT}`,
-      `--description=BLASTI server-update (${source})`,
+      `--description=BLASTI ${useDualNode ? 'dual-node' : 'server'}-update (${source})`,
       ...REBUILD_UNIT_ENV.map(([k, v]) => `--setenv=${k}=${v}`),
+      ...extraEnv.map(([k, v]) => `--setenv=${k}=${v}`),
       'bash',
       '-c',
       inner,
@@ -1008,7 +1044,7 @@ app.post('/deploy-trigger', async (c) => {
     if (!parsed.success) {
       return c.json({ success: false, error: 'Invalid payload', details: parsed.error.issues }, 400)
     }
-    const { source, commit, reason } = parsed.data
+    const { source, commit, reason, deployOracle, deployNational, pushMirror } = parsed.data
 
     if (await updateLockHeld()) {
       await recordEvent({
@@ -1024,7 +1060,13 @@ app.post('/deploy-trigger', async (c) => {
       return c.json({ success: true, started: false, reason: 'recent_trigger' })
     }
 
-    const result = await startServerUpdate({ source, commit: commit ?? null })
+    const result = await startServerUpdate({
+      source,
+      commit: commit ?? null,
+      deployOracle,
+      deployNational,
+      pushMirror,
+    })
     lastTriggerAt = Date.now()
 
     await recordEvent({

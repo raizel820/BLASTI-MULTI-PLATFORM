@@ -77,9 +77,9 @@ on:
           - desktop-only
           - mobile-only
       trigger_vps_rebuild:
-        description: 'Legacy single-node only: POST /api/system/deploy-trigger (disabled by default in dual-node mode)'
+        description: 'Trigger dual-node update after upload (Oracle web build + National API & pull)'
         type: boolean
-        default: false
+        default: true
   push:
     branches: [master]
     paths-ignore:
@@ -819,14 +819,13 @@ jobs:
       # blasti-rebuild systemd unit) instead of waiting for the next
       # blasti-watcher.timer tick. Best-effort: a skipped/failed trigger is a
       # warning, never a job failure — the periodic watcher stays the fallback.
-      # Dual-node safety (0.8.00): NEVER run the legacy single-node
-      # `next build` deploy-trigger against the 2 GB Algeria National Node.
-      # Use the "Deploy Dual-Node (Oracle + Algeria National)" workflow
-      # (deploy-dual-node.yml) to rebuild static web on Oracle and ship via
-      # SHA-256 to the National Node. Legacy single-node trigger runs ONLY
-      # when manually opted in via workflow_dispatch trigger_vps_rebuild=true.
-      - name: Trigger legacy single-node rebuild (opt-in only)
-        if: always() && steps.upload.outputs.uploaded == 'true' && github.event_name == 'workflow_dispatch' && inputs.trigger_vps_rebuild == true
+      # Dual-node safe (0.8.00): POST /api/system/deploy-trigger on the
+      # National Node runs scripts/trigger-dual-node-update.sh (triggers Oracle
+      # static export build via x-deploy-token, updates API with NO next build
+      # on Algeria, pulls verified SHA-256 export, pushes Channel 9.4 mirror).
+      # Uses ONLY the 2 existing secrets: BLASTI_API_URL + BLASTI_DEPLOY_TOKEN.
+      - name: Trigger dual-node update (Oracle web + National API)
+        if: always() && steps.upload.outputs.uploaded == 'true' && (github.event_name == 'push' || inputs.trigger_vps_rebuild == true)
         env:
           BLASTI_API_URL: ${{ secrets.BLASTI_API_URL }}
           BLASTI_DEPLOY_TOKEN: ${{ secrets.BLASTI_DEPLOY_TOKEN }}
