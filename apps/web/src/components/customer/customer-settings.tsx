@@ -970,7 +970,7 @@ export function CustomerSettings() {
               <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
               <AlertDialogAction
                 onClick={handleDeleteAccount}
-                disabled={deleteLoading || deleteConfirmText.toLowerCase() !== 'delete'}
+                disabled={deleteLoading || !['delete', 'حذف', 'supprimer'].includes(deleteConfirmText.trim().toLowerCase())}
                 className="bg-red-600 hover:bg-red-700 text-white"
               >
                 {deleteLoading ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : null}

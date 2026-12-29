@@ -1375,6 +1375,7 @@ export function AgencyFullscreen() {
           agencyId,
           customerName: walkInName.trim(),
           serviceId: walkInServiceId,
+          ...(walkInPhone.trim() ? { customerPhone: walkInPhone.trim() } : {}),
           ...(slotDate ? { reservedDate: slotDate } : {}),
           ...(slotTime ? { preferredTime: slotTime } : {}),
         }),

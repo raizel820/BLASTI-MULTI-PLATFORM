@@ -87,6 +87,7 @@ export function CustomerSupport() {
   const [creating, setCreating] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [fetchError, setFetchError] = useState(false);
 
   // new-ticket form state
   const [subject, setSubject] = useState('');
@@ -94,15 +95,19 @@ export function CustomerSupport() {
   const [message, setMessage] = useState('');
 
   const fetchTickets = useCallback(async () => {
+    setFetchError(false);
     try {
       const res = await apiFetch('/api/support-tickets/mine');
       if (res.ok) {
         const data = await res.json();
         setTickets(data.tickets ?? []);
         setOpenCount(data.openCount ?? 0);
+      } else {
+        setFetchError(true);
       }
-    } catch { /* offline — keep last list */ }
-    finally { setLoading(false); }
+    } catch {
+      setFetchError(true);
+    } finally { setLoading(false); }
   }, []);
 
   useEffect(() => { fetchTickets(); }, [fetchTickets]);
@@ -197,6 +202,15 @@ export function CustomerSupport() {
           <div className="space-y-2">
             {[1, 2, 3].map((i) => <Skeleton key={i} className="h-16 w-full rounded-2xl" />)}
           </div>
+        ) : fetchError && (!tickets || tickets.length === 0) ? (
+          <Card className="border-0 shadow-sm">
+            <CardContent className="py-8 text-center space-y-3">
+              <p className="text-sm text-muted-foreground">{t('error')}</p>
+              <Button variant="outline" size="sm" className="rounded-xl" onClick={() => { setLoading(true); void fetchTickets(); }}>
+                {t('retry')}
+              </Button>
+            </CardContent>
+          </Card>
         ) : !tickets || tickets.length === 0 ? (
           <EmptyState
             iconComponent={LifeBuoy}

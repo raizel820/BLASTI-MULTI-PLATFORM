@@ -84,7 +84,7 @@ export function ProfileSmsWallet({
             <p className="text-sm font-black text-white tabular-nums">{purchasedSms}</p>
           </div>
           <div className="rounded-xl bg-white/10 px-2 py-2 text-center backdrop-blur">
-            <p className="text-[9px] font-semibold text-white/60">{t('noAnalyticsData') || 'Used'}</p>
+            <p className="text-[9px] font-semibold text-white/60">{t('smsUsed' as TranslationKeys) === 'smsUsed' ? 'Used' : t('smsUsed' as TranslationKeys)}</p>
             <p className="text-sm font-black text-white tabular-nums">{used}</p>
           </div>
         </div>

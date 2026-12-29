@@ -1164,7 +1164,7 @@ export function DeviceTvBoardDetailed({
                               animate={isNew ? { scale: [1, 1.05, 1] } : {}}
                               transition={{ duration: 0.5, repeat: isNew ? 3 : 0 , ease: 'easeInOut' }}
                             >
-                              <p className="font-black whitespace-nowrap text-transparent bg-clip-text bg-gradient-to-r from-emerald-300 via-teal-300 to-cyan-300 leading-none"
+                              <p className="font-black tabular-nums whitespace-nowrap text-transparent bg-clip-text bg-gradient-to-r from-emerald-300 via-teal-300 to-cyan-300 leading-none"
                                 style={{ fontSize: getFontSizeClass() }}
                               >
                                 {item.ticketNumber}
@@ -1239,7 +1239,7 @@ export function DeviceTvBoardDetailed({
                         animate={isNew ? { scale: [1, 1.05, 1] } : {}}
                         transition={{ duration: 0.5, repeat: isNew ? 3 : 0 , ease: 'easeInOut' }}
                       >
-                        <p className="font-black whitespace-nowrap text-transparent bg-clip-text bg-gradient-to-r from-emerald-300 via-teal-300 to-cyan-300 leading-none"
+                        <p className="font-black tabular-nums whitespace-nowrap text-transparent bg-clip-text bg-gradient-to-r from-emerald-300 via-teal-300 to-cyan-300 leading-none"
                           style={{ fontSize: getFontSizeClass() }}
                         >
                           {item.ticketNumber}

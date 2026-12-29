@@ -884,7 +884,7 @@ export function AdaptiveAdminSidebar({ open, onClose }: { open: boolean; onClose
           </SheetContent>
         </Sheet>
         <MobileBottomActionBar
-          onMenuOpen={onClose}
+          onMenuOpen={() => useAppStore.getState().toggleSidebar()}
           onLogout={logout}
           t={t}
         />

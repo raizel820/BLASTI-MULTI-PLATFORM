@@ -119,7 +119,7 @@ export function ProfileNotifications({ notifPrefs, notifSaving, notifLoading, on
                         <motion.span
                           initial={{ scale: 0 }}
                           animate={{ scale: 1 }}
-                          className="text-[9px] font-bold text-white px-1.5 py-0.5 rounded-full"
+                          className="text-[9px] font-bold bg-emerald-600 text-white px-1.5 py-0.5 rounded-full"
                         >
                           ON
                         </motion.span>

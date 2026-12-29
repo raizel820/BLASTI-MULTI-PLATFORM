@@ -351,6 +351,7 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
           noShowCount: data.noShowCount ?? 0,
           todayReservations: data.todayReservations ?? 0,
           subscriptionStatus: data.subscriptionStatus,
+          dormantOperations: data.dormantOperations,
         });
       }
 

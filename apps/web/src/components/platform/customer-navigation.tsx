@@ -585,8 +585,23 @@ export function CustomerNavigation() {
     return <CustomerTopTabBar {...sharedProps} />;
   }
 
-  // Mobile (Capacitor) & Web: slim top strip + bottom navigation
-  return <CustomerMobileBottomNav {...sharedProps} />;
+  // Mobile native (Capacitor): slim top strip + bottom navigation
+  if (platform.isCapacitor) {
+    return <CustomerMobileBottomNav {...sharedProps} />;
+  }
+
+  // 0.8.00 UX fix: Desktop web browsers (>= md) use CustomerTopTabBar so the
+  // mobile bottom bar never floats over wide screens or hides sticky Reserve CTAs.
+  return (
+    <>
+      <div className="hidden md:block">
+        <CustomerTopTabBar {...sharedProps} />
+      </div>
+      <div className="md:hidden">
+        <CustomerMobileBottomNav {...sharedProps} />
+      </div>
+    </>
+  );
 }
 
 // Also export a hook that tells the layout whether customer nav is at the top or bottom

@@ -753,13 +753,13 @@ export function KioskCredentialsLogin({
                   onChange={(e) => setDeviceToken(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') handleSubmit(); }}
                   placeholder={t('kioskDeviceTokenPlaceholder') || 'Enter the device token'}
-                  className="w-full min-h-[48px] rounded-xl border-2 border-gray-200 dark:border-gray-700 px-4 pr-12 text-sm font-mono focus:border-violet-400 focus:outline-none transition-colors"
+                  className="w-full min-h-[48px] rounded-xl border-2 border-gray-200 dark:border-gray-700 px-4 pe-12 text-sm font-mono focus:border-emerald-500 focus:outline-none transition-colors"
                   dir="ltr"
                 />
                 <button
                   type="button"
                   onClick={() => setTokenVisible(!tokenVisible)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition-colors p-1"
+                  className="absolute end-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition-colors p-2"
                   tabIndex={-1}
                 >
                   {tokenVisible ? (

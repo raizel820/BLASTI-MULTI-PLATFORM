@@ -422,10 +422,22 @@ export function CustomerAgencyProfile() {
   return (
     <div className="px-4 py-3 pb-24 lg:pb-8">
       <div className="max-w-5xl mx-auto space-y-4">
-        {/* Header: back + page title */}
-        <div className="flex items-center gap-2">
-          {backToHome}
-          <h1 className="text-lg font-bold text-foreground">{t('agencyProfile')}</h1>
+        {/* Header: back + page title + direct Reserve Now CTA (0.8.00 UX) */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            {backToHome}
+            <h1 className="text-lg font-bold text-foreground truncate">{t('agencyProfile')}</h1>
+          </div>
+          <Button
+            size="sm"
+            className="rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white h-10 px-4 shrink-0"
+            onClick={() => {
+              useAppStore.setState({ reservationAgencyId: agency.id });
+              setView('customer-reservation');
+            }}
+          >
+            {t('reserveNow')}
+          </Button>
         </div>
 
         {/* ── 1. Compact identity card ── */}

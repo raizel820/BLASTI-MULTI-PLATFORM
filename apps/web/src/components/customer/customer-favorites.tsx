@@ -326,7 +326,7 @@ export function CustomerFavorites() {
             <Skeleton className="h-8 w-32 rounded-xl" />
             <Skeleton className="h-8 w-24 rounded-xl" />
           </div>
-          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {[...Array(6)].map((_, i) => (
               <div key={i} className="rounded-2xl border border-border p-3 space-y-2">
                 <Skeleton className="h-9 w-9 rounded-xl" />
@@ -392,7 +392,7 @@ export function CustomerFavorites() {
             actionIcon={<Search className="h-4 w-4" />}
           />
         ) : (
-          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             <AnimatePresence>
               {sortedFavorites.map((fav, idx) => {
                 const open = isOpenNow(fav.workingHoursStart, fav.workingHoursEnd);

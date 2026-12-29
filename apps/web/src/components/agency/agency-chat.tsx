@@ -100,6 +100,7 @@ function AttachmentView({
   objectUrl?: string
   conversationId: string
 }) {
+  const { t } = useLanguage()
   const [failed, setFailed] = useState(false)
 
   const download = useCallback(async () => {
@@ -425,7 +426,7 @@ export function AgencyChat() {
   }
 
   return (
-    <div className="flex h-[calc(100vh-8rem)] overflow-hidden rounded-2xl border border-border/60 bg-muted/20" dir="rtl">
+    <div className="flex h-[calc(100dvh-8rem)] overflow-hidden rounded-2xl border border-border/60 bg-muted/20" dir={language === 'ar' ? 'rtl' : 'ltr'}>
       {/* ── Conversation list pane ── */}
       <div className={cn(
         'flex w-full flex-col border-e border-border/60 bg-white md:w-80 md:min-w-80 dark:bg-gray-950',
@@ -710,7 +711,7 @@ export function AgencyChat() {
 
       {/* ── New conversation dialog ── */}
       <Dialog open={newChatOpen} onOpenChange={(open) => { setNewChatOpen(open); if (!open) { setPickedMembers([]); setGroupMode(false); setGroupTitle('') } }}>
-        <DialogContent className="max-w-md" dir="rtl">
+        <DialogContent className="max-w-md" dir={language === 'ar' ? 'rtl' : 'ltr'}>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <MessagesSquare className="h-4.5 w-4.5 text-emerald-600" />
@@ -805,7 +806,7 @@ export function AgencyChat() {
 
       {/* ── Chat settings dialog ── */}
       <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
-        <DialogContent className="max-w-md" dir="rtl">
+        <DialogContent className="max-w-md" dir={language === 'ar' ? 'rtl' : 'ltr'}>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Settings2 className="h-4.5 w-4.5 text-emerald-600" />

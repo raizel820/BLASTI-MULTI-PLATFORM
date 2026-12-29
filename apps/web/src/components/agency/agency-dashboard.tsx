@@ -593,6 +593,28 @@ export function AgencyDashboard() {
     }
   };
 
+  // 0.8.00 UX (Phase 4): fast desktop reception keyboard shortcuts.
+  // Ignored while typing inside inputs/textareas/selects or when a modal is open.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      if (actionLoading) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        void handleCallNext();
+      } else if (e.key === 'p' || e.key === 'P') {
+        e.preventDefault();
+        void handleTogglePause();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
   const handleTogglePause = async () => {
     setActionLoading('pause');
     try {
