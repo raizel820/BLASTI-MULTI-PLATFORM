@@ -380,6 +380,15 @@ export const updateAgencySettingsSchema = z.object({
   maxReservations: z.number().int().min(1).max(1000).optional(),
   avgServiceTime: z.number().int().min(1).max(480).optional(),
   sponsorSms: z.boolean().optional(),
+  // 0.8.10: validate previously unvalidated settings fields via Zod
+  isQueueOpen: z.boolean().optional(),
+  workingHoursStart: z.string().regex(/^\d{1,2}:\d{2}$/).optional(),
+  workingHoursEnd: z.string().regex(/^\d{1,2}:\d{2}$/).optional(),
+  autoPauseWhenFull: z.boolean().optional(),
+  kioskModeEnabled: z.boolean().optional(),
+  // 0.8.10: closing-time auto-stop & grace minutes (default 20)
+  autoStopBeforeClosing: z.boolean().optional(),
+  closingGraceMinutes: z.number().int().min(0).max(120).optional(),
   // P0-1: smsBalance REMOVED from the settings schema — the wallet is owned
   // by APPROVED purchases + guarded decrements only; it is never a free-edit
   // settings field (self-serve credit top-ups would bypass the ledger).

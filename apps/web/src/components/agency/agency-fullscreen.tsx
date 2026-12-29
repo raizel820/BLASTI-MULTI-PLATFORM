@@ -279,7 +279,7 @@ function CustomerDetails({ entry, lang, accent = 'emerald' }: {
       {entry.customerPhone && (
         <div className="flex items-center gap-1">
           <Phone className={`h-3 w-3 flex-shrink-0 ${accentSub}`} />
-          <span className={`text-[11px] ${accentSub} ltr`}>{entry.customerPhone}</span>
+          <span className={`text-[11px] ${accentSub}`} dir="ltr">{entry.customerPhone}</span>
         </div>
       )}
     </div>
@@ -333,9 +333,7 @@ export function AgencyFullscreen() {
 
   const realtime = useRealtime();
 
-  // State
-  const queue = useState<QueueEntry[]>([])[0];
-  const setQueue = useState<QueueEntry[]>()[1];
+  // State (0.8.10: removed disconnected unused queue/setQueue pair)
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [currentServing, setCurrentServing] = useState<QueueEntry | null>(null);
   const [nextInQueue, setNextInQueue] = useState<QueueEntry | null>(null);
@@ -729,7 +727,6 @@ export function AgencyFullscreen() {
           customerName: e.customerName || e.walkInCustomerName || 'Walk-in',
         }));
         setQueueEntries(entries);
-        setQueue(entries);
         const called = entries.find((e) => e.status === 'CALLED') || null;
         const waiting = entries.filter((e) => e.status === 'WAITING');
         setCurrentServing(called);
@@ -963,10 +960,12 @@ export function AgencyFullscreen() {
         const req = controlRequestRef.current;
         if (d.userId === myUserId || (req && d.requestId === req.requestId)) {
           setControlRequest(null);
-          // r24: HOLDER_ACTIVE means the current holder's app is open and
-          // running — control was deliberately NOT taken from a live account.
           if (d.reason === 'HOLDER_ACTIVE') toast.info(t('counterControlHolderActive'));
           else toast.info(t('counterControlExpired'));
+        }
+        // 0.8.10 fix: also clear holder-side incoming request card when expired
+        if (d.requestId) {
+          setIncomingControlRequest((prev) => (prev && prev.requestId === String(d.requestId) ? null : prev));
         }
       }),
       realtime.onCounterLost((event) => {
@@ -988,7 +987,37 @@ export function AgencyFullscreen() {
       unsubs.forEach((unsub) => unsub?.());
       realtime.leaveAgency(agencyId);
     };
-  }, [agencyId, realtime, fetchAll, fetchStats, fetchCounters, myUserId, releaseLocalControl, t]);
+  }, [agencyId, realtime, fetchAll, fetchStats, fetchCounters, myUserId, releaseLocalControl, t, lang]);
+
+  // 0.8.10 UX: Desktop fullscreen/simplified reception keyboard shortcuts
+  // Space = Call Next, Enter = Complete current, P = Pause/Resume, W = Walk-in
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      if (actionLoading) return;
+      if (e.code === 'Space') {
+        if (!isPaused && !queueLocked && waitingList.length > 0) {
+          e.preventDefault();
+          void handleCallNext();
+        }
+      } else if (e.key === 'Enter' && currentServing) {
+        e.preventDefault();
+        void handleComplete(currentServing.id);
+      } else if (e.key === 'p' || e.key === 'P') {
+        e.preventDefault();
+        void handleTogglePause();
+      } else if ((e.key === 'w' || e.key === 'W') && !queueLocked) {
+        e.preventDefault();
+        setWalkInOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   // Fetch agency code for QR
   useEffect(() => {
@@ -1511,12 +1540,14 @@ export function AgencyFullscreen() {
             hr { border: none; border-top: 1px dashed #333; margin: 6px 0; }
             .qr { text-align: center; margin: 8px 0; }
             .qr img { width: 180px; height: 180px; }
-          </style></head><body>
+          </style></head><body dir="${dir}">
           ${sanitized}
           <script>window.onload=function(){window.print();window.close();}</script>
           </body></html>
         `);
         win.document.close();
+      } else {
+        toast.error(lang === 'ar' ? 'المتصفح منع نافذة الطباعة — اسمح بالنوافذ المنبثقة' : lang === 'fr' ? 'Fenêtre d\'impression bloquée — autorisez les pop-ups' : 'Print popup blocked — please allow popups');
       }
     }
   };
@@ -1870,8 +1901,8 @@ export function AgencyFullscreen() {
                         <span className="text-emerald-200/60 text-[10px]">{t('serviceDuration') || 'Service Time'}</span>
                       </motion.div>
 
-                      {/* Action buttons */}
-                      <div className="flex items-center gap-2 mt-1 w-full justify-center lg:justify-start">
+                      {/* Action buttons (0.8.10: flex-wrap for tablet/compact widths) */}
+                      <div className="flex flex-wrap items-center gap-2 mt-1 w-full justify-center lg:justify-start">
                         <Button onClick={() => handleComplete(currentServing.id)} disabled={!!actionLoading}
                           className="h-8 px-3 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-emerald-900 font-bold text-[11px] sm:text-xs gap-1 shadow-lg shadow-emerald-500/30">
                           {actionLoading === `${currentServing.id}-complete` ? <Loader2 className="h-3 w-3 animate-spin" /> : <CheckCircle2 className="h-3 w-3" />}
@@ -1964,13 +1995,13 @@ export function AgencyFullscreen() {
 
         {/* ─── Action Buttons Row ────────────────────────────────────────── */}
         <div className="flex-shrink-0 grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
-          <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }}>
-            <Button onClick={handleCallNext} disabled={actionLoading === 'call' || isPaused || queueLocked}
+          <div>
+            <Button onClick={handleCallNext} disabled={!!actionLoading || isPaused || queueLocked || waitingList.length === 0}
               className="w-full h-12 sm:h-14 rounded-xl bg-gradient-to-br from-emerald-500 to-emerald-700 hover:from-emerald-600 hover:to-emerald-800 text-white font-bold shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2 disabled:opacity-50">
               {actionLoading === 'call' ? <Loader2 className="h-5 w-5 animate-spin" /> : queueLocked ? <Lock className="h-5 w-5" /> : <PhoneCall className="h-5 w-5" />}
               <span className="text-xs sm:text-sm">{t('callNext') || 'Call Next'}</span>
             </Button>
-          </motion.div>
+          </div>
           <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }}>
             <Button onClick={() => { if (!guardSubscription()) setWalkInOpen(true); }} disabled={queueLocked}
               className="w-full h-12 sm:h-14 rounded-xl bg-gradient-to-br from-rose-500 to-rose-700 hover:from-rose-600 hover:to-rose-800 text-white font-bold shadow-lg shadow-rose-500/20 flex items-center justify-center gap-2 disabled:opacity-50">
@@ -2072,29 +2103,34 @@ export function AgencyFullscreen() {
                             <span className="text-gray-500 dark:text-gray-400 text-[11px]">{formatTime(entry.joinedAt, lang)}</span>
                           </td>
                           <td className="px-2 py-2 text-center">
-                            <div className="flex items-center justify-center gap-0.5">
+                            <div className="flex items-center justify-center gap-1">
                               <Button onClick={() => handleComplete(entry.id)} disabled={!!actionLoading} variant="ghost" size="icon"
-                                className="h-6 w-6 text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/10">
-                                {actionLoading === `${entry.id}-complete` ? <Loader2 className="h-3 w-3 animate-spin" /> : <CheckCircle2 className="h-3 w-3" />}
+                                aria-label={t('completeService') || 'Complete'} title={t('completeService') || 'Complete'}
+                                className="h-8 w-8 text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/10">
+                                {actionLoading === `${entry.id}-complete` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
                               </Button>
                               <Button onClick={() => handleNoShow(entry.id)} disabled={!!actionLoading} variant="ghost" size="icon"
-                                className="h-6 w-6 text-amber-400 hover:text-amber-300 hover:bg-amber-500/10">
-                                {actionLoading === `${entry.id}-noshow` ? <Loader2 className="h-3 w-3 animate-spin" /> : <UserX className="h-3 w-3" />}
+                                aria-label={t('markNoShow') || 'No Show'} title={t('markNoShow') || 'No Show'}
+                                className="h-8 w-8 text-amber-400 hover:text-amber-300 hover:bg-amber-500/10">
+                                {actionLoading === `${entry.id}-noshow` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <UserX className="h-3.5 w-3.5" />}
                               </Button>
                               <Button onClick={() => handleCancel(entry.id)} disabled={!!actionLoading} variant="ghost" size="icon"
-                                className="h-6 w-6 text-rose-400 hover:text-rose-300 hover:bg-rose-500/10">
-                                {actionLoading === `${entry.id}-cancel` ? <Loader2 className="h-3 w-3 animate-spin" /> : <XCircle className="h-3 w-3" />}
+                                aria-label={t('cancelReservation') || 'Cancel'} title={t('cancelReservation') || 'Cancel'}
+                                className="h-8 w-8 text-rose-400 hover:text-rose-300 hover:bg-rose-500/10">
+                                {actionLoading === `${entry.id}-cancel` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <XCircle className="h-3.5 w-3.5" />}
                               </Button>
                               {entry.isWalkIn && entry.importToken && (
                                 <Button onClick={() => openWalkInQrDialog(entry)} variant="ghost" size="icon"
-                                  className="h-6 w-6 text-amber-300 hover:text-amber-200 hover:bg-amber-500/10" title={t('showQR')}>
-                                  <Eye className="h-3 w-3" />
+                                  aria-label={t('showQR') || 'Show QR'}
+                                  className="h-8 w-8 text-amber-300 hover:text-amber-200 hover:bg-amber-500/10" title={t('showQR')}>
+                                  <Eye className="h-3.5 w-3.5" />
                                 </Button>
                               )}
                               {entry.isWalkIn && (
                                 <Button onClick={() => handleReprintFromQueue(entry)} variant="ghost" size="icon"
-                                  className="h-6 w-6 text-teal-400 hover:text-teal-300 hover:bg-teal-500/10" title={t('reprintTicket') || 'Reprint Ticket'}>
-                                  <Printer className="h-3 w-3" />
+                                  aria-label={t('reprintTicket') || 'Reprint Ticket'}
+                                  className="h-8 w-8 text-teal-400 hover:text-teal-300 hover:bg-teal-500/10" title={t('reprintTicket') || 'Reprint Ticket'}>
+                                  <Printer className="h-3.5 w-3.5" />
                                 </Button>
                               )}
                             </div>
@@ -2190,7 +2226,7 @@ export function AgencyFullscreen() {
                         <Input
                           type="date"
                           value={walkInDate}
-                          min={new Date().toISOString().slice(0, 10)}
+                          min={(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })()}
                           onChange={(e) => setWalkInDate(e.target.value)}
                           className="bg-gray-800 border-gray-700 text-white"
                         />
@@ -2287,7 +2323,7 @@ export function AgencyFullscreen() {
               </div>
             )}
             {walkInQrUrl ? (
-              <div className="rounded-2xl bg-white dark:bg-gray-900 p-4 shadow-lg">
+              <div className="rounded-2xl bg-white p-4 shadow-lg">
                 <img src={walkInQrUrl} alt="QR Code" className="w-56 h-56 sm:w-64 sm:h-64" />
               </div>
             ) : (
@@ -2404,7 +2440,7 @@ export function AgencyFullscreen() {
           </DialogHeader>
           <div className="flex flex-col items-center gap-4 py-4">
             {qrCodeDataUrl ? (
-              <div className="rounded-2xl bg-white dark:bg-gray-900 p-4"><img src={qrCodeDataUrl} alt="QR Code" className="w-48 h-48" /></div>
+              <div className="rounded-2xl bg-white p-4"><img src={qrCodeDataUrl} alt="QR Code" className="w-48 h-48" /></div>
             ) : (
               <div className="w-48 h-48 rounded-2xl bg-gray-800 flex items-center justify-center">
                 <Loader2 className="h-8 w-8 animate-spin text-emerald-500" />

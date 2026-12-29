@@ -8,6 +8,7 @@ import { calculateETA, getEffectiveServiceTime, filterGhostTickets } from '../li
 // 0.6.134 — kiosk walk-in joins take their initial estimate from the v2 engine
 // (same brain as the pushed 'eta:update' stream); display refreshes stay legacy.
 import { etaForJoin } from '../lib/eta-engine'
+import { checkClosingTimeGate, evaluateAndUpdateClosingAutoStop } from '../lib/closing-time-gate'
 import { recordSyncChange } from '../lib/sync-helpers'
 // Task 2-a — kiosk joins create reservations → invalidate cached public GETs
 // that expose reservation-derived numbers (/api/stats, /api/agencies).
@@ -100,6 +101,20 @@ app.post('/join', async (c) => {
 
     const service = await db.service.findUnique({ where: { id: serviceId, agencyId } })
     if (!service || !service.isActive) return c.json({ success: false, error: 'Service not found or inactive' }, 404)
+
+    // 0.8.10 feature: closing-time auto-stop gate (default +20 min grace)
+    const closingGate = await checkClosingTimeGate(agencyId, serviceId)
+    if (!closingGate.allowed) {
+      void evaluateAndUpdateClosingAutoStop(agencyId).catch(() => {})
+      return c.json({
+        success: false,
+        error: closingGate.message || 'Queue closing soon — reservations stopped',
+        code: closingGate.code,
+        projectedCompleteAt: closingGate.projectedCompleteAt,
+        closingTime: closingGate.closingTime,
+        graceMinutes: closingGate.graceMinutes,
+      }, 400)
+    }
 
     const activeCount = await db.reservation.count({ where: { agencyId, status: { in: ['WAITING', 'CALLED'] } } })
     if (activeCount >= agency.maxActiveReservations) return c.json({ success: false, error: 'Queue is full' }, 400)

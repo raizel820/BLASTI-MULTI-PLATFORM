@@ -806,8 +806,9 @@ app.post('/conversations/:id/messages', async (c) => {
       editedAt: null,
       attachments: message.attachments.map(attachmentDto),
     }
-    emitChatMessage(agencyId, dto)
-    return c.json({ success: true, message: { ...dto, sender: userDto(message.sender), receipts: [] } }, 201)
+    const fullDto = { ...dto, sender: userDto(message.sender), receipts: [] }
+    emitChatMessage(agencyId, fullDto)
+    return c.json({ success: true, message: fullDto }, 201)
   } catch (error: unknown) {
     if (isRateLimitError(error)) return c.json(rateLimitErrorResponse(error).data, 429 as never)
     const err = authErrorResponse(error)

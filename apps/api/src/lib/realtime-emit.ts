@@ -275,9 +275,11 @@ export async function emitQueueEvent(
   data: Record<string, unknown> = {}
 ): Promise<boolean> {
   try {
-    // ETA-relevant mutations — every event except pure passthroughs. All of
-    // them change either the waiting set, counter availability or pause state.
-    scheduleEtaRecalculation(agencyId)
+    // 0.8.10 FIX (P0): never re-schedule ETA recomputation from an 'eta:update'
+    // emit itself — that created an infinite 250 ms DB/WS storm per active agency!
+    if (type !== 'eta:update') {
+      scheduleEtaRecalculation(agencyId)
+    }
     return await deliverEmit({ type, agencyId, data }, { agencyId })
   } catch (error) {
     console.warn(`[Realtime] Failed to emit ${type} for agency ${agencyId}:`, error instanceof Error ? error.message : error)

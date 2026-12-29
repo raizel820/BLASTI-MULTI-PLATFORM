@@ -414,6 +414,11 @@ model Agency {
   averageServiceTime    Int             @default(10)
   maxActiveReservations Int             @default(50)
   autoPauseWhenFull     Boolean         @default(false)
+  /// 0.8.10: auto-stop accepting new same-day reservations when the projected
+  /// completion time exceeds workingHoursEnd + closingGraceMinutes (default 20),
+  /// and auto-resume when cancellations/completions bring ETA back inside cutoff.
+  autoStopBeforeClosing Boolean         @default(false)
+  closingGraceMinutes   Int             @default(20)
   isSponsored           Boolean         @default(false)
   /// Phase 2: Dynamic subscription — now links to SubscriptionPlan instead of hardcoded enum
   subscriptionPlanId    String?
@@ -813,9 +818,15 @@ model QueueSettings {
   agencyId             String    @unique
   currentServingNumber Int       @default(0)
   lastIssuedNumber     Int       @default(0)
-  isPaused             Boolean   @default(false)
-  pausedAt             DateTime?
-  openedAt             DateTime  @default(now())
+  isPaused                Boolean   @default(false)
+  pausedAt                DateTime?
+  /// 0.8.10: distinct from manual pause so auto-resume never overrides an owner pause
+  autoStoppedForClosing   Boolean   @default(false)
+  autoStoppedAt           DateTime?
+  autoStopReason          String?
+  autoStopProjectedEndMin Int?
+  autoStopCutoffMin       Int?
+  openedAt                DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
   agency               Agency    @relation(fields: [agencyId], references: [id])
 }

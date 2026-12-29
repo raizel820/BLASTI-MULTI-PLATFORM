@@ -123,7 +123,7 @@ export function kickDeviceSockets(deviceId: string): boolean {
   }
 }
 
-/** Start the flush timer (~700ms cadence). Safe to call multiple times. */
+/** Start the flush timer (~150ms cadence for near-instant desktop sync). Safe to call multiple times. */
 export function startSyncNotifyTimer(): void {
   if (notifyTimer) return
   notifyTimer = setInterval(() => {
@@ -132,7 +132,7 @@ export function startSyncNotifyTimer(): void {
     } catch (err) {
       console.warn('[sync-notify] flush failed:', (err as Error)?.message)
     }
-  }, 700)
+  }, 150)
   // Do not hold the process open on its own
   if (typeof notifyTimer.unref === 'function') notifyTimer.unref()
 }

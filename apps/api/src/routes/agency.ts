@@ -4,6 +4,7 @@ import { requireAuth, requireAgencyAccess, requireResourceOwnership, resolveUser
 // Task 5-a (0.6.120) — staff consent ledger (Law 18-07) + client IP capture.
 import { recordUserConsents } from '../lib/legal-server'
 import { recordServiceCompletion } from '../lib/duration-stats'
+import { checkClosingTimeGate, evaluateAndUpdateClosingAutoStop } from '../lib/closing-time-gate'
 import { pdpScrubTicketRows } from '../lib/pdp-mode'
 import { getClientIp } from '../lib/rate-limit'
 import { validateBody, createAnnouncementSchema, createBranchSchema, updateBranchSchema, createCounterSchema, updateCounterSchema, updateAgencyProfileSchema, updateAgencySettingsSchema, createServiceSchema, updateServiceSchema, updateStaffSchema, createStaffSchema, createReviewSchema, subscriptionPaySchema, subscriptionUnsubscribeSchema, updateWorkingHoursSchema, createHardwareOrderSchema, createEnterpriseRequestSchema } from '../lib/validations'
@@ -4229,6 +4230,7 @@ app.post('/queue/call-next', async (c) => {
     emitQueueEvent('queue:called', agencyId, {
       reservationId: nextReservation.id,
       displayNumber: nextReservation.displayNumber,
+      agencyName: agencyCheck.name,
       // Task 24: userId inside data so the customer's full-screen turn alert fires
       userId: nextReservation.userId || null,
       customerName: (nextReservation as any).walkInCustomerName || (nextReservation as any).user?.fullName || '',
@@ -4612,8 +4614,9 @@ app.post('/queue/walk-in', async (c) => {
       })
       if (cnt >= agency.maxActiveReservations) throw new Error('FULL')
 
+      const walkInDateKey = reservedDate || todayLocalDateString()
       const lastReservation = await tx.reservation.findFirst({
-        where: { serviceId: resolvedServiceId },
+        where: { serviceId: resolvedServiceId, reservedDate: walkInDateKey },
         orderBy: { queueNumber: 'desc' },
       })
       const nextNumber = (lastReservation?.queueNumber || 0) + 1
@@ -5025,15 +5028,20 @@ app.patch('/queue/:id', async (c) => {
       if (durationMinutes > 0) {
         void (async () => {
           try {
-            const svc = await db.service.findUnique({ where: { id: reservation.serviceId! }, select: { durationMinutes: true } })
+            const [svc, agRow] = await Promise.all([
+              db.service.findUnique({ where: { id: reservation.serviceId! }, select: { durationMinutes: true } }),
+              db.agency.findUnique({ where: { id: reservation.agencyId }, select: { averageServiceTime: true } }),
+            ])
             await recordServiceCompletion({
               agencyId: reservation.agencyId,
               serviceId: reservation.serviceId!,
-              staffId: null,
-              businessDefaultMinutes: svc?.durationMinutes ?? 10,
+              // 0.8.10 fix: pass actual acting staffId & agency businessDefault
+              staffId: user?.id || null,
+              businessDefaultMinutes: svc?.durationMinutes ?? agRow?.averageServiceTime ?? 10,
               durationMinutes,
               completedAt: actionOutcome.completedAt ?? new Date(),
             })
+            void evaluateAndUpdateClosingAutoStop(reservation.agencyId).catch(() => {})
           } catch (statsError) {
             console.warn('[ETA-STATS] explicit-complete feed failed:', statsError instanceof Error ? statsError.message : statsError)
           }
@@ -5690,6 +5698,11 @@ app.get('/settings', async (c) => {
       workingHoursStart: agency.workingHoursStart,
       workingHoursEnd: agency.workingHoursEnd,
       autoPauseWhenFull: agency.autoPauseWhenFull ?? false,
+      autoStopBeforeClosing: agency.autoStopBeforeClosing ?? false,
+      closingGraceMinutes: agency.closingGraceMinutes ?? 20,
+      autoStoppedForClosing: agency.queueSettings?.autoStoppedForClosing ?? false,
+      autoStopProjectedEndMin: agency.queueSettings?.autoStopProjectedEndMin ?? null,
+      autoStopCutoffMin: agency.queueSettings?.autoStopCutoffMin ?? null,
       kioskModeEnabled: agency.kioskModeEnabled ?? false,
       sponsorSms: agency.sponsorSms ?? false,
       smsBalance: agency.smsBalance ?? 0,
@@ -5708,7 +5721,17 @@ app.patch('/settings', async (c) => {
       return c.json({ success: false, error: validation.error.error, details: validation.error.details }, 400)
     }
 
-    const { agencyId: agencyIdParam, isQueueOpen, workingHoursStart, workingHoursEnd, autoPauseWhenFull, kioskModeEnabled, sponsorSms } = body
+    const { agencyId: agencyIdParam } = body
+    const {
+      isQueueOpen,
+      workingHoursStart,
+      workingHoursEnd,
+      autoPauseWhenFull,
+      autoStopBeforeClosing,
+      closingGraceMinutes,
+      kioskModeEnabled,
+      sponsorSms,
+    } = validation.data
     // P0-1: smsBalance is intentionally ignored here — the wallet is ledger-managed
     // Task 37: the UI PATCHes the full settings object whose capacity key is
     // `maxReservations` (the key GET /settings returns). The zod schema used
@@ -5774,10 +5797,15 @@ app.patch('/settings', async (c) => {
         ...(workingHoursStart !== undefined && { workingHoursStart }),
         ...(workingHoursEnd !== undefined && { workingHoursEnd }),
         ...(autoPauseWhenFull !== undefined && { autoPauseWhenFull }),
+        ...(autoStopBeforeClosing !== undefined && { autoStopBeforeClosing }),
+        ...(closingGraceMinutes !== undefined && { closingGraceMinutes }),
         ...(kioskModeEnabled !== undefined && { kioskModeEnabled }),
         ...(sponsorSms !== undefined && { sponsorSms }),
       },
     })
+
+    // Re-evaluate closing-time auto-stop immediately after hours/grace changes
+    void evaluateAndUpdateClosingAutoStop(targetAgency.id).catch(() => {})
 
     // Task 44: explicit SyncChange capture — settings edits must reach the
     // desktop feed (see POST /branches note).

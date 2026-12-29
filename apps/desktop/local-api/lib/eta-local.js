@@ -254,7 +254,8 @@ async function computeLocalEta(db, agencyId, options = {}) {
         for (const sid of bindingByCounter.get(c.id) || []) {
           const staffBase = baselineOf(staffStats[`${sid}:${c.staffId}`])
           const svcBase = baselineOf(serviceStats[sid])
-          if (staffBase > 0 && svcBase > 0) ratios.push(svcBase / staffBase)
+          // 0.8.10 fix: speedFactor < 1.0 means FASTER (previously inverted!)
+          if (staffBase > 0 && svcBase > 0) ratios.push(staffBase / svcBase)
         }
         if (ratios.length > 0) {
           const mean = ratios.reduce((a, v) => a + v, 0) / ratios.length

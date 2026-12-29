@@ -131,17 +131,16 @@ export function assembleEngine(
       if (est > 0) ladder.push({ avgMinutes: est, sampleCount: svcStats.sampleCount, name: 'service' })
     }
 
-    // Owner-set service duration: an authoritative override tier (P2-10
-    // semantics preserved — it sits ABOVE history until samples mature via
-    // the shrinkage weight).
+    // Owner-set service duration: authoritative cold-start prior (preserved
+    // verbatim until learned samples mature via Empirical-Bayes shrinkage).
     const ownerMinutes = tiers.serviceDefaultMinutes?.[sid]
     if (ownerMinutes != null && ownerMinutes > 0) {
       ladder.push({ avgMinutes: ownerMinutes, sampleCount: 0, name: 'owner-default' })
+    } else {
+      // Tiers 4+5 — agency aggregate → business default (when no owner default).
+      ladder.push(agencyTier)
+      ladder.push({ avgMinutes: businessDefault, sampleCount: 0, name: 'business-default' })
     }
-
-    // Tiers 4+5 — agency aggregate → business default.
-    ladder.push(agencyTier)
-    ladder.push({ avgMinutes: businessDefault, sampleCount: 0, name: 'business-default' })
 
     const blended = estimateWithLadder(ladder, config)
     tierByService[sid] = blended

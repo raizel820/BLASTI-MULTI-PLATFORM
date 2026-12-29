@@ -214,10 +214,10 @@ function updateLogEwma(prevMean, prevStd, sampleMinutes, alpha) {
   }
   const mean = alpha * ln + (1 - alpha) * prevMean;
   const prevVar = prevStd * prevStd;
-  const variance = alpha * (ln - mean) * (ln - mean) + (1 - alpha) * prevVar;
+  const variance = alpha * (ln - prevMean) * (ln - mean) + (1 - alpha) * prevVar;
   return { mean, std: Math.sqrt(Math.max(variance, 0)) };
 }
-var SLOT_DECAY = 0.96;
+var SLOT_DECAY = 0.985;
 function recordObservation(stats, durationMinutes, observedAt, config = {}, observedAtMinuteOfDay) {
   const alpha = config.alpha ?? 0.25;
   const ringSize = config.ringSize ?? 60;
@@ -234,16 +234,18 @@ function recordObservation(stats, durationMinutes, observedAt, config = {}, obse
     if (!stat)
       continue;
     nextSlotStats[k] = {
-      count: stat.count * SLOT_DECAY,
-      sumMinutes: stat.sumMinutes * SLOT_DECAY
+      count: stat.count * (isOutlier ? 1 : SLOT_DECAY),
+      sumMinutes: stat.sumMinutes * (isOutlier ? 1 : SLOT_DECAY)
     };
   }
-  const key = slotKeyFor(observedAt, observedAtMinuteOfDay);
-  const prevSlot = nextSlotStats[key] ?? { count: 0, sumMinutes: 0 };
-  nextSlotStats[key] = {
-    count: prevSlot.count + 1,
-    sumMinutes: prevSlot.sumMinutes + durationMinutes
-  };
+  if (!isOutlier) {
+    const key = slotKeyFor(observedAt, observedAtMinuteOfDay);
+    const prevSlot = nextSlotStats[key] ?? { count: 0, sumMinutes: 0 };
+    nextSlotStats[key] = {
+      count: prevSlot.count + 1,
+      sumMinutes: prevSlot.sumMinutes + durationMinutes
+    };
+  }
   return {
     ewmaMeanMinutes: nextEwma,
     logMean: log.mean,
@@ -287,6 +289,9 @@ function estimateWithLadder(tiers, config = {}) {
   const seenColdValues = [];
   for (let i = 1;i < usable.length; i++) {
     const tier = usable[i];
+    if (blended.name === "owner-default" && blended.sampleCount <= 0 && tier.sampleCount <= 0) {
+      continue;
+    }
     if (tier.sampleCount <= 0) {
       const duplicate = seenColdValues.some((v) => Math.abs(v - tier.avgMinutes) < 0.000000001) || Math.abs(blended.avgMinutes - tier.avgMinutes) < 0.000000001;
       if (duplicate)
@@ -673,9 +678,10 @@ function assembleEngine(services, counters, tiers, now, config = {}) {
     const ownerMinutes = tiers.serviceDefaultMinutes?.[sid];
     if (ownerMinutes != null && ownerMinutes > 0) {
       ladder.push({ avgMinutes: ownerMinutes, sampleCount: 0, name: "owner-default" });
+    } else {
+      ladder.push(agencyTier);
+      ladder.push({ avgMinutes: businessDefault, sampleCount: 0, name: "business-default" });
     }
-    ladder.push(agencyTier);
-    ladder.push({ avgMinutes: businessDefault, sampleCount: 0, name: "business-default" });
     const blended = estimateWithLadder(ladder, config);
     tierByService[sid] = blended;
     const svcStatsForSlot = svcStats ?? null;

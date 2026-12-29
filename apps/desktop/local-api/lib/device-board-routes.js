@@ -1111,12 +1111,7 @@ function registerDeviceBoardRoutes(app, ctx) {
             branchId: payload.branchId,
             branchName: payload.branchName,
             sentByName: payload.sentByName,
-            // 0.6.100 — the manager-issued token the device adopts on accept
-            // (single canonical token across the manager store and this one).
-            // 0.7.16 (F-1): THIS route shadows the nonce-aware twin in
-            // agency-devices.js (registration order) — it must carry the SAME
-            // D1 shape: nonce for new commands, token for legacy rows.
-            deviceToken: payload.deviceToken,
+            // 0.8.10 SECURITY: never expose raw deviceToken in device-status poll
             adoptionNonce: payload.adoptionNonce || undefined,
             sentAt: cmd.createdAt,
           }

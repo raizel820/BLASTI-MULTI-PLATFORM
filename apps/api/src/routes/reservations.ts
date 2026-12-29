@@ -10,6 +10,7 @@ import { recordServiceCompletion } from '../lib/duration-stats'
 // 0.6.134 — walk-in joins take their initial estimate from the v2 engine
 // (the same brain that pushes 'eta:update'); scheduled joins stay legacy.
 import { etaForJoin } from '../lib/eta-engine'
+import { checkClosingTimeGate, evaluateAndUpdateClosingAutoStop } from '../lib/closing-time-gate'
 import type { ETAResult } from '../lib/eta-calculator'
 import { z } from 'zod'
 import { recordSyncChange, recordSyncChangeNow } from '../lib/sync-helpers'
@@ -77,7 +78,8 @@ app.post('/', async (c) => {
         return c.json({ success: false, error: 'Invalid date format' }, 400)
       }
       targetDate = parsed.toISOString().split('T')[0]
-      const today = new Date().toISOString().split('T')[0]
+      // 0.8.10 fix: compare against Africa/Algiers local date (not server UTC)
+      const today = todayLocalDateString()
       if (targetDate < today) {
         return c.json({ success: false, error: 'Cannot reserve for a past date' }, 400)
       }
@@ -201,7 +203,25 @@ app.post('/', async (c) => {
     // Scheduled (fixed-time / future-date) joins keep the date-bucketed
     // legacy estimate: the simulation models TODAY's live queue, which is the
     // wrong domain for a ticket booked into another day/slot bucket.
-    const scheduledJoin = !!targetDate || !!preferredTime
+    // 0.8.10 fix: only future-date or fixed-time bookings are scheduledJoin!
+    // Previously `!!targetDate` was ALWAYS true (targetDate defaults to today),
+    // turning the entire etaForJoin() v2 engine into dead code for online joins.
+    const todayLocal = todayLocalDateString()
+    const scheduledJoin = Boolean(targetDate && targetDate > todayLocal) || Boolean(preferredTime)
+
+    // 0.8.10 feature: closing-time auto-stop gate (default +20 min grace)
+    const closingGate = await checkClosingTimeGate(agencyId, resolvedServiceId, { reservedDate: targetDate })
+    if (!closingGate.allowed) {
+      void evaluateAndUpdateClosingAutoStop(agencyId).catch(() => {})
+      return c.json({
+        success: false,
+        error: closingGate.message || 'Queue closing soon — reservations stopped',
+        code: closingGate.code,
+        projectedCompleteAt: closingGate.projectedCompleteAt,
+        closingTime: closingGate.closingTime,
+        graceMinutes: closingGate.graceMinutes,
+      }, 400)
+    }
     let estimatedWait: number
     if (scheduledJoin) {
       const sevenDaysAgoForCreate = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
@@ -1078,7 +1098,13 @@ app.post('/:id/postpone', async (c) => {
     }
 
     const laterReservations = await db.reservation.findMany({
-      where: { agencyId: reservation.agencyId, status: 'WAITING', queueNumber: { gt: reservation.queueNumber } },
+      where: {
+        agencyId: reservation.agencyId,
+        serviceId: reservation.serviceId,
+        ...(reservation.reservedDate ? { reservedDate: reservation.reservedDate } : { reservedDate: null }),
+        status: 'WAITING',
+        queueNumber: { gt: reservation.queueNumber },
+      },
       orderBy: { queueNumber: 'asc' },
       take: positions,
     })
@@ -1091,15 +1117,17 @@ app.post('/:id/postpone', async (c) => {
     const targetQueueNumber = targetReservation.queueNumber
 
     const updated = await db.$transaction(async (tx) => {
-      // Phase 3b: Use $executeRaw for atomic shift to avoid SQLite unique constraint violations
-      // Sequential Prisma updates can temporarily create duplicate queueNumber values
-      const tempQueueNumber = -reservation.queueNumber
+      // 0.8.10 fix: scope atomic shift to SAME serviceId & reservedDate, and
+      // use a collision-safe negative sentinel based on Date.now() slice.
+      const tempQueueNumber = -(Math.abs(reservation.queueNumber) + (Date.now() % 100_000) * 10_000)
       await tx.reservation.update({ where: { id: reservation.id }, data: { queueNumber: tempQueueNumber } })
 
       await tx.$executeRaw`
         UPDATE "Reservation"
         SET "queueNumber" = "queueNumber" - 1
         WHERE "agencyId" = ${reservation.agencyId}
+        AND "serviceId" = ${reservation.serviceId}
+        AND "reservedDate" IS NOT DISTINCT FROM ${reservation.reservedDate}
         AND "status" = 'WAITING'
         AND "queueNumber" > ${reservation.queueNumber}
         AND "queueNumber" <= ${targetQueueNumber}

@@ -12,6 +12,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useLanguage } from '@/hooks/use-language'
 import { motion, AnimatePresence } from 'framer-motion'
 // 0.7.18 — play edition gate: the locked state must NOT steer to paid plans
 // (no upgrade CTA — the Play AAB carries no payment wording at all).

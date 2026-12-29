@@ -117,6 +117,9 @@ interface AgencySettingsData {
   workingHoursStart: string;
   workingHoursEnd: string;
   autoPauseWhenFull: boolean;
+  // 0.8.10: auto-stop reservations when projected ETA exceeds closing + grace (default 20m)
+  autoStopBeforeClosing?: boolean;
+  closingGraceMinutes?: number;
   kioskModeEnabled: boolean;
   sponsorSms: boolean;
   smsBalance: number;
@@ -1433,6 +1436,49 @@ export function AgencySettings() {
                             label={t('autoPause')}
                             description={t('autoPauseDesc')}
                           />
+
+                          <Separator />
+
+                          {/* 0.8.10: Closing-Time Auto-Stop & Auto-Resume (default +20 min grace) */}
+                          <div className="space-y-3">
+                            <CustomToggle
+                              checked={settings?.autoStopBeforeClosing ?? false}
+                              onCheckedChange={(v) => updateSetting('autoStopBeforeClosing', v)}
+                              label={lang === 'ar'
+                                ? 'إيقاف الحجز تلقائياً عند تجاوز وقت الغلق'
+                                : lang === 'fr'
+                                  ? 'Arrêt automatique avant la fermeture'
+                                  : 'Auto-stop reservations near closing time'}
+                              description={lang === 'ar'
+                                ? 'يتوقف قبول الحجوزات الجديدة عندما يتجاوز الوقت التقديري لآخر حجز موعد الغلق مع هامش سماح، ويعود تلقائياً إذا توفرت مدة كافية بعد الإلغاء أو الإتمام.'
+                                : lang === 'fr'
+                                  ? 'Suspend automatiquement les nouvelles réservations si l’ETA dépasse l’heure de fermeture + marge, et reprend automatiquement quand le délai redevient suffisant.'
+                                  : 'Automatically pauses new same-day bookings when projected completion exceeds closing time + grace buffer, and resumes when enough time opens up.'}
+                            />
+                            {settings?.autoStopBeforeClosing && (
+                              <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200/70 dark:border-emerald-800/50 bg-emerald-50/40 dark:bg-emerald-950/20 px-3 py-2.5">
+                                <Label className="text-xs font-medium text-foreground">
+                                  {lang === 'ar'
+                                    ? 'هامش السماح بعد الغلق (دقيقة)'
+                                    : lang === 'fr'
+                                      ? 'Marge après fermeture (min)'
+                                      : 'Grace buffer after closing (min)'}
+                                </Label>
+                                <Input
+                                  type="number"
+                                  min={0}
+                                  max={120}
+                                  value={settings?.closingGraceMinutes ?? 20}
+                                  onChange={(e) => {
+                                    const n = Math.min(120, Math.max(0, Number(e.target.value) || 0));
+                                    updateSetting('closingGraceMinutes', n);
+                                  }}
+                                  className="h-9 w-24 text-center tabular-nums"
+                                  dir="ltr"
+                                />
+                              </div>
+                            )}
+                          </div>
 
                           <Separator />
 

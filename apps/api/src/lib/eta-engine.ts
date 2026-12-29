@@ -241,7 +241,9 @@ async function computeAgencyEtaInner(
         if (!staffSnap || !svcSnap) continue
         const staffBase = baselineMinutes(staffSnap)
         const svcBase = baselineMinutes(svcSnap)
-        if (staffBase > 0 && svcBase > 0) ratios.push(svcBase / staffBase)
+        // 0.8.10 fix: speedFactor < 1.0 means FASTER (simulate.ts multiplies
+        // duration by speedFactor). Previously inverted as svcBase / staffBase!
+        if (staffBase > 0 && svcBase > 0) ratios.push(staffBase / svcBase)
       }
       if (ratios.length > 0) {
         const mean = ratios.reduce((a, v) => a + v, 0) / ratios.length
@@ -557,9 +559,15 @@ export async function etaForJoin(
     }),
     db.service.findUnique({ where: { id: serviceId }, select: { durationMinutes: true, agencyId: true } }),
   ])
-  const avgMinutes = svcEta && svcEta.sampleCount > 0
-    ? svcEta.p50
-    : (service?.durationMinutes ?? 10)
+  // 0.8.10 fix: avgServiceTimeSeconds must reflect per-ticket service duration
+  // (NOT total queue wait svcEta.p50!).
+  const perTicketMinutes =
+    service?.durationMinutes && service.durationMinutes > 0
+      ? service.durationMinutes
+      : svcEta && waitingCount > 0 && svcEta.p50 > 0
+        ? Math.max(1, Math.round((svcEta.p50 / waitingCount) * 10) / 10)
+        : 10
+  const avgMinutes = perTicketMinutes
 
   return {
     estimatedMinMinutes: svcEta?.estimatedWaitRange.minMinutes ?? 0,

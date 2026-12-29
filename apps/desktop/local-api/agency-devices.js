@@ -1009,7 +1009,8 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
     const token = bearer || (c.req.header('x-device-token') || '').trim()
     if (!token) return null
     try {
-      return await db2.agencyDevice.findUnique({ where: { deviceToken: token } })
+      // 0.8.10 SECURITY: revoked/disabled devices must never authenticate
+      return await db2.agencyDevice.findFirst({ where: { deviceToken: token, status: { not: 'DISABLED' } } })
     } catch { return null }
   }
 
@@ -1388,11 +1389,10 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
       const offerPayload = {
         fingerprint: device.deviceFingerprint || fingerprint || undefined,
         deviceName: device.name || undefined,
-        // 0.6.100 — shared identity + acceptance fields: the target PC
-        // uses deviceType to pop its Accept/Reject dialog, and adopts
-        // deviceToken on accept (single canonical token across stores).
+        // 0.8.10 SECURITY: never transmit plaintext deviceToken over UDP :3082
+        // or LAN HTTP offers — use single-use adoptionNonce instead.
         deviceType: deviceType === 'APP' ? 'desktop' : deviceType.toLowerCase(),
-        deviceToken: device.deviceToken || undefined,
+        adoptionNonce,
         managerIp: managerIp || undefined,
         // 0.6.106 — the port rides with the address so the device can accept
         // DIRECTLY against this desktop over the LAN (accept-pairing).
@@ -3762,7 +3762,7 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
         fingerprint: device.deviceFingerprint || undefined,
         deviceName: device.name || undefined,
         deviceType: offerTypeP === 'APP' ? 'desktop' : offerTypeP.toLowerCase(),
-        deviceToken: device.deviceToken || undefined,
+        adoptionNonce,
         managerIp: managerIpP || undefined,
         managerPort: managerPortP,
         commandId: command.id,
@@ -4557,12 +4557,7 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
             branchId: payload.branchId,
             branchName: payload.branchName,
             sentByName: payload.sentByName,
-            // 0.6.100 — the manager-issued token the device adopts on accept
-            // (single canonical token across the manager store and this one).
-            // 0.7.16 (F-1): new commands deliver adoptionNonce instead; legacy
-            // rows that still embed deviceToken keep working through the
-            // fallback field (cloud D1 shape parity).
-            deviceToken: payload.deviceToken || undefined,
+            // 0.8.10 SECURITY: never expose raw deviceToken in device-status poll
             adoptionNonce: payload.adoptionNonce || undefined,
             sentAt: cmd.createdAt,
           }

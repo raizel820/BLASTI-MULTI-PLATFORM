@@ -183,21 +183,17 @@ function updateLogEwma(
     return { mean: ln, std: 0 }
   }
   const mean = alpha * ln + (1 - alpha) * prevMean
-  // EWMA of squared deviations (variance tracking).
+  // Welford-style EWMA of squared deviations: (ln - prevMean) * (ln - mean).
   const prevVar = prevStd * prevStd
-  const variance = alpha * (ln - mean) * (ln - mean) + (1 - alpha) * prevVar
+  const variance = alpha * (ln - prevMean) * (ln - mean) + (1 - alpha) * prevVar
   return { mean, std: Math.sqrt(Math.max(variance, 0)) }
 }
 
 /**
- * E2 fix — exponential forgetting factor for the slot accumulators. Each new
- * observation decays every slot's (count, sum) by this factor before the new
- * sample is added, so a slot's learned mean tracks REGIME CHANGES with an
- * effective window of ≈1/(1−DECAY) ≈ 25 observations instead of the all-time
- * mean. Fractional counts are expected; the snapshot stays JSON-serializable
- * and old (integer) snapshots decay into the same regime after a few records.
+ * 0.8.10 fix — raised from 0.96 (effective window ~25, which starved
+ * slot.count >= 8 across multiple day-parts) to 0.985 (window ~67).
  */
-const SLOT_DECAY = 0.96
+const SLOT_DECAY = 0.985
 
 /**
  * Record ONE clean observed duration into the stats snapshot (immutable —
@@ -237,21 +233,23 @@ export function recordObservation(
     ? { mean: stats.logMean, std: stats.logStd }
     : updateLogEwma(stats.logMean, stats.logStd, dNorm, alpha)
 
-  // E2 fix — decay ALL slot accumulators (exponential forgetting), then add
-  // the new observation to its slot.
+  // 0.8.10 fix: skip MAD-flagged outliers when updating slot accumulators so a
+  // single forgotten/abandoned ticket does not skew the time-of-day factor.
   const nextSlotStats: DurationStatsSnapshot['slotStats'] = {}
   for (const [k, stat] of Object.entries(stats.slotStats)) {
     if (!stat) continue
     nextSlotStats[k] = {
-      count: stat.count * SLOT_DECAY,
-      sumMinutes: stat.sumMinutes * SLOT_DECAY,
+      count: stat.count * (isOutlier ? 1 : SLOT_DECAY),
+      sumMinutes: stat.sumMinutes * (isOutlier ? 1 : SLOT_DECAY),
     }
   }
-  const key = slotKeyFor(observedAt, observedAtMinuteOfDay)
-  const prevSlot = nextSlotStats[key] ?? { count: 0, sumMinutes: 0 }
-  nextSlotStats[key] = {
-    count: prevSlot.count + 1,
-    sumMinutes: prevSlot.sumMinutes + durationMinutes,
+  if (!isOutlier) {
+    const key = slotKeyFor(observedAt, observedAtMinuteOfDay)
+    const prevSlot = nextSlotStats[key] ?? { count: 0, sumMinutes: 0 }
+    nextSlotStats[key] = {
+      count: prevSlot.count + 1,
+      sumMinutes: prevSlot.sumMinutes + durationMinutes,
+    }
   }
 
   return {
@@ -342,6 +340,11 @@ export function estimateWithLadder(
   const seenColdValues: number[] = []
   for (let i = 1; i < usable.length; i++) {
     const tier = usable[i]
+    // 0.8.10 fix: an explicit cold owner-default tier must NOT be wiped out
+    // (w = 0/(0+10) = 0) by a generic lower cold parent (agency/business default).
+    if (blended.name === 'owner-default' && blended.sampleCount <= 0 && tier.sampleCount <= 0) {
+      continue
+    }
     if (tier.sampleCount <= 0) {
       const duplicate =
         seenColdValues.some((v) => Math.abs(v - tier.avgMinutes) < 1e-9) ||

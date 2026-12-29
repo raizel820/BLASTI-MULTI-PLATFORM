@@ -635,12 +635,19 @@ export function useAgencyChat() {
       }
       scheduleConversationRefresh()
     })
+    const offMessageUpdated = realtime.on('chat:message:updated', (payload: unknown) => {
+      const evt = payload as { conversationId?: string; data?: Partial<ChatMessageDto> & { id?: string; deletedAt?: string | null } }
+      const upd = evt?.data
+      if (!upd?.id || evt.conversationId !== activeIdRealtimeRef.current) return
+      setMessages((prev) => prev.map((m) => (m.id === upd.id ? { ...m, ...upd } : m)))
+    })
     const offReceipt = realtime.on('chat:receipt', (payload: unknown) => {
       const evt = payload as { conversationId?: string; data?: { userId: string; messageIds: string[]; readAt: string | null; deliveredAt: string | null; lastReadAt: string | null } }
       if (!evt?.data || evt.conversationId !== activeIdRealtimeRef.current) return
+      const idSet = new Set(evt.data.messageIds)
       setMessages((prev) =>
         prev.map((m) => {
-          if (!evt.data!.messageIds.includes(m.id)) return m
+          if (!idSet.has(m.id)) return m
           const existing = m.receipts.find((r) => r.userId === evt.data!.userId)
           const receipt = existing
             ? {
@@ -672,6 +679,7 @@ export function useAgencyChat() {
     })
     return () => {
       offMessage()
+      offMessageUpdated()
       offReceipt()
       offTyping()
       offPresence()

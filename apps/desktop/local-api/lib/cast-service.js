@@ -404,9 +404,41 @@ function escapeXml(s) {
  *
  * Uses the runtime's native global WebSocket (standard Web WebSocket API).
  */
+// 0.8.10: persist LG webOS / Samsung Tizen pairing keys per TV IP
+function tvPairingKeysPath() {
+  const os = require('os');
+  const path = require('path');
+  return path.join(os.homedir(), '.blasti', 'tv-pairing-keys.json');
+}
+function loadTvPairingKey(ip) {
+  try {
+    const fs = require('fs');
+    const raw = JSON.parse(fs.readFileSync(tvPairingKeysPath(), 'utf8'));
+    return raw && typeof raw[ip] === 'string' ? raw[ip] : null;
+  } catch { return null; }
+}
+function saveTvPairingKey(ip, key) {
+  if (!ip || !key) return;
+  try {
+    const fs = require('fs');
+    const path = require('path');
+    const fp = tvPairingKeysPath();
+    fs.mkdirSync(path.dirname(fp), { recursive: true });
+    let raw = {};
+    try { raw = JSON.parse(fs.readFileSync(fp, 'utf8')) || {}; } catch { raw = {}; }
+    raw[ip] = String(key);
+    fs.writeFileSync(fp, JSON.stringify(raw, null, 2), { mode: 0o600 });
+  } catch { /* best-effort */ }
+}
+
 async function castViaSamsungTizen(target, mediaUrl) {
-  const port = target.port === 9197 ? 9197 : 8001;
-  const wsUrl = `ws://${target.ip}:${port}/ws/app/WEBAPP`;
+  if (!isStrictPrivateLanIpv4(target.ip)) {
+    return { success: false, protocol: 'samsung-tizen', message: 'Invalid private LAN IP.' };
+  }
+  const port = target.port === 9197 ? 9197 : target.port === 8002 ? 8002 : 8001;
+  const scheme = port === 8002 ? 'wss' : 'ws';
+  const wsUrl = `${scheme}://${target.ip}:${port}/ws/app/WEBAPP`;
+  const savedToken = loadTvPairingKey(`samsung:${target.ip}`) || '';
 
   return new Promise((resolve) => {
     let ws;
@@ -418,42 +450,56 @@ async function castViaSamsungTizen(target, mediaUrl) {
       return;
     }
     let settled = false;
+    let ackTimer = null;
+    let timeout = null;
     const done = (r) => {
       if (settled) return;
       settled = true;
+      if (timeout) clearTimeout(timeout);
+      if (ackTimer) clearTimeout(ackTimer);
       try { ws.close(); } catch { /* ignore */ }
       resolve(r);
     };
 
-    const timeout = setTimeout(() => {
-      done({ success: false, protocol: 'samsung-tizen', message: 'Samsung Tizen WebSocket timed out.' });
-    }, 6000);
+    timeout = setTimeout(() => {
+      done({ success: false, protocol: 'samsung-tizen', message: 'Samsung Tizen WebSocket timed out (newer Tizen 2018+ sets may require WSS :8002 approval on TV).' });
+    }, 8000);
 
     ws.onopen = () => {
-      // Real Tizen web-app launch payload: {method, params:{url}, id}.
-      // The historic shape (id: mediaUrl) was ignored by newer Tizen firmwares.
       const payload = JSON.stringify({
         method: 'ms.webapp.launch',
         params: { url: mediaUrl },
         id: 'blasti-cast-1',
-        token: '',
+        token: savedToken,
       });
       ws.send(payload);
-      // Give the TV a moment to acknowledge, then treat as success.
-      setTimeout(() => {
-        clearTimeout(timeout);
-        done({
-          success: true,
-          protocol: 'samsung-tizen',
-          message: `Samsung Tizen launch sent to ${target.ip}:${port}.`,
-          mediaUrl,
-          acknowledged: true,
-        });
-      }, 800);
+    };
+
+    ws.onmessage = (event) => {
+      try {
+        const msg = JSON.parse(typeof event.data === 'string' ? event.data : String(event.data));
+        if (msg?.data?.token) saveTvPairingKey(`samsung:${target.ip}`, msg.data.token);
+        if (msg?.event === 'ms.error' || msg?.event === 'ms.channel.unauthorized') {
+          done({ success: false, protocol: 'samsung-tizen', message: 'Samsung TV denied or rejected the cast request.' });
+          return;
+        }
+        if (msg?.event === 'ms.channel.connect' || msg?.result === 'ok' || msg?.id === 'blasti-cast-1') {
+          done({
+            success: true,
+            protocol: 'samsung-tizen',
+            message: `Samsung Tizen launch acknowledged by ${target.ip}:${port}.`,
+            mediaUrl,
+            acknowledged: true,
+          });
+        }
+      } catch { /* ignore non-JSON frames */ }
+    };
+
+    ws.onclose = () => {
+      done({ success: false, protocol: 'samsung-tizen', message: 'Samsung Tizen closed connection before acknowledging launch.' });
     };
 
     ws.onerror = () => {
-      clearTimeout(timeout);
       done({ success: false, protocol: 'samsung-tizen', message: 'Samsung Tizen WebSocket connection failed (TV may be offline or port closed).' });
     };
   });
@@ -461,16 +507,14 @@ async function castViaSamsungTizen(target, mediaUrl) {
 
 // ─── 3. LG webOS WebSocket cast ───────────────────────────────────────────────
 
-/**
- * Open a real LG webOS WebSocket (ws://<tv>:3000) and send the
- * `system.launcher/open` command with the target URL. This is the same
- * channel the official webOS Magic Mobile SDK uses to launch the browser.
- *
- * Uses the runtime's native global WebSocket (standard Web WebSocket API).
- */
 async function castViaLgWebOS(target, mediaUrl) {
-  const port = target.port || 3000;
-  const wsUrl = `ws://${target.ip}:${port}/`;
+  if (!isStrictPrivateLanIpv4(target.ip)) {
+    return { success: false, protocol: 'lg-webos', message: 'Invalid private LAN IP.' };
+  }
+  const port = target.port === 3001 ? 3001 : (target.port || 3000);
+  const scheme = port === 3001 ? 'wss' : 'ws';
+  const wsUrl = `${scheme}://${target.ip}:${port}/`;
+  const storedKey = loadTvPairingKey(`lg:${target.ip}`);
 
   return new Promise((resolve) => {
     let ws;
@@ -483,25 +527,31 @@ async function castViaLgWebOS(target, mediaUrl) {
     }
     let settled = false;
     let nextId = 1;
+    let launchId = null;
+    let timeout = null;
     const done = (r) => {
       if (settled) return;
       settled = true;
+      if (timeout) clearTimeout(timeout);
       try { ws.close(); } catch { /* ignore */ }
       resolve(r);
     };
 
-    const timeout = setTimeout(() => {
-      done({ success: false, protocol: 'lg-webos', message: 'LG webOS WebSocket timed out.' });
-    }, 7000);
+    // Allow extra time when first-time pairing prompt awaits user confirmation on TV.
+    timeout = setTimeout(() => {
+      done({ success: false, protocol: 'lg-webos', message: 'LG webOS WebSocket timed out (confirm the pairing prompt on the TV screen if shown).' });
+    }, storedKey ? 8000 : 18000);
 
     ws.onopen = () => {
-      // Step 1: register the client (webOS requires a hello handshake).
-      const registerMsg = {
-        id: nextId++,
-        type: 'register',
-        payload: { 'client-key': 'blasti-cast-' + Date.now() },
+      const payload = {
+        pairingType: 'PROMPT',
+        manifest: {
+          manifestVersion: 1,
+          permissions: ['LAUNCH', 'READ_INSTALLED_APPS'],
+        },
+        ...(storedKey ? { 'client-key': storedKey } : {}),
       };
-      ws.send(JSON.stringify(registerMsg));
+      ws.send(JSON.stringify({ id: nextId++, type: 'register', payload }));
     };
 
     ws.onmessage = (event) => {
@@ -509,31 +559,44 @@ async function castViaLgWebOS(target, mediaUrl) {
       let msg;
       try { msg = JSON.parse(raw); } catch { return; }
 
+      if (msg.type === 'error') {
+        done({ success: false, protocol: 'lg-webos', message: `LG webOS error: ${msg.error || 'rejected'}` });
+        return;
+      }
+
       if (msg.type === 'registered') {
-        // Step 2: launch the browser with the URL.
-        const launchMsg = {
-          id: nextId++,
+        const newKey = msg.payload && msg.payload['client-key'];
+        if (newKey) saveTvPairingKey(`lg:${target.ip}`, newKey);
+        launchId = nextId++;
+        ws.send(JSON.stringify({
+          id: launchId,
           type: 'request',
           uri: 'ssap://system.launcher/open',
           payload: { target: mediaUrl },
-        };
-        ws.send(JSON.stringify(launchMsg));
+        }));
+        return;
       }
 
-      if (msg.type === 'response' && msg.payload?.returnValue) {
-        clearTimeout(timeout);
-        done({
-          success: true,
-          protocol: 'lg-webos',
-          message: `LG webOS launched browser with URL on ${target.ip}:${port}.`,
-          mediaUrl,
-          acknowledged: true,
-        });
+      if (msg.type === 'response' && msg.id === launchId) {
+        if (msg.payload?.returnValue) {
+          done({
+            success: true,
+            protocol: 'lg-webos',
+            message: `LG webOS launched browser with URL on ${target.ip}:${port}.`,
+            mediaUrl,
+            acknowledged: true,
+          });
+        } else {
+          done({ success: false, protocol: 'lg-webos', message: 'LG webOS rejected URL launch.' });
+        }
       }
     };
 
+    ws.onclose = () => {
+      done({ success: false, protocol: 'lg-webos', message: 'LG webOS closed connection before completing launch.' });
+    };
+
     ws.onerror = () => {
-      clearTimeout(timeout);
       done({ success: false, protocol: 'lg-webos', message: 'LG webOS WebSocket connection failed (TV may be offline or port closed).' });
     };
   });
@@ -542,25 +605,32 @@ async function castViaLgWebOS(target, mediaUrl) {
 // ─── 4. Roku ECP cast ──────────────────────────────────────────────────────────
 
 /**
- * Send a real Roku External Control Protocol (ECP) command to launch the
- * Roku web browser channel with the target URL. ECP is a plain HTTP POST to
- * port 8060 — no handshake required.
+ * Send media via Roku Play-on-Roku ECP channel (15985) instead of Channel Store (11).
  */
 async function castViaRokuEcp(target, mediaUrl) {
   const ip = target.ip;
-  const ecpUrl = `http://${ip}:8060/launch/11?contentId=${encodeURIComponent(mediaUrl)}`;
+  if (!isStrictPrivateLanIpv4(ip)) {
+    return { success: false, protocol: 'roku-ecp', message: 'Invalid private LAN IP.' };
+  }
+  const ecpUrl = `http://${ip}:8060/input/15985?t=p&u=${encodeURIComponent(mediaUrl)}`;
   try {
     const res = await fetch(ecpUrl, { method: 'POST', signal: AbortSignal.timeout(4000) });
-    if (res.ok || res.status === 200) {
+    if (res.ok) {
       return {
         success: true,
         protocol: 'roku-ecp',
-        message: `Roku ECP launch sent to ${ip}.`,
+        message: `Roku Play-on-Roku cast sent to ${ip}.`,
         mediaUrl,
         acknowledged: true,
       };
     }
-    return { success: false, protocol: 'roku-ecp', message: `Roku ECP returned HTTP ${res.status}.` };
+    return {
+      success: false,
+      protocol: 'roku-ecp',
+      message: res.status === 404
+        ? 'Roku Media Player / Play-on-Roku channel (15985) is not installed on this Roku.'
+        : `Roku ECP returned HTTP ${res.status}.`,
+    };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return { success: false, protocol: 'roku-ecp', message: `Roku ECP error: ${msg}` };

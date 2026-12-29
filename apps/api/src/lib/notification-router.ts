@@ -67,7 +67,7 @@ function getFirebaseMessaging(): Messaging | null {
     const existingApps = getApps()
     const app =
       existingApps.length > 0
-        ? initializeApp({ credential: cert(serviceAccount) }, existingApps[0].name)
+        ? existingApps[0]
         : initializeApp({ credential: cert(serviceAccount) })
 
     cachedMessaging = getMessaging(app)

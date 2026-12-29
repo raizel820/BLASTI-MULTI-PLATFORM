@@ -8088,11 +8088,23 @@ function createApp() {
       where.serviceId = { in: boundServiceIds }
     } else if (serviceId) {
       where.serviceId = serviceId
+    } else {
+      // 0.8.10 FIX (Cloud↔Local parity): free-pool counters must NOT steal
+      // tickets belonging to services exclusively bound to another active counter.
+      try {
+        const allBindings = await dbc.counterService.findMany({
+          where: { counter: { agencyId, isActive: true } },
+          select: { serviceId: true },
+        })
+        const agencyBoundIds = [...new Set((allBindings || []).map((b) => b.serviceId).filter(Boolean))]
+        if (agencyBoundIds.length > 0) {
+          where.serviceId = { notIn: agencyBoundIds }
+        }
+      } catch { /* legacy schema without CounterService relation */ }
     }
     const candidates = await dbc.reservation.findMany({
       where,
       orderBy: { queueNumber: 'asc' },
-      take: 200,
     })
     if (candidates.length > 1) {
       try {
@@ -13809,22 +13821,48 @@ function createApp() {
       const occupancyGate = await checkCounterOccupancy(queueGate.ctx, counterId)
       if (!occupancyGate.ok) return c.json(occupancyGate.body, 403)
       const effectiveCounterId = counterId || occupancyGate.counter?.id || null
-      const existing = await db.reservation.findUnique({ where: { id } })
-      if (!existing || existing.agencyId !== agencyId) return c.json({ success: false, error: 'Reservation not found' }, 404)
-      if (!['WAITING', 'CALLED'].includes(existing.status)) {
-        return c.json({ success: false, error: 'Cannot call reservation with status: ' + existing.status }, 400)
-      }
+      // 0.8.10 FIX (P0 concurrency / double-call / cross-counter theft):
+      // Wrap direct call inside withQueueWriteLock + withOutboxTransaction +
+      // ownership check + optimistic concurrency guard (status WAITING -> CALLED).
       const now = new Date()
-      await db.reservation.update({
-        where: { id },
-        data: {
-          status: 'CALLED',
-          calledAt: now,
-          // calledBy: removed — not a Reservation schema field
-          counterId: effectiveCounterId || null,
-        },
-      })
-      const updated = await db.reservation.findUnique({ where: { id } })
+      const callOutcome = await withQueueWriteLock(async () => withOutboxTransaction(async (tx) => {
+        const existing = await tx.reservation.findUnique({ where: { id } })
+        if (!existing || existing.agencyId !== agencyId) {
+          return { ok: false, status: 404, error: 'Reservation not found' }
+        }
+        if (!['WAITING', 'CALLED'].includes(existing.status)) {
+          return { ok: false, status: 400, error: 'Cannot call reservation with status: ' + existing.status }
+        }
+        if (existing.status === 'CALLED' && existing.counterId && effectiveCounterId && existing.counterId !== effectiveCounterId) {
+          return { ok: false, status: 409, code: 'TICKET_OWNED_ELSEWHERE', error: 'Ticket is already called by another counter' }
+        }
+        if (existing.status === 'WAITING') {
+          const occ = await tx.reservation.updateMany({
+            where: { id, status: 'WAITING' },
+            data: { status: 'CALLED', calledAt: now, counterId: effectiveCounterId || null },
+          })
+          if (occ.count === 0) {
+            return { ok: false, status: 409, code: 'CONFLICT', error: 'Ticket was already claimed by another counter' }
+          }
+        } else {
+          await tx.reservation.update({
+            where: { id },
+            data: { calledAt: now, counterId: effectiveCounterId || null },
+          })
+        }
+        if (effectiveCounterId) {
+          await tx.counter.updateMany({
+            where: { id: effectiveCounterId, agencyId },
+            data: { currentReservationId: id },
+          }).catch(() => {})
+        }
+        const updated = await tx.reservation.findUnique({ where: { id } })
+        return { ok: true, existing, updated }
+      }))
+      if (!callOutcome.ok) {
+        return c.json({ success: false, error: callOutcome.error, ...(callOutcome.code ? { code: callOutcome.code } : {}) }, callOutcome.status)
+      }
+      const { existing, updated } = callOutcome
       emitEvent('queue:called', { agencyId, reservation: updated })
       // 0.6.89 — QUEUE event: legacy alias route (plain local update).
       require('./lib/queue-event').queueEvent(

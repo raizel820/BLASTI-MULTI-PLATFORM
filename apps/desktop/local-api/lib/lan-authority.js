@@ -405,16 +405,10 @@ async function joinHandler(body, bearerToken) {
     if (state.role !== 'MASTER') {
       return { status: 409, body: { success: false, code: 'NOT_MASTER', error: 'This device is not the offline master', master: masterHint() } }
     }
-    // SECURITY (0.6.126 audit T1-9): the client NO LONGER sends its cloud
-    // session JWT (it used to be POSTed verbatim to any host that answered
-    // the spoofable discovery beacon — a rogue fake-master harvested
-    // credentials). A tokenless join is validated against the LOCAL USER
-    // MIRROR (same identity check the offline JWT path always used: the user
-    // row must exist and belong to this workspace) + the operator's
-    // mandatory acceptance. A presented token (older field clients still on
-    // 0.6.125) keeps the original validation chain unchanged.
-    if (!bearerToken && !(body && body.userId)) {
-      return { status: 401, body: { success: false, code: 'AUTH_NO_TOKEN', error: 'Join identity required (cloud session token or userId)' } }
+    // 0.8.10 SECURITY: require a presented bearer token (bare tokenless userId
+    // mirror joins removed so unauthenticated LAN hosts cannot mint 30-day tokens).
+    if (!bearerToken) {
+      return { status: 401, body: { success: false, code: 'AUTH_NO_TOKEN', error: 'Authentication token required to join LAN master' } }
     }
     const session = state.getSession && state.getSession()
     if (!session || !session.token || !session.user) {
@@ -424,31 +418,7 @@ async function joinHandler(body, bearerToken) {
     const scope = workspaceScope()
     let validatedUser = null
     const presented = String(bearerToken || '')
-    if (!presented) {
-      // ── Tokenless (T1-9) — mirror identity check ──
-      const db = state.getDb && state.getDb()
-      if (!db) return { status: 503, body: { success: false, code: 'LAN_NO_WORKSPACE', error: 'Master has no local database yet' } }
-      const rows = await db.$queryRawUnsafe(
-        'SELECT id, username, role, agencyId FROM "User" WHERE id = ? LIMIT 1', String(body.userId)
-      ).catch(() => [])
-      const user = rows && rows[0]
-      if (!user) {
-        log('JOIN DENIED tokenless basis=user-not-in-mirror userId=' + String(body.userId).slice(0, 8) + '…')
-        return { status: 401, body: { success: false, code: 'AUTH_TOKEN_MISMATCH', error: 'Joining user is not known to this workspace (mirror check: user-not-in-mirror)' } }
-      }
-      if (scope.agencyId && String(user.agencyId || '') !== String(scope.agencyId)) {
-        const staff = await db.$queryRawUnsafe(
-          'SELECT 1 AS ok FROM "AgencyStaff" WHERE "userId" = ? AND "agencyId" = ? AND "isActive" = 1 LIMIT 1',
-          String(body.userId), scope.agencyId
-        ).catch(() => [])
-        if (!staff || !staff.length) {
-          log('JOIN DENIED tokenless basis=not-a-workspace-member userId=' + String(body.userId).slice(0, 8) + '…')
-          return { status: 403, body: { success: false, code: 'LAN_SCOPE_MISMATCH', error: 'Joining user does not belong to this workspace' } }
-        }
-      }
-      validatedUser = { id: user.id, username: user.username, role: user.role, agencyId: user.agencyId || scope.agencyId }
-      log('JOIN token basis=tokenless-mirror user=' + (validatedUser.username || validatedUser.id))
-    } else {
+    {
     const sameSession = [String(session.token), session.previousToken ? String(session.previousToken) : null]
       .filter(Boolean)
       .some((cand) => {
@@ -485,14 +455,10 @@ async function joinHandler(body, bearerToken) {
         log('JOIN DENIED cloud-rejected fp=' + presented.slice(0, 8) + '…')
         return { status: 401, body: { success: false, code: 'AUTH_TOKEN_MISMATCH', error: 'Cloud rejected this session token' } }
       } else {
-        // 3) Offline structural + mirror validation.
-        const offline = await validateForeignCloudTokenOffline(presented, scope)
-        if (!offline.ok) {
-          log('JOIN DENIED offline-validation basis=' + offline.reason + ' fp=' + presented.slice(0, 8) + '…')
-          return { status: 401, body: { success: false, code: 'AUTH_TOKEN_MISMATCH', error: 'Session token could not be validated (offline mirror check: ' + offline.reason + ')' } }
-        }
-        validatedUser = offline.user
-        log('JOIN token basis=offline-mirror user=' + (validatedUser.username || validatedUser.id))
+        // 0.8.10 SECURITY: refuse unverified offline JWT payloads (no signature
+        // check is possible without the cloud signing key). Fail closed.
+        log('JOIN DENIED offline-unverified fp=' + presented.slice(0, 8) + '…')
+        return { status: 401, body: { success: false, code: 'AUTH_OFFLINE_UNVERIFIED', error: 'Cannot verify foreign session token offline without cloud connectivity' } }
       }
     }
     } // end: token-presented (bearerToken) validation chain
@@ -503,10 +469,8 @@ async function joinHandler(body, bearerToken) {
       log(`JOIN DENIED scope agency caller=${callerAgencyId || '∅'} master=${scope.agencyId || '∅'} device=${body.deviceName || '?'}`)
       return { status: 403, body: { success: false, code: 'LAN_SCOPE_MISMATCH', error: 'Device belongs to a different agency workspace' } }
     }
-    // Branch refinement: a BRANCH-BOUND staff device may only join a master of
-    // the same branch. OWNER/agency-wide roles span all branches by definition.
-    const ownerish = ['OWNER', 'AGENCY_OWNER', 'ADMIN', 'SUPER_ADMIN'].includes(String(body.role || '').toUpperCase()) ||
-      ['OWNER', 'AGENCY_OWNER', 'ADMIN', 'SUPER_ADMIN'].includes(String(scope.userRole || '').toUpperCase())
+    // 0.8.10 SECURITY: derive ownerish solely from verified user role (never body.role)
+    const ownerish = ['OWNER', 'AGENCY_OWNER', 'ADMIN', 'SUPER_ADMIN'].includes(String(validatedUser?.role || '').toUpperCase())
     if (!ownerish && callerBranchId && scope.branchId && callerBranchId !== scope.branchId) {
       log(`JOIN DENIED scope branch caller=${callerBranchId} master=${scope.branchId} device=${body.deviceName || '?'}`)
       return { status: 403, body: { success: false, code: 'LAN_SCOPE_MISMATCH', error: 'Device belongs to a different branch' } }

@@ -163,7 +163,7 @@ export async function claimNextTicketTx(
   const autoCompleted: AutoCompletedEntry[] = []
   if (counterId) {
     const counterCalled = (await tx.reservation.findMany({
-      where: { counterId, status: 'CALLED' },
+      where: { counterId, status: { in: ['CALLED', 'SERVING'] } },
       select: { id: true, displayNumber: true, calledAt: true, serviceId: true },
     })) as { id: string; displayNumber: string; calledAt: Date | null; serviceId: string | null }[]
     // Business defaults for the hard-bounds gate (owner-set per-service durations).
@@ -335,6 +335,15 @@ export async function claimNextTicketTx(
       counterId,
       data: { waitingCount: waiting.length, callableCount: 0, scheduledCount: scheduled.length },
     })
+    // 0.8.10 fix: clear Counter.currentReservationId when returning NO_CALLABLE
+    // after auto-completing the prior ticket so the counter isn't left pointing
+    // to a COMPLETED row.
+    if (counterId && autoCompleted.length > 0) {
+      await (tx as any).counter.updateMany({
+        where: { id: counterId },
+        data: { currentReservationId: null },
+      }).catch(() => {})
+    }
     return { ok: false, kind: 'NO_CALLABLE', counts }
   }
 

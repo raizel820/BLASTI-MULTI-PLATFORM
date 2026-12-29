@@ -689,6 +689,10 @@ function broadcastLocalRealtime(type, payload) {
       _io.to('agency:' + agencyId).emit(type, event)
       recipients += room('agency:' + agencyId)
     }
+    if (userId) {
+      _io.to('customer:' + userId).emit(type, event)
+      recipients += room('customer:' + userId)
+    }
   } else if (type.startsWith('reservation:')) {
     if (agencyId) {
       _io.to('agency:' + agencyId).emit(type, event)
