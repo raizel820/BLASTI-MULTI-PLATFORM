@@ -668,6 +668,7 @@ export const cronRoutes = app
 // endpoints without touching index.ts (same start-from-worker-module pattern
 // as workers/notification-worker.ts).
 let paymentSweeperStarted = false
+let paymentSweepInFlight = false
 export function startPaymentSweeper(): void {
   if (paymentSweeperStarted) return
   paymentSweeperStarted = true
@@ -675,6 +676,8 @@ export function startPaymentSweeper(): void {
     '[cron:payments] Payment sweeper registered (interval=5min, stale>30min, expire>24h, batch=25)',
   )
   setInterval(() => {
+    if (paymentSweepInFlight) return
+    paymentSweepInFlight = true
     sweepPendingPayments()
       .then((stats) => {
         if (stats.checked > 0) {
@@ -684,6 +687,7 @@ export function startPaymentSweeper(): void {
         }
       })
       .catch((err) => console.error('[cron:payments] Sweep failed:', err))
+      .finally(() => { paymentSweepInFlight = false })
   }, PAYMENT_SWEEP_INTERVAL_MS).unref()
 }
 startPaymentSweeper()

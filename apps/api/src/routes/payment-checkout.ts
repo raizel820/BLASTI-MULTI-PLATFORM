@@ -359,24 +359,26 @@ app.post('/create-checkout', async (c) => {
         data: { providerRef: checkout.id },
       })
 
-      // Link the bundled hardware orders to the same checkout id so the
-      // fulfillment pass approves them together with the subscription.
+      // Link the bundled hardware orders to the same checkout id (only when unassigned)
       if (bundledOrders.length > 0) {
         await db.hardwareOrder.updateMany({
-          where: { id: { in: bundledOrders.map((o) => o.id) } },
+          where: { id: { in: bundledOrders.map((o) => o.id) }, providerRef: null },
           data: { providerRef: checkout.id, paymentProvider: 'chargily' },
         })
       }
 
-      // Update agency subscription status to pending
-      await db.agency.update({
-        where: { id: agencyId },
-        data: {
-          subscriptionStatus: 'PENDING',
-          subscriptionTier: plan,
-          subscriptionPlanId: planRecord.id,
-        },
-      })
+      // 0.8.00 (P1): never knock an already ACTIVE/TRIAL agency offline before payment completes!
+      const isCurrentlyLive = ['ACTIVE', 'TRIAL'].includes(String(agency.subscriptionStatus || '').toUpperCase())
+      if (!isCurrentlyLive) {
+        await db.agency.update({
+          where: { id: agencyId },
+          data: {
+            subscriptionStatus: 'PENDING',
+            subscriptionTier: plan,
+            subscriptionPlanId: planRecord.id,
+          },
+        })
+      }
 
       // 0.6.81 — server-authoritative "checkout exists" event (the client
       // logs creating/redirect; this row is the ledger truth).
@@ -1286,12 +1288,17 @@ app.get('/pending', async (c) => {
       orderBy: { createdAt: 'desc' },
     })
 
-    // Transactions are agency-scoped — resolve the caller's agency.
+    // Transactions are agency-scoped — resolve the caller's agency (DB fallback if JWT lacks agencyId).
     let transaction = null
-    if (user.agencyId) {
+    let resolvedAgencyId = user.agencyId || null
+    if (!resolvedAgencyId && user.role === 'AGENCY_OWNER') {
+      const owned = await db.agency.findFirst({ where: { ownerId: user.id }, select: { id: true } })
+      resolvedAgencyId = owned?.id ?? null
+    }
+    if (resolvedAgencyId) {
       transaction = await db.transaction.findFirst({
         where: {
-          agencyId: user.agencyId,
+          agencyId: resolvedAgencyId,
           paymentProvider: 'chargily',
           status: 'PENDING',
           createdAt: { gte: oneHourAgo },

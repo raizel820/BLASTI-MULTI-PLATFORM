@@ -165,21 +165,22 @@ app.post('/approve/:id', async (c) => {
       return c.json({ success: false, error: 'Purchase not found' }, 404)
     }
 
+    if (purchase.providerRef) {
+      return c.json({ success: false, error: 'Gateway-owned SMS purchases cannot be manually approved' }, 409)
+    }
     if (purchase.status !== 'PENDING') {
       return c.json({ success: false, error: `Purchase already ${purchase.status.toLowerCase()}` }, 400)
     }
 
-    // Phase 1e: Atomic transaction — approve purchase AND increment credits
-    // Spec Part O: resolve the user's agency BEFORE the tx so the User and
-    // Notification changes can be recorded INSIDE the tx (tx ops are invisible
-    // to the auto-tracking extension — without this the credit grant would
-    // never reach the change feed).
+    // Phase 1e: Atomic conditional claim — approve purchase AND increment credits ONCE
     const userAgencyId = await resolveAgencyIdForUser(purchase.userId)
     const result = await db.$transaction(async (tx) => {
-      const updatedPurchase = await tx.smsPurchase.update({
-        where: { id: purchaseId },
+      const claim = await tx.smsPurchase.updateMany({
+        where: { id: purchaseId, status: 'PENDING' },
         data: { status: 'APPROVED' },
       })
+      if (claim.count === 0) return null
+      const updatedPurchase = await tx.smsPurchase.findUniqueOrThrow({ where: { id: purchaseId } })
 
       await tx.user.update({
         where: { id: purchase.userId },
@@ -255,16 +256,21 @@ app.post('/reject/:id', async (c) => {
       return c.json({ success: false, error: 'Purchase not found' }, 404)
     }
 
+    if (purchase.providerRef) {
+      return c.json({ success: false, error: 'Gateway-owned SMS purchases cannot be manually rejected' }, 409)
+    }
     if (purchase.status !== 'PENDING') {
       return c.json({ success: false, error: `Purchase already ${purchase.status.toLowerCase()}` }, 400)
     }
 
     const userAgencyId = await resolveAgencyIdForUser(purchase.userId)
     const result = await db.$transaction(async (tx) => {
-      const updatedPurchase = await tx.smsPurchase.update({
-        where: { id: purchaseId },
+      const claim = await tx.smsPurchase.updateMany({
+        where: { id: purchaseId, status: 'PENDING' },
         data: { status: 'REJECTED' },
       })
+      if (claim.count === 0) return null
+      const updatedPurchase = await tx.smsPurchase.findUniqueOrThrow({ where: { id: purchaseId } })
 
       // 0.7.14 — trilingual copy (ar|fr|en).
       const rejectedCopy = smsPurchaseRejectedCopy(purchase.quantity)

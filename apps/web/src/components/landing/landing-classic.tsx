@@ -1601,8 +1601,8 @@ export function LandingClassic() {
               <div className="col-span-2 md:col-span-1">
                 <h4 className="text-xs font-semibold text-foreground mb-3 uppercase tracking-wider">{t('settings')}</h4>
                 <div className="space-y-2">
-                  <p className="text-xs text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer transition-colors">{t('appearance')}</p>
-                  <p className="text-xs text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer transition-colors">{t('language')}</p>
+                  <p className="text-xs text-muted-foreground">{t('appearance')}</p>
+                  <p className="text-xs text-muted-foreground">{t('language')}</p>
                 </div>
               </div>
               {/* Legal column — clean links to the dedicated public legal pages */}

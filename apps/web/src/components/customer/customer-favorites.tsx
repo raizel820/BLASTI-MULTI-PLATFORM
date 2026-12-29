@@ -210,7 +210,11 @@ export function CustomerFavorites() {
         // Queue event log — online join failed (endpoint error included).
         try { logQueue('ticket_created_online', `Online join failed: ${data?.error || 'rejected'}`, { agencyId: pendingAgencyId || undefined, source: 'online' }, 'error'); } catch { /* never block */ }
         if (data.error === 'SERVICE_SELECTION_REQUIRED') {
-          toast.error(t('selectServiceRequired'));
+          toast.info(t('selectServiceRequired'));
+          setDateDialogOpen(false);
+          if (pendingAgencyId) useAppStore.setState({ reservationAgencyId: pendingAgencyId });
+          setPendingAgencyId(null);
+          setView('customer-reservation');
         } else {
           toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));
         }

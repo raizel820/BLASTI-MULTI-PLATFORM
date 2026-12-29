@@ -378,18 +378,18 @@ export async function fulfillCheckoutPaid(
     result.handled = true
 
     if (smsPurchase.status === 'PENDING') {
-      // Atomic grant — mirrors POST /api/sms/approve/:id exactly
-      // (update purchase + increment user credits + notification + sync change).
+      // Atomic conditional claim — prevents double credit grants on concurrent webhook + poll.
       const userAgencyId = await resolveAgencyIdForUser(smsPurchase.userId)
-      await db.$transaction(async (tx) => {
-        await tx.smsPurchase.update({
-          where: { id: smsPurchase.id },
+      const claimed = await db.$transaction(async (tx) => {
+        const claim = await tx.smsPurchase.updateMany({
+          where: { id: smsPurchase.id, status: 'PENDING' },
           data: {
             status: 'APPROVED',
             webhookVerified: true,
             ...(methodSnapshot ? { paymentMethod: methodSnapshot } : {}),
           },
         })
+        if (claim.count === 0) return false
 
         await tx.user.update({
           where: { id: smsPurchase.userId },
@@ -421,9 +421,11 @@ export async function fulfillCheckoutPaid(
             operation: 'create',
           })
         }
+        return true
       })
 
-      result.smsCreditsGranted = smsPurchase.quantity
+      if (claimed) {
+        result.smsCreditsGranted = smsPurchase.quantity
 
       // 0.6.81 — authoritative SMS settlement event.
       appendTxEvent({
@@ -470,6 +472,7 @@ export async function fulfillCheckoutPaid(
           }),
         },
       })
+      }
     }
   }
 

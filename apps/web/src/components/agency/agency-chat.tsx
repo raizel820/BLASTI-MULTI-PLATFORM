@@ -112,7 +112,7 @@ function AttachmentView({
       a.click()
       a.remove()
     } catch {
-      toast.error('download failed')
+      toast.error(t('error'))
     }
   }, [attachment, conversationId, objectUrl])
 

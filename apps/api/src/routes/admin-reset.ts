@@ -289,6 +289,9 @@ async function resetCustomers(tx: any, summary: Summary): Promise<void> {
   if (customers.length === 0) return
   const ids = customers.map((u: { id: string }) => u.id)
 
+  // 0.8.00 (P1): delete invoices/verifications before users (RESTRICT FK)
+  bump(summary, 'invoiceVerifications', (await tx.invoiceVerification.deleteMany({ where: { invoice: { userId: { in: ids } } } })).count)
+  bump(summary, 'invoices', (await tx.invoice.deleteMany({ where: { userId: { in: ids } } })).count)
   bump(summary, 'reviews', (await tx.review.deleteMany({ where: { userId: { in: ids } } })).count)
   bump(summary, 'reservations', (await tx.reservation.deleteMany({ where: { userId: { in: ids } } })).count)
   bump(summary, 'favorites', (await tx.favorite.deleteMany({ where: { userId: { in: ids } } })).count)
@@ -330,6 +333,8 @@ async function resetAgencies(tx: any, summary: Summary): Promise<void> {
     bump(summary, 'reviews', (await tx.review.deleteMany({ where: { agencyId: inIds } })).count)
     bump(summary, 'reservations', (await tx.reservation.deleteMany({ where: { agencyId: inIds } })).count)
     bump(summary, 'favorites', (await tx.favorite.deleteMany({ where: { agencyId: inIds } })).count)
+    bump(summary, 'invoiceVerifications', (await tx.invoiceVerification.deleteMany({ where: { invoice: { agencyId: inIds } } })).count)
+    bump(summary, 'invoices', (await tx.invoice.deleteMany({ where: { agencyId: inIds } })).count)
     bump(summary, 'transactions', (await tx.transaction.deleteMany({ where: { agencyId: inIds } })).count)
     bump(summary, 'hardwareOrderItems', (await tx.hardwareOrderItem.deleteMany({ where: { order: { agencyId: inIds } } })).count)
     bump(summary, 'hardwareOrders', (await tx.hardwareOrder.deleteMany({ where: { agencyId: inIds } })).count)
@@ -516,6 +521,10 @@ async function resetFull(
   bump(summary, 'hardwareCommitmentTiers', (await tx.hardwareCommitmentTier.deleteMany({})).count)
 
   // ── accounts' personal data (RESTRICT FKs before the user purge) ──
+  // 0.8.00 (P1): delete invoices/verifications/counters before agencies/users (RESTRICT FK)
+  bump(summary, 'invoiceVerifications', (await tx.invoiceVerification.deleteMany({})).count)
+  bump(summary, 'invoices', (await tx.invoice.deleteMany({})).count)
+  bump(summary, 'invoiceCounters', (await tx.invoiceCounter.deleteMany({})).count)
   bump(summary, 'deviceRegistrations', (await tx.deviceRegistration.deleteMany({})).count)
   bump(summary, 'verificationCodes', (await tx.verificationCode.deleteMany({})).count)
   bump(summary, 'auditLogs', (await tx.auditLog.deleteMany({})).count)

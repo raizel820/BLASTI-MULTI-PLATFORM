@@ -24,7 +24,7 @@
 import { Hono } from 'hono'
 import fs from 'node:fs'
 import path from 'node:path'
-import { requireAuth } from '../lib/auth'
+import { requireAdmin, authErrorResponse } from '../lib/auth'
 import { LOGS_INGEST_RATE_LIMIT, enforceRateLimit, isRateLimitError, rateLimitErrorResponse } from '../lib/rate-limit'
 import { getRuntimeHealthSnapshot } from '../lib/runtime-watchdog'
 
@@ -193,12 +193,10 @@ app.post('/boot-stall', async (c) => {
 
 app.get('/boot-stall', async (c) => {
   try {
-    const user = await requireAuth(c)
-    if (user.role !== 'SUPER_ADMIN') {
-      return c.json({ success: false, error: 'Forbidden' }, 403)
-    }
+    await requireAdmin(c)
   } catch (error) {
-    return c.json({ success: false, error: error instanceof Error ? error.message : 'Unauthorized' }, 401)
+    const err = authErrorResponse(error)
+    return c.json({ success: false, error: err.error }, err.status as any)
   }
 
   return c.json({

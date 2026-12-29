@@ -43,6 +43,9 @@ app.get('/profile', async (c) => {
 
     return c.json({ success: true, ...profile })
   } catch (error: unknown) {
+    if ((error as { message?: string })?.message === 'INVOICE_RETENTION_REQUIRED') {
+      return c.json({ success: false, error: 'Cannot delete account with legal invoices retained by law. Use anonymization/account-deletion flow instead.' }, 409)
+    }
     const err = authErrorResponse(error)
     return c.json({ success: err.success, error: err.error }, err.status as any)
   }
@@ -166,6 +169,9 @@ app.get('/preferences', async (c) => {
 
     return c.json({ notificationPreferences: parsedPreferences, language: dbUser.language, smsNotificationsEnabled: dbUser.smsNotificationsEnabled })
   } catch (error: unknown) {
+    if ((error as { message?: string })?.message === 'INVOICE_RETENTION_REQUIRED') {
+      return c.json({ success: false, error: 'Cannot delete account with legal invoices retained by law. Use anonymization/account-deletion flow instead.' }, 409)
+    }
     const err = authErrorResponse(error)
     return c.json({ success: err.success, error: err.error }, err.status as any)
   }
@@ -195,6 +201,9 @@ app.patch('/preferences', async (c) => {
 
     return c.json({ notificationPreferences: JSON.parse(updated.notificationPreferences) })
   } catch (error: unknown) {
+    if ((error as { message?: string })?.message === 'INVOICE_RETENTION_REQUIRED') {
+      return c.json({ success: false, error: 'Cannot delete account with legal invoices retained by law. Use anonymization/account-deletion flow instead.' }, 409)
+    }
     const err = authErrorResponse(error)
     return c.json({ success: err.success, error: err.error }, err.status as any)
   }
@@ -259,6 +268,9 @@ app.post('/onboarding/status', async (c) => {
       deviceOnboarded: Boolean(row?.onboardingCompletedAt),
     })
   } catch (error: unknown) {
+    if ((error as { message?: string })?.message === 'INVOICE_RETENTION_REQUIRED') {
+      return c.json({ success: false, error: 'Cannot delete account with legal invoices retained by law. Use anonymization/account-deletion flow instead.' }, 409)
+    }
     const err = authErrorResponse(error)
     return c.json({ success: err.success, error: err.error }, err.status as any)
   }
@@ -308,6 +320,9 @@ app.post('/onboarding/complete', async (c) => {
 
     return c.json({ success: true })
   } catch (error: unknown) {
+    if ((error as { message?: string })?.message === 'INVOICE_RETENTION_REQUIRED') {
+      return c.json({ success: false, error: 'Cannot delete account with legal invoices retained by law. Use anonymization/account-deletion flow instead.' }, 409)
+    }
     const err = authErrorResponse(error)
     return c.json({ success: err.success, error: err.error }, err.status as any)
   }
@@ -391,9 +406,14 @@ app.delete('/delete-account', async (c) => {
       await tx.reservation.deleteMany({ where: { userId } })
 
       if (dbUser.role === 'AGENCY_OWNER') {
-        const ownedAgency = await tx.agency.findFirst({ where: { ownerId: userId }, select: { id: true } })
-        if (ownedAgency) {
+        // 0.8.00 (P1): handle ALL owned agencies (not just findFirst) and check legal Invoice FK.
+        const ownedAgencies = await tx.agency.findMany({ where: { ownerId: userId }, select: { id: true } })
+        for (const ownedAgency of ownedAgencies) {
           const agencyId = ownedAgency.id
+          const invCount = await tx.invoice.count({ where: { agencyId } })
+          if (invCount > 0) {
+            throw Object.assign(new Error('INVOICE_RETENTION_REQUIRED'), { statusCode: 409 })
+          }
           // Complete cascade for the owned agency
           await tx.review.deleteMany({ where: { agencyId } })
           await tx.favorite.deleteMany({ where: { agencyId } })
@@ -411,6 +431,10 @@ app.delete('/delete-account', async (c) => {
           await tx.agency.delete({ where: { id: agencyId } })
         }
       }
+      const userInvCount = await tx.invoice.count({ where: { userId } })
+      if (userInvCount > 0) {
+        throw Object.assign(new Error('INVOICE_RETENTION_REQUIRED'), { statusCode: 409 })
+      }
 
       if (dbUser.role === 'AGENCY_STAFF') {
         await tx.agencyStaff.deleteMany({ where: { userId } })
@@ -421,6 +445,9 @@ app.delete('/delete-account', async (c) => {
 
     return c.json({ success: true, message: 'Account deleted successfully' })
   } catch (error: unknown) {
+    if ((error as { message?: string })?.message === 'INVOICE_RETENTION_REQUIRED') {
+      return c.json({ success: false, error: 'Cannot delete account with legal invoices retained by law. Use anonymization/account-deletion flow instead.' }, 409)
+    }
     const err = authErrorResponse(error)
     return c.json({ success: err.success, error: err.error }, err.status as any)
   }
@@ -472,6 +499,9 @@ app.get('/stats', async (c) => {
 
     return c.json({ totalQueues, thisMonth: thisMonthCount, avgWaitTime, favoriteAgency })
   } catch (error: unknown) {
+    if ((error as { message?: string })?.message === 'INVOICE_RETENTION_REQUIRED') {
+      return c.json({ success: false, error: 'Cannot delete account with legal invoices retained by law. Use anonymization/account-deletion flow instead.' }, 409)
+    }
     const err = authErrorResponse(error)
     return c.json({ success: err.success, error: err.error }, err.status as any)
   }
@@ -581,6 +611,9 @@ app.get('/customer/service-stats', async (c) => {
       averageAll,
     })
   } catch (error: unknown) {
+    if ((error as { message?: string })?.message === 'INVOICE_RETENTION_REQUIRED') {
+      return c.json({ success: false, error: 'Cannot delete account with legal invoices retained by law. Use anonymization/account-deletion flow instead.' }, 409)
+    }
     const err = authErrorResponse(error)
     return c.json({ success: err.success, error: err.error }, err.status as any)
   }
@@ -628,6 +661,9 @@ app.post('/push-token', async (c) => {
 
     return c.json({ success: true })
   } catch (error: unknown) {
+    if ((error as { message?: string })?.message === 'INVOICE_RETENTION_REQUIRED') {
+      return c.json({ success: false, error: 'Cannot delete account with legal invoices retained by law. Use anonymization/account-deletion flow instead.' }, 409)
+    }
     const err = authErrorResponse(error)
     return c.json({ success: err.success, error: err.error }, err.status as any)
   }

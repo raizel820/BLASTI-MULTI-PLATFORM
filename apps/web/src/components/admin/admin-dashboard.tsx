@@ -31,6 +31,7 @@ import {
   UserCircle,
   Phone,
   Check,
+  ChevronRight,
   Circle,
   Activity,
   UserCheck,
@@ -1661,7 +1662,7 @@ export function AdminDashboard() {
                         {stats ? formatUptime(stats) : '—'}
                       </span>
                     </div>
-                    {/* API Response Time */}
+                    {/* API Response Time — link to real Performance Monitor (no fake Math.random()) */}
                     <div className="flex items-center justify-between py-2.5 px-3 rounded-xl bg-teal-50/50 dark:bg-teal-900/10">
                       <div className="flex items-center gap-2">
                         <div className="h-8 w-8 rounded-lg bg-gradient-to-br from-teal-200 to-teal-300 dark:from-teal-900/40 dark:to-teal-800/40 flex items-center justify-center shadow-sm">
@@ -1669,9 +1670,13 @@ export function AdminDashboard() {
                         </div>
                         <span className="text-xs font-medium text-foreground">{t('apiResponseTime')}</span>
                       </div>
-                      <span className="text-xs font-bold text-teal-700 dark:text-teal-400">
-                        ~{stats ? Math.round(45 + Math.random() * 30) : '—'}ms
-                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setView('admin-monitoring')}
+                        className="text-xs font-bold text-teal-700 dark:text-teal-400 hover:underline"
+                      >
+                        {t('viewDetails')}
+                      </button>
                     </div>
                     {/* Realtime Connections */}
                     <div className="flex items-center justify-between py-2.5 px-3 rounded-xl bg-emerald-50/50 dark:bg-emerald-900/10">
@@ -1723,56 +1728,32 @@ export function AdminDashboard() {
                     </div>
                   </div>
 
-                  {/* Simulated Resource Usage Bars */}
-                  <div className="space-y-3">
-                    <h3 className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                      <Gauge className="h-3.5 w-3.5" />
-                      {t('systemMetrics')}
-                    </h3>
-                    {/* Memory */}
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-1.5">
-                          <HardDrive className="h-3.5 w-3.5 text-emerald-500" />
-                          <span className="text-xs text-foreground">{t('memoryUsage')}</span>
-                        </div>
-                        <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">42%</span>
-                      </div>
-                      <Progress value={42} className="h-2" />
-                    </div>
-                    {/* CPU */}
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-1.5">
-                          <Cpu className="h-3.5 w-3.5 text-teal-500" />
-                          <span className="text-xs text-foreground">{t('cpuUsage')}</span>
-                        </div>
-                        <span className="text-xs font-bold text-teal-600 dark:text-teal-400">28%</span>
-                      </div>
-                      <Progress value={28} className="h-2" />
-                    </div>
-                    {/* Disk */}
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-1.5">
-                          <Server className="h-3.5 w-3.5 text-amber-500" />
-                          <span className="text-xs text-foreground">{t('diskUsage')}</span>
-                        </div>
-                        <span className="text-xs font-bold text-amber-600 dark:text-amber-400">61%</span>
-                      </div>
-                      <Progress value={61} className="h-2" />
-                    </div>
-                    {/* DB Connections */}
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-1.5">
-                          <Database className="h-3.5 w-3.5 text-rose-500" />
-                          <span className="text-xs text-foreground">{t('dbConnections')}</span>
-                        </div>
-                        <span className="text-xs font-bold text-rose-600 dark:text-rose-400">8/20</span>
-                      </div>
-                      <Progress value={40} className="h-2" />
-                    </div>
+                  {/* Real telemetry links (0.8.00 — removed hardcoded simulated 42%/28%/61% bars) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="justify-between rounded-xl text-xs"
+                      onClick={() => setView('admin-monitoring')}
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <Gauge className="h-3.5 w-3.5 text-emerald-600" />
+                        {t('perfMon.title')}
+                      </span>
+                      <ChevronRight className="h-3.5 w-3.5 rtl:rotate-180" />
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="justify-between rounded-xl text-xs"
+                      onClick={() => setView('admin-settings-vps')}
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <Server className="h-3.5 w-3.5 text-teal-600" />
+                        {t('systemMetrics')}
+                      </span>
+                      <ChevronRight className="h-3.5 w-3.5 rtl:rotate-180" />
+                    </Button>
                   </div>
                 </CardContent>
               </Card>

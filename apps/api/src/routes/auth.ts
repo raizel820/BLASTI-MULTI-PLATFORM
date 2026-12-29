@@ -1931,6 +1931,9 @@ app.post('/refresh-session', async (c) => {
     // a healed session never drops it.
     return c.json({ success: true, token, user: { ...freshUser, uid: dbUser.uid ?? null } })
   } catch (error: unknown) {
+    if (error instanceof AuthError) {
+      return c.json({ success: false, error: error.message }, error.statusCode as any)
+    }
     const message = error instanceof Error ? error.message : 'Internal server error'
     console.error('[AUTH] refresh-session error:', error)
     return c.json({ success: false, error: message }, 500)

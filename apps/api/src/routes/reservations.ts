@@ -1532,7 +1532,7 @@ app.put('/:id/status', async (c) => {
     // the unified queue authority: control of the ticket's counter (or of ANY
     // counter when the ticket has none yet); owner/SUPER_ADMIN pass. Customers
     // keep their own-ticket transitions exactly as before (CANCELLED/NO_SHOW).
-    const STAFF_ONLY_STATUSES = ['CALLED', 'COMPLETED', 'SERVING']
+    const STAFF_ONLY_STATUSES = ['CALLED', 'COMPLETED', 'SERVING', 'NO_SHOW']
     if (STAFF_ONLY_STATUSES.includes(status)) {
       const memberCaller = await requireAgencyAccess(c, reservation.agencyId)
       const staffGate = await enforceQueueStaffAuthority(memberCaller, reservation.agencyId, reservation.counterId ?? null)

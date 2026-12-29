@@ -3304,7 +3304,11 @@ app.get('/connection-mode', async (c) => {
 
 app.put('/connection-mode', async (c) => {
   try {
-    await requireAuth(c)
+    // 0.8.00 SECURITY (P1): disallow CUSTOMER from changing global connection mode.
+    const user = await requireAuth(c)
+    if (user.role === 'CUSTOMER') {
+      return c.json({ success: false, error: 'Forbidden — agency or admin role required' }, 403)
+    }
     const body = await c.req.json().catch(() => ({} as Record<string, unknown>))
     const mode = body && body.mode === 'local' ? 'local' : body && body.mode === 'cloud' ? 'cloud' : null
     if (!mode) return c.json({ success: false, error: "mode must be 'local' or 'cloud'" }, 400)
@@ -4941,7 +4945,11 @@ const probeSchema = z.object({
 
 app.post('/discovery/probe', async (c) => {
   try {
-    await requireAuth(c)
+    // 0.8.00 SECURITY (P2): block CUSTOMER from triggering server-side TCP probes (SSRF/LAN scan).
+    const user = await requireAuth(c)
+    if (user.role === 'CUSTOMER') {
+      return c.json({ success: false, error: 'Forbidden — agency or admin role required' }, 403)
+    }
     const rawBody = await c.req.json().catch(() => ({}))
     const validation = validateBody(probeSchema, rawBody)
     if (validation.error) {
@@ -5430,7 +5438,11 @@ app.get('/discovery/diagnostics', async (c) => {
 // POST /discovery/connect — Deep-identify one device + mark it verified
 app.post('/discovery/connect', async (c) => {
   try {
-    await requireAuth(c)
+    // 0.8.00 SECURITY (P2): block CUSTOMER from triggering server-side device probes.
+    const user = await requireAuth(c)
+    if (user.role === 'CUSTOMER') {
+      return c.json({ success: false, error: 'Forbidden — agency or admin role required' }, 403)
+    }
     const raw = await c.req.json().catch(() => ({})) as Record<string, unknown>
     // Same validation contract as the desktop CommonJS port: ip required
     // (≤50 chars), port optional 1..65535 (invalid → treated as absent).

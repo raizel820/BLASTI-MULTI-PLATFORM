@@ -58,7 +58,11 @@ app.post('/', async (c) => {
       data: { agencyId, amount, plan, paymentMethod, receiptUrl, status: 'PENDING', amountPaid, planName },
     })
 
-    await db.agency.update({ where: { id: agencyId }, data: { subscriptionStatus: 'PENDING' } })
+    // 0.8.00 (P1): never knock an ACTIVE/TRIAL agency offline while a renewal/upgrade payment awaits review.
+    const existingAgency = await db.agency.findUnique({ where: { id: agencyId }, select: { subscriptionStatus: true } })
+    if (!existingAgency || !['ACTIVE', 'TRIAL'].includes(String(existingAgency.subscriptionStatus || '').toUpperCase())) {
+      await db.agency.update({ where: { id: agencyId }, data: { subscriptionStatus: 'PENDING' } })
+    }
 
     return c.json({ success: true, transaction }, 201)
   } catch (error: unknown) {

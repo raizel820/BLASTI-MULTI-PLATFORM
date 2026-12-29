@@ -520,7 +520,7 @@ export function AdminAgencies() {
   const getCategoryLabel = (cat: string) => translateCategory(cat, t);
 
   return (
-    <div className="p-4 lg:p-6 space-y-5">
+    <div className="space-y-5">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold text-foreground">{t('agencyManagement')}</h1>
         <Button

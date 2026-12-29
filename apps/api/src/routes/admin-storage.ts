@@ -1139,7 +1139,7 @@ async function moveFolderCore(folderPath: string, targetFolder: string): Promise
   if (path.resolve(targetAbs) === path.resolve(sourceAbs)) {
     return { ok: false, status: 400, error: 'Folder is already in this folder' }
   }
-  if (await fileExists(targetAbs)) {
+  if (await fs.promises.stat(targetAbs).then(() => true, () => false)) {
     return { ok: false, status: 409, error: 'A folder with this name already exists in the target folder' }
   }
 

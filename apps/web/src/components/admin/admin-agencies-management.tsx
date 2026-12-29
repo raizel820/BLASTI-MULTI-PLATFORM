@@ -48,6 +48,7 @@ const AGENCIES_SECTIONS: AgenciesSection[] = [
   { view: 'admin-services-management', icon: Tags, titleKey: 'agenciesMgmtServices', descKey: 'agenciesMgmtServicesDesc' },
   { view: 'admin-category-manager', icon: LayoutGrid, titleKey: 'agenciesMgmtCategories', descKey: 'agenciesMgmtCategoriesDesc' },
   { view: 'admin-category-language', icon: Languages, titleKey: 'agenciesMgmtCategoryLanguage', descKey: 'agenciesMgmtCategoryLanguageDesc' },
+  { view: 'admin-translation-agent', icon: Languages, titleKey: 'trAgentTitle', descKey: 'trAgentDesc' },
 ];
 
 // ─── Component ─────────────────────────────────────────────────────
