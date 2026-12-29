@@ -72,7 +72,13 @@ on:
           - linux
           - macos
           - android-release
+          - android-release-aab
           - android-debug
+      trigger_legacy_rebuild:
+        description: 'Legacy single-node only: POST /api/system/deploy-trigger (keep false for dual-node)'
+        type: boolean
+        required: false
+        default: false
       build_run_id:
         description: 'Optional: source Build Installers run ID (blank = latest successful run)'
         type: string
@@ -145,12 +151,13 @@ jobs:
 
           # ── 1c. Map the selection → candidate artifact names
           case "$SELECTION" in
-            all)             wanted="desktop-exe mobile-apk desktop-mac desktop-linux mobile-apk-release" ;;
-            windows)         wanted="desktop-exe" ;;
-            macos)           wanted="desktop-mac" ;;
-            linux)           wanted="desktop-linux" ;;
-            android-release) wanted="mobile-apk-release" ;;
-            android-debug)   wanted="mobile-apk" ;;
+            all)                 wanted="desktop-exe mobile-apk desktop-mac desktop-linux mobile-release-apk mobile-release-aab mobile-apk-release" ;;
+            windows)             wanted="desktop-exe" ;;
+            macos)               wanted="desktop-mac" ;;
+            linux)               wanted="desktop-linux" ;;
+            android-release)     wanted="mobile-release-apk mobile-apk-release" ;;
+            android-release-aab) wanted="mobile-release-aab" ;;
+            android-debug)       wanted="mobile-apk" ;;
             *) echo "::error::Unknown selection '${SELECTION}'"; exit 1 ;;
           esac
 
@@ -198,7 +205,7 @@ jobs:
             echo "head_sha=$HEAD_SHA"
             echo "artifacts=$found"
             echo "missing=$missing"
-            for name in desktop-exe mobile-apk desktop-mac desktop-linux mobile-apk-release; do
+            for name in desktop-exe mobile-apk desktop-mac desktop-linux mobile-apk-release mobile-release-apk mobile-release-aab; do
               flag="false"
               case " $found " in *" $name "*) flag="true" ;; esac
               # want_desktop-exe is not a valid output name → underscore form
@@ -208,6 +215,8 @@ jobs:
                 desktop-mac)         echo "want_desktop_mac=$flag" ;;
                 desktop-linux)       echo "want_desktop_linux=$flag" ;;
                 mobile-apk-release)  echo "want_mobile_apk_release=$flag" ;;
+                mobile-release-apk)  echo "want_mobile_release_apk=$flag" ;;
+                mobile-release-aab)  echo "want_mobile_release_aab=$flag" ;;
               esac
             done
           } >> "$GITHUB_OUTPUT"
@@ -278,7 +287,7 @@ jobs:
           name: desktop-linux
           path: installer/desktop
 
-      - name: Download mobile-apk-release artifact (Android release)
+      - name: Download mobile-apk-release artifact (Android release — legacy name)
         if: steps.resolve.outputs.want_mobile_apk_release == 'true'
         uses: actions/download-artifact@v4
         with:
@@ -286,6 +295,24 @@ jobs:
           github-token: ${{ github.token }}
           name: mobile-apk-release
           path: installer/mobile
+
+      - name: Download mobile-release-apk artifact (unsigned direct APK)
+        if: steps.resolve.outputs.want_mobile_release_apk == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ steps.resolve.outputs.run_id }}
+          github-token: ${{ github.token }}
+          name: mobile-release-apk
+          path: installer/mobile-release/apk
+
+      - name: Download mobile-release-aab artifact (unsigned Play AAB)
+        if: steps.resolve.outputs.want_mobile_release_aab == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ steps.resolve.outputs.run_id }}
+          github-token: ${{ github.token }}
+          name: mobile-release-aab
+          path: installer/mobile-release/aab
 
       # ─────────────────────────────────────────────────────────────────────
       # STEP 3 — Push the selected installers to the VPS
@@ -299,6 +326,7 @@ jobs:
         id: upload
         env:
           BLASTI_API_URL: ${{ secrets.BLASTI_API_URL }}
+          BLASTI_SIGNING_API_URL: ${{ secrets.BLASTI_SIGNING_API_URL }}
           BLASTI_DEPLOY_TOKEN: ${{ secrets.BLASTI_DEPLOY_TOKEN }}
           SOURCE_RUN_ID: ${{ steps.resolve.outputs.run_id }}
           SOURCE_HEAD_SHA: ${{ steps.resolve.outputs.head_sha }}
@@ -425,6 +453,30 @@ jobs:
             count=$((count + 1))
           done
 
+          # 0.8.00 — Unsigned mobile release pair (Play AAB + Direct APK) → signing inbox
+          SIGNING_URL="${BLASTI_SIGNING_API_URL:-$BLASTI_API_URL}"
+          REL_VERSION="$(node -p "require('./apps/mobile/package.json').version.split('-')[0]")"
+          for f in installer/mobile-release/*/*; do
+            [ -f "$f" ] || continue
+            base="$(basename "$f")"
+            case "$base" in
+              *-release.aab) kind="release-aab"; artifact="mobile-release-aab" ;;
+              *-release.apk) kind="release-apk"; artifact="mobile-release-apk" ;;
+              *) echo "::warning::unrecognized mobile release artifact $base — skipped"; continue ;;
+            esac
+            size_mb="$(awk -v b="$(stat -c%s "$f")" 'BEGIN{printf "%.1f", b/1048576}')"
+            node scripts/publish-installer.mjs \
+              --file "$f" \
+              --version "$REL_VERSION" \
+              --ci-artifact "$kind" \
+              --api-url "$SIGNING_URL" \
+              --token "$BLASTI_DEPLOY_TOKEN" \
+              --commit "$SOURCE_HEAD_SHA" \
+              --run-number "${SOURCE_RUN_ID}"
+            printf '| `%s` | %s | ci:%s | %s MB | %s |\n' "$base" "$artifact" "$kind" "$size_mb" "$REL_VERSION" >> /tmp/pushed-rows.md
+            count=$((count + 1))
+          done
+
           uploaded="false"
           [ "$count" -gt 0 ] && uploaded="true"
           {
@@ -446,8 +498,8 @@ jobs:
       # failed trigger is a warning, never a job failure (the periodic
       # blasti-watcher.timer stays the fallback).
       # ─────────────────────────────────────────────────────────────────────
-      - name: Trigger the VPS refresh (server-update)
-        if: always() && steps.upload.outputs.uploaded == 'true'
+      - name: Trigger legacy single-node refresh (opt-in only)
+        if: always() && steps.upload.outputs.uploaded == 'true' && inputs.trigger_legacy_rebuild == true
         env:
           BLASTI_API_URL: ${{ secrets.BLASTI_API_URL }}
           BLASTI_DEPLOY_TOKEN: ${{ secrets.BLASTI_DEPLOY_TOKEN }}

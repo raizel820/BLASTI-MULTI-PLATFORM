@@ -1,0 +1,124 @@
+name: Deploy Dual-Node (Oracle + Algeria National)
+
+# Implements Table 18 & §12.2 of docs/BLASTI-Dual-Node-Architecture.pdf:
+#   • Oracle Public-Only Node (129.151.242.219): builds static web export +
+#     SHA-256 sidecar and serves installers/downloads (NO personal DB, NO
+#     `next build` on Algeria).
+#   • Algeria National Node (102.206.41.148): pulls backend API code
+#     (`bun install`, `db push`, restart) AND pulls the pre-built static web
+#     tarball verified by SHA-256.
+#
+# Required GitHub Secrets (separate tokens per node — Table 18):
+#   ORACLE_DEPLOY_URL          e.g. https://downloads.blastidz.online (optional default)
+#   ORACLE_SSH_HOST            e.g. 129.151.242.219
+#   ORACLE_SSH_USER            e.g. ubuntu
+#   ORACLE_SSH_KEY             Oracle SSH private key
+#   ORACLE_APP_DIR             optional override (auto-detects /opt/blasti-v0.8 then /opt/blasti)
+#   NATIONAL_SSH_HOST          e.g. 102.206.41.148
+#   NATIONAL_SSH_USER          e.g. root
+#   NATIONAL_SSH_KEY           National Node SSH private key
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy_oracle:
+        description: 'Rebuild static web export on Oracle public-only node'
+        type: boolean
+        default: true
+      deploy_national:
+        description: 'Update API + pull static web export on Algeria national node'
+        type: boolean
+        default: true
+      push_public_mirror:
+        description: 'Trigger one-way Channel 9.4 public mirror push (National → Oracle)'
+        type: boolean
+        default: true
+
+concurrency:
+  group: deploy-dual-node
+  cancel-in-progress: false
+
+jobs:
+  deploy-oracle:
+    name: Oracle public-only node (web export)
+    runs-on: ubuntu-latest
+    if: inputs.deploy_oracle
+    steps:
+      - name: Check Oracle SSH secrets
+        id: check
+        env:
+          HOST: ${{ secrets.ORACLE_SSH_HOST }}
+          USER: ${{ secrets.ORACLE_SSH_USER }}
+          KEY: ${{ secrets.ORACLE_SSH_KEY }}
+        run: |
+          if [ -z "$HOST" ] || [ -z "$USER" ] || [ -z "$KEY" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::ORACLE_SSH_* secrets not configured — skipping Oracle deploy."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Rebuild static web export on Oracle
+        if: steps.check.outputs.configured == 'true'
+        env:
+          HOST: ${{ secrets.ORACLE_SSH_HOST }}
+          USER: ${{ secrets.ORACLE_SSH_USER }}
+          KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          APP_DIR: ${{ secrets.ORACLE_APP_DIR }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/oracle_key
+          chmod 600 ~/.ssh/oracle_key
+          ssh -o StrictHostKeyChecking=accept-new -i ~/.ssh/oracle_key "$USER@$HOST" \
+            "DIR='${APP_DIR}'; if [ -z \"\$DIR\" ]; then if [ -d /opt/blasti-v0.8/scripts ]; then DIR=/opt/blasti-v0.8; else DIR=/opt/blasti; fi; fi; echo \"Using Oracle app dir: \$DIR\"; sudo bash \"\$DIR/scripts/deploy-oracle-node.sh\" build-web --dir \"\$DIR\""
+          rm -f ~/.ssh/oracle_key
+
+  deploy-national:
+    name: Algeria national node (API + pull web export)
+    runs-on: ubuntu-latest
+    needs: [deploy-oracle]
+    if: always() && (inputs.deploy_national || inputs.push_public_mirror) && (needs.deploy-oracle.result == 'success' || needs.deploy-oracle.result == 'skipped')
+    steps:
+      - name: Check National Node SSH secrets
+        id: check
+        env:
+          HOST: ${{ secrets.NATIONAL_SSH_HOST }}
+          USER: ${{ secrets.NATIONAL_SSH_USER }}
+          KEY: ${{ secrets.NATIONAL_SSH_KEY }}
+        run: |
+          if [ -z "$HOST" ] || [ -z "$USER" ] || [ -z "$KEY" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::NATIONAL_SSH_* secrets not configured — skipping national node deploy."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Update API & pull verified static web export on National Node
+        if: steps.check.outputs.configured == 'true' && inputs.deploy_national
+        env:
+          HOST: ${{ secrets.NATIONAL_SSH_HOST }}
+          USER: ${{ secrets.NATIONAL_SSH_USER }}
+          KEY: ${{ secrets.NATIONAL_SSH_KEY }}
+          ORACLE_URL: ${{ secrets.ORACLE_DEPLOY_URL }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/national_key
+          chmod 600 ~/.ssh/national_key
+          EFFECTIVE_ORACLE="${ORACLE_URL:-https://downloads.blastidz.online}"
+          ssh -o StrictHostKeyChecking=accept-new -i ~/.ssh/national_key "$USER@$HOST" \
+            "sudo bash /opt/blasti/docs/deploy-local-node.sh update && sudo bash /opt/blasti/docs/deploy-local-node.sh update-web --oracle-url '$EFFECTIVE_ORACLE'"
+          rm -f ~/.ssh/national_key
+
+      - name: Trigger Channel 9.4 public mirror push (National → Oracle)
+        if: steps.check.outputs.configured == 'true' && inputs.push_public_mirror
+        env:
+          HOST: ${{ secrets.NATIONAL_SSH_HOST }}
+          USER: ${{ secrets.NATIONAL_SSH_USER }}
+          KEY: ${{ secrets.NATIONAL_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/national_key
+          chmod 600 ~/.ssh/national_key
+          ssh -o StrictHostKeyChecking=accept-new -i ~/.ssh/national_key "$USER@$HOST" \
+            "sudo bash /opt/blasti/docs/deploy-local-node.sh push-check"
+          rm -f ~/.ssh/national_key

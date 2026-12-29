@@ -66,6 +66,11 @@ apps/web/public/blasti-edition.json
 # Gradle release build reads. PRIVATE material — never committed.
 apps/mobile/android/blasti-release-signing.json
 apps/mobile/android/uploaded-signing/
+# Never commit Java/Android signing keystores (e.g. blasti-release-key.jks in root)
+*.jks
+*.keystore
+# Never commit local SSH key folders
+VPS SSH/
 # 0.6.136 — machine-specific Android build-toolchain paths (JDK + SDK),
 # written by scripts/setup-android-build-env.sh. PATHS ONLY — no secrets —
 # but generated per server, so never committed.

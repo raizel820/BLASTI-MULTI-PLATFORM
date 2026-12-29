@@ -7,7 +7,7 @@
  */
 
 import { db } from '@blasti/db'
-import { encrypt, decrypt } from '../encryption'
+import { encrypt, decrypt, isEncryptedEnvelope } from '../encryption'
 import { PROVIDER_REGISTRY, type Channel } from './provider-registry'
 
 export interface ResolvedProviderConfig {
@@ -29,17 +29,9 @@ export interface ResolvedProviderConfig {
   extra: Record<string, string>
 }
 
-/** Shape of OUR own encrypted envelopes (lib/encryption.ts) — used to tell
- *  "ciphertext that no longer decrypts" apart from a legacy plaintext key. */
+/** Shape of OUR own encrypted envelopes (lib/encryption.ts — v2 GCM or legacy v1 CBC). */
 function looksLikeEncryptedEnvelope(value: string): boolean {
-  const v = value.trim()
-  if (!v.startsWith('{')) return false
-  try {
-    const o = JSON.parse(v) as Record<string, unknown>
-    return typeof o.iv === 'string' && typeof o.data === 'string' && typeof o.authTag === 'string'
-  } catch {
-    return false
-  }
+  return isEncryptedEnvelope(value)
 }
 
 /** extraConfig keys that must be encrypted at rest */
@@ -118,23 +110,40 @@ export async function getResolvedConfig(channel: Channel): Promise<ResolvedProvi
   const registry = PROVIDER_REGISTRY[channel]
   const stored = await getProviderConfig(channel)
 
+  const useSmsPro =
+    (process.env.SMS_PROVIDER || '').toUpperCase() === 'SMS_PRO_PLUS' ||
+    Boolean(process.env.SMS_PRO_API_KEY)
+  const useSmtp = Boolean(process.env.SMTP_HOST)
+
   const envKey: Record<Channel, string | undefined> = {
     EMAIL: process.env.RESEND_API_KEY,
-    SMS: process.env.ESMS_AFRICA_API_KEY,
+    SMS: useSmsPro ? process.env.SMS_PRO_API_KEY : process.env.ESMS_AFRICA_API_KEY,
     WHATSAPP: process.env.WHATSAPP_ACCESS_TOKEN,
   }
+
+  const resolvedProvider =
+    channel === 'SMS' && useSmsPro && (!stored?.apiKey || stored.provider === 'sms_pro_plus')
+      ? 'sms_pro_plus'
+      : channel === 'EMAIL' && useSmtp && (!stored?.apiKey || stored.provider === 'hostarts_smtp')
+        ? 'hostarts_smtp'
+        : (stored?.provider ?? registry.id)
+
+  const resolvedApiUrl =
+    channel === 'SMS' && resolvedProvider === 'sms_pro_plus'
+      ? (process.env.SMS_PRO_API_BASE || stored?.apiUrl || 'https://sms.netbeopen.dz/api/v1')
+      : (stored?.apiUrl || registry.defaultApiUrl)
 
   return {
     id: stored?.id ?? '',
     channel,
-    provider: stored?.provider ?? registry.id,
-    enabled: stored?.enabled ?? false,
+    provider: resolvedProvider,
+    enabled: stored?.enabled ?? (channel === 'SMS' ? Boolean(envKey.SMS) : channel === 'EMAIL' ? (useSmtp || Boolean(envKey.EMAIL)) : false),
     apiKey: stored?.apiKey || envKey[channel] || '',
     apiKeyReadable: stored ? stored.apiKeyReadable || !stored.apiKey : true,
-    senderId: stored?.senderId || '',
+    senderId: stored?.senderId || (channel === 'EMAIL' ? (process.env.SMTP_FROM || process.env.EMAIL_FROM || '') : (channel === 'SMS' ? (process.env.SMS_SENDER_ID || 'BLASTI') : '')),
     phoneNumberId: stored?.phoneNumberId || '',
     accountId: stored?.accountId || '',
-    apiUrl: stored?.apiUrl || registry.defaultApiUrl,
+    apiUrl: resolvedApiUrl,
     extra: stored?.extra ?? {},
   }
 }

@@ -199,6 +199,8 @@ import { startCounterControlSweeper, stopCounterControlSweeper } from './workers
 import { chatRoutes } from './routes/chat'
 import { setChatIo, chatPresenceAdd, chatPresenceRemove, emitChatPresence } from './lib/chat-realtime'
 import { startChatRetentionWorker, stopChatRetentionWorker } from './workers/chat-retention-worker'
+import { startDataRetentionWorker, stopDataRetentionWorker } from './workers/data-retention-worker'
+import { dualNodeRoutes } from './routes/dual-node'
 // 0.7.19 — in-process emit fast path (no loopback HTTP per event) + ETA
 // overtime heartbeat that was defined but never registered (ETAs froze while
 // idle).
@@ -998,6 +1000,7 @@ app.route('/api/app-builds', appBuildRoutes)
 // Public App Settings rebuild — device telemetry + update pusher
 app.route('/api/app-installs', appInstallRoutes)
 app.route('/api/system', systemStatusRoutes)
+app.route('/api/dual-node', dualNodeRoutes)
 // Task 54-a — role-scoped analytics modules (doc-2 spec §29-44)
 app.route('/api/staff/analytics', staffAnalyticsRoutes)
 app.route('/api/customer/analytics', customerAnalyticsRoutes)
@@ -2382,6 +2385,10 @@ httpServer.listen(PORT, HOST, async () => {
   startCounterControlSweeper()
   console.log('   🖥️ Counter control sweeper started (60s interval, TTL 3min)')
 
+  // Start the automated data-retention & disk-budget pruning worker
+  // (DataUsageEvent=14d for 40 Go national SSD, OTP/AuditLog/SmsLog=365d).
+  startDataRetentionWorker()
+
   // Start the auto-backup scheduler (Backup Manager)
   startBackupScheduler()
   console.log('   💾 Backup scheduler started (60s interval)')
@@ -2414,6 +2421,7 @@ process.on('SIGTERM', () => {
   stopCounterControlSweeper()
   stopBackupScheduler()
   stopChatRetentionWorker()
+  stopDataRetentionWorker()
   stopRuntimeWatchdog()
   if (io) io.close()
   process.exit(0)
@@ -2423,6 +2431,7 @@ process.on('SIGINT', () => {
   stopCounterControlSweeper()
   stopBackupScheduler()
   stopChatRetentionWorker()
+  stopDataRetentionWorker()
   stopRuntimeWatchdog()
   if (io) io.close()
   process.exit(0)

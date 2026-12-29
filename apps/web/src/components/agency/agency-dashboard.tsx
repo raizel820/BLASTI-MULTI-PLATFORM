@@ -780,6 +780,7 @@ export function AgencyDashboard() {
   // immediately so queueLock / subscriptionStatus flip to ACTIVE without
   // waiting for the next poll cycle.
   useEffect(() => {
+    if (process.env.NEXT_PUBLIC_BLASTI_EDITION === 'play') return;
     const onPaymentSettled = () => { fetchData(); };
     window.addEventListener('blasti:payment-settled', onPaymentSettled);
     return () => window.removeEventListener('blasti:payment-settled', onPaymentSettled);

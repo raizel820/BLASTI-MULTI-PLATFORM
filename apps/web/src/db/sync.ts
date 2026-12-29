@@ -29,6 +29,7 @@ import { onResume } from '@/lib/resume-refresh';
 // sweep, no manual override. The sync engine previously never consulted the
 // flag (only the request pipeline did) and kept probing.
 import { SERVER_DISCOVERY_LOCKED } from '@/lib/native-cloud-resolver';
+import { IN_APP_PAYMENTS_ENABLED } from '@/lib/app-edition';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -1152,7 +1153,7 @@ class SyncEngine {
     // WatermelonDB surfaces (customer home agency list, subscription chips)
     // IMMEDIATELY, not on the next 2-min cycle. The settle event fires from
     // the background watcher / result view / realtime socket push.
-    if (isBrowser && !this.paymentSettledHandler) {
+    if (process.env.NEXT_PUBLIC_BLASTI_EDITION !== 'play' && IN_APP_PAYMENTS_ENABLED && isBrowser && !this.paymentSettledHandler) {
       this.paymentSettledHandler = () => {
         const now = Date.now();
         if (now - this.lastPaymentSyncAt < 2_000) return;
@@ -1203,7 +1204,7 @@ class SyncEngine {
       this.resumeUnsubscribe();
       this.resumeUnsubscribe = null;
     }
-    if (this.paymentSettledHandler) {
+    if (process.env.NEXT_PUBLIC_BLASTI_EDITION !== 'play' && this.paymentSettledHandler) {
       window.removeEventListener('blasti:payment-settled', this.paymentSettledHandler);
       this.paymentSettledHandler = null;
     }

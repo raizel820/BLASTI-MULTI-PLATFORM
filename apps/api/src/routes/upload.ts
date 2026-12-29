@@ -235,14 +235,44 @@ async function fileValidators(filePath: string, data: Buffer): Promise<{ etag: s
   }
 }
 
+/** Buckets that hold sensitive personal/financial/legal documents (Law 18-07 §38). */
+const PRIVATE_BUCKETS = new Set(['receipt', 'document', 'chat'])
+
+/** Enforce authentication + ownership for sensitive upload buckets. */
+async function authorizePrivateDownload(
+  c: Parameters<typeof requireAuth>[0],
+  bucket: string,
+  storagePath: string,
+): Promise<Response | null> {
+  if (!PRIVATE_BUCKETS.has(bucket)) return null
+  try {
+    const user = await requireAuth(c)
+    if (user.role === 'SUPER_ADMIN') return null
+    const asset = await db.fileAsset.findFirst({
+      where: { storagePath },
+      select: { ownerId: true, agencyId: true },
+    })
+    if (asset) {
+      if (asset.ownerId && asset.ownerId === user.id) return null
+      if (asset.agencyId && user.agencyId && asset.agencyId === user.agencyId) return null
+      return c.json({ success: false, error: 'Access denied' }, 403)
+    }
+    // Legacy file without a FileAsset registry row: admin-only rather than public.
+    return c.json({ success: false, error: 'Access denied' }, 403)
+  } catch (error) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
+  }
+}
+
 /** 304 helper — validators only, never a body. */
-function notModified(etag: string, lastModified: string): Response {
+function notModified(etag: string, lastModified: string, isPrivate = false): Response {
   return new Response(null, {
     status: 304,
     headers: {
       ETag: etag,
       'Last-Modified': lastModified,
-      'Cache-Control': 'public, max-age=31536000, immutable',
+      'Cache-Control': isPrivate ? 'private, no-store' : 'public, max-age=31536000, immutable',
     },
   })
 }
@@ -268,21 +298,28 @@ function clientHasCurrent(c: { req: { header: (n: string) => string | undefined 
   return false
 }
 
-async function fileResponse(data: Buffer, name: string, filePath?: string, req?: { req: { header: (n: string) => string | undefined } }): Promise<Response> {
+async function fileResponse(
+  data: Buffer,
+  name: string,
+  filePath?: string,
+  req?: { req: { header: (n: string) => string | undefined } },
+  isPrivate = false,
+): Promise<Response> {
   const { etag, lastModified } = filePath
     ? await fileValidators(filePath, data)
     : { etag: `"${createHash('sha1').update(data).digest('hex').slice(0, 20)}"`, lastModified: new Date().toUTCString() }
   // Conditional GET → 304 (no body) — turns WebView revalidations into ~200-byte round-trips.
   if (req && clientHasCurrent(req, etag, lastModified)) {
-    return notModified(etag, lastModified)
+    return notModified(etag, lastModified, isPrivate)
   }
   return new Response(new Uint8Array(data), {
     status: 200,
     headers: {
       'Content-Type': mimeForFilename(name),
       'Content-Length': String(data.length),
-      'Cache-Control': 'public, max-age=31536000, immutable',
-      'Content-Disposition': 'inline',
+      'Cache-Control': isPrivate ? 'private, no-store' : 'public, max-age=31536000, immutable',
+      'Content-Disposition': isPrivate ? 'attachment' : 'inline',
+      'X-Content-Type-Options': 'nosniff',
       ETag: etag,
       'Last-Modified': lastModified,
     },
@@ -297,13 +334,16 @@ app.get('/file/:type/:yyyy/:mm/:name', async (c) => {
   if (!SAFE_TYPE_RE.test(type) || !/^\d{4}$/.test(yyyy) || !/^(0[1-9]|1[0-2])$/.test(mm) || !SAFE_FILENAME_RE.test(name)) {
     return c.json({ success: false, error: 'Invalid file path' }, 400)
   }
+  const storagePath = `${type}/${yyyy}/${mm}/${name}`
+  const denied = await authorizePrivateDownload(c, type, storagePath)
+  if (denied) return denied
   const filePath = resolveStoredPath(type, `${yyyy}/${mm}/${name}`)
   if (!filePath) {
     return c.json({ success: false, error: 'Invalid file path' }, 400)
   }
   try {
     const data = await fs.promises.readFile(filePath)
-    return await fileResponse(data, name, filePath, c)
+    return await fileResponse(data, name, filePath, c, PRIVATE_BUCKETS.has(type))
   } catch {
     return c.json({ success: false, error: 'File not found' }, 404)
   }
@@ -349,6 +389,9 @@ app.get('/file/:type/:name', async (c) => {
   // store (they live outside the timestamped upload naming scheme).
   const preset = await servePresetAvatar(c, type, name)
   if (preset) return preset
+  const storagePath = `${type}/${name}`
+  const denied = await authorizePrivateDownload(c, type, storagePath)
+  if (denied) return denied
   const filePath = resolveStoredPath(type, name)
 
   if (!filePath) {
@@ -357,7 +400,7 @@ app.get('/file/:type/:name', async (c) => {
 
   try {
     const data = await fs.promises.readFile(filePath)
-    return await fileResponse(data, name, filePath, c)
+    return await fileResponse(data, name, filePath, c, PRIVATE_BUCKETS.has(type))
   } catch {
     return c.json({ success: false, error: 'File not found' }, 404)
   }

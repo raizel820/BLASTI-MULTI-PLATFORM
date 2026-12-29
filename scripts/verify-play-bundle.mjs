@@ -100,6 +100,14 @@ const MARKERS = [
     needle: '/api/app-versions/check',
     why: 'client self-update check endpoint — real @/store/use-app-update-store (Play updates are Google-managed)',
   },
+  {
+    needle: 'pay.chargily.net',
+    why: 'Chargily hosted-checkout domain must never appear in the Play bundle',
+  },
+  {
+    needle: 'blasti:payment-settled',
+    why: 'payment settlement event listener must be guarded out of the Play bundle (0.8.00)',
+  },
 ];
 
 // 0.7.18 — PHRASE needles. The "payments unavailable in this version" family
@@ -136,6 +144,18 @@ const PHRASE_MARKERS = [
   {
     needle: utf8BytesLatin1('Paiements indisponibles dans cette version'),
     why: 'deleted 0.7.18 — French "payments unavailable" phrase (UTF-8 byte scan)',
+  },
+  {
+    needle: utf8BytesLatin1('للاشتراك أو التجديد استخدم تطبيق الويب'),
+    why: '0.8.00 — direct-only playStorePaymentNote steering phrase (AR) must never ship in Play bundle',
+  },
+  {
+    needle: utf8BytesLatin1('pour vous abonner ou renouveler, utilisez'),
+    why: '0.8.00 — direct-only playStorePaymentNote steering phrase (FR) must never ship in Play bundle',
+  },
+  {
+    needle: 'use the web app, the desktop app, or the APK',
+    why: '0.8.00 — direct-only playStorePaymentNote steering phrase (EN) must never ship in Play bundle',
   },
 ];
 

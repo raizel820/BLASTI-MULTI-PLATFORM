@@ -170,6 +170,7 @@ export function useProfileData() {
   // realtime push), refetch the profile so freeSmsCount and purchase history
   // update the moment the gateway confirms.
   useEffect(() => {
+    if (process.env.NEXT_PUBLIC_BLASTI_EDITION === 'play' || !IN_APP_PAYMENTS_ENABLED) return;
     const onPaymentSettled = () => { fetchProfile(); fetchStats(); fetchPurchaseHistory(); };
     window.addEventListener('blasti:payment-settled', onPaymentSettled);
     return () => window.removeEventListener('blasti:payment-settled', onPaymentSettled);
@@ -388,7 +389,7 @@ export function useProfileData() {
     // const) so the bundler folds the branch and dead-code-eliminates the
     // whole purchase POST below from the play bundle.
     if (process.env.NEXT_PUBLIC_BLASTI_EDITION === 'play' || !IN_APP_PAYMENTS_ENABLED) {
-      toast.error(localizedText(lang, 'الدفع غير متاح في هذا الإصدار من التطبيق.', 'Les paiements ne sont pas disponibles dans cette version de l\u2019application.', PAYMENTS_DISABLED_MESSAGE));
+      // 0.8.00 — silent return in Play builds: NO payment wording at all.
       return;
     }
     if (!user?.id) return;

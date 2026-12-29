@@ -6,7 +6,7 @@ productName: BLASTI
 # used in file paths". Installer FILE names still use ${productName}, so the
 # artifacts stay BLASTI-Setup-x.y.z.exe / BLASTI-x.y.z.AppImage / .dmg.
 executableName: blasti
-copyright: Copyright © 2025 BLASTI
+copyright: Copyright © 2026 BLASTI
 
 directories:
   output: dist
@@ -236,4 +236,4 @@ deb:
 
 publish:
   provider: generic
-  url: https://releases.blasti.app/desktop
+  url: https://downloads.blastidz.online/desktop

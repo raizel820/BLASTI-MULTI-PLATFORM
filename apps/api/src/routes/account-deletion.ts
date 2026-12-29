@@ -332,7 +332,14 @@ app.post('/confirm', async (c) => {
 
     const user = await db.user.findUnique({
       where: { id: matched.req.userId },
-      select: { id: true, role: true, username: true, ownedAgencies: { select: { id: true, name: true, isActive: true } } },
+      select: {
+        id: true,
+        role: true,
+        username: true,
+        isActive: true,
+        avatarUrl: true,
+        ownedAgencies: { select: { id: true, name: true, isActive: true } },
+      },
     })
     if (!user || !user.isActive) {
       requests.delete(matched.id)
@@ -350,11 +357,21 @@ app.post('/confirm', async (c) => {
       }, 409)
     }
 
+    // Best-effort removal of stored avatar blob from disk (Law 18-07 §34-36 erasure).
+    if (user.avatarUrl) {
+      try {
+        const { storagePathFromUrl, deleteByStoragePath } = await import('../lib/storage')
+        const avatarPath = storagePathFromUrl(user.avatarUrl)
+        if (avatarPath) await deleteByStoragePath(avatarPath)
+      } catch { /* best-effort blob cleanup */ }
+    }
+
     // ── Erasure: anonymize + revoke (Law 18-07 §8/§10: deleted OR anonymized) ──
     const anonMarker = `deleted-${user.id.slice(-8)}-${Date.now().toString(36)}`
     await db.user.update({
       where: { id: user.id },
       data: {
+        isActive: false,
         fullName: 'Deleted user',
         fullNameAr: null,
         fullNameFr: null,
@@ -383,10 +400,21 @@ app.post('/confirm', async (c) => {
     await db.favorite.deleteMany({ where: { userId: user.id } })
     await db.notification.deleteMany({ where: { userId: user.id } })
     await db.verificationCode.deleteMany({ where: { userId: user.id } })
+    // Remove registered push devices / fingerprints / FCM tokens for this user.
+    try { await db.deviceRegistration.deleteMany({ where: { userId: user.id } }) } catch { /* best-effort */ }
+    // Scrub personal content from reviews (preserve numeric rating aggregate only).
+    try { await db.review.updateMany({ where: { userId: user.id }, data: { comment: null } }) } catch { /* best-effort */ }
+    // Scrub walk-in personal name references on the user's own reservations.
+    try { await db.reservation.updateMany({ where: { userId: user.id }, data: { walkInCustomerName: null, notes: null, feedback: null } }) } catch { /* best-effort */ }
     // Staff memberships end immediately.
     try { await db.agencyStaff.updateMany({ where: { userId: user.id }, data: { isActive: false } }) } catch { /* legacy shape */ }
-    // Support tickets lose their author content link but keep the audit trail.
-    try { await db.supportTicket.updateMany({ where: { userId: user.id }, data: { status: 'CLOSED' } }) } catch { /* best-effort */ }
+    // Close & scrub support ticket message body while retaining statutory audit trail.
+    try {
+      await db.supportTicket.updateMany({
+        where: { userId: user.id },
+        data: { status: 'CLOSED', message: '[erased by account deletion]' },
+      })
+    } catch { /* best-effort */ }
 
     // Durable evidence row (no IP stored here — see PDP-mode policy).
     try {

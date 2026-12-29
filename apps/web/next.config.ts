@@ -123,6 +123,9 @@ const PLAY_EDITION_ALIASES: Record<string, string> = BLASTI_EDITION === "play"
       "@/components/shared/checkout/payment-methods": "./src/lib/play-edition-stubs/payment-methods.tsx",
       "@/components/customer/profile/sms-purchase-dialog": "./src/lib/play-edition-stubs/sms-purchase-dialog.tsx",
       "@/components/shared/payment-result": "./src/lib/play-edition-stubs/payment-result.tsx",
+      "@/components/admin/admin-payment-engine": "./src/lib/play-edition-stubs/admin-payment-engine.tsx",
+      "@/components/admin/admin-payment-settings": "./src/lib/play-edition-stubs/admin-payment-settings.tsx",
+      "@/components/admin/admin-payment-reconciliation": "./src/lib/play-edition-stubs/admin-payment-reconciliation.tsx",
       //
       // ─── SERVER-DELIVERED APP UPDATES (0.7.05) ───
       // Google Play forbids an app from carrying its own update channel

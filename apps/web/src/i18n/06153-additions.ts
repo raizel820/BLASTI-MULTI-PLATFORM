@@ -14,6 +14,8 @@ import type { TranslationKeys } from './ar';
  * Same standalone-additions pattern as 06128/…/06152 (see i18n/index.ts):
  * `ar|fr|en` pipe format, merged into EVERY dictionary at load time.
  */
+const IS_PLAY_EDITION = process.env.NEXT_PUBLIC_BLASTI_EDITION === 'play';
+
 const I18N_ADDITIONS_06153 = {
   // ─── Tab ──
   aiManagerTabPlatform: 'مفاتيح المنصة|Clés de la plateforme|Platform Keys',
@@ -62,17 +64,17 @@ const I18N_ADDITIONS_06153 = {
   aiManagerPlatformNeedFullKey: 'أدخل المفتاح الكامل — القيم المقنّعة لا تُحفظ من جديد|Saisissez la clé complète — une valeur masquée n’est pas réenregistrée|Enter the full key — masked values are never saved again',
 
   // ─── Section 4: Chargily ──
-  aiManagerPlatformChargilyTitle: 'مفاتيح بوابة الدفع (Chargily)|Clés de la passerelle de paiement (Chargily)|Payment gateway keys (Chargily)',
-  aiManagerPlatformChargilyDesc: 'مفتاح API والمفتاح السري ووضع التشغيل — نُقلت من مركز الدفع والمحرك المالي. تُحفظ المفاتيح مشفرة ولا تعود للعرض أبداً.|Clé API, clé secrète et mode — déplacés du centre de paiement et du moteur financier. Les clés sont chiffrées et jamais renvoyées.|API key, secret key and mode — moved from the payment center and financial engine. Keys are stored encrypted and never displayed again.',
+  aiManagerPlatformChargilyTitle: IS_PLAY_EDITION ? '||' : 'مفاتيح بوابة الدفع (Chargily)|Clés de la passerelle de paiement (Chargily)|Payment gateway keys (Chargily)',
+  aiManagerPlatformChargilyDesc: IS_PLAY_EDITION ? '||' : 'مفتاح API والمفتاح السري ووضع التشغيل — نُقلت من مركز الدفع والمحرك المالي. تُحفظ المفاتيح مشفرة ولا تعود للعرض أبداً.|Clé API, clé secrète et mode — déplacés du centre de paiement et du moteur financier. Les clés sont chiffrées et jamais renvoyées.|API key, secret key and mode — moved from the payment center and financial engine. Keys are stored encrypted and never displayed again.',
   aiManagerPlatformApiKey: 'مفتاح API (عام)|Clé API (publique)|API key (public)',
   aiManagerPlatformSecretKey: 'المفتاح السري|Clé secrète|Secret key',
-  aiManagerPlatformChargilyKeyHint: 'المفتاح العام (test_pk_… في الاختبار / pk_… في الحقيقي).|La clé publique (test_pk_… en sandbox / pk_… en live).|The public key (test_pk_… in sandbox / pk_… in live).',
-  aiManagerPlatformChargilySecretHint: 'المفتاح السري (test_sk_… في الاختبار / sk_… في الحقيقي) — هو الصالح على الخادم.|La clé secrète (test_sk_… en sandbox / sk_… en live) — la seule valide côté serveur.|The secret key (test_sk_… in sandbox / sk_… in live) — the only one valid server-side.',
+  aiManagerPlatformChargilyKeyHint: IS_PLAY_EDITION ? '||' : 'المفتاح العام (test_pk_… في الاختبار / pk_… في الحقيقي).|La clé publique (test_pk_… en sandbox / pk_… en live).|The public key (test_pk_… in sandbox / pk_… in live).',
+  aiManagerPlatformChargilySecretHint: IS_PLAY_EDITION ? '||' : 'المفتاح السري (test_sk_… في الاختبار / sk_… في الحقيقي) — هو الصالح على الخادم.|La clé secrète (test_sk_… en sandbox / sk_… en live) — la seule valide côté serveur.|The secret key (test_sk_… in sandbox / sk_… in live) — the only one valid server-side.',
   aiManagerPlatformMode: 'وضع التشغيل|Mode|Mode',
   aiManagerPlatformSandbox: 'اختباري|Sandbox|Sandbox',
   aiManagerPlatformLive: 'حقيقي|Live|Live',
-  aiManagerPlatformTestCheckout: 'اختبار إنشاء دفعة|Tester la création de paiement|Test checkout',
-  aiManagerPlatformCheckoutOk: 'إنشاء الدفعة يعمل|Création de paiement OK|Checkout creation OK',
+  aiManagerPlatformTestCheckout: IS_PLAY_EDITION ? '||' : 'اختبار إنشاء دفعة|Tester la création de paiement|Test checkout',
+  aiManagerPlatformCheckoutOk: IS_PLAY_EDITION ? '||' : 'إنشاء الدفعة يعمل|Création de paiement OK|Checkout creation OK',
 } as const;
 
 /**

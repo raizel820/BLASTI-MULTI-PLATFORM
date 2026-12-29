@@ -13,6 +13,7 @@
  */
 
 import { getResolvedConfig, recordTestResult } from './provider-config'
+import { sendSmtpEmail } from './smtp-client'
 import {
   getAppLogoAttachment,
   APP_LOGO_CID,
@@ -42,18 +43,58 @@ function isDevMode(): boolean {
 }
 
 /**
- * Send an email via Resend. In dev mode with no configured provider the send
- * is simulated successfully (console log) so verification flows work offline.
+ * Send transactional email following Dual-Node v6 tiering (report §17.2):
+ *   1. Tier 1 (Primary — Algerian): SMTP relay (`SMTP_HOST`, e.g.
+ *      `relay.hostarts.dz:587` STARTTLS) when configured.
+ *   2. Tier 2 (Temporary / Test fallback): Resend REST API (`RESEND_API_KEY`
+ *      or ProviderConfig) when enabled — kept for test/transition mode only
+ *      under documented Law 18-07 Art. 44 controls; set `RESEND_DISABLED=1`
+ *      to prohibit fallback completely once local SMTP is stable.
  */
 export async function sendEmail(payload: EmailPayload): Promise<SendEmailResult> {
   const config = await getResolvedConfig('EMAIL')
+  const smtpHost = (process.env.SMTP_HOST || '').trim()
+  const smtpPort = Number.parseInt(process.env.SMTP_PORT || '587', 10) || 587
+  const smtpUser = process.env.SMTP_USER || ''
+  const smtpPass = process.env.SMTP_PASS || ''
+  const smtpFrom = config.senderId || process.env.SMTP_FROM || process.env.EMAIL_FROM || 'BLASTI <no-reply@blastidz.online>'
+  const resendDisabled = process.env.RESEND_DISABLED === '1'
 
-  if (!config.enabled || !config.apiKey || !config.senderId) {
+  // ── Tier 1: Algerian SMTP Relay (HOSTARTS / Postfix / Stalwart) ──
+  if (smtpHost) {
+    const smtpResult = await sendSmtpEmail(
+      {
+        host: smtpHost,
+        port: smtpPort,
+        user: smtpUser || undefined,
+        pass: smtpPass || undefined,
+        from: smtpFrom,
+        secure: smtpPort === 465 || process.env.SMTP_SECURE === '1',
+      },
+      {
+        to: payload.to,
+        subject: payload.subject,
+        text: payload.text,
+        html: payload.html,
+        replyTo: payload.replyTo || config.extra.replyTo || undefined,
+      },
+    )
+    if (smtpResult.success) return smtpResult
+    console.warn(`[email:smtp-failed] host=${smtpHost} err="${smtpResult.error}"`)
+    // If Resend fallback is disabled or unconfigured, return the SMTP error.
+    if (resendDisabled || !config.apiKey || !config.senderId) {
+      return smtpResult
+    }
+    console.warn('[email:transition-fallback] Falling back to Resend (test/transition mode — Art. 44 temporary channel)')
+  }
+
+  // ── Tier 2: Resend (temporary transition / test environment) ──
+  if (resendDisabled || !config.enabled || !config.apiKey || !config.senderId) {
     if (isDevMode()) {
       console.log(`[email:dev-simulate] to=${payload.to} subject="${payload.subject}"\n${payload.text ?? payload.html ?? ''}`)
       return { success: true, providerMessageId: 'dev-simulated' }
     }
-    return { success: false, error: 'EMAIL_NOT_CONFIGURED' }
+    return { success: false, error: resendDisabled ? 'EMAIL_SMTP_REQUIRED_RESEND_DISABLED' : 'EMAIL_NOT_CONFIGURED' }
   }
 
   try {
@@ -113,9 +154,24 @@ export interface EmailConnectionCheckResult {
  * Resend and surfaces the verified-domain count. 401 maps to "invalid API key".
  */
 export async function checkEmailConnection(): Promise<EmailConnectionCheckResult> {
+  const smtpHost = (process.env.SMTP_HOST || '').trim()
+  if (smtpHost) {
+    const port = Number.parseInt(process.env.SMTP_PORT || '587', 10) || 587
+    const hasAuth = Boolean(process.env.SMTP_USER && process.env.SMTP_PASS)
+    return {
+      ok: true,
+      details: {
+        provider: 'smtp',
+        host: smtpHost,
+        port,
+        authenticated: hasAuth,
+        resendFallbackAvailable: process.env.RESEND_DISABLED !== '1' && Boolean(process.env.RESEND_API_KEY),
+      },
+    }
+  }
   const config = await getResolvedConfig('EMAIL')
   if (!config.apiKey) {
-    return { ok: false, error: 'EMAIL_NOT_CONFIGURED — no API key stored' }
+    return { ok: false, error: 'EMAIL_NOT_CONFIGURED — set SMTP_HOST (primary Algerian relay) or RESEND_API_KEY (test/transition)' }
   }
   try {
     const res = await fetch(`${config.apiUrl}/domains`, {

@@ -77,9 +77,9 @@ on:
           - desktop-only
           - mobile-only
       trigger_vps_rebuild:
-        description: 'Also trigger the VPS web-app rebuild after upload? (push runs always trigger)'
+        description: 'Legacy single-node only: POST /api/system/deploy-trigger (disabled by default in dual-node mode)'
         type: boolean
-        default: true
+        default: false
   push:
     branches: [master]
     paths-ignore:
@@ -113,6 +113,8 @@ jobs:
         run: bun run build:export
         env:
           NEXT_TELEMETRY_DISABLED: '1'
+          BLASTI_EDITION: 'direct'
+          NEXT_PUBLIC_API_URL: 'https://blastidz.online'
 
       # electron-builder downloads the electron zip + winCodeSign + NSIS from
       # GitHub releases — a burst of 504 Gateway Time-outs there killed runs
@@ -131,6 +133,9 @@ jobs:
 
       - name: Package Windows installer (prebuild + electron-builder NSIS, 3× retry)
         shell: pwsh
+        env:
+          BLASTI_EDITION: 'direct'
+          BLASTI_CLOUD_URL: 'https://blastidz.online'
         run: |
           $attempts = 3
           for ($i = 1; $i -le $attempts; $i++) {
@@ -386,6 +391,7 @@ jobs:
           exit 1
         env:
           NEXT_TELEMETRY_DISABLED: '1'
+          BLASTI_MOBILE_BUILD: '1'
           BLASTI_ALLOW_UNSIGNED_RELEASE: '1'
           # 0.7.06 — belt & suspenders: the flavor must reach scripts/gradle.js
           # even if the npm script's `&&` chain ever drops it again (the mobile
@@ -416,7 +422,7 @@ jobs:
       #   • no client self-update engine (/api/app-versions/check — updates of
       #     Play-distributed apps are managed by Google Play itself)
       - name: Verify Play AAB compliance — no REQUEST_INSTALL_PACKAGES, no AD_ID, no payments, no self-update
-        run: node scripts/verify-play-bundle.mjs --aab installer/mobile-release/aab/*.aab
+        run: node scripts/verify-play-bundle.mjs --aab installer/mobile-release/aab/*.aab --web-bundle apps/web/out
 
       - name: Upload Play bundle artifact (unsigned)
         uses: actions/upload-artifact@v4
@@ -497,6 +503,7 @@ jobs:
           exit 1
         env:
           NEXT_TELEMETRY_DISABLED: '1'
+          BLASTI_MOBILE_BUILD: '1'
           BLASTI_ALLOW_UNSIGNED_RELEASE: '1'
           # 0.7.06 — see the AAB step above: the flavor must reach gradle.js.
           BLASTI_EDITION: 'direct'
@@ -572,6 +579,7 @@ jobs:
         id: upload
         env:
           BLASTI_API_URL: ${{ secrets.BLASTI_API_URL }}
+          BLASTI_SIGNING_API_URL: ${{ secrets.BLASTI_SIGNING_API_URL }}
           BLASTI_DEPLOY_TOKEN: ${{ secrets.BLASTI_DEPLOY_TOKEN }}
         run: |
           set -e
@@ -669,6 +677,7 @@ jobs:
           # inbox file — retry via Public Apps Settings → Signing
           # ("Process inbox") or by re-running this workflow.
           REL_VERSION="$(node -p "require('./apps/mobile/package.json').version.split('-')[0]")"
+          SIGNING_URL="${BLASTI_SIGNING_API_URL:-$BLASTI_API_URL}"
           rel_uploaded=false
           for f in installer/mobile-release/*/*; do
             [ -f "$f" ] || continue
@@ -682,7 +691,7 @@ jobs:
               --file "$f" \
               --version "$REL_VERSION" \
               --ci-artifact "$kind" \
-              --api-url "$BLASTI_API_URL" \
+              --api-url "$SIGNING_URL" \
               --token "$BLASTI_DEPLOY_TOKEN" \
               --commit "$GITHUB_SHA" \
               --run-number "$GITHUB_RUN_NUMBER"
@@ -703,7 +712,7 @@ jobs:
       - name: Wait for server-side signing to drain
         if: always() && steps.upload.outputs.uploaded == 'true'
         env:
-          BLASTI_API_URL: ${{ secrets.BLASTI_API_URL }}
+          BLASTI_API_URL: ${{ secrets.BLASTI_SIGNING_API_URL || secrets.BLASTI_API_URL }}
           BLASTI_DEPLOY_TOKEN: ${{ secrets.BLASTI_DEPLOY_TOKEN }}
         run: |
           api="${BLASTI_API_URL%/}"
@@ -810,8 +819,14 @@ jobs:
       # blasti-rebuild systemd unit) instead of waiting for the next
       # blasti-watcher.timer tick. Best-effort: a skipped/failed trigger is a
       # warning, never a job failure — the periodic watcher stays the fallback.
-      - name: Trigger the VPS rebuild (server-update)
-        if: always() && steps.upload.outputs.uploaded == 'true' && (github.event_name == 'push' || inputs.trigger_vps_rebuild == true)
+      # Dual-node safety (0.8.00): NEVER run the legacy single-node
+      # `next build` deploy-trigger against the 2 GB Algeria National Node.
+      # Use the "Deploy Dual-Node (Oracle + Algeria National)" workflow
+      # (deploy-dual-node.yml) to rebuild static web on Oracle and ship via
+      # SHA-256 to the National Node. Legacy single-node trigger runs ONLY
+      # when manually opted in via workflow_dispatch trigger_vps_rebuild=true.
+      - name: Trigger legacy single-node rebuild (opt-in only)
+        if: always() && steps.upload.outputs.uploaded == 'true' && github.event_name == 'workflow_dispatch' && inputs.trigger_vps_rebuild == true
         env:
           BLASTI_API_URL: ${{ secrets.BLASTI_API_URL }}
           BLASTI_DEPLOY_TOKEN: ${{ secrets.BLASTI_DEPLOY_TOKEN }}

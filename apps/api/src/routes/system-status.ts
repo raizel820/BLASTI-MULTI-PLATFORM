@@ -2,6 +2,14 @@ import { timingSafeEqual } from 'node:crypto'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { requireAdmin, authErrorResponse } from '../lib/auth'
+import { auditLog } from '../lib/audit'
+import {
+  collectNodeSnapshot,
+  listInstalledPackages,
+  updateSystemPackage,
+  uninstallSystemPackage,
+  isValidPackageName,
+} from '../lib/node-packages'
 import { getConfigJSON, setConfig } from '../lib/config-manager'
 import { execFile, spawn } from 'child_process'
 import { promisify } from 'util'
@@ -1248,6 +1256,168 @@ app.get('/deploy-status', async (c) => {
         now: new Date(now).toISOString(),
       },
     })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
+  }
+})
+
+// ─── Dual-Node Telemetry & Package Management (National + Oracle) ──────────
+
+function oracleMirrorBaseUrl(): string {
+  return (process.env.ORACLE_API_URL || 'https://downloads.blastidz.online').replace(/\/+$/, '')
+}
+
+async function fetchOracleNode<T>(subPath: string, init?: RequestInit): Promise<{ ok: boolean; status: number; data?: T; error?: string }> {
+  const token = (process.env.DUAL_NODE_PUSH_TOKEN || '').trim()
+  if (!token) {
+    return { ok: false, status: 503, error: 'DUAL_NODE_PUSH_TOKEN is not configured on the national node' }
+  }
+  const url = `${oracleMirrorBaseUrl()}${subPath}`
+  try {
+    const res = await fetch(url, {
+      ...init,
+      headers: {
+        'Content-Type': 'application/json',
+        'x-dual-node-token': token,
+        ...(init?.headers ?? {}),
+      },
+      signal: AbortSignal.timeout(init?.method === 'POST' ? 240_000 : 20_000),
+    })
+    const json = (await res.json().catch(() => ({}))) as T & { error?: string }
+    if (!res.ok) {
+      return { ok: false, status: res.status, error: json.error || `Oracle responded HTTP ${res.status}`, data: json }
+    }
+    return { ok: true, status: res.status, data: json }
+  } catch (err) {
+    return { ok: false, status: 502, error: err instanceof Error ? err.message : 'Failed to reach Oracle node' }
+  }
+}
+
+app.get('/dual-nodes', async (c) => {
+  try {
+    await requireAdmin(c)
+    const [national, oracleRes] = await Promise.all([
+      collectNodeSnapshot('national'),
+      fetchOracleNode<{ success: boolean; node?: Record<string, unknown> }>('/api/dual-node/node-info'),
+    ])
+    const oracle =
+      oracleRes.ok && oracleRes.data?.node
+        ? oracleRes.data.node
+        : {
+            role: 'oracle',
+            online: false,
+            error: oracleRes.error || 'Oracle node unreachable',
+            checkedAt: new Date().toISOString(),
+          }
+    return c.json({ success: true, nodes: { national, oracle } })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
+  }
+})
+
+app.get('/node-packages', async (c) => {
+  try {
+    await requireAdmin(c)
+    const node = (c.req.query('node') || 'national').toLowerCase()
+    if (node !== 'national' && node !== 'oracle') {
+      return c.json({ success: false, error: 'node must be "national" or "oracle"' }, 400)
+    }
+    if (node === 'national') {
+      const packages = await listInstalledPackages()
+      return c.json({ success: true, node: 'national', packages })
+    }
+    const oracleRes = await fetchOracleNode<{ success: boolean; packages?: unknown[] }>('/api/dual-node/packages')
+    if (!oracleRes.ok || !oracleRes.data?.packages) {
+      return c.json({ success: false, error: oracleRes.error || 'Failed to fetch Oracle packages' }, oracleRes.status as any)
+    }
+    return c.json({ success: true, node: 'oracle', packages: oracleRes.data.packages })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
+  }
+})
+
+const packageActionSchema = z.object({
+  node: z.enum(['national', 'oracle']),
+  packageName: z.string().min(1).max(128),
+})
+
+app.post('/node-packages/update', async (c) => {
+  try {
+    const admin = await requireAdmin(c)
+    const parsed = packageActionSchema.safeParse(await c.req.json().catch(() => ({})))
+    if (!parsed.success || !isValidPackageName(parsed.data.packageName.trim())) {
+      return c.json({ success: false, error: 'Invalid node or packageName' }, 400)
+    }
+    const { node, packageName } = parsed.data
+    const pkg = packageName.trim()
+    const result =
+      node === 'national'
+        ? await updateSystemPackage(pkg)
+        : await (async () => {
+            const r = await fetchOracleNode<{ success: boolean; output?: string; error?: string }>('/api/dual-node/packages/update', {
+              method: 'POST',
+              body: JSON.stringify({ packageName: pkg }),
+            })
+            return {
+              success: r.ok && Boolean(r.data?.success),
+              packageName: pkg,
+              action: 'update' as const,
+              output: r.data?.output,
+              error: r.ok ? r.data?.error : r.error,
+              statusCode: r.status,
+            }
+          })()
+    await auditLog.userAction({
+      userId: admin.id,
+      action: 'NODE_PACKAGE_UPDATE',
+      entityType: 'SERVER_NODE',
+      entityId: `${node}:${pkg}`,
+      details: { node, packageName: pkg, success: result.success, error: result.error ?? null },
+    })
+    return c.json(result, (result.success ? 200 : (result.statusCode || 500)) as any)
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
+  }
+})
+
+app.post('/node-packages/uninstall', async (c) => {
+  try {
+    const admin = await requireAdmin(c)
+    const parsed = packageActionSchema.safeParse(await c.req.json().catch(() => ({})))
+    if (!parsed.success || !isValidPackageName(parsed.data.packageName.trim())) {
+      return c.json({ success: false, error: 'Invalid node or packageName' }, 400)
+    }
+    const { node, packageName } = parsed.data
+    const pkg = packageName.trim()
+    const result =
+      node === 'national'
+        ? await uninstallSystemPackage(pkg)
+        : await (async () => {
+            const r = await fetchOracleNode<{ success: boolean; output?: string; error?: string }>('/api/dual-node/packages/uninstall', {
+              method: 'POST',
+              body: JSON.stringify({ packageName: pkg }),
+            })
+            return {
+              success: r.ok && Boolean(r.data?.success),
+              packageName: pkg,
+              action: 'uninstall' as const,
+              output: r.data?.output,
+              error: r.ok ? r.data?.error : r.error,
+              statusCode: r.status,
+            }
+          })()
+    await auditLog.userAction({
+      userId: admin.id,
+      action: 'NODE_PACKAGE_UNINSTALL',
+      entityType: 'SERVER_NODE',
+      entityId: `${node}:${pkg}`,
+      details: { node, packageName: pkg, success: result.success, error: result.error ?? null },
+    })
+    return c.json(result, (result.success ? 200 : (result.statusCode || 500)) as any)
   } catch (error: unknown) {
     const err = authErrorResponse(error)
     return c.json({ success: err.success, error: err.error }, err.status as any)

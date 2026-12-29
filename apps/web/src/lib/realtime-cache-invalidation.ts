@@ -12,6 +12,8 @@
  * cache this is what makes live updates land without any page refresh.
  */
 
+import { IN_APP_PAYMENTS_ENABLED } from '@/lib/app-edition';
+
 /** Event name → cache path prefixes to mark stale + revalidate. */
 const EVENT_PREFIXES: Record<string, string[]> = {
   // Queue lifecycle (agency + customer surfaces)
@@ -38,12 +40,14 @@ const EVENT_PREFIXES: Record<string, string[]> = {
   'notification:new': ['/api/user/notifications', '/api/notifications', '/api/admin/notifications'],
   'notification:turn-approaching': ['/api/user/notifications', '/api/notifications'],
   'notification:your-turn': ['/api/user/notifications', '/api/notifications'],
-  // Payments (0.6.95 — instant subscription activation): the settle event
-  // must invalidate the agency/subscription/stats/user cache families so
-  // gated features unlock the moment the payment is confirmed, instead of
-  // serving cached pre-payment responses until the next poll.
-  'payment:completed': ['/api/agency', '/api/agency/subscription', '/api/stats', '/api/user', '/api/payment'],
-  'payment:failed': ['/api/payment'],
+  // Payments (0.6.95 — instant subscription activation): excluded from the
+  // Google Play edition (0.8.00) so no payment markers ship in the AAB.
+  ...(IN_APP_PAYMENTS_ENABLED
+    ? {
+        'payment:completed': ['/api/agency', '/api/agency/subscription', '/api/stats', '/api/user', '/api/payment'],
+        'payment:failed': ['/api/payment'],
+      }
+    : {}),
 };
 
 /** A full local/remote sync landed — everything may have changed. */
@@ -83,7 +87,7 @@ export function handleRealtimeCacheEvent(event: string): void {
       || event.startsWith('notification:')
       || event.startsWith('agency:')
       || event.startsWith('staff:')
-      || event.startsWith('payment:');
+      || (IN_APP_PAYMENTS_ENABLED && event.startsWith('payment:'));
     apiClient.invalidatePrefixes(prefixes, { hard });
   })();
 }

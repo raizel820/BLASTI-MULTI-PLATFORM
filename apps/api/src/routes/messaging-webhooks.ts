@@ -81,14 +81,14 @@ function normalizeProviderStatus(status: string | undefined): string {
   return ''
 }
 
-// ─── POST /esms — eSMS Africa delivery reports ──────────────────────────────
+// ─── POST /esms & /smspro — SMS delivery reports (SMS PRO+ / legacy eSMS) ──
 
-app.post('/esms', async (c) => {
+async function handleSmsDlr(c: Parameters<Parameters<typeof app.post>[1]>[0]) {
   const rawBody = await c.req.text()
 
   // Signature enforcement — only when the admin stored a signing secret.
   const cfg = await getProviderConfig('SMS')
-  const signingSecret = cfg?.extra?.webhookSigningSecret
+  const signingSecret = cfg?.extra?.webhookSigningSecret || process.env.SMS_WEBHOOK_SECRET
   if (signingSecret) {
     const signature =
       c.req.header('X-Webhook-Signature') || c.req.header('x-webhook-signature') || ''
@@ -138,7 +138,10 @@ app.post('/esms', async (c) => {
   })
 
   return c.json({ success: true, status: next })
-})
+}
+
+app.post('/esms', handleSmsDlr)
+app.post('/smspro', handleSmsDlr)
 
 // ─── GET /whatsapp — Meta subscription handshake ────────────────────────────
 

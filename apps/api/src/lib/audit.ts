@@ -10,6 +10,7 @@
  */
 
 import { db } from '@blasti/db'
+import { isPdpModeEnabled } from './pdp-mode'
 
 export type AuditAction =
   | 'AGENCY_CREATE' | 'AGENCY_UPDATE' | 'AGENCY_DELETE'
@@ -53,6 +54,9 @@ export const auditLog = {
    */
   async userAction(entry: AuditLogEntry): Promise<void> {
     try {
+      // Respect Zero-PII/PDP mode (never persist IP when PDP mode is ON);
+      // in standard mode persist IP to satisfy Law 09-04 Art. 11 traceability.
+      const pdpOn = await isPdpModeEnabled().catch(() => false)
       await db.auditLog.create({
         data: {
           userId: entry.userId,
@@ -60,6 +64,7 @@ export const auditLog = {
           entityType: entry.entityType,
           entityId: entry.entityId,
           details: entry.details ? JSON.stringify(entry.details) : null,
+          ipAddress: pdpOn ? null : (entry.ipAddress ?? null),
         },
       })
     } catch (error) {

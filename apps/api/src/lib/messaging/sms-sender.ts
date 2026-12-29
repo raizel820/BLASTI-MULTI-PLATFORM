@@ -69,9 +69,12 @@ function mapEsmsError(httpStatus: number, raw: string): string {
 }
 
 /**
- * Send an SMS via eSMS Africa (POST {apiUrl}/messages/send).
- * In dev mode with no configured provider the send is simulated successfully
- * (console log) so verification flows and the cron reminders work offline.
+ * Send an SMS via the configured provider:
+ *   1. Primary (Algerian — Law 18-07): SMS PRO+ (SARL NetBeOpen) when
+ *      `provider === 'sms_pro_plus'` / `SMS_PROVIDER=SMS_PRO_PLUS` / `SMS_PRO_API_KEY` set.
+ *      API: POST `{apiUrl}/messages` (default `https://sms.netbeopen.dz/api/v1`)
+ *   2. Legacy fallback: eSMS Africa (`POST {apiUrl}/messages/send`).
+ * In dev mode with no configured provider the send is simulated successfully.
  */
 export async function sendSmsViaProvider(phoneNumber: string, message: string): Promise<SendSmsProviderResult> {
   const config = await getResolvedConfig('SMS')
@@ -94,36 +97,58 @@ export async function sendSmsViaProvider(phoneNumber: string, message: string): 
     return { success: false, error: 'SMS_NOT_CONFIGURED' }
   }
 
-  // The documented API requires E.164 numbers (e.g. +213555123456)
+  // The documented APIs require E.164 numbers (e.g. +213555123456)
   const normalized = normalizeDzPhone(phoneNumber) || phoneNumber
+  const isSmsProPlus = config.provider === 'sms_pro_plus'
 
   try {
-    const res = await fetch(`${config.apiUrl}/messages/send`, {
+    const baseUrl = config.apiUrl.replace(/\/+$/, '')
+    const endpoint = isSmsProPlus ? `${baseUrl}/messages` : `${baseUrl}/messages/send`
+    const body = isSmsProPlus
+      ? {
+          to: normalized,
+          message,
+          ...(config.senderId ? { sender_id: config.senderId } : {}),
+        }
+      : {
+          to: normalized,
+          text: message,
+          ...(config.senderId ? { sender_id: config.senderId } : {}),
+        }
+
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${config.apiKey}`,
       },
-      body: JSON.stringify({
-        to: normalized,
-        text: message,
-        // Optional approved alphanumeric sender; empty → route default sender
-        ...(config.senderId ? { sender_id: config.senderId } : {}),
-      }),
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(15000),
     })
 
     const raw = await res.text()
     if (!res.ok) {
-      return { success: false, error: mapEsmsError(res.status, raw), responseRaw: raw.slice(0, 400) }
+      return {
+        success: false,
+        error: isSmsProPlus ? `SMS PRO+: HTTP ${res.status} — ${raw.slice(0, 200)}` : mapEsmsError(res.status, raw),
+        responseRaw: raw.slice(0, 400),
+      }
     }
     try {
-      const json = JSON.parse(raw) as { id?: string; message_id?: string; status?: string }
-      // Documented statuses: submitted | scheduled | failed
-      if (json.status && /fail|error|reject/i.test(json.status)) {
-        return { success: false, error: mapEsmsError(res.status, raw), responseRaw: raw.slice(0, 400) }
+      const json = JSON.parse(raw) as { id?: string; message_id?: string; status?: string; data?: { id?: string; status?: string } }
+      const status = json.status ?? json.data?.status
+      if (status && /fail|error|reject/i.test(status)) {
+        return {
+          success: false,
+          error: isSmsProPlus ? `SMS PRO+: status=${status}` : mapEsmsError(res.status, raw),
+          responseRaw: raw.slice(0, 400),
+        }
       }
-      return { success: true, providerMessageId: json.id ?? json.message_id, responseRaw: raw.slice(0, 200) }
+      return {
+        success: true,
+        providerMessageId: json.id ?? json.message_id ?? json.data?.id,
+        responseRaw: raw.slice(0, 200),
+      }
     } catch {
       return { success: true, responseRaw: raw.slice(0, 200) }
     }

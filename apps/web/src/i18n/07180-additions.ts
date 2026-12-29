@@ -18,10 +18,15 @@ import type { TranslationKeys } from './ar';
  * Standalone-additions pattern: `ar|fr|en` pipe format, merged into EVERY
  * dictionary at load time (see i18n/index.ts).
  */
+const IS_PLAY_EDITION = process.env.NEXT_PUBLIC_BLASTI_EDITION === 'play';
+
 const I18N_ADDITIONS_07180 = {
   // ─── Direct editions only: the Play-version clarification ──
-  playStorePaymentNote:
-    'ملاحظة: الدفع غير مدعوم في نسخة متجر Google Play من التطبيق — للاشتراك أو التجديد استخدم تطبيق الويب أو تطبيق سطح المكتب أو التطبيق المنشور على الموقع.|Remarque : le paiement n\u2019est pas pris en charge dans la version Google Play de l\u2019application — pour vous abonner ou renouveler, utilisez l\u2019application web, l\u2019application de bureau ou l\u2019APK publié sur le site.|Note: payment is not supported on the Google Play version of the app — to subscribe or renew, use the web app, the desktop app, or the APK published on the website.',
+  // 0.8.00 — constant-folded to empty string in play builds so NO steering
+  // wording ever exists inside the Google Play AAB JS bundle.
+  playStorePaymentNote: IS_PLAY_EDITION
+    ? '||'
+    : 'ملاحظة: الدفع غير مدعوم في نسخة متجر Google Play من التطبيق — للاشتراك أو التجديد استخدم تطبيق الويب أو تطبيق سطح المكتب أو التطبيق المنشور على الموقع.|Remarque : le paiement n\u2019est pas pris en charge dans la version Google Play de l\u2019application — pour vous abonner ou renouveler, utilisez l\u2019application web, l\u2019application de bureau ou l\u2019APK publié sur le site.|Note: payment is not supported on the Google Play version of the app — to subscribe or renew, use the web app, the desktop app, or the APK published on the website.',
 
   // ─── Play edition: neutral subscription-status copy (no renewal steering) ──
   subscriptionExpiredNeutral:

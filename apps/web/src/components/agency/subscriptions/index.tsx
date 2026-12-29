@@ -216,7 +216,10 @@ export function AgencySubscription() {
   }, []);
 
   // Live settlement refresh — immediate + 4s double pass (unchanged contract).
+  // 0.8.00 — guarded by IN_APP_PAYMENTS_ENABLED so the play AAB never emits
+  // payment event listeners or payment/order refetch paths.
   useEffect(() => {
+    if (process.env.NEXT_PUBLIC_BLASTI_EDITION === 'play' || !IN_APP_PAYMENTS_ENABLED) return;
     const refresh = () => {
       void fetchSubscription(true);
       void fetchPaymentHistory(true);
@@ -284,8 +287,10 @@ export function AgencySubscription() {
 
   const refreshAll = useCallback(() => {
     void fetchSubscription(true);
-    void fetchPaymentHistory(true);
-    void fetchHardwareOrders();
+    if (process.env.NEXT_PUBLIC_BLASTI_EDITION !== 'play' && IN_APP_PAYMENTS_ENABLED) {
+      void fetchPaymentHistory(true);
+      void fetchHardwareOrders();
+    }
   }, [fetchSubscription, fetchPaymentHistory, fetchHardwareOrders]);
 
   // ─── Render ───────────────────────────────────────────────────────────────
