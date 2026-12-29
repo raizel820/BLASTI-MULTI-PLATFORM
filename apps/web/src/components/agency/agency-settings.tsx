@@ -96,6 +96,7 @@ import { FullResyncButton } from '@/components/shared/full-resync-button';
 // settings the first-session welcome dialog configures had no settings-page
 // surface for agency accounts until now.
 import { OwnerAccountPreferences } from '@/components/agency/owner-account-preferences';
+import { ServiceFormDialog } from '@/components/agency/settings/ServiceFormDialog';
 
 interface AgencyService {
   id: string;
@@ -663,7 +664,7 @@ export function AgencySettings() {
           username: newStaffUsername.trim(),
           fullName: newStaffFullName.trim(),
           password: newStaffPassword,
-          staffRole: newStaffRole,
+          role: newStaffRole,
           branchId: newStaffBranchId,
         }),
       });
@@ -2091,132 +2092,30 @@ export function AgencySettings() {
         );
       })}
 
-      {/* Add/Edit Service Dialog */}
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>
-              {editingService ? t('edit') : t('addService')}
-            </DialogTitle>
-            <DialogDescription className="sr-only">
-              {editingService ? t('edit') : t('addService')}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 py-2">
-            <div className="space-y-2">
-              <Label>{t('serviceName')} {t('inEnglish')}</Label>
-              <Input
-                value={svcName}
-                onChange={(e) => setSvcName(e.target.value)}
-                placeholder={t('serviceNamePlaceholder')}
-                className="h-11"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label>{t('serviceName')} {lang === 'ar' ? '(العربية)' : lang === 'fr' ? '(Arabe)' : '(Arabic)'}</Label>
-              <Input
-                value={svcNameAr}
-                onChange={(e) => setSvcNameAr(e.target.value)}
-                placeholder={lang === 'ar' ? 'استشارة عامة' : lang === 'fr' ? 'Consultation générale' : 'General consultation'}
-                className="h-11"
-                dir="rtl"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label>{t('serviceName')} (Français)</Label>
-              <Input
-                value={svcNameFr}
-                onChange={(e) => setSvcNameFr(e.target.value)}
-                placeholder="Consultation générale"
-                className="h-11"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label>
-                {t('servicePrefix')}
-              </Label>
-              <Input
-                value={svcPrefix}
-                onChange={(e) => setSvcPrefix(e.target.value.toUpperCase())}
-                placeholder="A"
-                className="h-11 w-24"
-                maxLength={3}
-              />
-            </div>
-            {/* Task C — service price (DZD). Marked required when the admin
-                policy for this agency type is MANDATORY + enforce. */}
-            <div className="space-y-2">
-              <Label>
-                {t('servicePrice' as TranslationKeys)}
-                {priceRequired && <span className="text-red-500 ms-1">*</span>}
-              </Label>
-              <div className="relative">
-                <Input
-                  value={svcPrice}
-                  onChange={(e) => setSvcPrice(e.target.value.replace(/[^0-9.]/g, ''))}
-                  placeholder={priceRequired ? t('priceMandatory' as TranslationKeys) : t('priceOptional' as TranslationKeys)}
-                  className="h-11 pe-14"
-                  inputMode="decimal"
-                />
-                <span className="absolute end-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground font-medium">
-                  DZD
-                </span>
-              </div>
-              {priceRequired && (
-                <p className="text-xs text-amber-600 dark:text-amber-400">
-                  {t('servicePriceRequiredHint' as TranslationKeys)}
-                </p>
-              )}
-            </div>
-            {/* P2-10 — owner-set service duration: the authoritative ETA
-                estimate for this service (overrides measured history). */}
-            <div className="space-y-2">
-              <Label>{t('serviceDuration' as TranslationKeys)}</Label>
-              <div className="relative">
-                <Input
-                  value={svcDuration}
-                  onChange={(e) => setSvcDuration(e.target.value.replace(/[^0-9]/g, ''))}
-                  placeholder={t('serviceDurationPlaceholder' as TranslationKeys)}
-                  className="h-11 pe-14"
-                  inputMode="numeric"
-                />
-                <span className="absolute end-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground font-medium">
-                  {t('minutes' as TranslationKeys)}
-                </span>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                {t('serviceDurationHint' as TranslationKeys)}
-              </p>
-            </div>
-            {/* P2-10 — queue priority: higher-priority services are called
-                first; 0 = normal FIFO order. */}
-            <div className="space-y-2">
-              <Label>{t('servicePriority' as TranslationKeys)}</Label>
-              <Input
-                value={svcPriority}
-                onChange={(e) => setSvcPriority(e.target.value.replace(/[^0-9]/g, ''))}
-                placeholder="0"
-                className="h-11 w-24"
-                inputMode="numeric"
-              />
-              <p className="text-xs text-muted-foreground">
-                {t('servicePriorityHint' as TranslationKeys)}
-              </p>
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setDialogOpen(false)}>
-              {t('cancel')}
-            </Button>
-            <Button
-              className="bg-emerald-600 hover:bg-emerald-700 text-white"
-              onClick={handleSaveService}
-            >
-              {t('save')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* Add/Edit Service Dialog (extracted component) */}
+      <ServiceFormDialog
+        open={dialogOpen}
+        onOpenChange={setDialogOpen}
+        editing={!!editingService}
+        lang={lang}
+        t={t}
+        svcName={svcName}
+        setSvcName={setSvcName}
+        svcNameAr={svcNameAr}
+        setSvcNameAr={setSvcNameAr}
+        svcNameFr={svcNameFr}
+        setSvcNameFr={setSvcNameFr}
+        svcPrefix={svcPrefix}
+        setSvcPrefix={setSvcPrefix}
+        svcPrice={svcPrice}
+        setSvcPrice={setSvcPrice}
+        priceRequired={priceRequired}
+        svcDuration={svcDuration}
+        setSvcDuration={setSvcDuration}
+        svcPriority={svcPriority}
+        setSvcPriority={setSvcPriority}
+        onSave={handleSaveService}
+      />
 
       {/* Floating Save Button */}
       <AnimatePresence>

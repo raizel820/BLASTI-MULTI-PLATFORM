@@ -20,7 +20,7 @@ import { useAppStore } from '@/store/use-app-store';
 import { useLanguage } from '@/hooks/use-language';
 import { Skeleton } from '@/components/ui/skeleton';
 import { UserAvatar } from '@/components/shared/user-avatar';
-import { CalendarDays, Pencil, UserRound } from 'lucide-react';
+import { CalendarDays, Pencil, Settings, UserRound } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { useTheme } from 'next-themes';
 import { IN_APP_PAYMENTS_ENABLED } from '@/lib/app-edition';
@@ -43,7 +43,7 @@ import { ProfileInvoices } from './profile/profile-invoices';
 import { ProfileDangerZone } from './profile/profile-danger-zone';
 
 export function CustomerProfile() {
-  const { user, logout } = useAppStore();
+  const { user, logout, setView } = useAppStore();
   const { t, lang } = useLanguage();
   const { theme, setTheme } = useTheme();
 
@@ -116,13 +116,23 @@ export function CustomerProfile() {
                 </span>
               )}
             </div>
-            <button
-              onClick={scrollToPersonalInfo}
-              aria-label={t('edit')}
-              className="h-9 w-9 rounded-xl border border-border flex items-center justify-center text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 hover:border-emerald-200 dark:hover:border-emerald-800 transition-colors shrink-0"
-            >
-              <Pencil className="h-4 w-4" />
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                onClick={() => setView('customer-settings')}
+                aria-label={t('settings')}
+                className="h-9 px-3 rounded-xl border border-border flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 hover:border-emerald-200 dark:hover:border-emerald-800 transition-colors shrink-0"
+              >
+                <Settings className="h-4 w-4" />
+                <span className="hidden sm:inline">{t('settings')}</span>
+              </button>
+              <button
+                onClick={scrollToPersonalInfo}
+                aria-label={t('edit')}
+                className="h-9 w-9 rounded-xl border border-border flex items-center justify-center text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 hover:border-emerald-200 dark:hover:border-emerald-800 transition-colors shrink-0"
+              >
+                <Pencil className="h-4 w-4" />
+              </button>
+            </div>
           </div>
         </motion.section>
 
@@ -143,13 +153,13 @@ export function CustomerProfile() {
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
               <div className="rounded-2xl border border-border bg-white dark:bg-gray-900/80 shadow-sm p-3 min-w-0">
                 <p className="text-[10px] text-muted-foreground">{t('totalQueuesJoined')}</p>
-                <p className="text-lg font-bold text-emerald-700 dark:text-emerald-400" dir="ltr">
+                <p className="text-lg font-bold tabular-nums text-emerald-700 dark:text-emerald-400" dir="ltr">
                   {profile.queueStats.totalQueues}
                 </p>
               </div>
               <div className="rounded-2xl border border-border bg-white dark:bg-gray-900/80 shadow-sm p-3 min-w-0">
                 <p className="text-[10px] text-muted-foreground">{t('avgWaitTimeExperienced')}</p>
-                <p className="text-lg font-bold text-teal-700 dark:text-teal-400" dir="ltr">
+                <p className="text-lg font-bold tabular-nums text-teal-700 dark:text-teal-400" dir="ltr">
                   ~{profile.queueStats.avgWaitTime ?? 0}{t('min')}
                 </p>
               </div>
@@ -167,7 +177,7 @@ export function CustomerProfile() {
               </div>
               <div className="rounded-2xl border border-border bg-white dark:bg-gray-900/80 shadow-sm p-3 min-w-0">
                 <p className="text-[10px] text-muted-foreground">{t('thisMonth')}</p>
-                <p className="text-lg font-bold text-amber-600 dark:text-amber-400" dir="ltr">
+                <p className="text-lg font-bold tabular-nums text-amber-600 dark:text-amber-400" dir="ltr">
                   {profile.queueStats.thisMonth}
                 </p>
               </div>

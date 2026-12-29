@@ -9,9 +9,12 @@ import { useRealtime } from '@/hooks/use-realtime';
 import { SlideToConfirm } from '@/components/shared/slide-to-confirm';
 import {
   PhoneCall, Users, Clock, CheckCircle2, Pause, Play,
-  UserX, Volume2, VolumeX, Wifi, WifiOff,
-  RefreshCw, Loader2, Lock, LogIn, ImagePlus
+  UserX, UserPlus, Volume2, VolumeX, Wifi, WifiOff,
+  RefreshCw, Loader2, Lock, LogIn, ImagePlus, ChevronDown, ChevronUp, XCircle
 } from 'lucide-react';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
 import { apiFetch } from '@/lib/api-fetch';
 import { isApiUnreachable, isBothUnreachable } from '@/lib/api-client';
@@ -93,6 +96,19 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
   const [pollErrorShown, setPollErrorShown] = useState(false);
   // 0.6.157 — AI Poster Service studio dialog.
   const [posterStudioOpen, setPosterStudioOpen] = useState(false);
+  // 0.8.00 UX (Phase 4): waiting list preview + mobile quick walk-in modal
+  interface MobileWaitingItem {
+    id: string;
+    displayNumber: string;
+    customerName: string;
+    serviceName: string;
+  }
+  const [waitingList, setWaitingList] = useState<MobileWaitingItem[]>([]);
+  const [waitingExpanded, setWaitingExpanded] = useState(false);
+  const [walkInOpen, setWalkInOpen] = useState(false);
+  const [walkInName, setWalkInName] = useState('');
+  const [walkInPhone, setWalkInPhone] = useState('');
+  const [walkInLoading, setWalkInLoading] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const keepAwakeSupportedRef = useRef(false);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
@@ -335,9 +351,10 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
       // 0.6.126 — cacheTtl 0: the serving dashboard must NEVER read the 30s
       // GET cache. Realtime handlers + the 30s poll both land here; a cached
       // hit meant called/next tickets only surfaced on the TTL cadence.
-      const [statsRes, queueRes] = await Promise.all([
+      const [statsRes, queueRes, waitRes] = await Promise.all([
         fetchWithRetry(`/api/agency/stats?agencyId=${encodeURIComponent(agencyId)}`, { cacheTtl: 0 }),
         fetchWithRetry(`/api/agency/queue?agencyId=${encodeURIComponent(agencyId)}&status=CALLED`, { cacheTtl: 0 }),
+        fetchWithRetry(`/api/agency/queue?agencyId=${encodeURIComponent(agencyId)}&status=WAITING`, { cacheTtl: 0 }),
       ]);
 
       if (statsRes.ok) {
@@ -371,6 +388,19 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
           // No one currently called — check if stats has a current number
           setCurrentlyServing(null);
         }
+      }
+
+      if (waitRes.ok) {
+        const wData = await waitRes.json();
+        const wEntries = Array.isArray(wData.entries) ? wData.entries : [];
+        setWaitingList(
+          wEntries.slice(0, 12).map((item: any) => ({
+            id: String(item.id),
+            displayNumber: String(item.queueNumber || item.displayNumber || '—'),
+            customerName: String(item.customerName || item.walkInCustomerName || ''),
+            serviceName: lang === 'ar' ? (item.serviceNameAr || item.serviceName || '') : (lang === 'fr' ? (item.serviceNameFr || item.serviceName || '') : (item.serviceName || '')),
+          }))
+        );
       }
 
       setLastUpdated(new Date());
@@ -722,22 +752,22 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
     // chrome strips so the whole dashboard fits the visible area at scroll 0;
     // the shell's bottom padding then exactly fills the bar's band. Content
     // taller than the minimum still grows and scrolls normally.
-    <div className="min-h-[calc(100dvh_-_3.5rem_-_3.5rem_-_env(safe-area-inset-bottom,0px))] bg-gradient-to-b from-gray-950 via-gray-900 to-gray-950 flex flex-col">
+    <div className="min-h-[calc(100dvh_-_3.5rem_-_3.5rem_-_env(safe-area-inset-bottom,0px))] bg-gradient-to-b from-background via-emerald-50/30 to-background dark:from-gray-950 dark:via-gray-900 dark:to-gray-950 flex flex-col">
       {/* ─── Top Bar ─────────────────────────────────────────────────── */}
       <div className="flex items-center justify-between px-4 pt-4 pb-2">
         {/* Connection Status */}
         <div className="flex items-center gap-2">
           {realtime.isConnected ? (
             <div className="flex items-center gap-1.5">
-              <Wifi className="h-4 w-4 text-emerald-400" />
-              <span className="text-[10px] text-emerald-400/70 font-medium">
+              <Wifi className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              <span className="text-[10px] text-emerald-700/80 dark:text-emerald-400/70 font-medium">
                 {t('connected') || 'Live'}
               </span>
             </div>
           ) : (
             <div className="flex items-center gap-1.5">
-              <WifiOff className="h-4 w-4 text-amber-400" />
-              <span className="text-[10px] text-amber-400/70 font-medium">
+              <WifiOff className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+              <span className="text-[10px] text-amber-700/80 dark:text-amber-400/70 font-medium">
                 {t('disconnected') || 'Offline'}
               </span>
             </div>
@@ -746,7 +776,7 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
 
         {/* Agency Name */}
         <div className="flex-1 text-center">
-          <h2 className="text-xs font-bold text-emerald-400/80 truncate max-w-[180px] mx-auto">
+          <h2 className="text-xs font-bold text-emerald-700 dark:text-emerald-400/80 truncate max-w-[180px] mx-auto">
             {user?.agencyName || user?.agencyNameAr || user?.agencyNameFr || ''}
           </h2>
         </div>
@@ -755,11 +785,11 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
         <div className="flex items-center gap-2">
           <button
             onClick={() => setSoundEnabled(!soundEnabled)}
-            className="p-2 rounded-xl bg-white/5 active:scale-90 transition-transform"
+            className="p-2 rounded-xl bg-muted/70 dark:bg-white/5 active:scale-90 transition-transform"
             aria-label={soundEnabled ? 'Mute' : 'Unmute'}
           >
             {soundEnabled ? (
-              <Volume2 className="h-4 w-4 text-emerald-400" />
+              <Volume2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
             ) : (
               <VolumeX className="h-4 w-4 text-gray-500 dark:text-gray-400" />
             )}
@@ -767,10 +797,10 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
           <button
             onClick={() => fetchData(true)}
             disabled={refreshing}
-            className="p-2 rounded-xl bg-white/5 active:scale-90 transition-transform"
+            className="p-2 rounded-xl bg-muted/70 dark:bg-white/5 active:scale-90 transition-transform"
             aria-label={t('refresh')}
           >
-            <RefreshCw className={`h-4 w-4 text-emerald-400 ${refreshing ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`h-4 w-4 text-emerald-600 dark:text-emerald-400 ${refreshing ? 'animate-spin' : ''}`} />
           </button>
         </div>
       </div>
@@ -883,32 +913,32 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
         )}
       </div>
 
-      {/* ─── Stats Row ────────────────────────────────────────────────── */}
+      {/* ─── Stats Row (Light/Dark aware + tabular-nums) ──────────────── */}
       <div className="px-4 pb-3">
         <div className="grid grid-cols-3 gap-2">
           {/* Waiting */}
-          <div className="bg-white/5 backdrop-blur-sm rounded-2xl p-3 text-center border border-white/5">
-            <Users className="h-5 w-5 text-amber-400 mx-auto mb-1" />
-            <p className="text-2xl font-black text-white">{waitingCount}</p>
-            <p className="text-[10px] text-gray-400 font-medium uppercase tracking-wide">
+          <div className="bg-card dark:bg-white/5 backdrop-blur-sm rounded-2xl p-3 text-center border border-border dark:border-white/5 shadow-sm dark:shadow-none">
+            <Users className="h-5 w-5 text-amber-600 dark:text-amber-400 mx-auto mb-1" />
+            <p className="text-2xl font-black tabular-nums text-foreground dark:text-white">{waitingCount}</p>
+            <p className="text-[10px] text-muted-foreground font-medium uppercase tracking-wide">
               {t('waiting') || 'Waiting'}
             </p>
           </div>
 
           {/* Completed */}
-          <div className="bg-white/5 backdrop-blur-sm rounded-2xl p-3 text-center border border-white/5">
-            <CheckCircle2 className="h-5 w-5 text-emerald-400 mx-auto mb-1" />
-            <p className="text-2xl font-black text-white">{completedToday}</p>
-            <p className="text-[10px] text-gray-400 font-medium uppercase tracking-wide">
+          <div className="bg-card dark:bg-white/5 backdrop-blur-sm rounded-2xl p-3 text-center border border-border dark:border-white/5 shadow-sm dark:shadow-none">
+            <CheckCircle2 className="h-5 w-5 text-emerald-600 dark:text-emerald-400 mx-auto mb-1" />
+            <p className="text-2xl font-black tabular-nums text-foreground dark:text-white">{completedToday}</p>
+            <p className="text-[10px] text-muted-foreground font-medium uppercase tracking-wide">
               {t('servedToday') || 'Done'}
             </p>
           </div>
 
           {/* Avg Time */}
-          <div className="bg-white/5 backdrop-blur-sm rounded-2xl p-3 text-center border border-white/5">
-            <Clock className="h-5 w-5 text-cyan-400 mx-auto mb-1" />
-            <p className="text-2xl font-black text-white">{avgTime}</p>
-            <p className="text-[10px] text-gray-400 font-medium uppercase tracking-wide">
+          <div className="bg-card dark:bg-white/5 backdrop-blur-sm rounded-2xl p-3 text-center border border-border dark:border-white/5 shadow-sm dark:shadow-none">
+            <Clock className="h-5 w-5 text-teal-600 dark:text-teal-400 mx-auto mb-1" />
+            <p className="text-2xl font-black tabular-nums text-foreground dark:text-white">{avgTime}</p>
+            <p className="text-[10px] text-muted-foreground font-medium uppercase tracking-wide">
               {t('avgWaitTime') || 'Min'}
             </p>
           </div>
@@ -1037,36 +1067,180 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
           <span>{t('createPoster') || 'Create Poster'}</span>
         </motion.button>
 
-        {/* Pause / Resume */}
-        <motion.button
-          onClick={togglePause}
-          disabled={!!actionLoading}
-          whileTap={{ scale: 0.96 }}
-          className={`
-            w-full min-h-[48px] rounded-2xl font-semibold text-sm
-            flex items-center justify-center gap-2
-            transition-colors duration-150
-            ${isPaused
-              ? 'bg-emerald-600/20 text-emerald-400 border border-emerald-500/30'
-              : 'bg-amber-600/20 text-amber-400 border border-amber-500/30'
-            }
-          `}
-        >
-          {actionLoading === 'pause' ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : isPaused ? (
-            <>
-              <Play className="h-4 w-4" />
-              <span>{t('resumeQueue') || 'Resume Queue'}</span>
-            </>
-          ) : (
-            <>
-              <Pause className="h-4 w-4" />
-              <span>{t('pauseQueue') || 'Pause Queue'}</span>
-            </>
-          )}
-        </motion.button>
+        {/* Quick Walk-in + Pause/Resume row */}
+        <div className="grid grid-cols-2 gap-2">
+          <motion.button
+            onClick={() => {
+              if (!isQueueAccessible(stats?.subscriptionStatus, stats?.dormantOperations)) {
+                toast.error(t('subscriptionRequired'));
+                return;
+              }
+              setWalkInOpen(true);
+            }}
+            whileTap={{ scale: 0.96 }}
+            className="w-full min-h-[48px] rounded-2xl font-semibold text-sm flex items-center justify-center gap-2 bg-emerald-600/15 dark:bg-emerald-600/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 transition-all duration-150"
+          >
+            <UserPlus className="h-4 w-4" />
+            <span>{t('addWalkInCustomer') || '+ Walk-in'}</span>
+          </motion.button>
+
+          <motion.button
+            onClick={togglePause}
+            disabled={!!actionLoading}
+            whileTap={{ scale: 0.96 }}
+            className={`
+              w-full min-h-[48px] rounded-2xl font-semibold text-sm
+              flex items-center justify-center gap-2
+              transition-colors duration-150
+              ${isPaused
+                ? 'bg-emerald-600/15 dark:bg-emerald-600/20 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30'
+                : 'bg-amber-500/15 dark:bg-amber-600/20 text-amber-700 dark:text-amber-400 border border-amber-500/30'
+              }
+            `}
+          >
+            {actionLoading === 'pause' ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : isPaused ? (
+              <>
+                <Play className="h-4 w-4" />
+                <span>{t('resumeQueue') || 'Resume'}</span>
+              </>
+            ) : (
+              <>
+                <Pause className="h-4 w-4" />
+                <span>{t('pauseQueue') || 'Pause'}</span>
+              </>
+            )}
+          </motion.button>
+        </div>
+
+        {/* Collapsible Waiting List */}
+        {waitingList.length > 0 && (
+          <div className="rounded-2xl border border-border bg-card dark:bg-white/5 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setWaitingExpanded((v) => !v)}
+              className="w-full flex items-center justify-between px-3.5 py-2.5 text-xs font-semibold text-foreground"
+            >
+              <span className="flex items-center gap-2">
+                <Users className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                {t('waitingList') || 'Waiting list'}
+                <span className="tabular-nums rounded-full bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 px-2 py-0.5 text-[10px]">
+                  {waitingList.length}
+                </span>
+              </span>
+              {waitingExpanded ? <ChevronUp className="h-4 w-4 text-muted-foreground" /> : <ChevronDown className="h-4 w-4 text-muted-foreground" />}
+            </button>
+            {waitingExpanded && (
+              <div className="divide-y divide-border/60 max-h-60 overflow-y-auto">
+                {waitingList.map((item) => (
+                  <div key={item.id} className="flex items-center justify-between gap-2 px-3.5 py-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="font-ticket tabular-nums text-xs font-bold px-2 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 shrink-0">
+                        {item.displayNumber}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-foreground truncate">
+                          {item.customerName && item.customerName !== 'Anonymous' ? item.customerName : (t('walkIn') || 'Walk-in')}
+                        </p>
+                        {item.serviceName && (
+                          <p className="text-[10px] text-muted-foreground truncate">{item.serviceName}</p>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={t('cancelRes') || 'Cancel'}
+                      className="h-8 w-8 rounded-lg flex items-center justify-center text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 shrink-0"
+                      onClick={async () => {
+                        try {
+                          const r = await apiFetch(`/api/agency/queue/${encodeURIComponent(item.id)}`, {
+                            method: 'PATCH',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ action: 'cancel' }),
+                          });
+                          if (r.ok) {
+                            toast.success(t('success') || 'Cancelled');
+                            void fetchData(true);
+                          } else {
+                            toast.error(t('error'));
+                          }
+                        } catch {
+                          toast.error(t('error'));
+                        }
+                      }}
+                    >
+                      <XCircle className="h-4 w-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
+
+      {/* ─── Quick Walk-in Modal ─────────────────────────────────────── */}
+      <Dialog open={walkInOpen} onOpenChange={setWalkInOpen}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <UserPlus className="h-5 w-5 text-emerald-600" />
+              {t('addWalkInCustomer') || 'Add Walk-in'}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <Input
+              placeholder={t('customerName') || 'Customer name (optional)'}
+              value={walkInName}
+              onChange={(e) => setWalkInName(e.target.value)}
+            />
+            <Input
+              type="tel"
+              placeholder={t('phoneNumber') || 'Phone (optional)'}
+              value={walkInPhone}
+              onChange={(e) => setWalkInPhone(e.target.value)}
+            />
+          </div>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" onClick={() => setWalkInOpen(false)}>{t('cancel')}</Button>
+            <Button
+              disabled={walkInLoading}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white"
+              onClick={async () => {
+                setWalkInLoading(true);
+                try {
+                  const res = await apiFetch('/api/agency/queue/walk-in', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      agencyId,
+                      customerName: walkInName.trim() || undefined,
+                      customerPhone: walkInPhone.trim() || undefined,
+                    }),
+                  });
+                  if (res.ok) {
+                    toast.success(t('success') || 'Added to queue');
+                    setWalkInName('');
+                    setWalkInPhone('');
+                    setWalkInOpen(false);
+                    void fetchData(true);
+                  } else {
+                    toast.error(t('error'));
+                  }
+                } catch {
+                  toast.error(t('error'));
+                } finally {
+                  setWalkInLoading(false);
+                }
+              }}
+            >
+              {walkInLoading ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : <UserPlus className="h-4 w-4 me-1" />}
+              {t('add') || 'Add'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* ─── Last Updated ─────────────────────────────────────────────── */}
       <div className="pb-6 text-center">

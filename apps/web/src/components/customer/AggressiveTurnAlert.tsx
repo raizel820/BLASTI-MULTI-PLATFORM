@@ -32,7 +32,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useLanguage } from '@/hooks/use-language';
-import { BellRing, ChevronsRight, UserCheck, Volume2, VolumeX, X } from 'lucide-react';
+import { BellRing, ChevronsRight, UserCheck, Volume2, VolumeX } from 'lucide-react';
 import { startNotificationSound, stopNotificationSound } from '@/lib/sounds';
 import { closeTurnNotifications } from '@/lib/turn-alert-sleep';
 
@@ -208,45 +208,49 @@ export function AggressiveTurnAlert({ visible, ticketNumber, agencyName, counter
               transition={{ duration: 0.8, repeat: Infinity, ease: 'easeInOut' }}
               className="mt-8 rounded-3xl bg-white/10 backdrop-blur-sm border border-white/15 px-10 py-5"
             >
-              <span className="text-6xl sm:text-7xl font-black text-white tracking-wider">
+              <span className="font-ticket text-6xl sm:text-7xl font-black text-white tracking-wider tabular-nums">
                 {ticketNumber}
               </span>
             </motion.div>
           </div>
 
-          {/* ── Bottom: SLIDE-TO-STOP (user-required "stop slid toggle") +
-              answer / decline call buttons ── */}
+          {/* ── Bottom: SLIDE-TO-STOP + 2 functionally distinct actions ── */}
           <div className="w-full px-8 pb-[max(2rem,env(safe-area-inset-bottom))] z-10">
-            {/* 0.6.145 — slide-to-stop track: drag the thumb to the end of
-                the track (right in LTR, left in RTL) to stop the alert —
-                mirrors the incoming-call "slide to answer" gesture and the
-                native lock-screen call screen's slide control. */}
             <SlideToStop
               label={t('turnAlertStop')}
               onComplete={handleDismiss}
             />
             <div className="mx-auto mt-6 flex max-w-md items-end justify-center gap-16 sm:gap-24">
-              {/* Decline — Stop the call/alert */}
+              {/* Mute / Unmute sound without dismissing */}
               <div className="flex flex-col items-center gap-3">
                 <motion.button
                   whileTap={{ scale: 0.9 }}
-                  onClick={handleDismiss}
-                  className="flex h-20 w-20 items-center justify-center rounded-full shadow-2xl"
-                  style={{ background: '#dc2626' }}
-                  aria-label={t('turnAlertStop')}
+                  onClick={() => setSoundMuted((m) => !m)}
+                  className={`flex h-16 w-16 items-center justify-center rounded-full shadow-2xl border ${
+                    soundMuted
+                      ? 'bg-amber-500/90 border-amber-300/60'
+                      : 'bg-white/15 border-white/25 backdrop-blur-sm'
+                  }`}
+                  aria-label={soundMuted ? 'Unmute sound' : 'Mute sound'}
+                  aria-pressed={soundMuted}
                 >
-                  <X className="h-9 w-9 text-white" />
+                  {soundMuted ? (
+                    <VolumeX className="h-7 w-7 text-white" />
+                  ) : (
+                    <Volume2 className="h-7 w-7 text-white" />
+                  )}
                 </motion.button>
-                <span className="text-sm font-bold text-white/80">{t('turnAlertStop')}</span>
+                <span className="text-sm font-bold text-white/80">
+                  {soundMuted ? (t('unmute') || 'Unmute') : (t('mute') || 'Mute')}
+                </span>
               </div>
 
-              {/* Answer — I'm Here */}
+              {/* Acknowledge — I'm Here */}
               <div className="flex flex-col items-center gap-3">
                 <motion.button
                   whileTap={{ scale: 0.9 }}
                   onClick={handleDismiss}
-                  className="flex h-20 w-20 items-center justify-center rounded-full shadow-2xl"
-                  style={{ background: '#10b981' }}
+                  className="flex h-20 w-20 items-center justify-center rounded-full shadow-2xl bg-emerald-500"
                   aria-label={t('imHere')}
                 >
                   <UserCheck className="h-9 w-9 text-white" />

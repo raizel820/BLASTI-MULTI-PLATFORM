@@ -276,44 +276,50 @@ export function AdaptiveAgencySidebar({ open, onClose }: { open: boolean; onClos
     }
   };
 
-  const navItems: SidebarNavItem[] = [
-    { view: 'agency-dashboard', icon: LayoutDashboard, label: t('dashboard') },
-    // Task 42-e: dedicated Analytics & Statistics section (deep analytics moved
-    // out of the dashboard). Key added to i18n by the main agent.
-    { view: 'agency-analytics', icon: BarChart3, label: t('analyticsStatistics' as TranslationKeys) },
-    { view: 'agency-history', icon: History, label: t('history') },
-    { view: 'agency-employees', icon: UserCog, label: t('employeeManagement') },
-    { view: 'agency-branches', icon: GitBranch, label: t('branchesCounters') },
-    // 0.6.142 — Branches Profile: per-branch code + QR print/share workflow.
-    { view: 'agency-branches-profile', icon: QrCode, label: t('branchProfiles' as TranslationKeys) },
-    { view: 'agency-devices', icon: Monitor, label: t('devicesConnection') },
-    // 0.7.17 — internal agency chat (staff ↔ staff messaging).
-    { view: 'agency-chat', icon: MessagesSquare, label: t('internalChat' as TranslationKeys) },
-    { view: 'agency-reviews', icon: Star, label: t('reviewsPage') },
-    // Support desk — file tickets to the super admin / track agency tickets.
-    { view: 'agency-support', icon: LifeBuoy, label: t('supportDesk' as TranslationKeys) },
-    { view: 'agency-settings', icon: Settings, label: t('settings') },
-    { view: 'agency-profile', icon: Building2, label: t('agencyProfile') },
-    { view: 'agency-subscription', icon: CreditCard, label: t('subscription') },
+  // 0.8.00 UX (Phase 4): 3 clear navigation groups instead of a flat 13-item list.
+  const navGroups: Array<{ id: string; label: string; items: SidebarNavItem[] }> = [
+    {
+      id: 'operations',
+      label: lang === 'ar' ? 'العمليات اليومية' : lang === 'fr' ? 'Opérations' : 'Operations',
+      items: [
+        { view: 'agency-dashboard', icon: LayoutDashboard, label: t('dashboard') },
+        { view: 'agency-history', icon: History, label: t('history') },
+        { view: 'agency-chat', icon: MessagesSquare, label: t('internalChat' as TranslationKeys) },
+      ],
+    },
+    {
+      id: 'setup',
+      label: lang === 'ar' ? 'الإعداد والأجهزة' : lang === 'fr' ? 'Configuration' : 'Setup & Devices',
+      items: [
+        { view: 'agency-branches', icon: GitBranch, label: t('branchesCounters') },
+        { view: 'agency-branches-profile', icon: QrCode, label: t('branchProfiles' as TranslationKeys) },
+        { view: 'agency-employees', icon: UserCog, label: t('employeeManagement') },
+        { view: 'agency-devices', icon: Monitor, label: t('devicesConnection') },
+      ],
+    },
+    {
+      id: 'business',
+      label: lang === 'ar' ? 'الأعمال والإدارة' : lang === 'fr' ? 'Activité' : 'Business',
+      items: [
+        { view: 'agency-analytics', icon: BarChart3, label: t('analyticsStatistics' as TranslationKeys) },
+        { view: 'agency-reviews', icon: Star, label: t('reviewsPage') },
+        { view: 'agency-profile', icon: Building2, label: t('agencyProfile') },
+        { view: 'agency-subscription', icon: CreditCard, label: t('subscription') },
+        { view: 'agency-settings', icon: Settings, label: t('settings') },
+        { view: 'agency-support', icon: LifeBuoy, label: t('supportDesk' as TranslationKeys) },
+      ],
+    },
   ];
 
-  // Task 37-e: filter the nav by the caller's agency authority.
-  //   - AGENCY_OWNER / SUPER_ADMIN → all items (unchanged).
-  //   - MANAGER → dashboard, history, analytics*, branches*, subscription*,
-  //     profile*, settings* (*only with the matching authority); employees/
-  //     devices/reviews hidden.
-  //   - STAFF → dashboard + history + analytics (canViewAnalytics) only.
-  // While the authority fetch is in flight the FULL list renders (the shared
-  // matrix returns true) so the sidebar never flickers blank.
-  const visibleNavItems = navItems.filter((item) =>
-    canAccessAgencySection(item.view as AgencySectionView, authority, user?.role)
-  );
-
-  // Group divider stays "before the first item after dashboard + history"
-  // (agency-analytics sits between them and is part of the overview group).
-  const firstRestrictedIdx = visibleNavItems.findIndex(
-    (item) => item.view !== 'agency-dashboard' && item.view !== 'agency-history' && item.view !== 'agency-analytics'
-  );
+  // Task 37-e: filter each group by the caller's agency authority.
+  const visibleGroups = navGroups
+    .map((g) => ({
+      ...g,
+      items: g.items.filter((item) =>
+        canAccessAgencySection(item.view as AgencySectionView, authority, user?.role)
+      ),
+    }))
+    .filter((g) => g.items.length > 0);
 
   const sidebar = (
     <div className="flex flex-col h-full">
@@ -342,56 +348,59 @@ export function AdaptiveAgencySidebar({ open, onClose }: { open: boolean; onClos
         </div>
       </div>
 
-      {/* Navigation */}
-      <nav className="flex-1 px-3 py-3 space-y-1 overflow-y-auto">
-        {visibleNavItems.map((item, index) => {
-          const active = currentView === item.view;
-          const Icon = item.icon;
-          // Group divider after dashboard + history
-          const showDividerBefore = firstRestrictedIdx >= 0 && index === firstRestrictedIdx;
-          return (
-            <div key={item.view}>
-              {showDividerBefore && <div className="my-2 mx-2 border-t border-border/50" />}
-              <motion.button
-                onClick={() => {
-                  if (item.view === 'agency-history') {
-                    setHistoryOpen(true);
+      {/* Navigation — 3 grouped sections (Operations / Setup / Business) */}
+      <nav className="flex-1 px-3 py-3 space-y-4 overflow-y-auto">
+        {visibleGroups.map((group) => (
+          <div key={group.id} className="space-y-1">
+            <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/80">
+              {group.label}
+            </p>
+            {group.items.map((item) => {
+              const active = currentView === item.view;
+              const Icon = item.icon;
+              return (
+                <motion.button
+                  key={item.view}
+                  onClick={() => {
+                    if (item.view === 'agency-history') {
+                      setHistoryOpen(true);
+                      onClose();
+                      if (capabilities.canUseVibration) triggerHaptic();
+                      return;
+                    }
+                    setView(item.view as Parameters<typeof setView>[0]);
                     onClose();
                     if (capabilities.canUseVibration) triggerHaptic();
-                    return;
-                  }
-                  setView(item.view as Parameters<typeof setView>[0]);
-                  onClose();
-                  if (capabilities.canUseVibration) triggerHaptic();
-                }}
-                aria-current={active ? 'page' : undefined}
-                whileHover={{ x: active ? 0 : 2 }}
-                whileTap={{ scale: 0.98 }}
-                className={`relative flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 ${
-                  active
-                    ? 'bg-gradient-to-r from-emerald-100 to-teal-50 dark:from-emerald-900/30 dark:to-teal-900/20 text-emerald-700 dark:text-emerald-400 shadow-sm shadow-emerald-500/5'
-                    : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
-                }`}
-              >
-                {active && (
-                  <motion.div
-                    layoutId="agency-sidebar-active"
-                    className="absolute start-0 top-1/2 -translate-y-1/2 h-6 w-1.5 rounded-e-full bg-gradient-to-b from-emerald-500 to-teal-500 shadow-sm shadow-emerald-500/30"
-                    transition={{ type: 'spring', stiffness: 350, damping: 30 }}
-                  />
-                )}
-                <div className={`flex items-center justify-center h-7 w-7 rounded-lg transition-colors ${
-                  active
-                    ? 'bg-emerald-200/60 dark:bg-emerald-800/30'
-                    : 'bg-transparent'
-                }`}>
-                  <Icon className={`h-4 w-4 ${active ? 'text-emerald-600 dark:text-emerald-400' : ''}`} />
-                </div>
-                {item.label}
-              </motion.button>
-            </div>
-          );
-        })}
+                  }}
+                  aria-current={active ? 'page' : undefined}
+                  whileHover={{ x: active ? 0 : 2 }}
+                  whileTap={{ scale: 0.98 }}
+                  className={`relative flex items-center gap-3 w-full px-3 py-2 rounded-xl text-sm font-medium transition-all duration-200 ${
+                    active
+                      ? 'bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400 shadow-sm shadow-emerald-500/5'
+                      : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+                  }`}
+                >
+                  {active && (
+                    <motion.div
+                      layoutId="agency-sidebar-active"
+                      className="absolute start-0 top-1/2 -translate-y-1/2 h-6 w-1.5 rounded-e-full bg-emerald-500 shadow-sm shadow-emerald-500/30"
+                      transition={{ type: 'spring', stiffness: 350, damping: 30 }}
+                    />
+                  )}
+                  <div className={`flex items-center justify-center h-7 w-7 rounded-lg transition-colors ${
+                    active
+                      ? 'bg-emerald-200/60 dark:bg-emerald-800/30'
+                      : 'bg-transparent'
+                  }`}>
+                    <Icon className={`h-4 w-4 ${active ? 'text-emerald-600 dark:text-emerald-400' : ''}`} />
+                  </div>
+                  <span className="truncate">{item.label}</span>
+                </motion.button>
+              );
+            })}
+          </div>
+        ))}
       </nav>
 
       {/* User Section */}

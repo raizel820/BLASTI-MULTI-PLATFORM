@@ -414,10 +414,24 @@ export function CustomerBranchProfile() {
   return (
     <div className="px-4 py-3 pb-24 lg:pb-8">
       <div className="max-w-5xl mx-auto space-y-4">
-        {/* Header: back + page title */}
-        <div className="flex items-center gap-2">
-          {backToHome}
-          <h1 className="text-lg font-bold text-foreground">{t('branchProfile')}</h1>
+        {/* Header: back + page title + primary reserve CTA */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            {backToHome}
+            <h1 className="text-lg font-bold text-foreground truncate">{t('branchProfile')}</h1>
+          </div>
+          <Button
+            className="h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shrink-0"
+            onClick={() => {
+              useAppStore.getState().setReservationTarget({
+                agencyId: agency.id,
+                branchName: branchTitle,
+              });
+              setView('customer-reservation');
+            }}
+          >
+            {t('reserveNow')}
+          </Button>
         </div>
 
         {/* ── 1. Compact identity card ── */}

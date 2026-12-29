@@ -271,6 +271,9 @@ export function AgencyDashboard() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [batchLoading, setBatchLoading] = useState(false);
   const [exportLoading, setExportLoading] = useState(false);
+  // 0.8.00 UX (P0 #3): track the caller's currently controlled counter so
+  // Hero/Quick Action call-next passes counterId instead of failing.
+  const [myControlledCounterId, setMyControlledCounterId] = useState<string | null>(null);
   const [qrCodeDataUrl, setQrCodeDataUrl] = useState<string>('');
   const [agencyCode, setAgencyCode] = useState<string>('');
   const [showQrModal, setShowQrModal] = useState(false);
@@ -544,14 +547,33 @@ export function AgencyDashboard() {
     debouncedFetchRef.current?.(allowAutoRetry);
   }, []);
 
+  // 0.8.00 UX (P0 #3): resolve my currently controlled counter id
+  const fetchMyControlledCounter = useCallback(async () => {
+    if (!agencyId || !user?.id) return;
+    try {
+      const res = await apiFetch(`/api/agency/counters?agencyId=${encodeURIComponent(agencyId)}`, { cacheTtl: 0 });
+      if (!res.ok) return;
+      const data = await res.json();
+      const rows = (data?.counters ?? data?.data ?? (Array.isArray(data) ? data : [])) as Array<Record<string, unknown>>;
+      const mine = rows.find((r) => r.controlledByUserId === user.id);
+      setMyControlledCounterId(mine ? String(mine.id) : null);
+    } catch { /* silent — server still validates */ }
+  }, [agencyId, user?.id]);
+
+  useEffect(() => {
+    void fetchMyControlledCounter();
+  }, [fetchMyControlledCounter]);
+
   const handleCallNext = async () => {
     if (guardSubscription()) return;
     setActionLoading('call');
     try {
+      const payload: Record<string, string> = { agencyId };
+      if (myControlledCounterId) payload.counterId = myControlledCounterId;
       const res = await apiFetch('/api/agency/queue/call-next', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ agencyId }),
+        body: JSON.stringify(payload),
       });
       if (res.ok) {
         // Queue event log — ticket claimed (success; ticket identity comes
@@ -606,6 +628,12 @@ export function AgencyDashboard() {
       if (e.code === 'Space') {
         e.preventDefault();
         void handleCallNext();
+      } else if (e.key === 'Enter') {
+        const calledEntry = waitingList.find((item) => item.status === 'CALLED');
+        if (calledEntry) {
+          e.preventDefault();
+          void handleAction(calledEntry.id, 'complete');
+        }
       } else if (e.key === 'p' || e.key === 'P') {
         e.preventDefault();
         void handleTogglePause();
@@ -874,11 +902,16 @@ export function AgencyDashboard() {
     // (services, branches, counters, agency settings) updates live too,
     // matching the webapp's cloud-direct behavior. No-op on web/cloud.
     unsubscribers.push(realtime.onSyncDataApplied(handleQueueEvent));
+    // 0.8.00 UX (P0 #3): keep myControlledCounterId synced in real time
+    const handleCounterSync = () => { void fetchMyControlledCounter(); };
+    unsubscribers.push(realtime.onCounterClaimed(handleCounterSync));
+    unsubscribers.push(realtime.onCounterReleased(handleCounterSync));
+    unsubscribers.push(realtime.onCounterLost(handleCounterSync));
 
     return () => {
       unsubscribers.forEach(unsub => unsub());
     };
-  }, [realtime, fetchData]);
+  }, [realtime, fetchData, fetchMyControlledCounter]);
 
   const handleExportCsv = async () => {
     if (!agencyId) return;
@@ -1700,8 +1733,9 @@ export function AgencyDashboard() {
         </div>
       </section>
 
-      {/* ═══ SECTION 4: WAITING LIST (Actionable) ═══ */}
-      <section>
+      {/* ═══ SECTION 4 & 5: 2-COLUMN DESKTOP COCKPIT (Waiting List + Counters) ═══ */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+      <section className="xl:col-span-7 min-w-0">
         <SectionHeader
           icon={Users}
           title={t('waitingList')}
@@ -1828,9 +1862,9 @@ export function AgencyDashboard() {
       </section>
 
       {/* ═══ SECTION 5: COUNTERS & TIMELINE ═══ */}
-      <section>
+      <section className="xl:col-span-5 min-w-0">
         <SectionHeader icon={Layers} title={t('countersTimeline') || 'Counters & Timeline'} />
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-1 gap-3">
           {/* Counter Management — Task 37-e: real counters + agencyId */}
           <CounterManagement
             waitingList={waitingList.filter(e => e.status === 'WAITING')}
@@ -1857,6 +1891,7 @@ export function AgencyDashboard() {
           />
         </div>
       </section>
+      </div>
 
       {/* ═══ MODALS ═══ */}
       {/* Walk-in Customer Dialog */}

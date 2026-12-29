@@ -414,6 +414,15 @@ export function AgencyFullscreen() {
   } | null>(null);
   const [requestControlLoading, setRequestControlLoading] = useState(false);
   const [countdownSeconds, setCountdownSeconds] = useState(0);
+  // 0.8.00 UX (Phase 4): holder-side incoming takeover request notification.
+  const [incomingControlRequest, setIncomingControlRequest] = useState<{
+    requestId: string;
+    counterId: string;
+    counterName: string;
+    requesterName: string;
+    message?: string;
+  } | null>(null);
+  const [incomingDecisionLoading, setIncomingDecisionLoading] = useState(false);
   // Refs mirror the async state for the realtime event handlers so the socket
   // subscriptions never need to re-run when these flip.
   const selectedCounterIdRef = useRef('');
@@ -903,8 +912,23 @@ export function AgencyFullscreen() {
       // ─── r21-8 — counter-control events ──────────────────────────────
       realtime.onCounterClaimed(() => fetchCounters()),
       realtime.onCounterReleased(() => fetchCounters()),
-      // counter:request-created is the HOLDER's concern (a future holder-side
-      // approve/reject surface); the requester console reacts to the outcome.
+      // 0.8.00 UX (Phase 4): holder-side incoming request-control notification
+      realtime.onCounterRequestCreated((event) => {
+        const d = ((event as { data?: Record<string, unknown> })?.data
+          ?? (event as unknown as Record<string, unknown>)) as Record<string, unknown>;
+        if (!d.requestId || !d.counterId) return;
+        const isMyCounter = d.counterId === selectedCounterIdRef.current;
+        if (!isMyCounter) return;
+        const actor = (d.actor as { fullName?: string; username?: string } | undefined);
+        const requesterName = actor?.fullName || actor?.username || (lang === 'ar' ? 'موظف آخر' : lang === 'fr' ? 'Un collègue' : 'Another staff member');
+        setIncomingControlRequest({
+          requestId: String(d.requestId),
+          counterId: String(d.counterId),
+          counterName: String(d.counterName || ''),
+          requesterName,
+          message: typeof d.message === 'string' ? d.message : undefined,
+        });
+      }),
       realtime.onCounterRequestApproved((event) => {
         const d = ((event as { data?: Record<string, unknown> })?.data
           ?? (event as unknown as Record<string, unknown>)) as Record<string, unknown>;
@@ -2464,6 +2488,97 @@ export function AgencyFullscreen() {
             >
               {t('cancel')}
             </Button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ─── 0.8.00 UX (Phase 4) — incoming counter takeover request (holder) ─── */}
+      <AnimatePresence>
+        {incomingControlRequest && (
+          <motion.div
+            initial={{ opacity: 0, y: -14 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -14 }}
+            className="fixed top-14 left-1/2 -translate-x-1/2 z-[85] w-[min(92vw,420px)] rounded-2xl border border-amber-500/50 bg-gray-900/95 p-4 shadow-2xl backdrop-blur-sm"
+            dir={dir}
+            role="alertdialog"
+            aria-label={incomingControlRequest.counterName}
+          >
+            <div className="flex items-start gap-3">
+              <div className="h-9 w-9 rounded-xl bg-amber-500/20 flex items-center justify-center shrink-0">
+                <Shield className="h-5 w-5 text-amber-400" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-bold text-white truncate">
+                  {lang === 'ar'
+                    ? `طلب استلام ${incomingControlRequest.counterName}`
+                    : lang === 'fr'
+                      ? `Demande de prise du guichet ${incomingControlRequest.counterName}`
+                      : `Counter request: ${incomingControlRequest.counterName}`}
+                </p>
+                <p className="text-xs text-gray-300 mt-0.5">
+                  {incomingControlRequest.requesterName}
+                  {incomingControlRequest.message ? ` — ${incomingControlRequest.message}` : ''}
+                </p>
+                <div className="flex items-center gap-2 mt-3">
+                  <Button
+                    size="sm"
+                    disabled={incomingDecisionLoading}
+                    className="h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white"
+                    onClick={async () => {
+                      setIncomingDecisionLoading(true);
+                      try {
+                        const res = await apiFetch(
+                          `/api/agency/counters/requests/${encodeURIComponent(incomingControlRequest.requestId)}/approve`,
+                          { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agencyId }) },
+                        );
+                        if (res.ok) {
+                          setIncomingControlRequest(null);
+                          releaseLocalControl();
+                          fetchCounters();
+                          toast.success(t('counterControlGranted'));
+                        } else {
+                          toast.error(t('error'));
+                        }
+                      } catch {
+                        toast.error(t('error'));
+                      } finally {
+                        setIncomingDecisionLoading(false);
+                      }
+                    }}
+                  >
+                    {lang === 'ar' ? 'موافقة' : lang === 'fr' ? 'Accepter' : 'Approve'}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={incomingDecisionLoading}
+                    className="h-9 rounded-xl border-gray-600 text-gray-200 hover:bg-gray-800"
+                    onClick={async () => {
+                      setIncomingDecisionLoading(true);
+                      try {
+                        const res = await apiFetch(
+                          `/api/agency/counters/requests/${encodeURIComponent(incomingControlRequest.requestId)}/reject`,
+                          { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agencyId }) },
+                        );
+                        if (res.ok) {
+                          setIncomingControlRequest(null);
+                          toast.info(t('counterControlRejected'));
+                        } else {
+                          toast.error(t('error'));
+                        }
+                      } catch {
+                        toast.error(t('error'));
+                      } finally {
+                        setIncomingDecisionLoading(false);
+                      }
+                    }}
+                  >
+                    {lang === 'ar' ? 'رفض' : lang === 'fr' ? 'Refuser' : 'Deny'}
+                  </Button>
+                </div>
+              </div>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>

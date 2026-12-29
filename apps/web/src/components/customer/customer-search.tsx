@@ -65,7 +65,6 @@ import { getAgencyName, type AgencyListItem } from './home/types';
 import { CategoryFilters } from './home/CategoryFilters';
 import { AgencyCardWide } from './home/AgencyCardWide';
 import { BranchCard, type BranchListItem } from './home/BranchCard';
-import { CardSwiper } from './home/CardSwiper';
 import { useCustomerLocation } from '@/hooks/use-customer-location';
 import { useDebounce } from '@/hooks/use-debounce';
 import { haversineDistanceKm } from '@/lib/geo';
@@ -570,24 +569,19 @@ export function CustomerSearch() {
                 ))}
               </div>
             ) : (
-              <div className="-mx-4 px-4">
-                <CardSwiper
-                  ariaLabel={t('branchResults')}
-                  itemClassName="w-[calc(50%-6px)] md:w-[calc(33.333%-8px)] lg:w-[calc(25%-9px)]"
-                >
-                  {branchResults.map((branch, idx) => (
-                    <BranchCard
-                      key={branch.id}
-                      branch={branch}
-                      index={idx}
-                      lang={lang}
-                      t={t}
-                      onSelectBranch={openBranchProfile}
-                      onReserveBranch={openBranchReservation}
-                      distanceKm={distanceByBranchId?.[branch.id] ?? null}
-                    />
-                  ))}
-                </CardSwiper>
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+                {branchResults.map((branch, idx) => (
+                  <BranchCard
+                    key={branch.id}
+                    branch={branch}
+                    index={idx}
+                    lang={lang}
+                    t={t}
+                    onSelectBranch={openBranchProfile}
+                    onReserveBranch={openBranchReservation}
+                    distanceKm={distanceByBranchId?.[branch.id] ?? null}
+                  />
+                ))}
               </div>
             )}
           </div>
@@ -639,34 +633,29 @@ export function CustomerSearch() {
               }}
             />
           ) : (
-            <div className="-mx-4 px-4">
-              <CardSwiper
-                ariaLabel={searchActive ? t('search') : t('nearbyAgencies')}
-                itemClassName="w-full md:w-[calc(50%-6px)] lg:w-[calc(33.333%-8px)]"
-              >
-                {filteredAgencies.map((agency, idx) => (
-                  <motion.div
-                    key={agency.id}
-                    initial={{ opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: Math.min(idx * 0.03, 0.3), duration: 0.22 }}
-                  >
-                    <AgencyCardWide
-                      agency={agency}
-                      index={idx}
-                      lang={lang}
-                      isFavorite={favoriteIds.has(agency.id)}
-                      toggling={togglingFav === agency.id}
-                      t={t}
-                      onSelect={openAgencyJoinFlow}
-                      onToggleFavorite={toggleFavorite}
-                      onReserve={openReservation}
-                      distanceKm={distanceByAgencyId?.[agency.id] ?? null}
-                      onViewProfile={openAgencyProfile}
-                    />
-                  </motion.div>
-                ))}
-              </CardSwiper>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {filteredAgencies.map((agency, idx) => (
+                <motion.div
+                  key={agency.id}
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: Math.min(idx * 0.03, 0.3), duration: 0.22 }}
+                >
+                  <AgencyCardWide
+                    agency={agency}
+                    index={idx}
+                    lang={lang}
+                    isFavorite={favoriteIds.has(agency.id)}
+                    toggling={togglingFav === agency.id}
+                    t={t}
+                    onSelect={openAgencyJoinFlow}
+                    onToggleFavorite={toggleFavorite}
+                    onReserve={openReservation}
+                    distanceKm={distanceByAgencyId?.[agency.id] ?? null}
+                    onViewProfile={openAgencyProfile}
+                  />
+                </motion.div>
+              ))}
             </div>
           )}
         </div>

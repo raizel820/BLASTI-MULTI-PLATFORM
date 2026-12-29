@@ -432,7 +432,7 @@ export function CustomerAgencyProfile() {
             size="sm"
             className="rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white h-10 px-4 shrink-0"
             onClick={() => {
-              useAppStore.setState({ reservationAgencyId: agency.id });
+              useAppStore.getState().setReservationTarget({ agencyId: agency.id });
               setView('customer-reservation');
             }}
           >
