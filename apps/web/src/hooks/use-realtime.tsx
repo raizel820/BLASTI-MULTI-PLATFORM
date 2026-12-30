@@ -1271,7 +1271,7 @@ export function useTurnAlert(userId: string | undefined) {
             )
           }).catch(() => {})
         }
-      } else if (shouldShowAlert(rec.reservationId)) {
+      } else if (!shouldShowAlert(rec.reservationId)) {
         // Sleeping or done — keep hidden
         setShowTurnAlert(false)
       }

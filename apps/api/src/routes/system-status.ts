@@ -133,24 +133,42 @@ function readProcStatCpu(): CpuSample | null {
 }
 
 async function getCpuUsagePct(): Promise<number | null> {
-  // Reuse a fresh (<5 s) measured delta before sampling again.
-  if (lastCpuSample && lastCpuPct !== null && Date.now() - lastCpuSample.at < 5000) {
-    return lastCpuPct
-  }
-  const s1 = readProcStatCpu()
-  if (!s1) {
+  // 0.8.10 — Fix bogus 80% spikes when load is ~0.1 core:
+  // Previously this slept 250 ms and sampled /proc/stat while /dual-nodes was
+  // simultaneously spawning dpkg-query + systemctl + df + runtime probes.
+  // Use the calm rolling 60s collector snapshot first, then a non-blocking
+  // rolling delta (>= 5 s window) across requests.
+  try {
+    const { getLatestCpuSnapshot } = await import('../lib/server-metrics')
+    const snap = getLatestCpuSnapshot()
+    if (snap && Date.now() - snap.measuredAt < 180_000) {
+      return Math.round(snap.usagePct * 10) / 10
+    }
+  } catch { /* fall through to rolling /proc/stat delta */ }
+
+  const nowSample = readProcStatCpu()
+  if (!nowSample) {
     // Non-Linux fallback: load1/cores heuristic.
     const cores = os.cpus()?.length || 1
     return Math.min(100, Math.round((os.loadavg()[0] / cores) * 100))
   }
-  await new Promise((resolve) => setTimeout(resolve, 250))
-  const s2 = readProcStatCpu()
-  if (!s2) return null
-  const dTotal = s2.total - s1.total
-  const dIdle = s2.idle - s1.idle
-  if (dTotal <= 0) return null
-  const pct = Math.max(0, Math.min(100, Math.round(((dTotal - dIdle) / dTotal) * 100)))
-  lastCpuSample = s2
+  if (!lastCpuSample) {
+    lastCpuSample = nowSample
+    // Safe cold-start estimate from load average until the next rolling tick
+    const cores = os.cpus()?.length || 1
+    return Math.min(100, Math.round((os.loadavg()[0] / cores) * 100))
+  }
+  const dt = nowSample.at - lastCpuSample.at
+  if (dt < 5000 && lastCpuPct !== null) {
+    return lastCpuPct
+  }
+  const dTotal = nowSample.total - lastCpuSample.total
+  const dIdle = nowSample.idle - lastCpuSample.idle
+  if (dTotal <= 0) {
+    return lastCpuPct
+  }
+  const pct = Math.max(0, Math.min(100, Math.round(((dTotal - dIdle) / dTotal) * 1000) / 10))
+  lastCpuSample = nowSample
   lastCpuPct = pct
   return pct
 }

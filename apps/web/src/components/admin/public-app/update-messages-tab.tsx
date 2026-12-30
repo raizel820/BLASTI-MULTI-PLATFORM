@@ -65,6 +65,7 @@ function interpolatePreview(tpl: string | undefined): string {
 export function UpdateMessagesTab() {
   const { lang } = useLanguage();
   const [templates, setTemplates] = useState<Templates>({});
+  const [dirty, setDirty] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -73,8 +74,12 @@ export function UpdateMessagesTab() {
     try {
       const res = await apiFetch('/api/app-versions/update-messages');
       const data = await res.json().catch(() => null);
-      if (data?.success) setTemplates((data.templates ?? {}) as Templates);
-      else toast.error(t('updateMsgLoadFailed', lang));
+      if (data?.success) {
+        setTemplates((data.templates ?? {}) as Templates);
+        setDirty(false);
+      } else {
+        toast.error(t('updateMsgLoadFailed', lang));
+      }
     } catch {
       toast.error(t('updateMsgLoadFailed', lang));
     } finally {
@@ -85,6 +90,7 @@ export function UpdateMessagesTab() {
   useEffect(() => { void load(); }, [load]);
 
   const setKindLang = (kind: Kind, l: 'en' | 'ar' | 'fr', value: string) => {
+    setDirty(true);
     setTemplates((prev) => {
       const kindTpl = { ...(prev[kind] ?? {}) } as LocalizedTemplate;
       if (value.trim()) kindTpl[l] = value;
@@ -107,6 +113,7 @@ export function UpdateMessagesTab() {
       const data = await res.json().catch(() => null);
       if (data?.success) {
         setTemplates((data.templates ?? {}) as Templates);
+        setDirty(false);
         toast.success(t('updateMsgSaved', lang));
       } else {
         toast.error(data?.error || t('updateMsgSaveFailed', lang));
@@ -145,7 +152,16 @@ export function UpdateMessagesTab() {
         <p className="text-xs font-medium">{t('updateMsgPlaceholdersTitle', lang)}</p>
         <div className="flex flex-wrap gap-1.5" dir="ltr">
           {PLACEHOLDERS.map((p) => (
-            <code key={p} className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-mono">{p}</code>
+            <button
+              key={p}
+              type="button"
+              onClick={() => {
+                void navigator.clipboard?.writeText(p).then(() => toast.success(`${p} ✓`)).catch(() => {});
+              }}
+              className="rounded bg-muted hover:bg-muted/70 px-1.5 py-0.5 text-[10px] font-mono cursor-pointer transition-colors"
+            >
+              {p}
+            </button>
           ))}
         </div>
         <p className="text-[11px] text-muted-foreground">{t('updateMsgPlaceholdersHint', lang)}</p>
@@ -205,12 +221,17 @@ export function UpdateMessagesTab() {
                   </div>
                 </div>
 
-                {tpl.en && (
-                  <div className="rounded-lg bg-muted/50 p-2.5 space-y-0.5">
-                    <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide" dir="ltr">{t('updateMsgPreview', lang)}</p>
-                    <p className="text-xs whitespace-pre-line" dir={lang === 'ar' ? 'rtl' : 'ltr'}>{interpolatePreview(tpl.en) || '—'}</p>
-                  </div>
-                )}
+                {(() => {
+                  const previewSrc = (lang === 'ar' ? tpl.ar : lang === 'fr' ? tpl.fr : tpl.en) || tpl.en || tpl.ar || tpl.fr;
+                  const previewDir = previewSrc === tpl.ar ? 'rtl' : 'ltr';
+                  if (!previewSrc) return null;
+                  return (
+                    <div className="rounded-lg bg-muted/50 p-2.5 space-y-0.5">
+                      <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">{t('updateMsgPreview', lang)}</p>
+                      <p className="text-xs whitespace-pre-line" dir={previewDir}>{interpolatePreview(previewSrc) || '—'}</p>
+                    </div>
+                  );
+                })()}
               </div>
             );
           })}
@@ -221,12 +242,17 @@ export function UpdateMessagesTab() {
               {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
               {t('updateMsgSave', lang)}
             </Button>
+            {dirty && (
+              <Badge variant="outline" className="text-[10px] border-amber-500/40 text-amber-700 dark:text-amber-300">
+                {lang === 'ar' ? 'تغييرات غير محفوظة' : lang === 'fr' ? 'Modifications non enregistrées' : 'Unsaved changes'}
+              </Badge>
+            )}
             <Button
               size="sm"
               variant="outline"
               className="gap-2"
               disabled={saving || configuredCount === 0}
-              onClick={() => { setTemplates({}); toast.info(t('updateMsgResetHint', lang)); }}
+              onClick={() => { setTemplates({}); setDirty(true); toast.info(t('updateMsgResetHint', lang)); }}
             >
               <RotateCcw className="h-3.5 w-3.5" />
               {t('updateMsgReset', lang)}

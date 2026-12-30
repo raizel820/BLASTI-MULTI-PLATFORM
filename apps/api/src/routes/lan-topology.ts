@@ -22,6 +22,7 @@
  *                       subnet sweep required (works across AP isolation,
  *                       VLANs with inter-guest routing, or a missed sweep).
  */
+import { randomBytes } from 'node:crypto'
 import { Hono } from 'hono'
 import { db } from '@blasti/db'
 import { requireAuth, authErrorResponse } from '../lib/auth'
@@ -468,6 +469,37 @@ app.post('/preference', async (c) => {
     })
 
     return c.json({ success: true, preferredInstanceId: instanceId })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
+  }
+})
+
+// GET /lan-topology/beacon-secret?agencyId= — authenticated workspace members
+// fetch the shared HMAC-SHA256 secret used to authenticate UDP :3081 master
+// election beacons across paired desktops of the SAME agency (0.8.10).
+// Stored in SystemSetting (`lan_beacon_secret:<agencyId>`), NEVER on the
+// Agency table, so it can never leak into public agency responses.
+app.get('/beacon-secret', async (c) => {
+  try {
+    const user = await requireAuth(c)
+    const agencyId = c.req.query('agencyId') || user.agencyId || ''
+    if (!agencyId) return c.json({ success: false, error: 'agencyId is required' }, 400)
+    if (!(await canAccessAgency(user, agencyId))) {
+      return c.json({ success: false, error: 'FORBIDDEN_AGENCY' }, 403)
+    }
+    const key = `lan_beacon_secret:${agencyId}`
+    let row = await db.systemSetting.findUnique({ where: { key }, select: { value: true } })
+    let secret = row?.value && /^[0-9a-f]{64}$/i.test(row.value.trim()) ? row.value.trim() : ''
+    if (!secret) {
+      secret = randomBytes(32).toString('hex')
+      await db.systemSetting.upsert({
+        where: { key },
+        create: { key, value: secret },
+        update: { value: secret },
+      })
+    }
+    return c.json({ success: true, agencyId, secret })
   } catch (error: unknown) {
     const err = authErrorResponse(error)
     return c.json({ success: err.success, error: err.error }, err.status as any)

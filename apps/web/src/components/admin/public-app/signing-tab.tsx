@@ -92,6 +92,17 @@ import {
 
 interface SigningStatus {
   configured: boolean;
+  executionNode?: 'oracle' | 'local';
+  oracleSigning?: {
+    reachable: boolean;
+    javaVersion?: string | null;
+    apksignerSource?: string | null;
+    sdkAvailable?: boolean;
+    jarsignerAvailable?: boolean;
+    apksignerAvailable?: boolean;
+    keytoolAvailable?: boolean;
+    checkedAt?: string;
+  } | null;
   signing: {
     fileName: string;
     storedAs: string;
@@ -156,6 +167,8 @@ interface SignJobInfo {
 interface SignStatusPayload {
   success: boolean;
   signing: {
+    executionNode?: 'oracle' | 'local';
+    oracleSigning?: SigningStatus['oracleSigning'];
     active: SignJobInfo | null;
     queue: SignJobInfo[];
     /** Most recent finished job — stays visible after the queue drains. */
@@ -259,6 +272,9 @@ export function SigningTab() {
   const [dragOver, setDragOver] = useState(false);
   const [saving, setSaving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const uploadCardRef = useRef<HTMLDivElement>(null);
+  const [showAllHistory, setShowAllHistory] = useState(false);
+  const [signStatusError, setSignStatusError] = useState<string | null>(null);
 
   const acceptFile = useCallback((file: File) => {
     const lower = file.name.toLowerCase();
@@ -386,8 +402,15 @@ export function SigningTab() {
     try {
       const res = await apiFetch('/api/app-builds/signing-status');
       const data = await res.json().catch(() => null);
-      if (res.ok && data?.success) setSignStatus(data as SignStatusPayload);
-    } catch { /* status panel is best-effort */ }
+      if (res.ok && data?.success) {
+        setSignStatus(data as SignStatusPayload);
+        setSignStatusError(null);
+      } else {
+        setSignStatusError(data?.error || `HTTP ${res.status}`);
+      }
+    } catch (err) {
+      setSignStatusError(err instanceof Error ? err.message : 'Network error');
+    }
   }, []);
 
   useEffect(() => {
@@ -468,7 +491,8 @@ export function SigningTab() {
   );
 
   const signHistory = signStatus?.signing?.history ?? [];
-  const visibleHistory = signHistory.slice(0, 12);
+  const visibleHistory = showAllHistory ? signHistory : signHistory.slice(0, 12);
+  const isOracleNode = status?.executionNode === 'oracle' || signStatus?.signing?.executionNode === 'oracle';
 
   const [cancellingSign, setCancellingSign] = useState(false);
   const cancelSignJob = useCallback(async () => {
@@ -555,6 +579,50 @@ export function SigningTab() {
   // ── Render ──
   return (
     <div className="space-y-4">
+      {/* ─── Dual-Node Signing Topology Banner ─── */}
+      {!loading && status && (
+        <div className={`rounded-xl border p-3.5 flex flex-wrap items-start gap-3 ${
+          isOracleNode
+            ? 'border-sky-500/35 bg-sky-50/60 dark:bg-sky-950/20'
+            : 'border-border bg-muted/30'
+        }`}>
+          <Cloud className={`h-4 w-4 shrink-0 mt-0.5 ${isOracleNode ? 'text-sky-600 dark:text-sky-400' : 'text-muted-foreground'}`} />
+          <div className="min-w-0 flex-1 space-y-1">
+            <p className="text-xs font-semibold">
+              {isOracleNode
+                ? (lang === 'ar' ? 'التوقيع يعمل على عقدة أوراكل (downloads.blastidz.online)' : lang === 'fr' ? 'Signature exécutée sur le nœud Oracle (downloads.blastidz.online)' : 'Signing runs on Oracle Node (downloads.blastidz.online)')
+                : (lang === 'ar' ? 'التوقيع يعمل محلياً على هذه العقدة' : lang === 'fr' ? 'Signature exécutée localement sur ce nœud' : 'Signing runs locally on this node')}
+            </p>
+            <p className="text-[11px] text-muted-foreground leading-relaxed">
+              {isOracleNode
+                ? (lang === 'ar'
+                  ? 'ملف التوقيع (release-key.jks)، كلمة المرور المشفرة، OpenJDK، وأدوات apksigner/jarsigner محفوظة على أوراكل ولا تغادره أبداً؛ بينما العقدة الوطنية تستقبل وتحفظ ملفات التثبيت النهائية (app-versions).'
+                  : lang === 'fr'
+                    ? 'La clé (release-key.jks), les mots de passe chiffrés, OpenJDK et apksigner/jarsigner restent strictement sur Oracle ; le nœud national héberge les installateurs publiés (app-versions).'
+                    : 'The keystore (release-key.jks), encrypted passwords, OpenJDK, and apksigner/jarsigner stay strictly on Oracle; the National Node hosts the live installers (app-versions).')
+                : (lang === 'ar'
+                  ? 'الأدوات ومفتاح التوقيع تُفحص محلياً على هذا الخادم.'
+                  : lang === 'fr'
+                    ? 'Les outils et la clé de signature sont résolus localement sur ce serveur.'
+                    : 'Toolchain and signing keystore are resolved locally on this server.')}
+            </p>
+            {isOracleNode && status.oracleSigning && (
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                {status.oracleSigning.javaVersion && (
+                  <Badge variant="secondary" className="text-[10px] h-5 font-mono" dir="ltr">JDK {status.oracleSigning.javaVersion}</Badge>
+                )}
+                {status.oracleSigning.apksignerSource && (
+                  <Badge variant="secondary" className="text-[10px] h-5 font-mono" dir="ltr">{status.oracleSigning.apksignerSource}</Badge>
+                )}
+                {status.oracleSigning.sdkAvailable && (
+                  <Badge variant="secondary" className="text-[10px] h-5" dir="ltr">Android SDK</Badge>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* ─── Status card ─── */}
       <Card>
         <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -714,7 +782,10 @@ export function SigningTab() {
                       size="sm"
                       variant="outline"
                       className="h-9 text-xs"
-                      onClick={() => fileInputRef.current?.click()}
+                      onClick={() => {
+                        uploadCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        if (!isOracleNode) fileInputRef.current?.click();
+                      }}
                     >
                       <Upload className="h-3.5 w-3.5" />
                       {t('signingReplaceBtn')}
@@ -722,7 +793,7 @@ export function SigningTab() {
                     {/* 0.6.136 — the key may have been saved while the server
                         had no JDK (keytool), i.e. saved unverified. Once the
                         JDK exists, one click verifies the stored credentials. */}
-                    {status.signing.verified !== true && status.keytoolAvailable && (
+                    {status.keytoolAvailable && (
                       <Button
                         size="sm"
                         variant="outline"
@@ -743,7 +814,8 @@ export function SigningTab() {
                       variant="destructive"
                       className="h-9 text-xs"
                       onClick={() => setConfirmRemove(true)}
-                      disabled={removing}
+                      disabled={removing || isOracleNode}
+                      title={isOracleNode ? (lang === 'ar' ? 'المفتاح محفوظ على أوراكل — الحذف المحلي معطل لتجنب تضارب المفاتيح' : 'Key lives on Oracle — local removal disabled') : undefined}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                       {t('signingRemoveBtn')}
@@ -776,15 +848,27 @@ export function SigningTab() {
       </Card>
 
       {/* ─── Upload / replace card ─── */}
-      <Card>
+      <Card ref={uploadCardRef}>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
             <Upload className="h-4 w-4 text-primary" />
-            {t('signingReplaceBtn')}
+            {status?.configured ? t('signingReplaceBtn') : t('signingUploadBtn')}
           </CardTitle>
           <CardDescription className="text-xs">{t('signingKeytoolHint')}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
+          {isOracleNode && status?.configured && (
+            <div className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300">
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>
+                {lang === 'ar'
+                  ? 'مفتاح التوقيع النشط مُدار حالياً على عقدة أوراكل (downloads.blastidz.online). الرفع المباشر من العقدة الوطنية موقوف لمنع تشتت المفاتيح — لتدوير المفتاح يجب تحديثه على أوراكل.'
+                  : lang === 'fr'
+                    ? 'La clé active est gérée sur Oracle (downloads.blastidz.online). Le téléversement local est bloqué pour éviter un conflit de clés — faites la rotation directement sur Oracle.'
+                    : 'The active keystore is managed on Oracle (downloads.blastidz.online). Local upload is paused to prevent split-brain signing keys — rotate directly on Oracle.'}
+              </span>
+            </div>
+          )}
           {/* Drag & drop zone */}
           <div
             role="button"
@@ -898,7 +982,7 @@ export function SigningTab() {
           </div>
 
           <div className="flex justify-end">
-            <Button size="sm" className="h-9 min-h-[44px] text-xs" onClick={submitKey} disabled={!canSave}>
+            <Button size="sm" className="h-9 min-h-[44px] text-xs" onClick={submitKey} disabled={!canSave || (isOracleNode && !!status?.configured)}>
               {saving ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -925,6 +1009,14 @@ export function SigningTab() {
           <CardDescription className="text-xs leading-relaxed">{t('ciBuildDesc')}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
+          {signStatusError && (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">
+              <span className="truncate" dir="ltr">{signStatusError}</span>
+              <Button size="sm" variant="outline" className="h-7 text-xs shrink-0" onClick={() => void fetchSignStatus()}>
+                <RefreshCw className="h-3 w-3 me-1" />{t('publicAppRetry')}
+              </Button>
+            </div>
+          )}
           {/* Signing readiness (the VPS no longer BUILDS — it signs) */}
           {sign && (
             <div className="rounded-xl border p-3 space-y-2 bg-muted/30">
@@ -1321,6 +1413,20 @@ export function SigningTab() {
                   })}
                 </TableBody>
               </Table>
+            </div>
+          )}
+          {signHistory.length > 12 && (
+            <div className="flex justify-center pt-2">
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 text-xs"
+                onClick={() => setShowAllHistory((v) => !v)}
+              >
+                {showAllHistory
+                  ? (lang === 'ar' ? 'عرض أقل (آخر 12)' : lang === 'fr' ? 'Afficher moins (12)' : 'Show less (12)')
+                  : (lang === 'ar' ? `عرض الكل (${signHistory.length})` : lang === 'fr' ? `Tout afficher (${signHistory.length})` : `Show all (${signHistory.length})`)}
+              </Button>
             </div>
           )}
           {signHistory.some((op) => op.status === 'failed') && (

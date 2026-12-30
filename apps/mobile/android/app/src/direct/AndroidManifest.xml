@@ -21,4 +21,9 @@
          Android 8+ shows its own "allow from this source" consent screen
          on first install. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- Full-screen turn-call screen over lock screen (direct flavor ONLY).
+         On Android 14+ the user may grant it via Settings; BlastiNativeStatus
+         exposes canUseFullScreenIntent() / openFullScreenIntentSettings(). -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 </manifest>

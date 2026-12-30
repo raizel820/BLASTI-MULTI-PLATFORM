@@ -1,17 +1,22 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
+  AlertTriangle,
   Bell,
   BellRing,
   Check,
   CheckCircle2,
   Clock,
+  ExternalLink,
   Loader2,
   MonitorSmartphone,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { useLanguage } from '@/hooks/use-language';
+import { canUseFullScreenIntent, openFullScreenIntentSettings } from '@/lib/notification-channel';
 import type { TranslationKeys } from '@/i18n';
 import type { NotifPrefs, ProfileNotificationsProps } from './profile-types';
 
@@ -73,6 +78,33 @@ const notifLabels: Record<keyof NotifPrefs, { label: TranslationKeys; descriptio
 };
 
 export function ProfileNotifications({ notifPrefs, notifSaving, notifLoading, onTogglePref, onSave, t }: ProfileNotificationsProps) {
+  const { lang } = useLanguage();
+  const [isNativeAndroid, setIsNativeAndroid] = useState(false);
+  const [fsiMissing, setFsiMissing] = useState(false);
+
+  // 0.8.10 — Android 14+ USE_FULL_SCREEN_INTENT permission prompt (direct APK
+  // only; Play AAB removes the permission by policy and relies on CallStyle /
+  // high-priority lock-screen notifications).
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const cap = (window as unknown as {
+      Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string };
+    }).Capacitor;
+    const native = Boolean(cap?.isNativePlatform?.() && (!cap.getPlatform || cap.getPlatform() === 'android'));
+    setIsNativeAndroid(native);
+    if (!native || process.env.NEXT_PUBLIC_BLASTI_EDITION === 'play') return;
+
+    const checkFsi = () => {
+      void canUseFullScreenIntent().then((allowed) => setFsiMissing(!allowed));
+    };
+    checkFsi();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') checkFsi();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, []);
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 15 }}
@@ -88,6 +120,43 @@ export function ProfileNotifications({ notifPrefs, notifSaving, notifLoading, on
         </CardHeader>
         <CardContent className="pt-0">
           <p className="text-xs text-muted-foreground mb-4">{t('notifPrefsDesc')}</p>
+          {isNativeAndroid && fsiMissing && (
+            <div className="mb-4 rounded-xl border border-amber-300/70 bg-amber-50/90 dark:border-amber-700/60 dark:bg-amber-950/30 p-3.5 space-y-2.5">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <div className="text-xs space-y-1">
+                  <p className="font-semibold text-amber-900 dark:text-amber-200">
+                    {lang === 'ar'
+                      ? 'تفعيل إشعار ملء الشاشة على أندرويد 14+'
+                      : lang === 'fr'
+                        ? 'Activer les alertes plein écran (Android 14+)'
+                        : 'Enable full-screen call alerts (Android 14+)'}
+                  </p>
+                  <p className="text-amber-800/90 dark:text-amber-300/90 leading-relaxed">
+                    {lang === 'ar'
+                      ? 'لظهور شاشة الدور الكاملة فوق شاشة القفل مثل المكالمات، اسمح بالتطبيق في إعدادات إشعارات ملء الشاشة.'
+                      : lang === 'fr'
+                        ? 'Pour afficher l’alerte plein écran sur l’écran verrouillé, autorisez les notifications plein écran dans les réglages.'
+                        : 'To display the full-screen turn alert over the lock screen like an incoming call, allow full-screen notifications in Settings.'}
+                  </p>
+                </div>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="w-full h-9 text-xs border-amber-400/70 text-amber-900 hover:bg-amber-100 dark:text-amber-100 dark:border-amber-600 dark:hover:bg-amber-900/40 gap-1.5"
+                onClick={() => void openFullScreenIntentSettings()}
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                {lang === 'ar'
+                  ? 'فتح إعدادات النظام'
+                  : lang === 'fr'
+                    ? 'Ouvrir les réglages'
+                    : 'Open system settings'}
+              </Button>
+            </div>
+          )}
           <div className="space-y-3">
             {notifCardDefs.map((item) => {
               const isEnabled = notifPrefs[item.key];
@@ -157,6 +226,15 @@ export function ProfileNotifications({ notifPrefs, notifSaving, notifLoading, on
             {notifSaving ? <Loader2 className="h-4 w-4 animate-spin me-2" /> : <Check className="h-4 w-4 me-2" />}
             {t('save')}
           </Button>
+          {isNativeAndroid && (
+            <p className="mt-3 text-[11px] text-muted-foreground leading-relaxed">
+              {lang === 'ar'
+                ? 'ملاحظة: على هواتف Xiaomi / Samsung / Oppo / Realme، يُنصح بضبط البطارية للتطبيق على «غير مقيد» لضمان وصول إشعارات الدور فوراً عند إغلاق التطبيق.'
+                : lang === 'fr'
+                  ? 'Astuce : sur Xiaomi / Samsung / Oppo / Realme, réglez la batterie de l’application sur « Non restreinte » pour recevoir les alertes immédiatement.'
+                  : 'Tip: on Xiaomi / Samsung / Oppo / Realme devices, set battery usage to "Unrestricted" so turn alerts arrive immediately when closed.'}
+            </p>
+          )}
         </CardContent>
       </Card>
     </motion.div>

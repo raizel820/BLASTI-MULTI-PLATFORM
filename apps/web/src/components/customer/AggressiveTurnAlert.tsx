@@ -66,23 +66,37 @@ export function AggressiveTurnAlert({ visible, ticketNumber, agencyName, counter
     }
   }, [visible]);
 
-  // Play alarm sound using the existing sounds utility + attempt audio file
+  // 0.8.10 — single clean effect avoids double startNotificationSound() on
+  // mount and keeps mute/unmute strictly synchronized with both audio sources.
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      stopNotificationSound();
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.currentTime = 0;
+        audioRef.current = null;
+      }
+      return;
+    }
 
-    // Start the existing notification chime sound from sounds.ts
+    if (soundMuted) {
+      stopNotificationSound();
+      if (audioRef.current) {
+        audioRef.current.pause();
+      }
+      return;
+    }
+
     startNotificationSound();
-
-    // Also try to play the alarm WAV file
-    if (!soundMuted) {
+    if (!audioRef.current) {
       const audio = new Audio('/blasti_alarm.wav');
       audio.loop = true;
       audio.volume = 1.0;
-      audio.play().catch(() => {
-        // Audio might be blocked by browser autoplay policy — the sounds.ts chime still plays
-      });
       audioRef.current = audio;
     }
+    audioRef.current.play().catch(() => {
+      // Browser autoplay policy fallback — sounds.ts chime still plays
+    });
 
     return () => {
       stopNotificationSound();
@@ -92,23 +106,7 @@ export function AggressiveTurnAlert({ visible, ticketNumber, agencyName, counter
         audioRef.current = null;
       }
     };
-  }, [visible]);
-
-  // Handle sound mute/unmute
-  useEffect(() => {
-    if (!visible) return;
-    if (soundMuted) {
-      stopNotificationSound();
-      if (audioRef.current) {
-        audioRef.current.pause();
-      }
-    } else {
-      startNotificationSound();
-      if (audioRef.current) {
-        audioRef.current.play().catch(() => {});
-      }
-    }
-  }, [soundMuted, visible]);
+  }, [visible, soundMuted]);
 
   const handleDismiss = useCallback(() => {
     stopNotificationSound();
@@ -144,10 +142,10 @@ export function AggressiveTurnAlert({ visible, ticketNumber, agencyName, counter
             style={{ background: 'radial-gradient(ellipse at center, rgba(16,185,129,0.28) 0%, transparent 65%)' }}
           />
 
-          {/* Mute toggle */}
+          {/* Mute toggle (safe-area aware for notched Android/iOS screens) */}
           <button
             onClick={() => setSoundMuted(!soundMuted)}
-            className="absolute top-6 end-6 h-12 w-12 rounded-full bg-white/10 flex items-center justify-center z-10"
+            className="absolute top-[max(1.5rem,env(safe-area-inset-top))] end-6 h-12 w-12 rounded-full bg-white/10 flex items-center justify-center z-10"
             aria-label={soundMuted ? 'Unmute sound' : 'Mute sound'}
           >
             {soundMuted ? <VolumeX className="h-6 w-6 text-white/80" /> : <Volume2 className="h-6 w-6 text-white/80" />}

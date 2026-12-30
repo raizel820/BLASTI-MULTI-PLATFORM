@@ -295,6 +295,10 @@ export function AgencyDashboard() {
   const [ticketConfirmation, setTicketConfirmation] = useState<{ visible: boolean; ticketNumber: string; customerName: string; serviceName: string }>({ visible: false, ticketNumber: '', customerName: '', serviceName: '' });
   const [wasOffline, setWasOffline] = useState(false);
   const fetchInProgressRef = useRef(false);
+  // 0.8.10 — remember when a realtime/manual refresh arrived mid-fetch so it
+  // runs immediately after the in-flight request completes instead of waiting
+  // up to 10s for the next poll.
+  const pendingRefetchRef = useRef(false);
   // 0.6.49 — reference guard for the cache-paint block in fetchData (see
   // there): identical cached payloads never re-setState across the 10s
   // poll ticks / realtime refetches.
@@ -358,8 +362,13 @@ export function AgencyDashboard() {
       setLoading(false);
       return;
     }
-    // Skip if a fetch is already in progress to prevent overlapping requests
-    if (fetchInProgressRef.current) return;
+    // Skip if a fetch is already in progress to prevent overlapping requests,
+    // but mark pendingRefetchRef so realtime events arriving mid-fetch run right after.
+    if (fetchInProgressRef.current) {
+      pendingRefetchRef.current = true;
+      return;
+    }
+    pendingRefetchRef.current = false;
     fetchInProgressRef.current = true;
     setFetchError(false);
     const fetchStartedAt = Date.now();
@@ -516,6 +525,11 @@ export function AgencyDashboard() {
       // Task 41 — while a silent auto-retry is pending, keep the loading
       // skeletons up instead of flashing an empty dashboard or the error UI.
       if (!willAutoRetry) setLoading(false);
+      // 0.8.10 — replay any realtime/manual refresh that arrived mid-fetch.
+      if (!willAutoRetry && pendingRefetchRef.current) {
+        pendingRefetchRef.current = false;
+        debouncedFetchRef.current?.(true);
+      }
     }
   }, [agencyId]);
 

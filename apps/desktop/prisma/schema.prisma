@@ -667,6 +667,7 @@ model Reservation {
   @@index([agencyId, status, queueNumber])
   @@index([agencyId, serviceId, status])
   @@index([userId, status])
+  @@unique([serviceId, reservedDate, queueNumber])
 }
 
 model Transaction {
@@ -1713,7 +1714,7 @@ model ChatMessage {
 
 model ChatAttachment {
   id             String   @id @default(cuid())
-  messageId      String?  @unique
+  messageId      String?
   conversationId String
   uploaderId     String
   kind           String

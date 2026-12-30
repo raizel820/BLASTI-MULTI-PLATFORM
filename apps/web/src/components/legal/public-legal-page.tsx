@@ -68,8 +68,10 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Copy,
   FileText,
   LifeBuoy,
+  Printer,
   RefreshCw,
   Shield,
   UserX,
@@ -331,6 +333,14 @@ function DeleteAccountFlowPanel({
         setError(data?.code === 'AGENCY_OWNER_DELETE_BLOCKED' ? t('acctDeleteOwnerBlocked') : apiErrorText(data?.error, lang, ['فشل حذف الحساب — حاول مجدداً', 'Échec de la suppression du compte — réessayez', 'Account deletion failed — please try again']));
         return;
       }
+      // If the user deleted the account currently signed in on this browser, clear local session state.
+      try {
+        const cur = useAppStore.getState();
+        if (cur.user) {
+          useAppStore.getState().setUser(null);
+          localStorage.removeItem('blasti-session-token');
+        }
+      } catch { /* non-fatal */ }
       setStep(4);
     } catch {
       setError(apiErrorText('Network error', lang));
@@ -400,14 +410,32 @@ function DeleteAccountFlowPanel({
               autoComplete="one-time-code"
               dir="ltr"
             />
-            <Button
-              onClick={verifyCode}
-              disabled={busy || code.length < 4}
-              className="w-full sm:w-auto gap-2 bg-red-600 hover:bg-red-700 text-white"
-            >
-              {busy ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Shield className="h-4 w-4" />}
-              {t('acctDeleteVerify')}
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                onClick={verifyCode}
+                disabled={busy || code.length < 4}
+                className="w-full sm:w-auto gap-2 bg-red-600 hover:bg-red-700 text-white"
+              >
+                {busy ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Shield className="h-4 w-4" />}
+                {t('acctDeleteVerify')}
+              </Button>
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => void sendCode()}
+                className="w-full sm:w-auto"
+              >
+                {lang === 'ar' ? 'إعادة إرسال الرمز' : lang === 'fr' ? 'Renvoyer le code' : 'Resend code'}
+              </Button>
+              <Button
+                variant="ghost"
+                disabled={busy}
+                onClick={() => { setStep(1); setCode(''); setError(null); setWarning(null); }}
+                className="w-full sm:w-auto"
+              >
+                {lang === 'ar' ? 'تغيير البريد/الهاتف' : lang === 'fr' ? 'Changer identifiant' : 'Change email/phone'}
+              </Button>
+            </div>
           </div>
         )}
 
@@ -729,7 +757,30 @@ export function PublicLegalPage({ pathKind }: { pathKind?: PublicLegalKind | nul
                           {t('legalConsentEffective')} {formatLegalDate(activeDoc.effectiveDate, lang)}
                         </span>
                       )}
+                      <Badge variant="outline" className="text-[10px] font-mono" dir="ltr">
+                        v0.8.20
+                      </Badge>
                     </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0 print:hidden">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-8 w-8"
+                      title={lang === 'ar' ? 'نسخ الرابط' : lang === 'fr' ? 'Copier le lien' : 'Copy link'}
+                      onClick={() => { try { void navigator.clipboard?.writeText(window.location.href); } catch { /* ignore */ } }}
+                    >
+                      <Copy className="h-4 w-4" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-8 w-8"
+                      title={lang === 'ar' ? 'طباعة' : lang === 'fr' ? 'Imprimer' : 'Print'}
+                      onClick={() => { try { window.print(); } catch { /* ignore */ } }}
+                    >
+                      <Printer className="h-4 w-4" />
+                    </Button>
                   </div>
                 </div>
                 <p className="text-xs text-muted-foreground mt-3 leading-relaxed">

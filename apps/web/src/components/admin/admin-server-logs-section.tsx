@@ -33,8 +33,11 @@ import {
   Server,
   Siren,
   Sparkles,
+  X,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api-fetch';
+import { buildCloudUrl } from '@/lib/api-client';
+import { directAuthHeaders } from '@/lib/admin-download';
 import { useLanguage } from '@/hooks/use-language';
 import { AdminLogsExportDialog, type LogsExportServerSource } from '@/components/admin/admin-logs-export-dialog';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -45,7 +48,9 @@ import { Skeleton } from '@/components/ui/skeleton';
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
@@ -284,24 +289,29 @@ export function AdminServerLogsSection() {
     async (source: string, fmt: ServerFormat) => {
       setDownloading(`${source}:${fmt.id}`);
       try {
-        const res = await apiFetch(
-          `/api/logs-server/download?source=${encodeURIComponent(source)}&format=${encodeURIComponent(fmt.id)}`,
-        );
+        // Binary-safe native fetch so .gz archives & raw exports never pass
+        // through apiFetch()'s UTF-8 text decoding / 'text/plain' Blob wrapper.
+        const urlStr = buildCloudUrl('/api/logs-server/download', { source, format: fmt.id });
+        const res = await fetch(urlStr, {
+          method: 'GET',
+          headers: directAuthHeaders(),
+          credentials: 'include',
+        });
         if (!res.ok) {
           let msg = `HTTP ${res.status}`;
           try {
             const j = await res.json();
             if (j?.error) msg = j.error;
           } catch { /* plain status */ }
-          setDownloading(null);
           setViewError(msg);
           return;
         }
         const blob = await res.blob();
         // Content-Disposition carries the server-side filename — reuse it.
         const cd = res.headers?.get?.('content-disposition') || '';
+        const star = /filename\*=(?:UTF-8|utf-8)''([^;]+)/.exec(cd);
         const m = /filename="?([^";]+)"?/.exec(cd);
-        const name = m?.[1] || `blasti-log-${Date.now()}.${fmt.ext}`;
+        const name = (star?.[1] ? decodeURIComponent(star[1].trim()) : m?.[1]) || `blasti-log-${Date.now()}.${fmt.ext}`;
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
@@ -324,8 +334,6 @@ export function AdminServerLogsSection() {
     if (f.jsonArray) return `JSON array (.${f.ext})`;
     return `${base} (.${f.ext})${f.gzip ? ' · gzip' : ''}`;
   };
-
-  const selectedIsJournal = selected.startsWith('journal:');
 
   const allSources: LogSource[] = [
     ...(sources?.units ?? []),
@@ -399,33 +407,37 @@ export function AdminServerLogsSection() {
               </SelectTrigger>
               <SelectContent>
                 {sources?.journalAvailable && (sources?.units.length ?? 0) > 0 && (
-                  <DropdownMenuLabel className="text-[10px] uppercase tracking-wide text-muted-foreground">
-                    {t('serverLogsJournalUnits')}
-                  </DropdownMenuLabel>
+                  <SelectGroup>
+                    <SelectLabel className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                      {t('serverLogsJournalUnits')}
+                    </SelectLabel>
+                    {(sources?.units ?? []).map((u) => (
+                      <SelectItem key={u.id} value={u.id} disabled={!u.available}>
+                        <span className="flex items-center gap-2">
+                          <Server className="h-3.5 w-3.5" />
+                          <span className="font-mono" dir="ltr">{u.id}</span>
+                          {!u.available && <Badge variant="secondary" className="h-4 px-1 text-[9px]">{t('serverLogsUnavailable')}</Badge>}
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
                 )}
-                {(sources?.units ?? []).map((u) => (
-                  <SelectItem key={u.id} value={u.id} disabled={!u.available}>
-                    <span className="flex items-center gap-2">
-                      <Server className="h-3.5 w-3.5" />
-                      <span className="font-mono" dir="ltr">{u.id}</span>
-                      {!u.available && <Badge variant="secondary" className="h-4 px-1 text-[9px]">{t('serverLogsUnavailable')}</Badge>}
-                    </span>
-                  </SelectItem>
-                ))}
                 {(sources?.files.length ?? 0) > 0 && (
-                  <DropdownMenuLabel className="text-[10px] uppercase tracking-wide text-muted-foreground">
-                    {t('serverLogsFiles')}
-                  </DropdownMenuLabel>
+                  <SelectGroup>
+                    <SelectLabel className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                      {t('serverLogsFiles')}
+                    </SelectLabel>
+                    {(sources?.files ?? []).map((f) => (
+                      <SelectItem key={f.id} value={f.id}>
+                        <span className="flex items-center gap-2 min-w-0">
+                          <HardDrive className="h-3.5 w-3.5 shrink-0" />
+                          <span className="font-mono truncate" dir="ltr">{f.label}</span>
+                          <span className="text-[10px] text-muted-foreground shrink-0">{humanSize(f.sizeBytes)}</span>
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
                 )}
-                {(sources?.files ?? []).map((f) => (
-                  <SelectItem key={f.id} value={f.id}>
-                    <span className="flex items-center gap-2 min-w-0">
-                      <HardDrive className="h-3.5 w-3.5 shrink-0" />
-                      <span className="font-mono truncate" dir="ltr">{f.label}</span>
-                      <span className="text-[10px] text-muted-foreground shrink-0">{humanSize(f.sizeBytes)}</span>
-                    </span>
-                  </SelectItem>
-                ))}
               </SelectContent>
             </Select>
 
@@ -459,11 +471,21 @@ export function AdminServerLogsSection() {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t('serverLogsSearch')}
-                className="ps-8 h-9 text-xs"
+                className="ps-8 pe-8 h-9 text-xs"
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') fetchView(true);
                 }}
               />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => { setQuery(''); queryRef.current = ''; void fetchView(true); }}
+                  aria-label="Clear"
+                  className="absolute end-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
 
             <Select value={lines} onValueChange={setLines}>

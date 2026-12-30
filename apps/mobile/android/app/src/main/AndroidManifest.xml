@@ -80,6 +80,7 @@
         <activity
             android:name=".BlastiTurnCallActivity"
             android:exported="false"
+            android:launchMode="singleTop"
             android:showWhenLocked="true"
             android:turnScreenOn="true"
             android:excludeFromRecents="true"
@@ -136,8 +137,11 @@
     <!-- Wake device screen when a turn is called -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
-    <!-- Full-screen intent for turn alert over lock screen -->
-    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- 0.8.10 — USE_FULL_SCREEN_INTENT was MOVED to app/src/direct/AndroidManifest.xml
+         (and forcibly removed in app/src/play/AndroidManifest.xml via tools:node="remove").
+         Google Play restricts automatic USE_FULL_SCREEN_INTENT strictly to alarm-clock
+         and calling apps; queue alerts qualify as high-priority notifications instead.
+         The direct APK keeps full-screen lock-screen call takeover with user consent. -->
 
     <!-- Push/local notifications (required on Android 13+ / API 33) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

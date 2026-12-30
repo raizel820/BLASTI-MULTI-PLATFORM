@@ -544,9 +544,9 @@ module.exports = function registerChatRoutes(app, ctx) {
         replyToId: message.replyToId, createdAt: message.createdAt.toISOString(), editedAt: null,
         attachments: message.attachments.map(attachmentDto),
       }
-      broadcast('chat:message', { agencyId, conversationId: conversation.id, userId: user.id, data: dto })
-      emitLocalEvent('chat:message', { agencyId, conversationId: conversation.id })
-      return c.json({ success: true, message: { ...dto, sender: userDto(message.sender), receipts: [] } }, 201)
+      const fullDto = { ...dto, sender: userDto(message.sender), receipts: [] }
+      broadcast('chat:message', { agencyId, conversationId: conversation.id, userId: user.id, data: fullDto })
+      return c.json({ success: true, message: fullDto }, 201)
     } catch (err) { return handleError(c, err) }
   })
 

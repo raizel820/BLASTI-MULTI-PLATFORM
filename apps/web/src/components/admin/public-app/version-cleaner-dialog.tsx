@@ -244,7 +244,7 @@ export function VersionCleanerDialog({
       setRetryNonce(0);
     }
     wasOpenRef.current = open;
-  });
+  }, [open, platforms, versionsForPlatform]);
 
   // Live preview: refetched whenever the selection changes (cancelled on change).
   useEffect(() => {
@@ -378,8 +378,7 @@ export function VersionCleanerDialog({
                     value={platform}
                     onValueChange={(v) => {
                       setPlatform(v);
-                      const next = storageVersions.find((x) => x.platform === v);
-                      setVersion(next?.version ?? '');
+                      setVersion(versionsForPlatform(v)[0]?.version ?? '');
                     }}
                     disabled={loading || busy}
                   >
@@ -704,7 +703,7 @@ export function VersionCleanerDialog({
               <AlertTriangle className="h-4 w-4 text-destructive" />
               {t('publicAppCleanupConfirmTitle')}
             </AlertDialogTitle>
-            <AlertDialogDescription>
+            <AlertDialogDescription className="whitespace-pre-line">
               {preview && preview.totalFiles > 0
                 ? `${t('publicAppCleanupConfirmBody')}\n\n${t('publicAppCleanupVersionsLabel')}: ${
                     (preview.scopeVersions?.length

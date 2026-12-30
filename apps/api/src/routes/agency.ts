@@ -4087,43 +4087,41 @@ app.post('/queue/call-next', async (c) => {
     // always gets a "go to counter #" pointer.
     const effectiveCounterId = counterId || queueGate.controlledCounterId || null
 
-    // Check agency has an active subscription
-    const agencyCheck = await db.agency.findUnique({ where: { id: agencyId } })
+    // 0.8.10 — run independent pre-checks in parallel (cuts 4 sequential DB hops to 1)
+    const [agencyCheck, callNextGate, queueSettings, targetCounter] = await Promise.all([
+      db.agency.findUnique({ where: { id: agencyId } }),
+      // 0.6.164 — plan-driven gate: ACTIVE subscription, or a plan whose
+      // dormantOperations flag is ON (a never-paid FREE agency can call next
+      // within its ticket/counter benefits). Replaces the old hasActiveSubscription
+      // 403 + strict assertOperational 402 pair.
+      requireQueueSubscription(agencyId),
+      db.queueSettings.findFirst({ where: { agencyId } }),
+      effectiveCounterId
+        ? db.counter.findFirst({
+            where: {
+              id: effectiveCounterId,
+              branch: { agencyId },
+              isActive: true,
+            },
+            select: { id: true, currentReservationId: true },
+          })
+        : Promise.resolve(null),
+    ])
+
     if (!agencyCheck) {
       return c.json({ error: 'Agency not found' }, 404)
     }
-    // 0.6.164 — plan-driven gate: ACTIVE subscription, or a plan whose
-    // dormantOperations flag is ON (a never-paid FREE agency can call next
-    // within its ticket/counter benefits). Replaces the old hasActiveSubscription
-    // 403 + strict assertOperational 402 pair.
-    const callNextGate = await requireQueueSubscription(agencyId)
     if (!callNextGate.ok) {
       return c.json(
         { error: callNextGate.message, code: callNextGate.code },
         callNextGate.status as any
       )
     }
-
-    // Check if queue is paused
-    const queueSettings = await db.queueSettings.findFirst({ where: { agencyId } })
     if (queueSettings?.isPaused) {
       return c.json({ error: 'Queue is paused' }, 400)
     }
-
-    // Validate counterId if provided — must belong to the agency's branch
-    let targetCounter: { id: string; currentReservationId: string | null } | null = null
-    if (effectiveCounterId) {
-      targetCounter = await db.counter.findFirst({
-        where: {
-          id: effectiveCounterId,
-          branch: { agencyId },
-          isActive: true,
-        },
-        select: { id: true, currentReservationId: true },
-      })
-      if (!targetCounter) {
-        return c.json({ error: 'Counter not found or inactive' }, 404)
-      }
+    if (effectiveCounterId && !targetCounter) {
+      return c.json({ error: 'Counter not found or inactive' }, 404)
     }
 
     // ── UNIFIED QUEUE (atomic claim) ──
@@ -4263,10 +4261,8 @@ app.post('/queue/call-next', async (c) => {
       // BlastiFirebaseMessagingService renders the call-style alert
       // (full-screen intent over the keyguard + repeating alarm + Stop).
       try {
-        const callRecipient = await db.user.findUnique({
-          where: { id: nextReservation.userId },
-          select: { fcmToken: true, language: true },
-        })
+        // 0.8.10 — reuse user.{fcmToken,language} already loaded by claimNextTicket
+        const callRecipient = (nextReservation as any).user as { fcmToken?: string | null; language?: string | null } | null
         if (callRecipient?.fcmToken) {
           void sendTurnCallPush(callRecipient.fcmToken, {
             userId: nextReservation.userId,
@@ -4277,7 +4273,7 @@ app.post('/queue/call-next', async (c) => {
             agencyNameAr: (agencyCheck as any).nameAr ?? null,
             agencyNameFr: (agencyCheck as any).nameFr ?? null,
             counterName: claimCounter?.name ?? null,
-            language: callRecipient.language,
+            language: callRecipient.language ?? undefined,
           }).catch(() => { /* push is best-effort — the in-app alert already fired */ })
         }
       } catch (pushErr) {

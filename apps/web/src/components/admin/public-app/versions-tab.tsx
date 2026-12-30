@@ -32,6 +32,8 @@ import {
   CheckCircle2,
   XCircle,
   Download,
+  Search,
+  X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -190,7 +192,11 @@ export function VersionsTab() {
   // remain. Feeds the Cleanup picker so old releases stay cleanable.
   const [storageVersions, setStorageVersions] = useState<StorageVersion[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [platformFilter, setPlatformFilter] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [overrideConfirm, setOverrideConfirm] = useState<{ targetId: string; version: string; count: number } | null>(null);
 
   // Dialog state
   const [dialogMode, setDialogMode] = useState<'create' | 'edit' | null>(null);
@@ -224,7 +230,8 @@ export function VersionsTab() {
   const [cleanupOpen, setCleanupOpen] = useState(false);
 
   const fetchAll = useCallback(async (isRefresh = false) => {
-    if (!isRefresh) setLoading(true);
+    if (isRefresh) setRefreshing(true);
+    else setLoading(true);
     try {
       const [versionsRes, statsRes, storageRes] = await Promise.all([
         apiFetch('/api/app-versions'),
@@ -248,6 +255,7 @@ export function VersionsTab() {
       setError(err instanceof Error ? err.message : 'Network error');
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, []);
 
@@ -306,10 +314,26 @@ export function VersionsTab() {
     setDialogMode('edit');
   }, []);
 
+  const minAppVersionValid = !form.minAppVersion.trim() || isValidSemver(form.minAppVersion.trim());
   const canSave =
-    dialogMode === 'edit'
-      ? isValidSemver(form.version) // version editable in edit mode too (PATCH allows it)
-      : INSTALLER_PLATFORMS.includes(form.platform) && isValidSemver(form.version);
+    minAppVersionValid &&
+    (dialogMode === 'edit'
+      ? isValidSemver(form.version)
+      : INSTALLER_PLATFORMS.includes(form.platform) && isValidSemver(form.version));
+
+  const versionPlatforms = useMemo(
+    () => Array.from(new Set(versions.map((v) => v.platform))).sort(),
+    [versions],
+  );
+
+  const filteredVersions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return versions.filter((v) => {
+      if (platformFilter !== 'all' && v.platform !== platformFilter) return false;
+      if (q && !v.version.toLowerCase().includes(q) && !(v.fileName || '').toLowerCase().includes(q) && !v.platform.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [versions, platformFilter, searchQuery]);
 
   const saveVersion = useCallback(async () => {
     if (!canSave) {
@@ -536,7 +560,18 @@ export function VersionsTab() {
             </CardTitle>
             <CardDescription className="text-xs">{t('publicAppVersionsDesc')}</CardDescription>
           </div>
-          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row flex-wrap">
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-9 w-full sm:w-auto"
+              onClick={() => void fetchAll(true)}
+              disabled={refreshing || loading}
+              aria-label={t('publicAppRefresh')}
+            >
+              <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
+              {t('publicAppRefresh')}
+            </Button>
             <Button
               size="sm"
               variant="outline"
@@ -594,21 +629,68 @@ export function VersionsTab() {
           )}
 
           {!loading && !error && versions.length > 0 && (
-            <div className="max-h-[480px] overflow-y-auto custom-scrollbar rounded-lg border">
-              <Table>
-                <TableHeader className="sticky top-0 bg-background z-10">
-                  <TableRow>
-                    <TableHead className="text-xs">{t('publicAppColPlatform')}</TableHead>
-                    <TableHead className="text-xs">{t('publicAppColVersion')}</TableHead>
-                    <TableHead className="text-xs">{t('publicAppColStatus')}</TableHead>
-                    <TableHead className="text-xs">{t('publicAppColPublished')}</TableHead>
-                    <TableHead className="text-xs">{t('publicAppColDownloads')}</TableHead>
-                    <TableHead className="text-xs">{t('publicAppColDevices')}</TableHead>
-                    <TableHead className="text-xs text-end">{t('publicAppColActions')}</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {versions.map((v) => {
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative flex-1 min-w-[180px] max-w-xs">
+                  <Search className="absolute start-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+                  <Input
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder={t('search')}
+                    className="ps-8 pe-8 h-8 text-xs"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label={t('publicAppFilterClear')}
+                      className="absolute end-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+                <Button
+                  size="sm"
+                  variant={platformFilter === 'all' ? 'default' : 'outline'}
+                  className="h-8 rounded-full px-3 text-xs"
+                  onClick={() => setPlatformFilter('all')}
+                >
+                  {t('publicAppFilterAll')} ({versions.length})
+                </Button>
+                {versionPlatforms.map((plat) => (
+                  <Button
+                    key={plat}
+                    size="sm"
+                    variant={platformFilter === plat ? 'default' : 'outline'}
+                    className="h-8 rounded-full px-3 text-xs"
+                    onClick={() => setPlatformFilter(plat)}
+                  >
+                    {platformLabel(plat, lang)}
+                  </Button>
+                ))}
+              </div>
+              <div className="max-h-[480px] overflow-y-auto custom-scrollbar rounded-lg border">
+                <Table>
+                  <TableHeader className="sticky top-0 bg-background z-10">
+                    <TableRow>
+                      <TableHead className="text-xs">{t('publicAppColPlatform')}</TableHead>
+                      <TableHead className="text-xs">{t('publicAppColVersion')}</TableHead>
+                      <TableHead className="text-xs">{t('publicAppColStatus')}</TableHead>
+                      <TableHead className="text-xs">{t('publicAppColPublished')}</TableHead>
+                      <TableHead className="text-xs">{t('publicAppColDownloads')}</TableHead>
+                      <TableHead className="text-xs">{t('publicAppColDevices')}</TableHead>
+                      <TableHead className="text-xs text-end">{t('publicAppColActions')}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {filteredVersions.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={7} className="text-center py-8 text-xs text-muted-foreground">
+                          {t('publicAppFilterNoMatch')}
+                        </TableCell>
+                      </TableRow>
+                    ) : filteredVersions.map((v) => {
                     const Icon = platformIcon(v.platform);
                     const devices = devicesByVersion.get(`${v.platform}|${v.version}`) ?? 0;
                     const busy = busyId === v.id;
@@ -737,6 +819,7 @@ export function VersionsTab() {
                 </TableBody>
               </Table>
             </div>
+            </div>
           )}
         </CardContent>
       </Card>
@@ -839,7 +922,11 @@ export function VersionsTab() {
                 dir="ltr"
                 className="h-10 font-mono text-sm"
                 disabled={saving}
+                aria-invalid={!minAppVersionValid}
               />
+              {!minAppVersionValid && (
+                <p className="text-[11px] text-destructive">{t('publicAppVersionInvalidVersion')}</p>
+              )}
             </div>
 
             <div className="flex items-center justify-between rounded-lg border p-3">
@@ -1084,11 +1171,11 @@ export function VersionsTab() {
                             variant="outline"
                             className="h-7 text-xs border-amber-500/50 text-amber-700 dark:text-amber-400"
                             disabled={healthRepairBusy === p.target.id}
-                            onClick={() => {
-                              if (window.confirm(t('publicAppDeltaHealthOverrideConfirm').replace('{count}', String(overridable)))) {
-                                void repairFromHealth(p.target!.id, p.target!.version, true);
-                              }
-                            }}
+                            onClick={() => setOverrideConfirm({
+                              targetId: p.target!.id,
+                              version: p.target!.version,
+                              count: overridable,
+                            })}
                           >
                             {healthRepairBusy === p.target.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <ShieldAlert className="h-3 w-3" />}
                             {t('publicAppDeltaHealthOverride')}
@@ -1236,6 +1323,36 @@ export function VersionsTab() {
           void fetchAll(true);
         }}
       />
+
+      {/* In-app confirmation for delta fingerprint override (replaces window.confirm) */}
+      <AlertDialog open={!!overrideConfirm} onOpenChange={(o) => !o && setOverrideConfirm(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="flex items-center gap-2">
+              <ShieldAlert className="h-4 w-4 text-amber-600" />
+              {t('publicAppDeltaHealthOverride')}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {overrideConfirm ? t('publicAppDeltaHealthOverrideConfirm').replace('{count}', String(overrideConfirm.count)) : ''}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="h-10">{t('publicAppCancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              className="h-10 bg-amber-600 hover:bg-amber-700 text-white"
+              onClick={(e) => {
+                e.preventDefault();
+                if (overrideConfirm) {
+                  void repairFromHealth(overrideConfirm.targetId, overrideConfirm.version, true);
+                  setOverrideConfirm(null);
+                }
+              }}
+            >
+              {t('publicAppDeltaHealthOverride')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
     </div>
   );

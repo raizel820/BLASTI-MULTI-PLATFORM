@@ -35,6 +35,8 @@ public class BlastiNotificationDismissReceiver extends BroadcastReceiver {
 
     /** Action carried by the explicit "Stop" notification action button. */
     static final String ACTION_STOP_TURN_ALERT = "com.blasti.dz.STOP_TURN_ALERT";
+    /** Internal UI-close broadcast sent to BlastiTurnCallActivity (distinct action avoids recursion). */
+    static final String ACTION_CLOSE_TURN_CALL_UI = "com.blasti.dz.CLOSE_TURN_CALL_UI";
 
     /** Notification id extra so the receiver can cancel the right one. */
     static final String EXTRA_NOTIFICATION_ID = "notificationId";
@@ -78,6 +80,14 @@ public class BlastiNotificationDismissReceiver extends BroadcastReceiver {
 
         // 2) Stop any ongoing vibration right now.
         cancelVibration(context);
+
+        // 2b) Clear pending turn-call + ask any open BlastiTurnCallActivity to finish.
+        BlastiNativeStatus.clearPendingTurnCallInternal(context);
+        try {
+            Intent closeUi = new Intent(ACTION_CLOSE_TURN_CALL_UI);
+            closeUi.setPackage(context.getPackageName());
+            context.sendBroadcast(closeUi);
+        } catch (Throwable ignored) { }
 
         // 3) Record the dismissal timestamp so the web layer (which owns the
         //    in-app alert replay) can drop a pending event that the user

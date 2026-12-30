@@ -82,6 +82,7 @@ const state = {
   diag: null,                // diagLog adapter
   broadcast: null,           // (event, payload) => void — local realtime
   secret: null,              // HMAC secret for device tokens (persisted)
+  beaconSecret: null,        // 0.8.10 — optional shared workspace HMAC secret for UDP :3081 election beacons
   devices: [],               // joined-device registry (persisted)
   // 0.6.100 — PENDING join requests (devices that must accept/approve before
   // they are granted a lanToken). Persisted in _sync_meta, reported to the
@@ -581,6 +582,72 @@ function masterHint() {
   return null
 }
 
+// ─── Beacon HMAC authentication (0.8.10) ─────────────────────────────────────
+const BEACON_MAX_SKEW_MS = 60_000
+let unauthBeaconWarned = false
+
+function activeBeaconSecret() {
+  const envSec = String(process.env.BLASTI_LAN_BEACON_SECRET || '').trim()
+  if (envSec) return envSec
+  return state.beaconSecret ? String(state.beaconSecret).trim() : ''
+}
+
+function canonicalElectionBeaconInput(msg) {
+  return [
+    String(msg.service || ''),
+    String(msg.instanceId || ''),
+    String(msg.agencyId || ''),
+    String(msg.role || ''),
+    String(typeof msg.term === 'number' ? msg.term : 0),
+    String(typeof msg.specScore === 'number' ? msg.specScore : 0),
+    String(typeof msg.uptime === 'number' ? msg.uptime : 0),
+    String(Number(msg.httpPort || msg.port) || 3080),
+    String(typeof msg.beaconTs === 'number' ? msg.beaconTs : 0),
+  ].join('|')
+}
+
+function signElectionBeacon(msg) {
+  const sec = activeBeaconSecret()
+  if (!sec || !msg || typeof msg !== 'object') return msg
+  const beaconTs = Date.now()
+  const signed = { ...msg, beaconTs }
+  signed.beaconSig = createHmac('sha256', sec)
+    .update(canonicalElectionBeaconInput(signed))
+    .digest('hex')
+  return signed
+}
+
+function verifyElectionBeacon(msg) {
+  const sec = activeBeaconSecret()
+  if (!sec) return { ok: true, enforced: false }
+  if (!msg || typeof msg.beaconSig !== 'string' || typeof msg.beaconTs !== 'number') {
+    return { ok: false, enforced: true, reason: 'missing-sig' }
+  }
+  if (Math.abs(Date.now() - msg.beaconTs) > BEACON_MAX_SKEW_MS) {
+    return { ok: false, enforced: true, reason: 'stale-ts' }
+  }
+  const expected = createHmac('sha256', sec)
+    .update(canonicalElectionBeaconInput(msg))
+    .digest('hex')
+  const a = Buffer.from(msg.beaconSig, 'utf-8')
+  const b = Buffer.from(expected, 'utf-8')
+  if (a.length !== b.length || !timingSafeEqual(a, b)) {
+    return { ok: false, enforced: true, reason: 'bad-sig' }
+  }
+  return { ok: true, enforced: true }
+}
+
+async function setWorkspaceBeaconSecret(secret) {
+  const next = typeof secret === 'string' && secret.trim().length >= 16 ? secret.trim() : null
+  state.beaconSecret = next
+  unauthBeaconWarned = false
+  try {
+    if (state.metaSet) await state.metaSet('lan_authority_beacon_secret', next || '')
+  } catch { /* non-fatal */ }
+  log(next ? 'beacon HMAC secret configured (UDP :3081 election authentication ENFORCED)' : 'beacon HMAC secret cleared')
+  return !!next
+}
+
 // ─── UDP listener (peer presence) ────────────────────────────────────────────
 
 function startListener() {
@@ -636,16 +703,32 @@ function startListener() {
         if (!msg || msg.service !== 'blasti-local') return
         const id = msg.instanceId || (rinfo.address + ':' + (msg.httpPort || 3080))
         if (state.instanceId && id === state.instanceId) return // self-echo
-        const peer = state.peers.get(id) || { firstSeenAt: Date.now() }
+        // 0.8.10 SECURITY — verify HMAC signature on UDP :3081 election beacons
+        // when a shared workspace beacon secret is configured. Even without a
+        // shared secret yet, never let an unprobed UDP packet overwrite the
+        // authoritative role/term/specScore/agencyId confirmed by HTTP probe.
+        const sigCheck = verifyElectionBeacon(msg)
+        if (!sigCheck.ok) {
+          if (!unauthBeaconWarned) {
+            log(`BEACON ELECTION REJECTED from ${rinfo.address} (${sigCheck.reason}) — spoofing guard active`)
+            unauthBeaconWarned = true
+          }
+          return
+        }
+        const existingPeer = state.peers.get(id)
+        const peer = existingPeer || { firstSeenAt: Date.now() }
         peer.instanceId = id
         peer.ip = rinfo.address
         peer.port = msg.httpPort || 3080
         peer.name = msg.name || peer.name || id
-        peer.role = msg.role || peer.role || null
-        peer.term = typeof msg.term === 'number' ? msg.term : (peer.term || 0)
-        peer.specScore = typeof msg.specScore === 'number' ? msg.specScore : (peer.specScore || 0)
-        peer.uptime = typeof msg.uptime === 'number' ? msg.uptime : (peer.uptime || 0)
-        peer.agencyId = msg.agencyId !== undefined ? msg.agencyId : peer.agencyId
+        const trustBeaconElection = sigCheck.enforced || !peer.probed
+        if (trustBeaconElection) {
+          peer.role = msg.role || peer.role || null
+          peer.term = typeof msg.term === 'number' ? msg.term : (peer.term || 0)
+          peer.specScore = typeof msg.specScore === 'number' ? msg.specScore : (peer.specScore || 0)
+          peer.uptime = typeof msg.uptime === 'number' ? msg.uptime : (peer.uptime || 0)
+          peer.agencyId = msg.agencyId !== undefined ? msg.agencyId : peer.agencyId
+        }
         peer.lastSeenAt = Date.now()
         peer.probed = peer.probed || false
         if (state.peers.size > MAX_PEERS) {
@@ -915,14 +998,17 @@ function publicIdentity() {
 function publicBeaconExtras() {
   if (!state.inited) return {}
   const id = publicIdentity()
-  return {
+  const base = {
+    service: 'blasti-local',
     role: id.role,
     term: id.term,
     specScore: id.specScore,
     instanceId: id.instanceId,
     agencyId: id.agencyId,
+    httpPort: state.identity.httpPort || 3080,
     uptime: Math.floor(process.uptime()),
   }
+  return signElectionBeacon(base)
 }
 
 /** Follower write-gate verdict for an HTTP request, or null when allowed. */
@@ -1114,6 +1200,8 @@ async function initAuthority(opts) {
       }
       const sec = await state.metaGet('lan_authority_secret')
       if (sec) state.secret = sec
+      const bSec = await state.metaGet('lan_authority_beacon_secret')
+      if (bSec) state.beaconSecret = bSec
       // r21-9 — resume the owner's manual master pick across restarts.
       const pref = await state.metaGet('lan_authority_preferred_master')
       if (pref) state.preferredMasterInstanceId = pref
@@ -1190,4 +1278,7 @@ module.exports = {
   onBlastiBeacon,
   getLiveBlastiBeacons,
   pruneLiveBlastiBeacons,
+  // 0.8.10 — optional workspace HMAC secret for UDP :3081 election beacons
+  setWorkspaceBeaconSecret,
+  verifyElectionBeacon,
 }

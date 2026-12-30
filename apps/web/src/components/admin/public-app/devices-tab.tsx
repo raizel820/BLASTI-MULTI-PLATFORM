@@ -12,7 +12,7 @@
  * - Recent activity feed (stats.recentEvents) with color-coded events
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { apiFetch } from '@/lib/api-fetch';
 import { useLanguage } from '@/hooks/use-language';
@@ -34,6 +34,7 @@ import {
   Smartphone,
   Apple,
   Globe,
+  Package,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -102,6 +103,8 @@ function platformSmallIcon(platform: string | null | undefined) {
     case 'android':
     case 'android-debug':
       return Smartphone;
+    case 'android-bundle':
+      return Package;
     case 'ios':
       return Apple;
     case 'electron':
@@ -131,6 +134,7 @@ export function DevicesTab() {
   const [deviceActivity, setDeviceActivity] = useState('all');
   const [searchInput, setSearchInput] = useState('');
   const debouncedSearch = useDebounce(searchInput, SEARCH_DEBOUNCE_MS);
+  const devicesSeqRef = useRef(0);
 
   const fetchStats = useCallback(async (isRefresh = false) => {
     if (!isRefresh) setStatsLoading(true);
@@ -151,6 +155,7 @@ export function DevicesTab() {
   }, []);
 
   const fetchDevices = useCallback(async () => {
+    const seq = ++devicesSeqRef.current;
     setDevicesLoading(true);
     try {
       const params = new URLSearchParams({
@@ -160,6 +165,7 @@ export function DevicesTab() {
       });
       const res = await apiFetch(`/api/app-installs/devices?${params.toString()}`);
       const data = await res.json().catch(() => null);
+      if (seq !== devicesSeqRef.current) return;
       if (res.ok && data?.success) {
         setDevices(data.devices || []);
         setDevicesError(null);
@@ -167,9 +173,9 @@ export function DevicesTab() {
         setDevicesError(data?.error || `HTTP ${res.status}`);
       }
     } catch (err) {
-      setDevicesError(err instanceof Error ? err.message : 'Network error');
+      if (seq === devicesSeqRef.current) setDevicesError(err instanceof Error ? err.message : 'Network error');
     } finally {
-      setDevicesLoading(false);
+      if (seq === devicesSeqRef.current) setDevicesLoading(false);
     }
   }, [devicePlatform, deviceActivity, debouncedSearch]);
 
@@ -395,9 +401,21 @@ export function DevicesTab() {
       {/* ─── Devices table ─── */}
       <Card>
         <CardHeader className="space-y-3">
-          <div>
-            <CardTitle className="text-base">{t('publicAppDevicesTitle')}</CardTitle>
-            <CardDescription className="text-xs">{t('publicAppDevicesDesc')}</CardDescription>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <CardTitle className="text-base">{t('publicAppDevicesTitle')}</CardTitle>
+              <CardDescription className="text-xs">{t('publicAppDevicesDesc')}</CardDescription>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 text-xs shrink-0"
+              disabled={statsLoading || devicesLoading}
+              onClick={() => { void fetchStats(true); void fetchDevices(); }}
+            >
+              <RefreshCcw className={`h-3.5 w-3.5 ${(statsLoading || devicesLoading) ? 'animate-spin' : ''}`} />
+              {t('publicAppRefresh')}
+            </Button>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <div className="space-y-1.5">

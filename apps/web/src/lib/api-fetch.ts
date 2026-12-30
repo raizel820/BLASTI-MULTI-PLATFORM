@@ -50,6 +50,24 @@ export interface ApiFetchResponse {
  */
 // 0.6.55 — module-level throttle: one rate-limit log entry per 30 s max.
 let lastRateLimitLogAt = 0;
+// 0.8.10 — cache fraud-signal headers at module scope so hot GETs skip
+// async dynamic import('./device-fingerprint') on every single request.
+let cachedFraudHeaders: Record<string, string> | null = null;
+let fraudHeadersInflight: Promise<Record<string, string>> | null = null;
+
+async function getCachedFraudHeaders(): Promise<Record<string, string>> {
+  if (cachedFraudHeaders) return cachedFraudHeaders;
+  if (!fraudHeadersInflight) {
+    fraudHeadersInflight = import('./device-fingerprint')
+      .then((m) => m.getFraudSignalHeaders())
+      .then((h) => {
+        cachedFraudHeaders = h;
+        return h;
+      })
+      .catch(() => ({}));
+  }
+  return fraudHeadersInflight;
+}
 
 export async function apiFetch(
   path: string,
@@ -92,13 +110,10 @@ export async function apiFetch(
     }
   }
 
-  // 0.6.164 Fraud Guard — attach the device identity headers (browser
-  // fingerprint + Android ID on the APK shell) to every API call so the
-  // server can fingerprint + rate-limit the signup/agency-creation surfaces.
-  // Cached after the first call — no measurable cost on the hot paths.
+  // 0.6.164 Fraud Guard — attach cached device identity headers (0.8.10: no
+  // repeated dynamic import microtask stall on hot GET requests).
   try {
-    const { getFraudSignalHeaders } = await import('./device-fingerprint');
-    const fraudHeaders = await getFraudSignalHeaders();
+    const fraudHeaders = cachedFraudHeaders ?? await getCachedFraudHeaders();
     for (const [key, value] of Object.entries(fraudHeaders)) {
       if (!headers[key.toLowerCase()]) headers[key] = value;
     }

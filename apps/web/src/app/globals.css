@@ -1899,8 +1899,10 @@ html {
    opacity 0 (blank content until the next navigation). */
 @keyframes blasti-view-enter {
   from {
-    opacity: 0;
-    transform: translateY(8px);
+    /* 0.8.10 — never drop to opacity 0 (caused dark/black flash on view switch
+       over bg-gray-950 in dark mode, even for already-cached views). */
+    opacity: 0.96;
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
@@ -1909,15 +1911,9 @@ html {
 }
 
 .blasti-view-enter {
-  /* r27 — fill-mode `backwards`, NOT `both`: `both` keeps the final keyframe's
-     translateY(0) applied FOREVER → a computed transform on every page view →
-     any `position:fixed` descendant (fullscreen map, customer QR pass, …)
-     gets positioned against this ancestor instead of the viewport (browser-
-     measured top -1244px). The `to` state IS the natural state (opacity 1,
-     no offset), so dropping the forwards fill changes nothing visually — it
-     only stops the lingering transform. `backwards` still covers the reason
-     this animation exists: a lazily-suspended view can't get stuck invisible. */
-  animation: blasti-view-enter 0.2s ease-out backwards;
+  /* r27 — fill-mode `backwards`, NOT `both`: keeps position:fixed descendants
+     working against the real viewport. Fast 120ms subtle lift feels instant. */
+  animation: blasti-view-enter 0.12s ease-out backwards;
 }
 
 @media (prefers-reduced-motion: reduce) {

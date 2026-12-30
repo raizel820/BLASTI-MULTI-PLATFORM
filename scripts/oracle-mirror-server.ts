@@ -24,6 +24,24 @@ import {
   updateSystemPackage,
   uninstallSystemPackage,
 } from '../apps/api/src/lib/node-packages'
+import {
+  resolveJavaHome,
+  resolveAndroidSdk,
+  resolveKeytool,
+  resolveApksignerArgv,
+  resolveVendoredApksignerJar,
+  jdkMajorVersion,
+} from '../apps/api/src/lib/android-env'
+import {
+  readSigningConfig,
+  resolveSigningSource,
+  verifyKeystore,
+  updateVerificationState,
+  signingKeyDir,
+  signingSecurityStatus,
+} from '../apps/api/src/lib/signing-config'
+import { verifyAndroidArtifactSignature } from '../apps/api/src/lib/apk-signature'
+import os from 'os'
 
 const HOST = process.env.HOST || '127.0.0.1'
 const PORT = Number.parseInt(process.env.API_PORT || '3004', 10) || 3004
@@ -77,6 +95,43 @@ function resolveOracleAppDir(): string {
   if (override && fs.existsSync(path.join(override, 'scripts', 'deploy-oracle-node.sh'))) return override
   if (fs.existsSync('/opt/blasti-v0.8/scripts/deploy-oracle-node.sh')) return '/opt/blasti-v0.8'
   return '/opt/blasti'
+}
+
+/**
+ * 0.8.10 — Resolve the directory holding `blasti-release-signing.json` and
+ * `.android-env.json` on Oracle. Verified live on 2026-12-30: both live in
+ * `/opt/blasti` (while `/opt/blasti-v0.8` holds the v0.8 build tree), and the
+ * keystore + master key live under `/root/.blasti/`.
+ */
+function resolveOracleSigningAndroidDir(appDir: string): string {
+  const override = (process.env.BLASTI_ANDROID_DIR || '').trim()
+  if (override && fs.existsSync(path.join(override, 'blasti-release-signing.json'))) return override
+  const primary = path.join(appDir, 'apps', 'mobile', 'android')
+  if (fs.existsSync(path.join(primary, 'blasti-release-signing.json'))) return primary
+  const legacy = '/opt/blasti/apps/mobile/android'
+  if (fs.existsSync(path.join(legacy, 'blasti-release-signing.json'))) return legacy
+  return primary
+}
+
+function resolveOracleToolchainRoot(appDir: string): string {
+  if (fs.existsSync(path.join(appDir, '.android-env.json'))) return appDir
+  if (fs.existsSync('/opt/blasti/.android-env.json')) return '/opt/blasti'
+  return appDir
+}
+
+function withOracleSigningEnv<T>(appDir: string, fn: () => T): T {
+  const prevAndroidDir = process.env.BLASTI_ANDROID_DIR
+  const prevRepoRoot = process.env.BLASTI_REPO_ROOT
+  process.env.BLASTI_ANDROID_DIR = resolveOracleSigningAndroidDir(appDir)
+  process.env.BLASTI_REPO_ROOT = resolveOracleToolchainRoot(appDir)
+  try {
+    return fn()
+  } finally {
+    if (prevAndroidDir === undefined) delete process.env.BLASTI_ANDROID_DIR
+    else process.env.BLASTI_ANDROID_DIR = prevAndroidDir
+    if (prevRepoRoot === undefined) delete process.env.BLASTI_REPO_ROOT
+    else process.env.BLASTI_REPO_ROOT = prevRepoRoot
+  }
 }
 
 function isDeployUnitActive(): boolean {
@@ -311,6 +366,233 @@ Bun.serve({
 
       console.log(`[oracle-mirror] deploy-trigger started unit=${DEPLOY_UNIT} source=${source} dir=${appDir}`)
       return json({ success: true, started: true, status: 'running', appDir, logFile: DEPLOY_LOG_FILE })
+    }
+
+    // ── Oracle-native Android signing endpoints (0.8.10 — x-deploy-token ONLY) ──
+    if (url.pathname === '/api/dual-node/signing/status' && req.method === 'GET') {
+      if (!verifyDeployToken(req.headers.get('x-deploy-token'))) {
+        return json({ success: false, error: 'Unauthorized deploy token' }, 401)
+      }
+      const appDir = resolveOracleAppDir()
+      const toolchainRoot = resolveOracleToolchainRoot(appDir)
+      const androidDir = resolveOracleSigningAndroidDir(appDir)
+      const javaHome = resolveJavaHome(toolchainRoot)
+      const jdkMajor = jdkMajorVersion(javaHome)
+      const sdkDir = resolveAndroidSdk(androidDir, toolchainRoot)
+      const keytoolPath = resolveKeytool(toolchainRoot)
+      const jarsignerPath = javaHome && fs.existsSync(path.join(javaHome, 'bin', 'jarsigner'))
+        ? path.join(javaHome, 'bin', 'jarsigner')
+        : (spawnSync('which', ['jarsigner'], { encoding: 'utf8' }).status === 0 ? 'jarsigner' : null)
+      const apksignerArgv = resolveApksignerArgv(androidDir, appDir) || resolveApksignerArgv(androidDir, toolchainRoot)
+      const vendoredJar = resolveVendoredApksignerJar(appDir) || resolveVendoredApksignerJar(toolchainRoot)
+      const { res, buildSource, security } = withOracleSigningEnv(appDir, () => ({
+        res: readSigningConfig(),
+        buildSource: resolveSigningSource(),
+        security: signingSecurityStatus(),
+      }))
+      const keyDir = signingKeyDir()
+      let rawKeystoreFiles: string[] = []
+      try {
+        rawKeystoreFiles = fs.readdirSync(keyDir).filter((f) => /\.(jks|keystore|p12)$/i.test(f))
+      } catch { /* dir missing */ }
+
+      return json({
+        success: true,
+        executionNode: 'oracle',
+        configured: Boolean(res),
+        signing: res
+          ? {
+              fileName: res.config.originalName || path.basename(res.keystorePath),
+              storedAs: path.basename(res.keystorePath),
+              fileSize: (() => { try { return fs.statSync(res.keystorePath).size } catch { return null } })(),
+              storeType: res.config.storeType,
+              keyAlias: res.config.keyAlias,
+              storePasswordSet: res.secrets.storePassword.length > 0,
+              keyPasswordSet: res.secrets.keyPassword.length > 0,
+              sha256: res.config.sha256 || null,
+              verified: res.config.verified ?? null,
+              updatedAt: res.config.updatedAt || null,
+            }
+          : null,
+        buildSource,
+        stableKeyPresent: fs.existsSync(path.join(androidDir, 'app', 'blasti-signing.p12')),
+        rawKeystoreFiles,
+        security,
+        migrationWarnings: res?.warnings ?? [],
+        javaAvailable: Boolean(javaHome),
+        javaVersion: jdkMajor ? String(jdkMajor) : null,
+        sdkAvailable: Boolean(sdkDir),
+        keytoolAvailable: Boolean(keytoolPath),
+        jarsignerAvailable: Boolean(jarsignerPath),
+        apksignerAvailable: Boolean(apksignerArgv),
+        apksignerSource: apksignerArgv
+          ? (vendoredJar && apksignerArgv.includes(vendoredJar) ? 'vendored-jar' : 'sdk-build-tools')
+          : null,
+        checkedAt: new Date().toISOString(),
+      })
+    }
+
+    if (url.pathname === '/api/dual-node/signing/verify' && req.method === 'POST') {
+      if (!verifyDeployToken(req.headers.get('x-deploy-token'))) {
+        return json({ success: false, error: 'Unauthorized deploy token' }, 401)
+      }
+      const appDir = resolveOracleAppDir()
+      const toolchainRoot = resolveOracleToolchainRoot(appDir)
+      const res = withOracleSigningEnv(appDir, () => readSigningConfig())
+      if (!res) {
+        return json({
+          success: false,
+          error: 'No signing config (blasti-release-signing.json) is configured on Oracle yet — upload the key in Admin → App Signing.',
+        }, 400)
+      }
+      if (!resolveKeytool(toolchainRoot)) {
+        return json({ success: false, error: 'keytool is not available on Oracle node.' }, 400)
+      }
+      const tmp = path.join(path.dirname(res.keystorePath), `.verify-${Date.now()}${path.extname(res.keystorePath) || '.jks'}`)
+      fs.writeFileSync(tmp, fs.readFileSync(res.keystorePath), { mode: 0o600 })
+      try {
+        const v = withOracleSigningEnv(appDir, () => verifyKeystore(
+          tmp,
+          res.config.storeType,
+          res.secrets.storePassword,
+          res.config.keyAlias,
+          res.secrets.keyPassword || res.secrets.storePassword,
+        ))
+        if (!v.ok) {
+          withOracleSigningEnv(appDir, () => updateVerificationState(false))
+          return json({ success: false, error: v.error || 'Keystore verification failed on Oracle.' }, 400)
+        }
+        withOracleSigningEnv(appDir, () => updateVerificationState(true, v.sha256))
+        return json({
+          success: true,
+          message: 'Signing key verified on Oracle node.',
+          sha256: v.sha256 || null,
+          executionNode: 'oracle',
+        })
+      } finally {
+        try { fs.rmSync(tmp, { force: true }) } catch { /* cleanup best-effort */ }
+      }
+    }
+
+    if (url.pathname === '/api/dual-node/signing/verify-artifact' && req.method === 'POST') {
+      if (!verifyDeployToken(req.headers.get('x-deploy-token'))) {
+        return json({ success: false, error: 'Unauthorized deploy token' }, 401)
+      }
+      const appDir = resolveOracleAppDir()
+      const toolchainRoot = resolveOracleToolchainRoot(appDir)
+      const form = await req.formData().catch(() => null)
+      const file = form?.get('file') as File | null
+      const kind = String(form?.get('kind') ?? '').trim()
+      if (!file || (kind !== 'apk' && kind !== 'aab')) {
+        return json({ success: false, error: 'Expected multipart fields: file and kind (apk|aab)' }, 400)
+      }
+      const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'blasti-oracle-verify-'))
+      try {
+        const artifactPath = path.join(workDir, `artifact.${kind}`)
+        fs.writeFileSync(artifactPath, Buffer.from(await file.arrayBuffer()))
+        const sigCheck = withOracleSigningEnv(appDir, () =>
+          verifyAndroidArtifactSignature(kind, artifactPath, toolchainRoot),
+        )
+        return json({
+          success: true,
+          executionNode: 'oracle',
+          result: sigCheck,
+        })
+      } finally {
+        try { fs.rmSync(workDir, { recursive: true, force: true }) } catch { /* cleanup best-effort */ }
+      }
+    }
+
+    if (url.pathname === '/api/dual-node/signing/sign-artifact' && req.method === 'POST') {
+      if (!verifyDeployToken(req.headers.get('x-deploy-token'))) {
+        return json({ success: false, error: 'Unauthorized deploy token' }, 401)
+      }
+      const appDir = resolveOracleAppDir()
+      const toolchainRoot = resolveOracleToolchainRoot(appDir)
+      const androidDir = resolveOracleSigningAndroidDir(appDir)
+      const res = withOracleSigningEnv(appDir, () => readSigningConfig())
+      if (!res || !fs.existsSync(res.keystorePath) || !res.secrets.storePassword) {
+        return json({
+          success: false,
+          error: 'No hardened signing config/keystore resolves on Oracle node (upload key + password config first).',
+        }, 400)
+      }
+      const form = await req.formData().catch(() => null)
+      const file = form?.get('file') as File | null
+      const kind = String(form?.get('kind') ?? '').trim()
+      if (!file || (kind !== 'release-apk' && kind !== 'release-aab')) {
+        return json({ success: false, error: 'Expected multipart fields: file and kind (release-apk|release-aab)' }, 400)
+      }
+      const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'blasti-oracle-sign-'))
+      try {
+        const ext = kind === 'release-aab' ? '.aab' : '.apk'
+        const inputPath = path.join(workDir, `unsigned${ext}`)
+        const signedPath = path.join(workDir, `signed${ext}`)
+        fs.writeFileSync(inputPath, Buffer.from(await file.arrayBuffer()))
+        const keyPass = res.secrets.keyPassword || res.secrets.storePassword
+
+        if (kind === 'release-aab') {
+          const javaHome = resolveJavaHome(toolchainRoot)
+          const jarsigner = javaHome && fs.existsSync(path.join(javaHome, 'bin', 'jarsigner'))
+            ? path.join(javaHome, 'bin', 'jarsigner')
+            : 'jarsigner'
+          fs.copyFileSync(inputPath, signedPath)
+          const sr = spawnSync('nice', [
+            '-n', '19', jarsigner,
+            '-J-Xmx512m',
+            '-keystore', res.keystorePath,
+            '-storepass', res.secrets.storePassword,
+            '-keypass', keyPass,
+            signedPath,
+            res.config.keyAlias,
+          ], { timeout: 10 * 60_000, encoding: 'utf8' })
+          if (sr.status !== 0) {
+            return json({ success: false, error: `Oracle jarsigner failed (exit ${sr.status})` }, 500)
+          }
+        } else {
+          const apksignerArgv = resolveApksignerArgv(androidDir, appDir) || resolveApksignerArgv(androidDir, toolchainRoot)
+          if (!apksignerArgv) {
+            return json({ success: false, error: 'apksigner not found on Oracle node.' }, 500)
+          }
+          const sr = spawnSync('nice', [
+            '-n', '19',
+            ...apksignerArgv,
+            'sign',
+            '--ks', res.keystorePath,
+            '--ks-key-alias', res.config.keyAlias,
+            '--ks-pass', `pass:${res.secrets.storePassword}`,
+            '--key-pass', `pass:${keyPass}`,
+            '--out', signedPath,
+            inputPath,
+          ], { timeout: 10 * 60_000, encoding: 'utf8' })
+          if (sr.status !== 0) {
+            return json({ success: false, error: `Oracle apksigner failed (exit ${sr.status})` }, 500)
+          }
+        }
+
+        const sigCheck = withOracleSigningEnv(appDir, () =>
+          verifyAndroidArtifactSignature(kind === 'release-aab' ? 'aab' : 'apk', signedPath, toolchainRoot),
+        )
+        if (!sigCheck.ok) {
+          return json({ success: false, error: `Oracle signature verification failed: ${sigCheck.reason || sigCheck.status}` }, 500)
+        }
+        const signedBytes = fs.readFileSync(signedPath)
+        const artifactSha = createHash('sha256').update(signedBytes).digest('hex')
+        return new Response(signedBytes, {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'x-artifact-sha256': artifactSha,
+            'x-signature-status': sigCheck.status || 'signed',
+            'x-signature-tool': sigCheck.tool || (kind === 'release-aab' ? 'jarsigner' : 'apksigner'),
+            'x-signing-key-source': 'oracle-uploaded',
+            'x-signing-key-alias': res.config.keyAlias || '',
+            'x-signing-key-sha256': res.config.sha256 || '',
+          },
+        })
+      } finally {
+        try { fs.rmSync(workDir, { recursive: true, force: true }) } catch { /* cleanup best-effort */ }
+      }
     }
 
     return json({ success: false, error: 'Not found' }, 404)

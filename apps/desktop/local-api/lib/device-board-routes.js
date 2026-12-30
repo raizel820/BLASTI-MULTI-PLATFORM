@@ -437,8 +437,32 @@ function registerDeviceBoardRoutes(app, ctx) {
 
   const log = (...args) => { try { (diagLog || console.log)('[device-board]', ...args) } catch { /* ignore */ } }
 
+  // 0.8.10 — Canonical handlers for these 10 paths live in agency-devices.js.
+  // Because registerDeviceBoardRoutes runs BEFORE registerAgencyDeviceRoutes
+  // (so static POST /device/pair beats dynamic POST /:id/pair), registering
+  // them here shadowed agency-devices.js. Skip them by default so canonical
+  // agency-devices.js handles all 10 routes; set BLASTI_LEGACY_BOARD_ROUTES=1
+  // only for emergency rollback.
+  const ENABLE_LEGACY_SHADOWED = process.env.BLASTI_LEGACY_BOARD_ROUTES === '1'
+  const SHADOWED_BY_CANONICAL = new Set([
+    'GET /api/agency-devices/public/agency',
+    'GET /api/agency-devices/public/queue-status',
+    'POST /api/agency-devices/device/heartbeat',
+    'POST /api/agency-devices/device/command/:id/ack',
+    'GET /api/agency-devices/public/device-status',
+    'POST /api/agency-devices/public/kiosk-auth',
+    'POST /api/agency-devices/public/join-queue',
+    'POST /api/agency-devices/device/accept-pairing',
+    'POST /api/agency-devices/device/reject-pairing',
+    'POST /api/agency-devices/discovery/probe',
+  ])
+  const routeApp = {
+    get: (p, ...handlers) => (!ENABLE_LEGACY_SHADOWED && SHADOWED_BY_CANONICAL.has(`GET ${p}`)) ? undefined : app.get(p, ...handlers),
+    post: (p, ...handlers) => (!ENABLE_LEGACY_SHADOWED && SHADOWED_BY_CANONICAL.has(`POST ${p}`)) ? undefined : app.post(p, ...handlers),
+  }
+
   // ═══ POST /public/register — auto-register a device ═══════════════════════
-  app.post('/api/agency-devices/public/register', async (c) => {
+  routeApp.post('/api/agency-devices/public/register', async (c) => {
     const db = getDb()
     if (!db) return c.json({ success: false, error: 'Local database not ready' }, 503)
     try {
@@ -536,7 +560,7 @@ function registerDeviceBoardRoutes(app, ctx) {
   })
 
   // ═══ GET /public/agency?code= — resolve agency by short code ══════════════
-  app.get('/api/agency-devices/public/agency', async (c) => {
+  routeApp.get('/api/agency-devices/public/agency', async (c) => {
     const db = getDb()
     if (!db) return c.json({ success: false, error: 'Local database not ready' }, 503)
     try {
@@ -592,7 +616,7 @@ function registerDeviceBoardRoutes(app, ctx) {
   })
 
   // ═══ GET /public/queue-status — TV board primary data feed ════════════════
-  app.get('/api/agency-devices/public/queue-status', async (c) => {
+  routeApp.get('/api/agency-devices/public/queue-status', async (c) => {
     const db = getDb()
     if (!db) return c.json({ success: false, error: 'Local database not ready' }, 503)
     try {
@@ -644,7 +668,7 @@ function registerDeviceBoardRoutes(app, ctx) {
   })
 
   // ═══ POST /device/heartbeat — presence + pending command delivery ═════════
-  app.post('/api/agency-devices/device/heartbeat', async (c) => {
+  routeApp.post('/api/agency-devices/device/heartbeat', async (c) => {
     const db = getDb()
     if (!db) return c.json({ success: false, error: 'Local database not ready' }, 503)
     try {
@@ -713,7 +737,7 @@ function registerDeviceBoardRoutes(app, ctx) {
   })
 
   // ═══ POST /device/command/:id/ack — device acknowledges a command ═════════
-  app.post('/api/agency-devices/device/command/:id/ack', async (c) => {
+  routeApp.post('/api/agency-devices/device/command/:id/ack', async (c) => {
     const db = getDb()
     if (!db) return c.json({ success: false, error: 'Local database not ready' }, 503)
     try {
@@ -1084,7 +1108,7 @@ function registerDeviceBoardRoutes(app, ctx) {
   })
 
   // ─── GET /public/device-status — poll status + pending pairing requests ───
-  app.get('/api/agency-devices/public/device-status', async (c) => {
+  routeApp.get('/api/agency-devices/public/device-status', async (c) => {
     const db = getDb()
     if (!db) return c.json({ success: false, error: 'Local database not ready' }, 503)
     try {
@@ -1193,7 +1217,7 @@ function registerDeviceBoardRoutes(app, ctx) {
   }
 
   // ─── POST /public/kiosk-auth — login with pairing code + device token ─────
-  app.post('/api/agency-devices/public/kiosk-auth', async (c) => {
+  routeApp.post('/api/agency-devices/public/kiosk-auth', async (c) => {
     const db = getDb()
     if (!db) return c.json({ success: false, error: 'Local database not ready' }, 503)
     try {
@@ -1303,7 +1327,7 @@ function registerDeviceBoardRoutes(app, ctx) {
   // WAITING reservation + lastIssuedNumber bump — with the local outbox so
   // the cloud learns the walk-in once online. Broadcasts queue events so the
   // desktop dashboard sees the new ticket in realtime.
-  app.post('/api/agency-devices/public/join-queue', async (c) => {
+  routeApp.post('/api/agency-devices/public/join-queue', async (c) => {
     const db = getDb()
     if (!db) return c.json({ success: false, error: 'Local database not ready' }, 503)
     try {
@@ -1508,7 +1532,7 @@ function registerDeviceBoardRoutes(app, ctx) {
   })
 
   // ─── POST /device/accept-pairing — kiosk approves a pairing request ───────
-  app.post('/api/agency-devices/device/accept-pairing', async (c) => {
+  routeApp.post('/api/agency-devices/device/accept-pairing', async (c) => {
     const db = getDb()
     if (!db) return c.json({ success: false, error: 'Local database not ready' }, 503)
     try {
@@ -1794,7 +1818,7 @@ function registerDeviceBoardRoutes(app, ctx) {
   })
 
   // ─── POST /device/reject-pairing — kiosk declines a pairing request ───────
-  app.post('/api/agency-devices/device/reject-pairing', async (c) => {
+  routeApp.post('/api/agency-devices/device/reject-pairing', async (c) => {
     const db = getDb()
     if (!db) return c.json({ success: false, error: 'Local database not ready' }, 503)
     try {
@@ -1929,7 +1953,7 @@ function registerDeviceBoardRoutes(app, ctx) {
 
   // ═══ POST /discovery/probe — TCP reachability for the panel "Test" button ══
   // Session-authenticated (agency-side action, same as the cloud contract).
-  app.post('/api/agency-devices/discovery/probe', authMiddleware, async (c) => {
+  routeApp.post('/api/agency-devices/discovery/probe', authMiddleware, async (c) => {
     try {
       const body = await c.req.json().catch(() => ({}))
       if (!body.ip && body.usbPath) {

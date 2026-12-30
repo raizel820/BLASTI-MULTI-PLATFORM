@@ -45,6 +45,7 @@ import { buildCloudUrl } from '@/lib/api-client';
 import { downloadAdminStorageFile, downloadAdminStorageBatch } from '@/lib/admin-download';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useLanguage } from '@/hooks/use-language';
+import { useAppStore } from '@/store/use-app-store';
 import { apiErrorText } from '@/lib/api-error-i18n';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -464,24 +465,24 @@ function StoragePreviewDialog({ file, open, onOpenChange, t, lang, onCopy, onDow
     setTextTruncated(false);
     setTextFailed(false);
     if (!open || !src || !file || fileKind(file.name) !== 'text') return;
-    let cancelled = false;
+    const ctrl = new AbortController();
     setTextLoading(true);
     (async () => {
       try {
-        const res = await fetch(src);
+        const res = await fetch(src, { signal: ctrl.signal });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const raw = await res.text();
-        if (cancelled) return;
+        if (ctrl.signal.aborted) return;
         const truncated = raw.length > TEXT_PREVIEW_LIMIT;
         setTextBody(truncated ? raw.slice(0, TEXT_PREVIEW_LIMIT) : raw);
         setTextTruncated(truncated);
       } catch {
-        if (!cancelled) setTextFailed(true);
+        if (!ctrl.signal.aborted) setTextFailed(true);
       } finally {
-        if (!cancelled) setTextLoading(false);
+        if (!ctrl.signal.aborted) setTextLoading(false);
       }
     })();
-    return () => { cancelled = true; };
+    return () => { ctrl.abort(); };
   }, [open, src, file]);
 
   if (!file) return null;
@@ -623,6 +624,27 @@ function StoragePreviewDialog({ file, open, onOpenChange, t, lang, onCopy, onDow
   );
 }
 
+/** Row thumbnail with clean fallback to KindIcon when an image fails to load. */
+function FileThumb({ src, fallback: KindIcon }: { src: string | null; fallback: LucideIcon }) {
+  const [failed, setFailed] = useState(false);
+  if (src && !failed) {
+    return (
+      <img
+        src={src}
+        alt=""
+        loading="lazy"
+        onError={() => setFailed(true)}
+        className="h-9 w-9 rounded-md border object-cover shrink-0 bg-muted/40 group-hover:border-emerald-400 dark:group-hover:border-emerald-600 transition-colors"
+      />
+    );
+  }
+  return (
+    <span className="h-9 w-9 rounded-md border bg-muted/40 flex items-center justify-center shrink-0" aria-hidden="true">
+      <KindIcon className="h-4 w-4 text-muted-foreground/70" />
+    </span>
+  );
+}
+
 // ─── Files table (shared by legacy flat files + month listing) ──────────────
 
 interface FilesTableProps {
@@ -707,18 +729,7 @@ function StorageFilesTable({ files, t, lang, onCopy, onAskDelete, onAskRename, o
                       className={`flex items-center gap-2.5 min-w-[44px] min-h-[44px] sm:min-h-0 py-1 max-w-full text-start ${previewable ? 'group cursor-pointer' : 'cursor-default'}`}
                       title={previewable ? t('storagePreview') : undefined}
                     >
-                      {thumb ? (
-                        <img
-                          src={thumb}
-                          alt=""
-                          loading="lazy"
-                          className="h-9 w-9 rounded-md border object-cover shrink-0 bg-muted/40 group-hover:border-emerald-400 dark:group-hover:border-emerald-600 transition-colors"
-                        />
-                      ) : (
-                        <span className="h-9 w-9 rounded-md border bg-muted/40 flex items-center justify-center shrink-0" aria-hidden="true">
-                          <KindIcon className="h-4 w-4 text-muted-foreground/70" />
-                        </span>
-                      )}
+                      <FileThumb src={thumb} fallback={KindIcon} />
                       <span className={`font-mono text-[12px] truncate ${previewable ? 'group-hover:underline decoration-dotted underline-offset-2' : ''}`} title={f.name}>
                         {f.name}
                       </span>
@@ -829,6 +840,7 @@ function StorageFilesTable({ files, t, lang, onCopy, onAskDelete, onAskRename, o
                       >
                         <FolderInput className="h-3.5 w-3.5" />
                       </Button>
+                      <span className="hidden sm:inline-block h-4 w-px bg-border mx-0.5" aria-hidden="true" />
                       <Button
                         variant="ghost"
                         size="sm"
@@ -906,7 +918,13 @@ export function AdminStorageManager() {
   const [moveTargets, setMoveTargets] = useState<{ files: StorageFileRow[]; folders: BrowseFolderRow[]; count: number; label: string } | null>(null);
   const [folderOptions, setFolderOptions] = useState<string[] | null>(null);
   const [moveDestination, setMoveDestination] = useState('');
+  const [moveSearch, setMoveSearch] = useState('');
   const [moving, setMoving] = useState(false);
+
+  // Request-id guard prevents rapid folder clicks from letting a slow earlier
+  // response overwrite the currently open folder.
+  const browseSeqRef = useRef(0);
+  const setView = useAppStore((s) => s.setView);
 
   // ── Multi-select (batch delete / move) ──
   // ONE Set for files (storage paths) AND folders (folder paths) — cleared
@@ -954,10 +972,12 @@ export function AdminStorageManager() {
     path: string,
     opts?: { force?: boolean }
   ) => {
+    const seq = ++browseSeqRef.current;
     if (!opts?.force) {
       const cached = cache[path];
       if (cached) {
         setBrowse(cached);
+        setLoadingBrowse(false);
         return;
       }
     }
@@ -967,6 +987,7 @@ export function AdminStorageManager() {
       if (path) params.set('path', path);
       const res = await apiFetch(`/api/admin/storage/browse?${params.toString()}`);
       const body = await res.json().catch(() => null);
+      if (seq !== browseSeqRef.current) return;
       const data = unwrapPayload(body);
       if (!res.ok || !data || !Array.isArray(data.folders) || !Array.isArray(data.files)) {
         toast.error(t('storageLoadFailed'));
@@ -982,9 +1003,9 @@ export function AdminStorageManager() {
       setCache((prev) => ({ ...prev, [path]: next }));
       setBrowse(next);
     } catch {
-      toast.error(t('storageLoadFailed'));
+      if (seq === browseSeqRef.current) toast.error(t('storageLoadFailed'));
     } finally {
-      setLoadingBrowse(false);
+      if (seq === browseSeqRef.current) setLoadingBrowse(false);
     }
   }, [cache, t]);
 
@@ -1000,32 +1021,39 @@ export function AdminStorageManager() {
     setFileSearch('');
     setSelectedPaths(new Set()); // selection never crosses folders
     setNavPath(path);
-    setBrowse(null); // skeleton while fetching (cache hit resolves instantly)
-    fetchLevel(path);
+    setBrowse(cache[path] ?? null); // show cached folder instantly without flicker
+    void fetchLevel(path);
   };
 
   const backOneLevel = () => openFolder(parentOf(navPath));
 
-  /** Header refresh — reloads the CURRENT level (overview at root). */
+  /** Header refresh — reloads overview AND the currently open folder (root included!). */
   const refreshCurrent = () => {
-    if (!navPath) {
-      fetchOverview(true);
-      return;
-    }
-    fetchLevel(navPath, { force: true });
+    void fetchOverview(true);
+    void fetchLevel(navPath, { force: true });
   };
 
   /**
-   * Drop every cached level inside the affected folder SUBTREES — the folder
-   * content changed AND every ancestor aggregate above it went stale. The
-   * currently open level (when affected) is force re-fetched by the callers.
+   * Drop every cached level inside the affected folder SUBTREES *and* all of
+   * their ANCESTORS up to root (''), so Back/breadcrumb file counts & byte
+   * aggregates are never stale after delete/rename/move/upload/mkdir.
    */
   const invalidateFolderCache = useCallback((folders: string[]) => {
+    const affectedRoots = new Set<string>(['']);
+    for (const f of folders) {
+      const clean = f.replace(/\\/g, '/').replace(/\/+$/, '');
+      if (!clean) continue;
+      affectedRoots.add(clean);
+      const parts = clean.split('/').filter(Boolean);
+      for (let i = 1; i < parts.length; i++) {
+        affectedRoots.add(parts.slice(0, i).join('/'));
+      }
+    }
     setCache((prev) => {
       const next: Record<string, BrowseData> = {};
       for (const [k, v] of Object.entries(prev)) {
-        const affected = folders.some((f) => k === f || k.startsWith(`${f}/`));
-        if (!affected) next[k] = v;
+        const drop = affectedRoots.has(k) || folders.some((f) => f && k.startsWith(`${f}/`));
+        if (!drop) next[k] = v;
       }
       return next;
     });
@@ -1123,6 +1151,7 @@ export function AdminStorageManager() {
   const openMoveDialog = (file: StorageFileRow) => {
     setMoveTargets({ files: [file], folders: [], count: 1, label: file.name });
     setMoveDestination('');
+    setMoveSearch('');
     setFolderOptions(null);
     (async () => {
       try {
@@ -1149,6 +1178,7 @@ export function AdminStorageManager() {
       label: '',
     });
     setMoveDestination('');
+    setMoveSearch('');
     setFolderOptions(null);
     (async () => {
       try {
@@ -1287,16 +1317,26 @@ export function AdminStorageManager() {
   };
 
   // ── Rename in place (same folder) ──
-  // Client-side guard mirrors the server: bare filename, no separators, no
-  // dot-names, must differ from the current name. Server enforces the rest
-  // (existence, conflict 409, AppVersion/FileAsset repointing).
+  // Mirrors server MANAGER_FILENAME_RE so renamed files always stay
+  // addressable by resolveManagerPath().
   const renameInvalid = useMemo(() => {
     const v = renameValue.trim();
     if (!v) return 'empty';
-    if (/[\\/]/.test(v) || v === '.' || v === '..') return 'invalid';
+    if (/[\\/]/.test(v) || v === '.' || v === '..' || v.includes('..')) return 'invalid';
+    if (!/^[A-Za-z0-9][A-Za-z0-9._ -]{0,119}$/.test(v)) return 'invalid';
     if (renameTarget && v === renameTarget.name) return 'unchanged';
     return null;
   }, [renameValue, renameTarget]);
+
+  const renameExtensionChanged = useMemo(() => {
+    if (!renameTarget) return false;
+    const oldDot = renameTarget.name.lastIndexOf('.');
+    const oldExt = oldDot > 0 ? renameTarget.name.slice(oldDot + 1).toLowerCase() : '';
+    const v = renameValue.trim();
+    const newDot = v.lastIndexOf('.');
+    const newExt = newDot > 0 ? v.slice(newDot + 1).toLowerCase() : '';
+    return oldExt !== '' && oldExt !== newExt;
+  }, [renameTarget, renameValue]);
 
   const confirmRenameFile = async () => {
     if (!renameTarget || renameInvalid) return;
@@ -1373,7 +1413,7 @@ export function AdminStorageManager() {
     } finally {
       setDownloadingPath(null);
     }
-  }, [downloadingPath, t]);
+  }, [downloadingPath, lang, t]);
 
   // ── Derived ──
 
@@ -1418,14 +1458,19 @@ export function AdminStorageManager() {
       return;
     }
     setBatchZipDownloading(true);
-    const result = await downloadAdminStorageBatch(paths);
-    setBatchZipDownloading(false);
-    if (!result.ok) {
-      toast.error(result.error ? apiErrorText(result.error, lang) : t('storageDownloadBatchFailed'));
-      return;
+    try {
+      const result = await downloadAdminStorageBatch(paths);
+      if (!result.ok) {
+        toast.error(result.error ? apiErrorText(result.error, lang) : t('storageDownloadBatchFailed'));
+        return;
+      }
+      toast.success(t('storageDownloadBatchStarted', { count: String(paths.length) }));
+    } catch {
+      toast.error(t('storageDownloadBatchFailed'));
+    } finally {
+      setBatchZipDownloading(false);
     }
-    toast.success(t('storageDownloadBatchStarted', { count: String(paths.length) }));
-  }, [selectedFileRows, batchZipDownloading, t]);
+  }, [selectedFileRows, batchZipDownloading, lang, t]);
 
   const toggleSelectAllFiles = () => {
     setSelectedPaths((prev) => {
@@ -1487,9 +1532,19 @@ export function AdminStorageManager() {
           value={fileSearch}
           onChange={(e) => setFileSearch(e.target.value)}
           placeholder={t('search')}
-          className="ps-8 h-11 sm:h-9"
+          className="ps-8 pe-8 h-11 sm:h-9"
           aria-label={t('search')}
         />
+        {fileSearch && (
+          <button
+            type="button"
+            onClick={() => setFileSearch('')}
+            aria-label={t('cancel')}
+            className="absolute end-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        )}
       </div>
       {renderSortControls()}
     </div>
@@ -1589,15 +1644,33 @@ export function AdminStorageManager() {
       );
     }
 
+    const hasSearch = fileSearch.trim() !== '';
+    const nothingMatched = hasSearch && filteredFolders.length === 0 && filteredFiles.length === 0;
+
     return (
       <div className="space-y-4">
+        {/* Shared search & sort bar so users can filter folders AND files immediately */}
+        {(browse.files.length > 0 || browse.folders.length > 4) && renderSearchSortRow()}
+
+        {nothingMatched && (
+          <div className="text-center py-10 text-muted-foreground space-y-2 rounded-xl border border-dashed">
+            <Search className="h-8 w-8 mx-auto opacity-40" />
+            <p className="text-sm">{t('noData')}</p>
+            <Button variant="outline" size="sm" onClick={() => setFileSearch('')}>
+              <X className="h-3.5 w-3.5 me-1" />{t('cancel')}
+            </Button>
+          </div>
+        )}
+
         {/* Folders first — buckets at the root, admin subfolders deeper. */}
-        {browse.folders.length > 0 && (
+        {filteredFolders.length > 0 && (
           <div className="space-y-2">
             <p className="text-[13px] font-medium flex items-center gap-2">
               <FolderOpen className="h-3.5 w-3.5 text-emerald-600" />
               {t('storageFolders')}
-              <Badge variant="secondary" className="text-[10px]">{browse.folders.length}</Badge>
+              <Badge variant="secondary" className="text-[10px]">
+                {hasSearch ? `${filteredFolders.length} / ${browse.folders.length}` : browse.folders.length}
+              </Badge>
             </p>
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
               {filteredFolders.map((folder) => {
@@ -1642,14 +1715,15 @@ export function AdminStorageManager() {
             </div>
           </div>
         )}
-        {browse.files.length > 0 && (
+        {filteredFiles.length > 0 && (
           <div className="space-y-2">
             <p className="text-[13px] font-medium flex items-center gap-2">
               <FileText className="h-3.5 w-3.5 text-emerald-600" />
               {t('storageFileName')}
-              <Badge variant="secondary" className="text-[10px]">{browse.files.length}</Badge>
+              <Badge variant="secondary" className="text-[10px]">
+                {hasSearch ? `${filteredFiles.length} / ${browse.files.length}` : browse.files.length}
+              </Badge>
             </p>
-            {renderSearchSortRow()}
             <StorageFilesTable
               files={filteredFiles}
               t={t}
@@ -1705,19 +1779,101 @@ export function AdminStorageManager() {
         </Card>
       </motion.div>
 
-      {/* ACCOUNT LOGS VAULT — logs-1 (0.6.16) moved to the new LOGS MANAGER
-          page (logs-2 / 0.6.19) under Database & Storage → "Logs Manager".
-          The vault grew from a file browser into a realtime analysis console
-          (error fingerprint index + severity + daily per-platform JSON), which
-          earned it a dedicated sidebar page next to this one. */}
+      {/* Compact clickable shortcut to Logs Manager */}
       <motion.div {...fadeUp} transition={{ delay: 0.03 }}>
-        <Card>
-          <CardContent className="pt-4 pb-3 px-4 flex items-center gap-2">
-            <ScrollText className="h-4 w-4 text-violet-500 shrink-0" />
-            <p className="text-xs text-muted-foreground flex-1">{t('logsMovedNote')}</p>
-          </CardContent>
-        </Card>
+        <button
+          type="button"
+          onClick={() => setView('admin-logs-manager')}
+          className="w-full text-start rounded-xl border bg-card hover:bg-violet-50/50 dark:hover:bg-violet-950/20 hover:border-violet-300 dark:hover:border-violet-800 px-4 py-2.5 flex items-center gap-2.5 transition-colors"
+        >
+          <ScrollText className="h-4 w-4 text-violet-500 shrink-0" />
+          <p className="text-xs text-muted-foreground flex-1 truncate">{t('logsMovedNote')}</p>
+          <span className="text-xs font-medium text-violet-600 dark:text-violet-400 shrink-0 inline-flex items-center gap-1">
+            {t('logsManagerTitle')}
+            <ChevronRight className={`h-3.5 w-3.5 ${rtl ? 'rotate-180' : ''}`} />
+          </span>
+        </button>
       </motion.div>
+
+      {/* Compact Disk Usage & Totals Summary Strip (instant visibility before browsing) */}
+      {(disk || totals) && (
+        <motion.div {...fadeUp} transition={{ delay: 0.04 }} className="space-y-2.5">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            {disk && (
+              <Card>
+                <CardContent className="p-3.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-muted-foreground truncate">{t('storageDiskUsage')}</span>
+                    <Badge variant="secondary" className="text-[10px] tabular-nums">{disk.usagePct}%</Badge>
+                  </div>
+                  <Progress value={disk.usagePct} className={`h-2 ${usageBarClass}`} aria-label={t('storageDiskUsage')} />
+                  <p className="text-[11px] text-muted-foreground tabular-nums" dir="ltr">
+                    {disk.usedGb.toFixed(1)} / {disk.totalGb.toFixed(1)} GB · {disk.freeGb.toFixed(1)} GB {t('storageDiskFree')}
+                  </p>
+                </CardContent>
+              </Card>
+            )}
+            {totals && (
+              <>
+                <Card>
+                  <CardContent className="p-3.5">
+                    <div className="flex items-center gap-1.5 text-muted-foreground mb-1">
+                      <FileText className="h-3.5 w-3.5" />
+                      <span className="text-[11px] font-medium truncate">{t('storageTotalFiles')}</span>
+                    </div>
+                    <p className="text-xl font-bold tabular-nums">{compactNumber(totals.files)}</p>
+                    <p className="text-[10px] text-muted-foreground tabular-nums">{humanSize(totals.bytes)}</p>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardContent className="p-3.5">
+                    <div className="flex items-center gap-1.5 text-muted-foreground mb-1">
+                      <Package className="h-3.5 w-3.5" />
+                      <span className="text-[11px] font-medium truncate">{t('storageDbTracked')}</span>
+                    </div>
+                    <p className="text-xl font-bold tabular-nums">{compactNumber(totals.dbTracked)}</p>
+                    <p className="text-[10px] text-muted-foreground truncate">{categories.length} {t('storageCategories')}</p>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardContent className="p-3.5">
+                    <div className="flex items-center gap-1.5 text-muted-foreground mb-1">
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      <span className="text-[11px] font-medium truncate">{t('storageOrphans')} / {t('storageMissing')}</span>
+                    </div>
+                    <p className="text-xl font-bold tabular-nums">
+                      <span className={totals.orphans > 0 ? 'text-amber-600 dark:text-amber-400' : ''}>{compactNumber(totals.orphans)}</span>
+                      <span className="text-sm font-medium text-muted-foreground"> / </span>
+                      <span className={totals.missing > 0 ? 'text-red-600 dark:text-red-400' : ''}>{compactNumber(totals.missing)}</span>
+                    </p>
+                    {totals.walkErrors > 0 && (
+                      <p className="text-[10px] text-amber-600 mt-0.5">{t('storageWalkErrors')}: {compactNumber(totals.walkErrors)}</p>
+                    )}
+                  </CardContent>
+                </Card>
+              </>
+            )}
+          </div>
+          {overview?.storageRoot && (
+            <div className="flex items-center gap-2 px-1 min-w-0">
+              <span className="text-[11px] text-muted-foreground shrink-0">{t('storageStorageRoot')}:</span>
+              <code className="font-mono text-[11px] truncate flex-1 min-w-0 text-muted-foreground" dir="ltr" title={overview.storageRoot}>
+                {overview.storageRoot}
+              </code>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 w-6 p-0 shrink-0"
+                title={t('storageCopyPath')}
+                aria-label={t('storageCopyPath')}
+                onClick={() => copyText(overview.storageRoot)}
+              >
+                <Copy className="h-3 w-3" />
+              </Button>
+            </div>
+          )}
+        </motion.div>
+      )}
 
       {/* EXPLORER — the primary content, FIRST after the header (user report:
           the old browser sat below the stats and its 480px viewport was too
@@ -1779,6 +1935,9 @@ export function AdminStorageManager() {
               >
                 <Badge className="bg-emerald-600 text-white hover:bg-emerald-600 text-[11px] shrink-0">
                   {t('storageSelectedCount', { count: String(selectionCount) })}
+                  {selectedFileRows.length > 0 && selectedFolderRows.length > 0 && (
+                    <span className="ms-1 opacity-85" dir="ltr">({selectedFileRows.length}F / {selectedFolderRows.length}D)</span>
+                  )}
                 </Badge>
                 <Button
                   variant="outline"
@@ -1795,7 +1954,8 @@ export function AdminStorageManager() {
                   variant="outline"
                   size="sm"
                   className="h-11 sm:h-8 rounded-lg"
-                  disabled={batchZipDownloading || loadingBrowse}
+                  disabled={batchZipDownloading || loadingBrowse || selectedFileRows.length === 0}
+                  title={selectedFileRows.length === 0 ? t('storageDownloadBatchNoFiles') : t('storageDownloadBatch')}
                   onClick={() => void downloadSelectedZip()}
                 >
                   {batchZipDownloading ? (
@@ -1804,6 +1964,7 @@ export function AdminStorageManager() {
                     <Download className="h-3.5 w-3.5 me-1" />
                   )}
                   {t('storageDownloadBatch')}
+                  {selectedFileRows.length > 0 && <span className="ms-1 opacity-75 tabular-nums">({selectedFileRows.length})</span>}
                 </Button>
                 <Button
                   variant="outline"
@@ -1826,134 +1987,13 @@ export function AdminStorageManager() {
                 </Button>
               </div>
             )}
-            {/* Tall file-manager viewport (user report: the old 480px window
-                felt cramped) — folders grid + files table scroll together. */}
-            <div className="h-[calc(100vh-330px)] min-h-[420px] overflow-y-auto custom-scrollbar pe-1">
+            {/* Natural page flow — removes cramped nested double-scrolling */}
+            <div className="min-h-[260px]">
               {renderExplorerBody()}
             </div>
           </CardContent>
         </Card>
       </motion.div>
-
-      {/* Disk usage — hidden entirely when the platform exposes no statfs */}
-      {disk && (
-        <motion.div {...fadeUp} transition={{ delay: 0.1 }}>
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base flex items-center gap-2">
-                <HardDrive className="h-4 w-4 text-emerald-600" />
-                {t('storageDiskUsage')}
-                <Badge variant="secondary">{disk.usagePct}%</Badge>
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <Progress value={disk.usagePct} className={`h-2.5 ${usageBarClass}`} aria-label={t('storageDiskUsage')} />
-              <div className="grid grid-cols-3 gap-3">
-                <div className="rounded-xl bg-muted/40 p-3">
-                  <p className="text-[11px] text-muted-foreground mb-1">{t('storageDiskUsed')}</p>
-                  <p className="text-sm font-bold">{disk.usedGb.toFixed(1)} GB</p>
-                </div>
-                <div className="rounded-xl bg-muted/40 p-3">
-                  <p className="text-[11px] text-muted-foreground mb-1">{t('storageDiskFree')}</p>
-                  <p className="text-sm font-bold">{disk.freeGb.toFixed(1)} GB</p>
-                </div>
-                <div className="rounded-xl bg-muted/40 p-3">
-                  <p className="text-[11px] text-muted-foreground mb-1">{t('storageDiskTotal')}</p>
-                  <p className="text-sm font-bold">{disk.totalGb.toFixed(1)} GB</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="text-[11px] text-muted-foreground shrink-0">{t('storageStorageRoot')}:</span>
-                <code className="font-mono text-[11px] truncate flex-1 min-w-0" title={overview?.storageRoot}>
-                  {overview?.storageRoot}
-                </code>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 w-7 p-0 shrink-0"
-                  title={t('storageCopyPath')}
-                  aria-label={t('storageCopyPath')}
-                  onClick={() => overview && copyText(overview.storageRoot)}
-                >
-                  <Copy className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        </motion.div>
-      )}
-
-      {/* Totals row */}
-      {totals && (
-        <motion.div {...fadeUp} transition={{ delay: 0.15 }} className="space-y-2">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <Card>
-              <CardContent className="p-4">
-                <div className="flex items-center gap-2 text-muted-foreground mb-1">
-                  <FileText className="h-3.5 w-3.5" />
-                  <span className="text-[11px] font-medium">{t('storageTotalFiles')}</span>
-                </div>
-                <p className="text-xl font-bold">{compactNumber(totals.files)}</p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="p-4">
-                <div className="flex items-center gap-2 text-muted-foreground mb-1">
-                  <HardDrive className="h-3.5 w-3.5" />
-                  <span className="text-[11px] font-medium">{t('storageTotalSize')}</span>
-                </div>
-                <p className="text-xl font-bold">{humanSize(totals.bytes)}</p>
-                <p className="text-[10px] text-muted-foreground mt-0.5">
-                  {totals.bytes.toLocaleString()} {t('storageBytesUnit')}
-                </p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="p-4">
-                <div className="flex items-center gap-2 text-muted-foreground mb-1">
-                  <Package className="h-3.5 w-3.5" />
-                  <span className="text-[11px] font-medium">{t('storageDbTracked')}</span>
-                </div>
-                <p className="text-xl font-bold">{compactNumber(totals.dbTracked)}</p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="p-4">
-                <div className="flex items-center gap-2 text-muted-foreground mb-1">
-                  <AlertTriangle className="h-3.5 w-3.5" />
-                  <span className="text-[11px] font-medium">{t('storageOrphans')}</span>
-                  {totals.orphans > 0 && (
-                    <Badge className="text-[10px] bg-amber-100 text-amber-800 hover:bg-amber-100 dark:bg-amber-900/40 dark:text-amber-300">
-                      {t('storageOrphans')}: {compactNumber(totals.orphans)}
-                    </Badge>
-                  )}
-                  {totals.missing > 0 && (
-                    <Badge className="text-[10px] bg-red-100 text-red-800 hover:bg-red-100 dark:bg-red-900/40 dark:text-red-300">
-                      {t('storageMissing')}: {compactNumber(totals.missing)}
-                    </Badge>
-                  )}
-                </div>
-                <p className="text-xl font-bold">
-                  {compactNumber(totals.orphans)}
-                  <span className="text-sm font-medium text-muted-foreground"> / {compactNumber(totals.missing)}</span>
-                </p>
-                {totals.orphans > 0 && (
-                  <p className="text-[10px] text-muted-foreground mt-0.5">{t('storageOrphanHint')}</p>
-                )}
-                {totals.missing > 0 && (
-                  <p className="text-[10px] text-muted-foreground mt-0.5">{t('storageMissingHint')}</p>
-                )}
-              </CardContent>
-            </Card>
-          </div>
-          {totals.walkErrors > 0 && (
-            <p className="text-[11px] text-muted-foreground flex items-center gap-1.5">
-              <AlertTriangle className="h-3 w-3 text-amber-600" />
-              {t('storageWalkErrors')}: {compactNumber(totals.walkErrors)}
-            </p>
-          )}
-        </motion.div>
-      )}
 
       {/* Delete confirmation */}
       <ConfirmDialog
@@ -2011,6 +2051,12 @@ export function AdminStorageManager() {
                   : renameInvalid === 'invalid'
                     ? t('storageRenameInvalid')
                     : t('storageRenameUnchanged')}
+              </p>
+            )}
+            {!renameInvalid && renameExtensionChanged && (
+              <p className="text-xs text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                {lang === 'ar' ? 'تغيير امتداد الملف قد يؤثر على معاينته أو تشغيله.' : lang === 'fr' ? 'Changer l’extension peut empêcher son aperçu ou ouverture.' : 'Changing the file extension may break preview or opening.'}
               </p>
             )}
           </div>
@@ -2099,6 +2145,18 @@ export function AdminStorageManager() {
               {navPath || '/' }
             </code>
           </p>
+          {folderOptions && folderOptions.length > 5 && (
+            <div className="relative">
+              <Search className="absolute start-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+              <Input
+                value={moveSearch}
+                onChange={(e) => setMoveSearch(e.target.value)}
+                placeholder={t('search')}
+                className="ps-8 h-9 text-xs"
+                dir="ltr"
+              />
+            </div>
+          )}
           <div className="rounded-xl border max-h-[45vh] overflow-y-auto custom-scrollbar" role="radiogroup" aria-label={t('storageMoveTarget')}>
             {folderOptions === null ? (
               <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
@@ -2109,7 +2167,9 @@ export function AdminStorageManager() {
               <div className="py-10 text-center text-sm text-muted-foreground">{t('noData')}</div>
             ) : (
               <div className="p-1.5 space-y-0.5">
-                {folderOptions.map((folderPath) => {
+                {folderOptions
+                  .filter((fp) => !moveSearch.trim() || fp.toLowerCase().includes(moveSearch.trim().toLowerCase()))
+                  .map((folderPath) => {
                   // No-op destination: the items' current folder.
                   const isCurrent = folderPath === navPath;
                   // Dangerous: inside any selected folder (would move a

@@ -57,6 +57,7 @@ import { readSigningConfig, type SigningResolution } from './signing-config'
 import { activeKeystoreInfo, verifyAndroidArtifactSignature } from './apk-signature'
 import { applyUpdateMessageNotes } from './update-messages'
 import { limitResources } from './resource-limits'
+import { isOracleSigningConfigured, signArtifactOnOracle } from './oracle-signing-proxy'
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -506,11 +507,6 @@ async function runSignJob(job: SignJob): Promise<void> {
       throw new Error('Inbox file vanished before the job started (server restart / manual cleanup)')
     }
     const signing = resolveSigningMaterial(root)
-    if (!signing) {
-      throw new Error(
-        'No signing key resolves on this server — upload a release key in Public Apps Settings → App Signing first (the CI artifact stays in the signing inbox until then)',
-      )
-    }
     const javaHome = resolveJavaHome(root)
     // 0.6.160 — argv prefix (SDK build-tools binary OR the repo-vendored
     // apksigner.jar run via `java -jar`). A signing-only VPS no longer needs
@@ -518,6 +514,73 @@ async function runSignJob(job: SignJob): Promise<void> {
     // failure after the BUILD moved to GitHub Actions.
     const apksignerArgv = resolveApksignerArgv(androidProjectDir(), root)
     const jarsigner = resolveJarsigner(javaHome)
+    const localMissing =
+      !signing ||
+      (job.kind !== 'release-aab' && !apksignerArgv) ||
+      (job.kind === 'release-aab' && !jarsigner)
+
+    // 0.8.10 — Delegate signing to Oracle when this node (National Node) has
+    // no JDK/SDK/keystore and Oracle signing mirror is configured. The key
+    // NEVER leaves Oracle!
+    if (localMissing && isOracleSigningConfigured()) {
+      pushLog(job, `[resolve] local signing key/toolchain unavailable — delegating ${KIND_LABEL[job.kind]} v${job.version} to Oracle signing node`)
+      await persistOperation(job, { signingKeySource: 'oracle-remote' })
+      job.step = 'sign'
+      workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'blasti-remote-sign-'))
+      const remote = await signArtifactOnOracle({
+        kind: job.kind,
+        version: job.version,
+        filePath: inboxPath,
+        fileName: sanitizeName(job.inboxKey),
+      })
+      const ext = job.kind === 'release-aab' ? '.aab' : '.apk'
+      const signedPath = path.join(workDir, `signed${ext}`)
+      fs.writeFileSync(signedPath, remote.buffer)
+      job.step = 'verify'
+      pushLog(job, `[verify] Oracle verified (${remote.signatureStatus}) via ${remote.signatureTool}`)
+      await persistOperation(job, {
+        step: 'verify',
+        signatureStatus: remote.signatureStatus,
+        signatureReason: `Verified on Oracle node (${remote.signatureTool})`,
+        signingKeySha256: remote.signingKeySha256 || null,
+        signingKeyAlias: remote.signingKeyAlias || null,
+        signingKeySource: remote.signingKeySource,
+      })
+      job.step = 'register'
+      const platform = job.kind === 'release-aab' ? 'android-bundle' as const : 'android' as const
+      const saved = await registerDraftVersion(job, signedPath, platform, job.version, {
+        alias: remote.signingKeyAlias || 'oracle',
+        source: remote.signingKeySource,
+        certSha256: remote.signingKeySha256 || null,
+        tool: remote.signatureTool,
+      })
+      await persistOperation(job, { step: 'register', platform })
+      job.result = {
+        kind: job.kind,
+        ...saved,
+        signature: { ok: true, status: remote.signatureStatus, reason: 'Verified on Oracle node', tool: remote.signatureTool },
+      }
+      pushLog(job, `[register] draft version ${platform} v${job.version} → ${saved.storageKey} (${(saved.sizeBytes / (1024 * 1024)).toFixed(1)} MB)`)
+      try { fs.unlinkSync(inboxPath) } catch { /* best-effort */ }
+      job.step = 'done'
+      job.status = 'success'
+      pushLog(job, `[done] signed on Oracle + registered — inbox file removed`)
+      await persistOperation(job, {
+        platform,
+        artifactStorageKey: job.result?.storageKey ?? null,
+        artifactFileName: job.result?.fileName ?? null,
+        artifactSizeBytes: job.result?.sizeBytes ?? null,
+        artifactSha256: job.result?.sha256 ?? null,
+        appVersionId: job.result?.appVersionId ?? null,
+      })
+      return
+    }
+
+    if (!signing) {
+      throw new Error(
+        'No signing key resolves on this server — upload a release key in Public Apps Settings → App Signing first (the CI artifact stays in the signing inbox until then)',
+      )
+    }
     if (job.kind !== 'release-aab' && !apksignerArgv) {
       throw new Error('apksigner not found — no Android SDK build-tools AND no vendored apksigner.jar/JRE on this server (scripts/setup-android-build-env.sh)')
     }

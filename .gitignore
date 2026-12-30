@@ -71,6 +71,8 @@ apps/mobile/android/uploaded-signing/
 *.keystore
 # Never commit local SSH key folders
 VPS SSH/
+# Persistent local AI project memory (kept locally, never pushed to GitHub)
+.project-memory/
 # 0.6.136 — machine-specific Android build-toolchain paths (JDK + SDK),
 # written by scripts/setup-android-build-env.sh. PATHS ONLY — no secrets —
 # but generated per server, so never committed.

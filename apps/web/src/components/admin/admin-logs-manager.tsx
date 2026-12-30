@@ -150,7 +150,9 @@ interface CleanupPreviewData {
   scopes: {
     vault: { all: CleanupScopeStats; older: CleanupScopeStats };
     streams: Record<string, CleanupScopeStats>;
+    streamsOlder?: Record<string, CleanupScopeStats>;
     deployLogs: CleanupScopeStats;
+    deployLogsOlder?: CleanupScopeStats;
   };
   auditDb: { total: number; older: number; oldestAt: string | null };
   journalAvailable: boolean;
@@ -373,12 +375,15 @@ export function AdminLogsManager() {
   const [cleanupOpen, setCleanupOpen] = useState(false);
   const [cleanupMode, setCleanupMode] = useState<'retention' | 'all'>('retention');
   const [cleanupDays, setCleanupDays] = useState(30);
+  const [cleanupDaysInput, setCleanupDaysInput] = useState('30');
   const [cleanupPreview, setCleanupPreview] = useState<CleanupPreviewData | null>(null);
   const [cleanupPreviewLoading, setCleanupPreviewLoading] = useState(false);
   const [cleanupPassword, setCleanupPassword] = useState('');
   const [cleanupConfirmText, setCleanupConfirmText] = useState('');
   const [cleanupBusy, setCleanupBusy] = useState(false);
   const [cleanupResult, setCleanupResult] = useState<CleanupResultData | null>(null);
+  const cleanupPreviewSeqRef = useRef(0);
+  const cleanupDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const openExport = (scope: LogsExportScope, defaults: Partial<Record<string, string | string[]>> = {}) => {
     setExportDefaults(defaults);
@@ -388,21 +393,33 @@ export function AdminLogsManager() {
   // ── 0.7.24 — cleanup handlers ────────────────────────────────────────────
 
   const fetchCleanupPreview = useCallback(async (days: number) => {
+    const seq = ++cleanupPreviewSeqRef.current;
     setCleanupPreviewLoading(true);
     try {
       const res = await apiFetch(`/api/logs/cleanup/preview?olderThanDays=${encodeURIComponent(String(days))}`);
       const body = await res.json().catch(() => null);
+      if (seq !== cleanupPreviewSeqRef.current) return;
       if (res.ok && body?.data) setCleanupPreview(body.data as CleanupPreviewData);
       else setCleanupPreview(null);
     } catch {
-      setCleanupPreview(null);
+      if (seq === cleanupPreviewSeqRef.current) setCleanupPreview(null);
     } finally {
-      setCleanupPreviewLoading(false);
+      if (seq === cleanupPreviewSeqRef.current) setCleanupPreviewLoading(false);
     }
+  }, []);
+
+  const scheduleCleanupPreview = useCallback((days: number) => {
+    if (cleanupDebounceRef.current) clearTimeout(cleanupDebounceRef.current);
+    cleanupDebounceRef.current = setTimeout(() => { void fetchCleanupPreview(days); }, 250);
+  }, [fetchCleanupPreview]);
+
+  useEffect(() => () => {
+    if (cleanupDebounceRef.current) clearTimeout(cleanupDebounceRef.current);
   }, []);
 
   const openCleanupDialog = (mode: 'retention' | 'all') => {
     setCleanupMode(mode);
+    setCleanupDaysInput(String(cleanupDays));
     setCleanupPassword('');
     setCleanupConfirmText('');
     setCleanupResult(null);
@@ -524,11 +541,29 @@ export function AdminLogsManager() {
     }
   }, []);
 
-  // Initial + filter-driven fetch
+  // Initial load
   useEffect(() => {
     fetchSummary();
-    fetchErrors();
-  }, [fetchSummary, fetchErrors]);
+  }, [fetchSummary]);
+
+  // Filter-driven fetch (debounced so typing never spams the API, yet clicking
+  // Clear / Select / Trigger bar in Overview ALWAYS updates the Errors table!)
+  const errorDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const didMountErrorsRef = useRef(false);
+  useEffect(() => {
+    if (!didMountErrorsRef.current) {
+      didMountErrorsRef.current = true;
+      void fetchErrors();
+      return;
+    }
+    if (errorDebounceRef.current) clearTimeout(errorDebounceRef.current);
+    errorDebounceRef.current = setTimeout(() => {
+      void fetchErrors();
+    }, 220);
+    return () => {
+      if (errorDebounceRef.current) clearTimeout(errorDebounceRef.current);
+    };
+  }, [filters, fetchErrors]);
 
   // Tab-driven fetch (daily loads lazily)
   useEffect(() => {
@@ -554,7 +589,10 @@ export function AdminLogsManager() {
       const res = await apiFetch(`/api/logs/analysis/errors/${encodeURIComponent(fp)}`);
       const body = await res.json().catch(() => null);
       if (res.ok && body?.error) setDetail(body.error as ErrorRec);
-    } catch { /* dialog stays closed */ } finally {
+      else toast.error(body?.error || `HTTP ${res.status}`);
+    } catch {
+      toast.error(t('logsManagerNoErrors'));
+    } finally {
       setDetailLoading(false);
     }
   };
@@ -567,8 +605,12 @@ export function AdminLogsManager() {
       const body = await res.json().catch(() => null);
       if (res.ok && body?.daily) {
         setDailyView({ platform, date, content: JSON.stringify(body.daily, null, 2) });
+      } else {
+        toast.error(body?.error || `HTTP ${res.status}`);
       }
-    } catch { /* ignore */ } finally {
+    } catch {
+      toast.error(t('logsManagerDailyEmpty'));
+    } finally {
       setDailyLoading(false);
     }
   };
@@ -583,8 +625,12 @@ export function AdminLogsManager() {
       if (res.ok && body?.report) {
         const md = reportToMarkdown(body.report as ReportPayload, { t: t as never });
         setReport({ title: fp ? `${t('logsManagerReportTitle')} · ${fp}` : t('logsManagerReportAll'), md });
+      } else {
+        toast.error(body?.error || `HTTP ${res.status}`);
       }
-    } catch { /* ignore */ } finally {
+    } catch {
+      toast.error(t('logsManagerReportTitle'));
+    } finally {
       setReportLoading(false);
     }
   };
@@ -621,10 +667,11 @@ export function AdminLogsManager() {
               variant={autoRefresh ? 'default' : 'outline'}
               size="sm"
               onClick={() => setAutoRefresh((v) => !v)}
-              className="shrink-0"
+              className="shrink-0 gap-1.5"
               title={t('logsManagerAutoRefresh')}
+              aria-pressed={autoRefresh}
             >
-              <Activity className="h-4 w-4 me-1" />
+              <span className={`h-2 w-2 rounded-full ${autoRefresh ? 'bg-emerald-300 animate-pulse' : 'bg-muted-foreground/50'}`} />
               {t('logsManagerAutoRefresh')}
             </Button>
             <Button variant="outline" size="sm" onClick={() => { fetchSummary(); fetchErrors(); }} disabled={loading} className="shrink-0">
@@ -645,26 +692,26 @@ export function AdminLogsManager() {
       </Card>
 
       <Tabs value={tab} onValueChange={setTab} className="space-y-4">
-        <TabsList className="grid grid-cols-4 sm:grid-cols-10 w-full max-w-5xl">
-          <TabsTrigger value="overview" className="gap-1"><Siren className="h-3.5 w-3.5" /><span className="hidden sm:inline">{t('logsManagerTabOverview')}</span></TabsTrigger>
-          <TabsTrigger value="errors" className="gap-1"><Bug className="h-3.5 w-3.5" /><span className="hidden sm:inline">{t('logsManagerTabErrors')}</span></TabsTrigger>
-          <TabsTrigger value="daily" className="gap-1"><CalendarDays className="h-3.5 w-3.5" /><span className="hidden sm:inline">{t('logsManagerTabDaily')}</span></TabsTrigger>
-          {/* 0.6.59 — dedicated VPS server-logs section (journal + deploy files + cross-analysis) */}
-          <TabsTrigger value="server" className="gap-1"><Server className="h-3.5 w-3.5" /><span className="hidden sm:inline">{t('logsManagerTabServer')}</span></TabsTrigger>
-          {/* 0.6.62 — translation agent action trail */}
-          <TabsTrigger value="agent" className="gap-1"><Bot className="h-3.5 w-3.5" /><span className="hidden sm:inline">{t('logsManagerTabAgent')}</span></TabsTrigger>
-          {/* 0.6.81 — REAL-TIME TRANSACTION STREAM (subscriptions/SMS/hardware funnel) */}
-          <TabsTrigger value="transactions" className="gap-1"><CreditCard className="h-3.5 w-3.5" /><span className="hidden sm:inline">{t('logsManagerTabTransactions')}</span></TabsTrigger>
-          {/* 0.6.91 — DEVICE EVENT STREAM (scanning / pairing / connections / kiosk mode) */}
-          <TabsTrigger value="devices" className="gap-1"><MonitorSmartphone className="h-3.5 w-3.5" /><span className="hidden sm:inline">{t('logsManagerTabDevices')}</span></TabsTrigger>
-          <TabsTrigger value="queue" className="gap-1"><ListOrdered className="h-3.5 w-3.5" /><span className="hidden sm:inline">{t('logsManagerTabQueue')}</span></TabsTrigger>
-          {/* 0.6.151 — BOOT-STALL STREAM (stuck-loading reports + verdict split) */}
-          <TabsTrigger value="boot-stalls" className="gap-1"><Hourglass className="h-3.5 w-3.5" /><span className="hidden sm:inline">{t('logsManagerTabBootStalls')}</span></TabsTrigger>
-          {/* 0.7.25 — MONITORING STREAM (maintenance windows, unexpected
-              disconnects, k6 lifecycle + cleanup verdicts, backup outcomes) */}
-          <TabsTrigger value="monitoring" className="gap-1"><Activity className="h-3.5 w-3.5" /><span className="hidden sm:inline">{t('logsManagerTabMonitoring')}</span></TabsTrigger>
-          <TabsTrigger value="raw" className="gap-1"><ScrollText className="h-3.5 w-3.5" /><span className="hidden sm:inline">{t('logsManagerTabRaw')}</span></TabsTrigger>
-        </TabsList>
+        {/* Scrollable horizontal strip — fixes the 11-tabs-inside-grid-cols-10
+            wrapping bug and keeps labels legible on mobile & desktop alike. */}
+        <div className="overflow-x-auto pb-1 -mx-1 px-1 custom-scrollbar">
+          <TabsList className="inline-flex h-auto min-w-max gap-1 p-1">
+            <TabsTrigger value="overview" className="gap-1.5 px-3 py-1.5 text-xs whitespace-nowrap"><Siren className="h-3.5 w-3.5 shrink-0" />{t('logsManagerTabOverview')}</TabsTrigger>
+            <TabsTrigger value="errors" className="gap-1.5 px-3 py-1.5 text-xs whitespace-nowrap">
+              <Bug className="h-3.5 w-3.5 shrink-0" />{t('logsManagerTabErrors')}
+              {(summary?.totalErrors ?? 0) > 0 && <Badge variant="secondary" className="h-4 px-1 text-[10px] ms-0.5" dir="ltr">{summary!.totalErrors}</Badge>}
+            </TabsTrigger>
+            <TabsTrigger value="daily" className="gap-1.5 px-3 py-1.5 text-xs whitespace-nowrap"><CalendarDays className="h-3.5 w-3.5 shrink-0" />{t('logsManagerTabDaily')}</TabsTrigger>
+            <TabsTrigger value="server" className="gap-1.5 px-3 py-1.5 text-xs whitespace-nowrap"><Server className="h-3.5 w-3.5 shrink-0" />{t('logsManagerTabServer')}</TabsTrigger>
+            <TabsTrigger value="agent" className="gap-1.5 px-3 py-1.5 text-xs whitespace-nowrap"><Bot className="h-3.5 w-3.5 shrink-0" />{t('logsManagerTabAgent')}</TabsTrigger>
+            <TabsTrigger value="transactions" className="gap-1.5 px-3 py-1.5 text-xs whitespace-nowrap"><CreditCard className="h-3.5 w-3.5 shrink-0" />{t('logsManagerTabTransactions')}</TabsTrigger>
+            <TabsTrigger value="devices" className="gap-1.5 px-3 py-1.5 text-xs whitespace-nowrap"><MonitorSmartphone className="h-3.5 w-3.5 shrink-0" />{t('logsManagerTabDevices')}</TabsTrigger>
+            <TabsTrigger value="queue" className="gap-1.5 px-3 py-1.5 text-xs whitespace-nowrap"><ListOrdered className="h-3.5 w-3.5 shrink-0" />{t('logsManagerTabQueue')}</TabsTrigger>
+            <TabsTrigger value="boot-stalls" className="gap-1.5 px-3 py-1.5 text-xs whitespace-nowrap"><Hourglass className="h-3.5 w-3.5 shrink-0" />{t('logsManagerTabBootStalls')}</TabsTrigger>
+            <TabsTrigger value="monitoring" className="gap-1.5 px-3 py-1.5 text-xs whitespace-nowrap"><Activity className="h-3.5 w-3.5 shrink-0" />{t('logsManagerTabMonitoring')}</TabsTrigger>
+            <TabsTrigger value="raw" className="gap-1.5 px-3 py-1.5 text-xs whitespace-nowrap"><ScrollText className="h-3.5 w-3.5 shrink-0" />{t('logsManagerTabRaw')}</TabsTrigger>
+          </TabsList>
+        </div>
 
         {/* ── Overview ─────────────────────────────────────────────────── */}
         <TabsContent value="overview" className="space-y-4">
@@ -698,30 +745,36 @@ export function AdminLogsManager() {
             </Button>
           </div>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <Card>
-              <CardContent className="pt-4 pb-3 px-4">
-                <p className="text-[11px] text-muted-foreground">{t('logsManagerKpiBugs')}</p>
-                <p className="text-2xl font-bold" dir="ltr">{summary ? summary.totalErrors : '—'}</p>
-              </CardContent>
-            </Card>
+            <button
+              type="button"
+              onClick={() => { setFilters(EMPTY_FILTERS); setTab('errors'); }}
+              className="text-start rounded-xl border bg-card p-4 hover:border-violet-400/60 transition-colors cursor-pointer"
+            >
+              <p className="text-[11px] text-muted-foreground">{t('logsManagerKpiBugs')}</p>
+              <p className="text-2xl font-bold tabular-nums" dir="ltr">{summary ? summary.totalErrors : '—'}</p>
+            </button>
             <Card>
               <CardContent className="pt-4 pb-3 px-4">
                 <p className="text-[11px] text-muted-foreground">{t('logsManagerKpiLast24h')}</p>
-                <p className="text-2xl font-bold" dir="ltr">{summary ? summary.last24h : '—'}</p>
+                <p className="text-2xl font-bold tabular-nums" dir="ltr">{summary ? summary.last24h : '—'}</p>
               </CardContent>
             </Card>
-            <Card>
-              <CardContent className="pt-4 pb-3 px-4">
-                <p className="text-[11px] text-muted-foreground">{t('logsManagerKpiCritical')}</p>
-                <p className="text-2xl font-bold text-red-600 dark:text-red-400" dir="ltr">{summary ? (summary.bySeverity.CRITICAL ?? 0) : '—'}</p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="pt-4 pb-3 px-4">
-                <p className="text-[11px] text-muted-foreground">{t('logsManagerKpiHigh')}</p>
-                <p className="text-2xl font-bold text-orange-600 dark:text-orange-400" dir="ltr">{summary ? (summary.bySeverity.HIGH ?? 0) : '—'}</p>
-              </CardContent>
-            </Card>
+            <button
+              type="button"
+              onClick={() => { setFilters((f) => ({ ...f, severity: 'CRITICAL' })); setTab('errors'); }}
+              className="text-start rounded-xl border bg-card p-4 hover:border-red-400/70 transition-colors cursor-pointer"
+            >
+              <p className="text-[11px] text-muted-foreground">{t('logsManagerKpiCritical')}</p>
+              <p className="text-2xl font-bold tabular-nums text-red-600 dark:text-red-400" dir="ltr">{summary ? (summary.bySeverity.CRITICAL ?? 0) : '—'}</p>
+            </button>
+            <button
+              type="button"
+              onClick={() => { setFilters((f) => ({ ...f, severity: 'HIGH' })); setTab('errors'); }}
+              className="text-start rounded-xl border bg-card p-4 hover:border-orange-400/70 transition-colors cursor-pointer"
+            >
+              <p className="text-[11px] text-muted-foreground">{t('logsManagerKpiHigh')}</p>
+              <p className="text-2xl font-bold tabular-nums text-orange-600 dark:text-orange-400" dir="ltr">{summary ? (summary.bySeverity.HIGH ?? 0) : '—'}</p>
+            </button>
           </div>
 
           <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -1199,14 +1252,14 @@ export function AdminLogsManager() {
             <div className="grid grid-cols-2 gap-2 rounded-xl border bg-muted/30 p-1.5">
               <button
                 type="button"
-                onClick={() => { setCleanupMode('retention'); void fetchCleanupPreview(cleanupDays); }}
+                onClick={() => { setCleanupMode('retention'); setCleanupResult(null); void fetchCleanupPreview(cleanupDays); }}
                 className={`h-9 rounded-lg text-sm font-semibold transition-all ${cleanupMode === 'retention' ? 'bg-amber-600 text-white shadow-sm' : 'text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/40'}`}
               >
                 {t('logsCleanupRetentionBtn')}
               </button>
               <button
                 type="button"
-                onClick={() => { setCleanupMode('all'); }}
+                onClick={() => { setCleanupMode('all'); setCleanupResult(null); }}
                 className={`h-9 rounded-lg text-sm font-semibold transition-all ${cleanupMode === 'all' ? 'bg-red-600 text-white shadow-sm' : 'text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/40'}`}
               >
                 {t('logsCleanupWipeAllBtn')}
@@ -1223,12 +1276,18 @@ export function AdminLogsManager() {
                       type="number"
                       min={1}
                       max={3650}
-                      value={cleanupDays}
+                      value={cleanupDaysInput}
                       onChange={(e) => {
-                        const v = Math.max(1, Math.min(3650, Number(e.target.value) || 1));
-                        setCleanupDays(v);
-                        void fetchCleanupPreview(v);
+                        const raw = e.target.value;
+                        setCleanupDaysInput(raw);
+                        const n = parseInt(raw, 10);
+                        if (Number.isFinite(n) && n >= 1) {
+                          const clamped = Math.min(3650, n);
+                          setCleanupDays(clamped);
+                          scheduleCleanupPreview(clamped);
+                        }
                       }}
+                      onBlur={() => setCleanupDaysInput(String(cleanupDays))}
                       className="w-28"
                     />
                     <span className="text-sm text-muted-foreground">{t('logsCleanupDaysUnit')}</span>
@@ -1236,7 +1295,7 @@ export function AdminLogsManager() {
                 </div>
                 <Select
                   value={String(cleanupDays)}
-                  onValueChange={(v) => { setCleanupDays(Number(v)); void fetchCleanupPreview(Number(v)); }}
+                  onValueChange={(v) => { const n = Number(v); setCleanupDays(n); setCleanupDaysInput(v); void fetchCleanupPreview(n); }}
                 >
                   <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
                   <SelectContent>
@@ -1269,18 +1328,29 @@ export function AdminLogsManager() {
                   ) : (
                     <>
                       {(
-                        [
-                          ['logsCleanupScopeVault', cleanupMode === 'retention' ? cleanupPreview.scopes.vault.older : cleanupPreview.scopes.vault.all],
-                          ['logsCleanupScopeAnalysis', cleanupPreview.scopes.streams['_analysis'] ?? { files: 0, bytes: 0, oldestAt: null }],
-                          ['logsCleanupScopeDaily', cleanupPreview.scopes.streams['_daily'] ?? { files: 0, bytes: 0, oldestAt: null }],
-                          ['logsCleanupScopeTransactions', cleanupPreview.scopes.streams['_transactions'] ?? { files: 0, bytes: 0, oldestAt: null }],
-                          ['logsCleanupScopeDevices', cleanupPreview.scopes.streams['_devices'] ?? { files: 0, bytes: 0, oldestAt: null }],
-                          ['logsCleanupScopeQueue', cleanupPreview.scopes.streams['_queue'] ?? { files: 0, bytes: 0, oldestAt: null }],
-                          ['logsCleanupScopeDeployLogs', cleanupPreview.scopes.deployLogs],
-                        ] as Array<[TranslationKeys, CleanupScopeStats]>
-                      ).map(([labelKey, st]) => (
-                        <TableRow key={labelKey}>
-                          <TableCell className="text-sm">{t(labelKey)}</TableCell>
+                        (() => {
+                          const empty: CleanupScopeStats = { files: 0, bytes: 0, oldestAt: null };
+                          const streamMap = (cleanupMode === 'retention' && cleanupPreview.scopes.streamsOlder)
+                            ? cleanupPreview.scopes.streamsOlder
+                            : cleanupPreview.scopes.streams;
+                          const deployStats = (cleanupMode === 'retention' && cleanupPreview.scopes.deployLogsOlder)
+                            ? cleanupPreview.scopes.deployLogsOlder
+                            : cleanupPreview.scopes.deployLogs;
+                          return [
+                            [t('logsCleanupScopeVault'), cleanupMode === 'retention' ? cleanupPreview.scopes.vault.older : cleanupPreview.scopes.vault.all],
+                            [t('logsCleanupScopeAnalysis'), streamMap['_analysis'] ?? empty],
+                            [t('logsCleanupScopeDaily'), streamMap['_daily'] ?? empty],
+                            [t('logsCleanupScopeTransactions'), streamMap['_transactions'] ?? empty],
+                            [t('logsCleanupScopeDevices'), streamMap['_devices'] ?? empty],
+                            [t('logsCleanupScopeQueue'), streamMap['_queue'] ?? empty],
+                            [t('logsManagerTabMonitoring'), streamMap['_monitoring'] ?? empty],
+                            [t('logsManagerTabBootStalls'), streamMap['boot-stalls'] ?? empty],
+                            [t('logsCleanupScopeDeployLogs'), deployStats],
+                          ] as Array<[string, CleanupScopeStats]>;
+                        })()
+                      ).map(([label, st]) => (
+                        <TableRow key={label}>
+                          <TableCell className="text-sm">{label}</TableCell>
                           <TableCell className="text-end text-sm whitespace-nowrap" dir="ltr">
                             {st.files > 0 ? `${st.files} ${t('logsCleanupFilesUnit')} · ${humanSize(st.bytes)}` : '—'}
                           </TableCell>

@@ -1802,7 +1802,8 @@ app.get('/analysis', async (c) => {
 //   confirm === 'WIPE-LOGS'. The cleanup itself is recorded in AuditLog AFTER
 //   the purge, so the record survives the wipe.
 
-const LOG_STREAM_DIRS = ['_analysis', '_daily', '_transactions', '_devices', '_queue'] as const
+const LOG_STREAM_DIRS = ['_analysis', '_daily', '_transactions', '_devices', '_queue', '_monitoring', 'boot-stalls'] as const
+const LOG_STREAM_DIR_SET = new Set<string>(LOG_STREAM_DIRS)
 const MAX_OLDER_THAN_DAYS = 3650
 
 interface ScopeStats { files: number; bytes: number; oldestAt: string | null }
@@ -1897,13 +1898,49 @@ app.get('/cleanup/preview', async (c) => {
   const cutoffMs = Date.now() - olderThanDays * 24 * 60 * 60 * 1000
   const root = logRoot()
 
-  const vaultAll = dirStats(root, null)
-  const vaultOlder = dirStats(root, cutoffMs)
-  const streams: Record<string, ScopeStats> = {}
-  for (const d of LOG_STREAM_DIRS) {
-    streams[d] = dirStats(path.join(root, d), null)
+  // Account vault only — exclude internal stream directories so they are NEVER
+  // double-counted (boot-stalls doesn't start with '_', so check LOG_STREAM_DIR_SET too).
+  const addStats = (acc: ScopeStats, s: ScopeStats) => {
+    acc.files += s.files
+    acc.bytes += s.bytes
+    if (s.oldestAt && (!acc.oldestAt || s.oldestAt < acc.oldestAt)) acc.oldestAt = s.oldestAt
   }
-  const deployLogs = dirStats(path.join(STORAGE_ROOT, 'logs'), null)
+  const vaultAll: ScopeStats = { files: 0, bytes: 0, oldestAt: null }
+  const vaultOlder: ScopeStats = { files: 0, bytes: 0, oldestAt: null }
+  try {
+    for (const e of fs.readdirSync(root, { withFileTypes: true })) {
+      const full = path.join(root, e.name)
+      if (e.isDirectory()) {
+        if (e.name.startsWith('_') || LOG_STREAM_DIR_SET.has(e.name)) continue
+        addStats(vaultAll, dirStats(full, null))
+        addStats(vaultOlder, dirStats(full, cutoffMs))
+      } else if (e.isFile() && e.name.endsWith('.ndjson')) {
+        try {
+          const st = fs.statSync(full)
+          const iso = st.mtime.toISOString()
+          vaultAll.files++
+          vaultAll.bytes += st.size
+          if (!vaultAll.oldestAt || iso < vaultAll.oldestAt) vaultAll.oldestAt = iso
+          if (st.mtimeMs <= cutoffMs) {
+            vaultOlder.files++
+            vaultOlder.bytes += st.size
+            if (!vaultOlder.oldestAt || iso < vaultOlder.oldestAt) vaultOlder.oldestAt = iso
+          }
+        } catch { /* raced */ }
+      }
+    }
+  } catch { /* root missing */ }
+
+  const streams: Record<string, ScopeStats> = {}
+  const streamsOlder: Record<string, ScopeStats> = {}
+  for (const d of LOG_STREAM_DIRS) {
+    const dir = path.join(root, d)
+    streams[d] = dirStats(dir, null)
+    streamsOlder[d] = dirStats(dir, cutoffMs)
+  }
+  const deployLogsDirPath = path.join(STORAGE_ROOT, 'logs')
+  const deployLogs = dirStats(deployLogsDirPath, null)
+  const deployLogsOlder = dirStats(deployLogsDirPath, cutoffMs)
 
   let auditTotal = 0
   let auditOlder = 0
@@ -1928,7 +1965,9 @@ app.get('/cleanup/preview', async (c) => {
       scopes: {
         vault: { all: vaultAll, older: vaultOlder },
         streams,
+        streamsOlder,
         deployLogs,
+        deployLogsOlder,
       },
       auditDb: { total: auditTotal, older: auditOlder, oldestAt: auditOldest },
       journalAvailable,
@@ -1997,7 +2036,7 @@ app.post('/cleanup', async (c) => {
   try {
     const entries = fs.readdirSync(root, { withFileTypes: true })
     for (const e of entries) {
-      if (!e.isDirectory() || e.name.startsWith('_')) continue
+      if (!e.isDirectory() || e.name.startsWith('_') || LOG_STREAM_DIR_SET.has(e.name)) continue
       const res = purgeDir(path.join(root, e.name), cutoffMs)
       result.vaultFiles += res.files
       result.vaultBytes += res.bytes
@@ -2008,7 +2047,7 @@ app.post('/cleanup', async (c) => {
     result.vaultBytes += legacy.bytes
   } catch { /* root missing — nothing to purge */ }
 
-  // 2. internal streams (_analysis / _daily / _transactions / _devices / _queue)
+  // 2. internal streams (_analysis / _daily / _transactions / _devices / _queue / _monitoring / boot-stalls)
   for (const d of LOG_STREAM_DIRS) {
     const res = purgeDir(path.join(root, d), cutoffMs)
     result.streamFiles += res.files
@@ -2173,12 +2212,12 @@ app.get('/:uid/:platform/:file', async (c) => {
   const uid = c.req.param('uid').replace(/[^A-Za-z0-9._-]/g, '')
   const platform = c.req.param('platform').replace(/[^A-Za-z0-9_-]/g, '')
   const file = c.req.param('file').replace(/[^A-Za-z0-9._-]/g, (ch) => (ch === '-' || ch === '.' ? ch : '_'))
-  if (!file.endsWith('.ndjson') && !file.endsWith('.json')) {
-    return c.json({ success: false, error: 'Invalid file type' }, 400)
+  if (!uid || uid.includes('..') || !platform || !file || file.includes('..') || (!file.endsWith('.ndjson') && !file.endsWith('.json'))) {
+    return c.json({ success: false, error: 'Invalid path or file type' }, 400)
   }
-  const root = logRoot()
-  const target = path.join(root, uid, platform, file)
-  if (!target.startsWith(root)) return c.json({ success: false, error: 'Invalid path' }, 400)
+  const root = path.resolve(logRoot())
+  const target = path.resolve(root, uid, platform, file)
+  if (!target.startsWith(root + path.sep)) return c.json({ success: false, error: 'Invalid path' }, 400)
   try {
     const content = fs.readFileSync(target, 'utf8')
     return c.body(content, 200, { 'Content-Type': 'text/plain; charset=utf-8' })
@@ -2195,12 +2234,12 @@ app.get('/:uid/:file', async (c) => {
   }
   const uid = c.req.param('uid').replace(/[^A-Za-z0-9._-]/g, '')
   const file = c.req.param('file').replace(/[^A-Za-z0-9._-]/g, (ch) => (ch === '-' || ch === '.' ? ch : '_'))
-  if (!file.endsWith('.ndjson') && !file.endsWith('.json')) {
-    return c.json({ success: false, error: 'Invalid file type' }, 400)
+  if (!uid || uid.includes('..') || !file || file.includes('..') || (!file.endsWith('.ndjson') && !file.endsWith('.json'))) {
+    return c.json({ success: false, error: 'Invalid path or file type' }, 400)
   }
-  const root = logRoot()
-  const target = path.join(root, uid, file)
-  if (!target.startsWith(root)) return c.json({ success: false, error: 'Invalid path' }, 400)
+  const root = path.resolve(logRoot())
+  const target = path.resolve(root, uid, file)
+  if (!target.startsWith(root + path.sep)) return c.json({ success: false, error: 'Invalid path' }, 400)
   try {
     const content = fs.readFileSync(target, 'utf8')
     return c.body(content, 200, { 'Content-Type': 'text/plain; charset=utf-8' })

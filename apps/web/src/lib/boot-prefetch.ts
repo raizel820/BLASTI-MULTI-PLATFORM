@@ -59,15 +59,17 @@ export function warmCoreCaches(): void {
           '/api/reservations/history',
         );
       } else if (role === 'AGENCY_OWNER' || role === 'AGENCY_STAFF') {
+        const aid = user.agencyId ? `?agencyId=${encodeURIComponent(user.agencyId)}` : '';
+        // 0.8.10 — include ?agencyId= so cached entries match page GET URLs
+        // exactly, and skip uncacheable live paths (/stats, /queue).
         paths.push(
-          '/api/agency/stats',
-          '/api/agency/services',
-          '/api/agency/queue',
-          '/api/agency/branches',
+          `/api/agency/services${aid}`,
+          `/api/agency/branches${aid}`,
+          `/api/agency/staff${aid}`,
+          `/api/agency/profile${aid}`,
           '/api/notifications?take=20',
-          // Dashboard widgets + announcement banner:
-          '/api/agency/activity',
-          '/api/agency/announcements',
+          `/api/agency/activity${aid}`,
+          `/api/agency/announcements${aid}`,
         );
       } else if (role === 'SUPER_ADMIN') {
         paths.push(

@@ -8,6 +8,11 @@ import { requireAdmin, authErrorResponse } from '../lib/auth'
 import { auditLog } from '../lib/audit'
 import { setupEnvCommand } from '../lib/android-env'
 import {
+  fetchOracleSigningStatus,
+  verifyOracleSigningKey,
+  isOracleSigningConfigured,
+} from '../lib/oracle-signing-proxy'
+import {
   androidProjectDir,
   configPath,
   readSigningConfig,
@@ -123,7 +128,29 @@ function statusPayload() {
 app.get('/', async (c: Context) => {
   try {
     await requireAdmin(c)
-    return c.json({ success: true, ...statusPayload() })
+    const local = statusPayload()
+    // 0.8.10 — On the lightweight National Node (no JDK / keystore), report
+    // the real signing toolchain & keystore status from the Oracle node so
+    // Admin stops falsely claiming signing tools/key are missing.
+    if ((!local.keytoolAvailable || !local.configured) && isOracleSigningConfigured()) {
+      const oracle = await fetchOracleSigningStatus()
+      if (oracle?.reachable) {
+        return c.json({
+          success: true,
+          ...local,
+          executionNode: 'oracle',
+          oracleSigning: oracle,
+          configured: oracle.configured || local.configured,
+          signing: oracle.signing ?? local.signing,
+          buildSource: oracle.buildSource !== 'none' ? oracle.buildSource : local.buildSource,
+          stableKeyPresent: oracle.stableKeyPresent || local.stableKeyPresent,
+          keytoolAvailable: oracle.keytoolAvailable || local.keytoolAvailable,
+          security: oracle.security ?? local.security,
+          migrationWarnings: oracle.migrationWarnings ?? local.migrationWarnings,
+        })
+      }
+    }
+    return c.json({ success: true, executionNode: 'local', ...local })
   } catch (error: unknown) {
     const err = authErrorResponse(error)
     return c.json({ success: err.success, error: err.error }, err.status as never)
@@ -135,6 +162,22 @@ app.post('/', async (c: Context) => {
   try {
     const session = await requireAdmin(c)
     sessionUserId = session?.id || ''
+
+    // 0.8.10 — Prevent silently writing a dead local-only copy on the
+    // lightweight National Node while Oracle holds the active signing keystore.
+    const localState = statusPayload()
+    if ((!localState.keytoolAvailable || !localState.configured) && isOracleSigningConfigured()) {
+      const oracle = await fetchOracleSigningStatus()
+      if (oracle?.reachable && oracle.configured) {
+        return c.json(
+          {
+            success: false,
+            error: 'The active release keystore is managed on the Oracle node (downloads.blastidz.online). Local upload on the National Node is blocked to avoid split-brain signing keys — update the key directly on Oracle if you need to rotate it.',
+          },
+          409,
+        )
+      }
+    }
 
     const formData = await c.req.formData()
     const file = formData.get('file') as File | null
@@ -237,11 +280,20 @@ app.post('/verify', async (c: Context) => {
 
     const res = readSigningConfig()
     if (!res) {
+      // 0.8.10 — delegate verification to Oracle when key lives there
+      if (isOracleSigningConfigured()) {
+        const remote = await verifyOracleSigningKey()
+        return c.json(remote.payload, remote.status as never)
+      }
       return c.json({ success: false, error: 'No signing key is configured — upload one first.' }, 400)
     }
 
     const tool = keytoolBinary()
     if (!tool) {
+      if (isOracleSigningConfigured()) {
+        const remote = await verifyOracleSigningKey()
+        return c.json(remote.payload, remote.status as never)
+      }
       return c.json(
         {
           success: false,
@@ -301,6 +353,20 @@ app.delete('/', async (c: Context) => {
   try {
     const session = await requireAdmin(c)
     sessionUserId = session?.id || ''
+
+    const localState = statusPayload()
+    if (!localState.configured && isOracleSigningConfigured()) {
+      const oracle = await fetchOracleSigningStatus()
+      if (oracle?.reachable && oracle.configured) {
+        return c.json(
+          {
+            success: false,
+            error: 'The active release keystore lives on the Oracle node (downloads.blastidz.online) — nothing exists locally on the National Node to remove.',
+          },
+          409,
+        )
+      }
+    }
 
     const hadConfig = !!readSigningConfig()
     // Remove config + hardened keystore + any legacy copies (idempotent —

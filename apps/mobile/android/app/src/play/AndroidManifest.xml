@@ -46,4 +46,10 @@
     <uses-permission
         android:name="android.permission.ACCESS_ADSERVICES_ATTRIBUTION"
         tools:node="remove" />
+    <!-- 0.8.10 — Strip USE_FULL_SCREEN_INTENT from the Play AAB (even if pulled
+         in transitively by any SDK). Queue alerts use high-priority heads-up
+         and VISIBILITY_PUBLIC lock-screen notifications on Play. -->
+    <uses-permission
+        android:name="android.permission.USE_FULL_SCREEN_INTENT"
+        tools:node="remove" />
 </manifest>

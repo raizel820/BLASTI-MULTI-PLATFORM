@@ -652,20 +652,23 @@ public class BlastiNativeStatus extends Plugin {
 
     /** Channel that surfaces ticket calls / critical alerts ON the lock screen. */
     static final String LOCKSCREEN_CHANNEL_ID = "blasti-lockscreen";
+    /** 0.8.10 — v2 channels with bundled blasti_alarm.wav + USAGE_ALARM + call vibration. */
+    static final String LOCKSCREEN_CHANNEL_ID_V2 = "blasti-lockscreen-v2";
 
     /** Default-importance channel for non-critical notifications. */
     static final String GENERAL_CHANNEL_ID = "blasti-general";
 
-    /**
-     * Turn-alert channel — MUST exist natively because the FCM payload
-     * (apps/api/src/lib/notification-router.ts) targets exactly this id for
-     * background pushes (app closed → the web layer cannot create channels).
-     * Before this channel existed, FCM notifications fell back to the OS
-     * default "Miscellaneous" channel: low importance, no heads-up, no
-     * lock-screen content. The Capacitor LocalNotifications fallback path
-     * (notification-channel.ts BLASTI_TURN_CHANNEL) uses the same id.
-     */
+    /** Turn-alert channel (v1 legacy + v2 alarm-sound channel used by FCM/JS). */
     static final String TURN_ALERT_CHANNEL_ID = "blasti-turn-alert";
+    static final String TURN_ALERT_CHANNEL_ID_V2 = "blasti-turn-alert-v2";
+
+    /** Pending turn-call persistence keys (shared by FCM, notifyLockscreen & JS). */
+    static final String KEY_PENDING_CALL_RES_ID = "pendingTurnCallReservationId";
+    static final String KEY_PENDING_CALL_TICKET = "pendingTurnCallTicket";
+    static final String KEY_PENDING_CALL_AGENCY = "pendingTurnCallAgency";
+    static final String KEY_PENDING_CALL_COUNTER = "pendingTurnCallCounter";
+    static final String KEY_PENDING_CALL_AT = "pendingTurnCallAt";
+    private static final long[] CALL_VIBRATION_PATTERN = new long[]{ 0, 500, 300, 500, 300, 800 };
 
     /** Prefs file shared with BlastiNotificationDismissReceiver. */
     static final String NATIVE_PREFS_FILE = "blasti-native-prefs";
@@ -694,7 +697,10 @@ public class BlastiNativeStatus extends Plugin {
                 return;
             }
             result.put("ok", true);
-            result.put("channels", new String[]{ LOCKSCREEN_CHANNEL_ID, TURN_ALERT_CHANNEL_ID, GENERAL_CHANNEL_ID });
+            result.put("channels", new String[]{
+                LOCKSCREEN_CHANNEL_ID_V2, TURN_ALERT_CHANNEL_ID_V2,
+                LOCKSCREEN_CHANNEL_ID, TURN_ALERT_CHANNEL_ID, GENERAL_CHANNEL_ID
+            });
             if (call != null) call.resolve(result);
         } catch (Throwable t) {
             Log.w(TAG, "ensureNotificationChannels failed", t);
@@ -702,58 +708,85 @@ public class BlastiNativeStatus extends Plugin {
         }
     }
 
+    private static android.net.Uri resolveAlarmSoundUri(Context context) {
+        try {
+            int resId = context.getResources().getIdentifier("blasti_alarm", "raw", context.getPackageName());
+            if (resId != 0) {
+                return android.net.Uri.parse("android.resource://" + context.getPackageName() + "/" + resId);
+            }
+        } catch (Throwable ignored) { }
+        return android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM);
+    }
+
     /**
-     * Real channel setup. Returns false only when the NotificationManager is
-     * unavailable. Static + context-parametrized so MainActivity boot code can
-     * call it without a plugin instance.
+     * Real channel setup. Package-private static so BOTH MainActivity boot and
+     * cold-start BlastiFirebaseMessagingService can ensure channels exist
+     * before calling nm.notify() (otherwise Android 8+ silently drops pushes).
      */
-    private static boolean ensureNotificationChannelsInternal(Context context) {
+    static boolean ensureNotificationChannelsInternal(Context context) {
         if (context == null) return false;
         if (android.os.Build.VERSION.SDK_INT < 26) {
-            // Pre-O: importance/visibility are per-notification, not per-channel.
             return true;
         }
         android.app.NotificationManager nm = (android.app.NotificationManager)
             context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return false;
 
+        android.net.Uri alarmUri = resolveAlarmSoundUri(context);
+        android.media.AudioAttributes alarmAttrs = new android.media.AudioAttributes.Builder()
+            .setUsage(android.media.AudioAttributes.USAGE_ALARM)
+            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build();
+
+        // v2 call-grade channels (immutable in Android 8+, hence -v2 suffix)
+        android.app.NotificationChannel lockV2 = new android.app.NotificationChannel(
+            LOCKSCREEN_CHANNEL_ID_V2,
+            "BLASTI Turn Calls",
+            android.app.NotificationManager.IMPORTANCE_HIGH);
+        lockV2.setDescription("Incoming-call style ticket alerts (full-screen when locked, floating banner when unlocked)");
+        lockV2.setLockscreenVisibility(android.app.Notification.VISIBILITY_PUBLIC);
+        lockV2.enableVibration(true);
+        lockV2.setVibrationPattern(CALL_VIBRATION_PATTERN);
+        lockV2.enableLights(true);
+        lockV2.setLightColor(android.graphics.Color.parseColor("#10b981"));
+        try { lockV2.setBypassDnd(true); } catch (Throwable ignored) { }
+        try { if (alarmUri != null) lockV2.setSound(alarmUri, alarmAttrs); } catch (Throwable ignored) { }
+
+        android.app.NotificationChannel turnV2 = new android.app.NotificationChannel(
+            TURN_ALERT_CHANNEL_ID_V2,
+            "BLASTI Turn Alert",
+            android.app.NotificationManager.IMPORTANCE_HIGH);
+        turnV2.setDescription("Your-turn alerts with custom alarm sound");
+        turnV2.setLockscreenVisibility(android.app.Notification.VISIBILITY_PUBLIC);
+        turnV2.enableVibration(true);
+        turnV2.setVibrationPattern(CALL_VIBRATION_PATTERN);
+        turnV2.enableLights(true);
+        turnV2.setLightColor(android.graphics.Color.parseColor("#10b981"));
+        try { turnV2.setBypassDnd(true); } catch (Throwable ignored) { }
+        try { if (alarmUri != null) turnV2.setSound(alarmUri, alarmAttrs); } catch (Throwable ignored) { }
+
+        // Keep legacy v1 channels created for backwards compatibility
         android.app.NotificationChannel lock = new android.app.NotificationChannel(
             LOCKSCREEN_CHANNEL_ID,
             "BLASTI Alerts",
             android.app.NotificationManager.IMPORTANCE_HIGH);
         lock.setDescription("Ticket calls and important BLASTI alerts");
-        // PUBLIC = the notification's full content is readable on the lock screen.
         lock.setLockscreenVisibility(android.app.Notification.VISIBILITY_PUBLIC);
         lock.enableVibration(true);
         lock.enableLights(true);
         lock.setLightColor(android.graphics.Color.parseColor("#10b981"));
-        try {
-            lock.setSound(
-                android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION),
-                new android.media.AudioAttributes.Builder()
-                    .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build());
-        } catch (Throwable ignored) { }
+        try { if (alarmUri != null) lock.setSound(alarmUri, alarmAttrs); } catch (Throwable ignored) { }
 
         android.app.NotificationChannel turn = new android.app.NotificationChannel(
             TURN_ALERT_CHANNEL_ID,
-            "BLASTI Turn Alert",
+            "BLASTI Turn Alert (Legacy)",
             android.app.NotificationManager.IMPORTANCE_HIGH);
-        turn.setDescription("Your-turn alerts (in-app fallback + push while the app is closed)");
-        // PUBLIC so FCM background pushes show full content on the lock screen.
+        turn.setDescription("Legacy your-turn alerts channel");
         turn.setLockscreenVisibility(android.app.Notification.VISIBILITY_PUBLIC);
         turn.enableVibration(true);
         turn.enableLights(true);
         turn.setLightColor(android.graphics.Color.parseColor("#10b981"));
-        try {
-            turn.setSound(
-                android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION),
-                new android.media.AudioAttributes.Builder()
-                    .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build());
-        } catch (Throwable ignored) { }
+        try { if (alarmUri != null) turn.setSound(alarmUri, alarmAttrs); } catch (Throwable ignored) { }
 
         android.app.NotificationChannel general = new android.app.NotificationChannel(
             GENERAL_CHANNEL_ID,
@@ -762,6 +795,8 @@ public class BlastiNativeStatus extends Plugin {
         general.setDescription("General BLASTI notifications");
         general.setLockscreenVisibility(android.app.Notification.VISIBILITY_PRIVATE);
 
+        nm.createNotificationChannel(lockV2);
+        nm.createNotificationChannel(turnV2);
         nm.createNotificationChannel(lock);
         nm.createNotificationChannel(turn);
         nm.createNotificationChannel(general);
@@ -901,60 +936,69 @@ public class BlastiNativeStatus extends Plugin {
                 return;
             }
 
+            boolean callStyle = call.getBoolean("callStyle", false);
+            String tag = call.getString("tag");
+            String reservationId = (tag != null && tag.startsWith(BlastiFirebaseMessagingService.TURN_TAG_PREFIX))
+                ? tag.substring(BlastiFirebaseMessagingService.TURN_TAG_PREFIX.length())
+                : null;
+            boolean inForeground = MainActivity.isAppForeground();
+
             androidx.core.app.NotificationCompat.Builder builder =
-                new androidx.core.app.NotificationCompat.Builder(getContext(), LOCKSCREEN_CHANNEL_ID)
+                new androidx.core.app.NotificationCompat.Builder(getContext(), LOCKSCREEN_CHANNEL_ID_V2)
                     .setSmallIcon(getContext().getApplicationInfo().icon)
                     .setContentTitle(title)
                     .setContentText(body == null ? "" : body)
                     .setStyle(new androidx.core.app.NotificationCompat.BigTextStyle()
                         .bigText(body == null ? "" : body))
-                    // Full content readable on the lock screen (pre-O too).
                     .setVisibility(androidx.core.app.NotificationCompat.VISIBILITY_PUBLIC)
-                    .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
-                    .setCategory(androidx.core.app.NotificationCompat.CATEGORY_EVENT)
+                    .setPriority(callStyle && !inForeground
+                        ? androidx.core.app.NotificationCompat.PRIORITY_MAX
+                        : androidx.core.app.NotificationCompat.PRIORITY_HIGH)
+                    .setCategory(callStyle
+                        ? androidx.core.app.NotificationCompat.CATEGORY_CALL
+                        : androidx.core.app.NotificationCompat.CATEGORY_EVENT)
                     .setAutoCancel(true)
                     .setWhen(System.currentTimeMillis())
                     .setShowWhen(true)
-                    .setColor(android.graphics.Color.parseColor("#10b981"));
+                    .setColor(android.graphics.Color.parseColor("#10b981"))
+                    .setVibrate(CALL_VIBRATION_PATTERN);
+
+            if (callStyle) {
+                savePendingTurnCall(getContext(), reservationId, call.getString("ticketNumber"), body, null);
+            }
 
             android.content.Intent launch = getContext().getPackageManager()
                 .getLaunchIntentForPackage(getContext().getPackageName());
-            // Hoisted so the result payload can report it below.
             boolean locked = false;
+            boolean fsiAllowed = hasFullScreenIntentPermission(getContext());
             try {
                 Object kg = getContext().getSystemService(Context.KEYGUARD_SERVICE);
-                if (kg instanceof android.app.KeyguardManager) {
-                    locked = ((android.app.KeyguardManager) kg).isKeyguardLocked();
+                if (kg instanceof android.app.KeyguardManager && ((android.app.KeyguardManager) kg).isKeyguardLocked()) {
+                    locked = true;
                 }
             } catch (Throwable ignored) { }
+            try {
+                Object pm = getContext().getSystemService(Context.POWER_SERVICE);
+                if (!locked && pm instanceof android.os.PowerManager) {
+                    android.os.PowerManager powerManager = (android.os.PowerManager) pm;
+                    boolean interactive = android.os.Build.VERSION.SDK_INT >= 20
+                        ? powerManager.isInteractive()
+                        : powerManager.isScreenOn();
+                    if (!interactive) locked = true;
+                }
+            } catch (Throwable ignored) { }
+            boolean willLaunchFsi = wantFullScreen && locked && fsiAllowed;
+            android.app.PendingIntent contentPi = null;
             if (launch != null) {
                 launch.addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP
                     | android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-                android.app.PendingIntent contentPi = android.app.PendingIntent.getActivity(
+                if (callStyle) launch.putExtra("blastiFromTurnCall", true);
+                contentPi = android.app.PendingIntent.getActivity(
                     getContext(), id, launch,
                     android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
                 builder.setContentIntent(contentPi);
 
-                // Device locked → wake the screen and show OVER the keyguard.
-                //
-                // 0.6.145 — TWO-TIER full-screen policy (user spec, Task:
-                // "if the app is closed or in background and the screen is
-                // locked, show a full screen notification similar to phone
-                // calls with the ticket information and a stop slid button"):
-                //   • turn CALL (callStyle:true) → the dedicated
-                //     BlastiTurnCallActivity (phone-call screen: ticket card
-                //     + slide-to-stop, looping ring + vibration). This is the
-                //     ONLY surface allowed over the keyguard, so the whole
-                //     app never paints above the lock (the regression the
-                //     manifest comment documents). The legacy
-                //     lockscreenTakeover preference no longer gates the
-                //     call-like takeover — the user's explicit requirement
-                //     makes the call screen unconditional for calls.
-                //   • otherwise (approaching alerts with the takeover
-                //     preference ON) → the previous behavior: launch the app
-                //     itself over the keyguard.
-                boolean callStyle = call.getBoolean("callStyle", false);
-                if (wantFullScreen && locked && callStyle) {
+                if (willLaunchFsi && callStyle) {
                     try {
                         android.content.Intent callScreen = new android.content.Intent(
                             getContext(), BlastiTurnCallActivity.class);
@@ -969,12 +1013,21 @@ public class BlastiNativeStatus extends Plugin {
                             stopLabel == null || stopLabel.trim().isEmpty()
                                 ? "اسحب لإيقاف التنبيه / Slide to stop" : stopLabel);
                         callScreen.putExtra(BlastiTurnCallActivity.EXTRA_NOTIFICATION_ID, id);
-                        String tag = call.getString("tag");
                         if (tag != null) callScreen.putExtra(BlastiTurnCallActivity.EXTRA_NOTIFICATION_TAG, tag);
                         android.app.PendingIntent fullPi = android.app.PendingIntent.getActivity(
                             getContext(), id + 3, callScreen,
                             android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
                         builder.setFullScreenIntent(fullPi, true);
+                        try {
+                            Object pm = getContext().getSystemService(Context.POWER_SERVICE);
+                            if (pm instanceof android.os.PowerManager) {
+                                @SuppressWarnings("deprecation")
+                                android.os.PowerManager.WakeLock wl = ((android.os.PowerManager) pm).newWakeLock(
+                                    android.os.PowerManager.FULL_WAKE_LOCK | android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP | android.os.PowerManager.ON_AFTER_RELEASE,
+                                    "blasti:turn-call-wake-js");
+                                wl.acquire(5000L);
+                            }
+                        } catch (Throwable ignored) { }
                     } catch (Throwable t) {
                         Log.w(TAG, "turn-call FSI build failed — falling back to app launch", t);
                         android.app.PendingIntent fullPi = android.app.PendingIntent.getActivity(
@@ -982,7 +1035,7 @@ public class BlastiNativeStatus extends Plugin {
                             android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
                         builder.setFullScreenIntent(fullPi, true);
                     }
-                } else if (wantFullScreen && locked) {
+                } else if (willLaunchFsi) {
                     android.app.PendingIntent fullPi = android.app.PendingIntent.getActivity(
                         getContext(), id + 1, launch,
                         android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
@@ -990,39 +1043,189 @@ public class BlastiNativeStatus extends Plugin {
                 }
             }
 
-            // ── Swipe-to-stop + explicit Stop action (parity with the in-app
-            //    banner's slide-to-stop). Both paths hit
-            //    BlastiNotificationDismissReceiver, which cancels the
-            //    notification, kills vibration and records the dismissal so
-            //    the web layer drops the pending in-app replay on resume.
+            boolean usedCallStyle = false;
             try {
                 Intent stopIntent = new Intent(getContext(), BlastiNotificationDismissReceiver.class);
                 stopIntent.setAction(BlastiNotificationDismissReceiver.ACTION_STOP_TURN_ALERT);
                 stopIntent.putExtra(BlastiNotificationDismissReceiver.EXTRA_NOTIFICATION_ID, id);
+                if (tag != null && !tag.isEmpty()) {
+                    stopIntent.putExtra(BlastiNotificationDismissReceiver.EXTRA_NOTIFICATION_TAG, tag);
+                }
                 android.app.PendingIntent stopPi = android.app.PendingIntent.getBroadcast(
                     getContext(), id + 2, stopIntent,
                     android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
-                // Swipe the notification away → same receiver records the stop.
                 builder.setDeleteIntent(stopPi);
-                // Visible "Stop" button on the heads-up/lock-screen shade.
-                String stopLabel = call.getString("stopLabel");
-                if (stopLabel == null || stopLabel.trim().isEmpty()) stopLabel = "إيقاف / Stop";
-                builder.addAction(
-                    new androidx.core.app.NotificationCompat.Action.Builder(
-                        0, stopLabel, stopPi).build());
+
+                if (callStyle && !willLaunchFsi && !inForeground && contentPi != null) {
+                    try {
+                        String ticketVal = call.getString("ticketNumber");
+                        String callerLabel = (ticketVal != null && !ticketVal.trim().isEmpty())
+                            ? title + " · " + ticketVal
+                            : title;
+                        androidx.core.app.Person caller = new androidx.core.app.Person.Builder()
+                            .setName(callerLabel)
+                            .setImportant(true)
+                            .build();
+                        builder.setStyle(androidx.core.app.NotificationCompat.CallStyle.forIncomingCall(
+                            caller, stopPi, contentPi));
+                        builder.setOngoing(true);
+                        builder.setAutoCancel(false);
+                        usedCallStyle = true;
+                    } catch (Throwable ignored) {
+                        usedCallStyle = false;
+                    }
+                }
+
+                if (!usedCallStyle) {
+                    String stopLabel = call.getString("stopLabel");
+                    if (stopLabel == null || stopLabel.trim().isEmpty()) stopLabel = "إيقاف / Stop";
+                    builder.addAction(
+                        new androidx.core.app.NotificationCompat.Action.Builder(
+                            0, stopLabel, stopPi).build());
+                }
             } catch (Throwable t) {
                 Log.w(TAG, "stop-action wiring failed", t);
             }
 
-            nm.notify(id, builder.build());
+            android.app.Notification built = builder.build();
+            // Floating heads-up call banner while unlocked + background/closed (or locked without FSI)
+            if (callStyle && !willLaunchFsi && !inForeground) {
+                built.flags |= android.app.Notification.FLAG_INSISTENT;
+            }
+            if (tag != null && !tag.isEmpty()) nm.notify(tag, id, built);
+            else nm.notify(id, built);
             JSObject result = new JSObject();
             result.put("ok", true);
             result.put("id", id);
-            result.put("fullScreen", wantFullScreen && locked);
+            result.put("fullScreen", willLaunchFsi);
             call.resolve(result);
         } catch (Throwable t) {
             Log.w(TAG, "notifyLockscreen failed", t);
             call.reject("notify-failed", t.getMessage());
+        }
+    }
+
+    // ─── Pending turn-call handoff + Android 14+ FSI permission helpers (0.8.10) ──
+
+    static void savePendingTurnCall(
+        Context context, String reservationId, String ticketNumber, String agencyName, String counterName
+    ) {
+        if (context == null) return;
+        try {
+            context.getSharedPreferences(NATIVE_PREFS_FILE, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_PENDING_CALL_RES_ID, reservationId == null ? "" : reservationId)
+                .putString(KEY_PENDING_CALL_TICKET, ticketNumber == null ? "" : ticketNumber)
+                .putString(KEY_PENDING_CALL_AGENCY, agencyName == null ? "" : agencyName)
+                .putString(KEY_PENDING_CALL_COUNTER, counterName == null ? "" : counterName)
+                .putLong(KEY_PENDING_CALL_AT, System.currentTimeMillis())
+                .apply();
+        } catch (Throwable ignored) { }
+    }
+
+    static void clearPendingTurnCallInternal(Context context) {
+        if (context == null) return;
+        try {
+            context.getSharedPreferences(NATIVE_PREFS_FILE, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_PENDING_CALL_RES_ID)
+                .remove(KEY_PENDING_CALL_TICKET)
+                .remove(KEY_PENDING_CALL_AGENCY)
+                .remove(KEY_PENDING_CALL_COUNTER)
+                .remove(KEY_PENDING_CALL_AT)
+                .apply();
+        } catch (Throwable ignored) { }
+    }
+
+    @PluginMethod
+    public void getPendingTurnCall(PluginCall call) {
+        try {
+            SharedPreferences prefs = getContext().getSharedPreferences(NATIVE_PREFS_FILE, Context.MODE_PRIVATE);
+            long at = prefs.getLong(KEY_PENDING_CALL_AT, 0L);
+            if (at <= 0L) {
+                JSObject empty = new JSObject();
+                empty.put("at", 0L);
+                call.resolve(empty);
+                return;
+            }
+            JSObject result = new JSObject();
+            String resId = prefs.getString(KEY_PENDING_CALL_RES_ID, "");
+            result.put("reservationId", resId == null || resId.isEmpty() ? null : resId);
+            result.put("ticketNumber", prefs.getString(KEY_PENDING_CALL_TICKET, ""));
+            result.put("agencyName", prefs.getString(KEY_PENDING_CALL_AGENCY, ""));
+            result.put("counterName", prefs.getString(KEY_PENDING_CALL_COUNTER, ""));
+            result.put("at", at);
+            call.resolve(result);
+        } catch (Throwable t) {
+            Log.w(TAG, "getPendingTurnCall failed", t);
+            call.reject("pending-call-failed", t.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void clearPendingTurnCall(PluginCall call) {
+        clearPendingTurnCallInternal(getContext());
+        JSObject result = new JSObject();
+        result.put("ok", true);
+        call.resolve(result);
+    }
+
+    /** Package-private check shared by BlastiFirebaseMessagingService & notifyLockscreen. */
+    static boolean hasFullScreenIntentPermission(Context context) {
+        if (context == null) return false;
+        try {
+            // Check whether USE_FULL_SCREEN_INTENT is even declared in this flavor's
+            // merged manifest (absent on Google Play AAB by design).
+            android.content.pm.PackageInfo pkgInfo = context.getPackageManager()
+                .getPackageInfo(context.getPackageName(), android.content.pm.PackageManager.GET_PERMISSIONS);
+            boolean declared = false;
+            if (pkgInfo != null && pkgInfo.requestedPermissions != null) {
+                for (String perm : pkgInfo.requestedPermissions) {
+                    if ("android.permission.USE_FULL_SCREEN_INTENT".equals(perm)) {
+                        declared = true;
+                        break;
+                    }
+                }
+            }
+            if (!declared) return false;
+
+            if (android.os.Build.VERSION.SDK_INT >= 34) {
+                android.app.NotificationManager nm = (android.app.NotificationManager)
+                    context.getSystemService(Context.NOTIFICATION_SERVICE);
+                return nm != null && nm.canUseFullScreenIntent();
+            }
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    @PluginMethod
+    public void canUseFullScreenIntent(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("allowed", hasFullScreenIntentPermission(getContext()));
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void openFullScreenIntentSettings(PluginCall call) {
+        JSObject result = new JSObject();
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 34) {
+                Intent intent = new Intent(
+                    android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                    android.net.Uri.parse("package:" + getContext().getPackageName()));
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(intent);
+                result.put("ok", true);
+            } else {
+                result.put("ok", false);
+            }
+            call.resolve(result);
+        } catch (Throwable t) {
+            Log.w(TAG, "openFullScreenIntentSettings failed", t);
+            result.put("ok", false);
+            call.resolve(result);
         }
     }
 

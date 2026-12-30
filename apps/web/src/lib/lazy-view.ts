@@ -93,7 +93,7 @@ export function lazyNamed<M, K extends keyof M & string>(
 }
 
 /** Schedule a task during browser idle time (falls back to a short timeout). */
-export function onIdle(fn: () => void, timeoutMs = 4000): void {
+export function onIdle(fn: () => void, timeoutMs = 1200): void {
   if (typeof window === 'undefined') return;
   const w = window as Window & {
     requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
@@ -101,7 +101,7 @@ export function onIdle(fn: () => void, timeoutMs = 4000): void {
   if (typeof w.requestIdleCallback === 'function') {
     w.requestIdleCallback(fn, { timeout: timeoutMs });
   } else {
-    setTimeout(fn, 600);
+    setTimeout(fn, 200);
   }
 }
 
@@ -123,8 +123,8 @@ export function warmViews(importers: Array<() => Promise<unknown>>): void {
           /* warming is best-effort */
         })
         .finally(() => {
-          // Small gap between chunks keeps idle warming invisible to the user.
-          setTimeout(next, 120);
+          // 0.8.10 — faster inter-chunk cadence so views are warm quickly.
+          setTimeout(next, 40);
         });
     });
   };

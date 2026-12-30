@@ -34,11 +34,14 @@ let lastAppliedPin
 let lastPinAt = 0
 let lastErrorLoggedAt = 0
 let lastVerdictPullAt = '' // 0.6.100 — ISO cutoff for the verdict pull
+let lastBeaconSecretAt = 0 // 0.8.10 — shared UDP :3081 HMAC secret sync
+const BEACON_SECRET_PULL_INTERVAL_MS = 10 * 60 * 1000 // refresh every 10 min
 
 let opts = {
   getSession: null,        // () => ({ token, user } | null)
   statusSnapshot: null,    // () => lan-authority snapshot
   setPreferredMaster: null,// (instanceId|null) => Promise
+  setWorkspaceBeaconSecret: null, // (secret: string) => Promise<boolean> (0.8.10)
   // 0.6.100 — cloud join-verdict relay + USB peripheral reporting
   applyJoinVerdicts: null, // (verdicts[]) => Promise<number>
   getPeripherals: null,    // () => [{ kind:'printer', name, cupsName, ... }]
@@ -204,6 +207,18 @@ async function reportOnce() {
         await opts.applyJoinVerdicts(vRes.verdicts)
       }
     } catch { /* offline — normal */ }
+  }
+  // 0.8.10 — sync shared workspace HMAC secret for UDP :3081 election beacons
+  // (on first successful report, then every 10 min) so enforcement activates
+  // automatically across all paired desktops of the same agency.
+  if (typeof opts.setWorkspaceBeaconSecret === 'function' && (ticks === 1 || Date.now() - lastBeaconSecretAt > BEACON_SECRET_PULL_INTERVAL_MS)) {
+    try {
+      const bsRes = await getJson(base + '/lan-topology/beacon-secret?agencyId=' + encodeURIComponent(snap.agencyId), session.token)
+      if (bsRes && bsRes.success === true && typeof bsRes.secret === 'string' && bsRes.secret.length >= 32) {
+        await opts.setWorkspaceBeaconSecret(bsRes.secret)
+        lastBeaconSecretAt = Date.now()
+      }
+    } catch { /* offline — persisted secret in _sync_meta continues enforcing */ }
   }
   // Pull the owner's manual pick: right after the first successful report,
   // then every ~90s, or when this node's report says the pin targets someone

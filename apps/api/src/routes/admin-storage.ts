@@ -987,13 +987,14 @@ async function moveManagedFileCore(storagePath: string, targetFolder: string): P
 
   // Repoint FileAsset rows (file still exists — NOT a tombstone): the
   // relative path, the public URL and the bucket all follow the move.
+  // Clear stale public URL (e.g., moving into non-public app-versions bucket).
   let fileAssetRows = 0
   try {
     const res = await db.fileAsset.updateMany({
       where: { storagePath: normalizedSource, deletedAt: null },
       data: {
         storagePath: newRel,
-        url: publicFilePathForStoragePath(newRel) || undefined,
+        url: publicFilePathForStoragePath(newRel) ?? '',
         bucket: targetBucket,
       },
     })
@@ -1096,6 +1097,9 @@ async function deleteFolderCore(folderPath: string): Promise<CoreResult> {
     invalidateResponseCacheTag('app-versions')
   }
 
+  // A top-level bucket was deleted — drop the 30s dir cache so /overview updates immediately.
+  if (!folderPath.includes('/')) dirCache = null
+
   return {
     ok: true,
     status: 200,
@@ -1168,7 +1172,7 @@ async function moveFolderCore(folderPath: string, targetFolder: string): Promise
           where: { id: row.id },
           data: {
             storagePath: childRel,
-            url: publicFilePathForStoragePath(childRel) || undefined,
+            url: publicFilePathForStoragePath(childRel) ?? '',
             bucket: targetBucket,
           },
         })
@@ -1229,6 +1233,9 @@ async function moveFolderCore(folderPath: string, targetFolder: string): Promise
     } catch { /* tracker self-corrects */ }
     invalidateResponseCacheTag('app-versions')
   }
+
+  // A top-level folder may have been moved out of root — drop the 30s dir cache.
+  if (!folderPath.includes('/')) dirCache = null
 
   return {
     ok: true,
@@ -1530,11 +1537,14 @@ app.post('/rename', async (c) => {
     const storagePath = (body.storagePath || '').trim()
     const newName = (body.newName || '').trim()
     if (!storagePath) return c.json({ success: false, error: 'storagePath is required' }, 400)
-    // Bare filename only: no separators, no dot-names, sane length.
-    if (!newName || /[\\/]/.test(newName) || newName === '.' || newName === '..') {
+    // Bare filename matching MANAGER_FILENAME_RE — prevents renaming a file
+    // to a name that resolveManagerPath() would subsequently reject forever.
+    if (!newName || /[\\/]/.test(newName) || newName === '.' || newName === '..' || newName.includes('..')) {
       return c.json({ success: false, error: 'Invalid new name' }, 400)
     }
-    if (newName.length > 255) return c.json({ success: false, error: 'Name too long' }, 400)
+    if (!MANAGER_FILENAME_RE.test(newName)) {
+      return c.json({ success: false, error: 'Invalid new name (use letters, digits, ., _, -, spaces; max 120 chars)' }, 400)
+    }
 
     const abs = resolveManagerPath(storagePath)
     if (!abs) return c.json({ success: false, error: 'Invalid storage path' }, 400)
@@ -1559,12 +1569,16 @@ app.post('/rename', async (c) => {
     const slashIdx = normalized.lastIndexOf('/')
     const newStoragePath = slashIdx === -1 ? newName : `${normalized.slice(0, slashIdx + 1)}${newName}`
 
-    // Repoint FileAsset rows (file still exists — NOT a tombstone).
+    // Repoint FileAsset rows (file still exists — NOT a tombstone) including URL.
     let fileAssetRows = 0
     try {
       const res = await db.fileAsset.updateMany({
-        where: { storagePath, deletedAt: null },
-        data: { storagePath: newStoragePath, originalName: newName },
+        where: { storagePath: normalized, deletedAt: null },
+        data: {
+          storagePath: newStoragePath,
+          originalName: newName,
+          url: publicFilePathForStoragePath(newStoragePath) ?? '',
+        },
       })
       fileAssetRows = res.count
     } catch { /* no rows for stray/legacy files */ }

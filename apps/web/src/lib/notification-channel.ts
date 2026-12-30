@@ -195,6 +195,8 @@ function getBlastiNativeStatusPlugin(): {
     at?: number;
   }>;
   clearPendingTurnCall?: () => Promise<{ ok?: boolean }>;
+  canUseFullScreenIntent?: () => Promise<{ allowed?: boolean }>;
+  openFullScreenIntentSettings?: () => Promise<{ ok?: boolean }>;
   notifyLockscreen?: (opts: {
     title: string;
     body: string;
@@ -355,16 +357,14 @@ export async function scheduleTurnNotification(
   // notification instead of stacking two.
   const reservationId = opts?.reservationId;
   const isCalled = kind === 'called';
-  const nativeOpts = reservationId
-    ? {
-        tag: `${TURN_ALERT_NOTIFICATION_TAG_PREFIX}${reservationId}`,
-        notificationId: isCalled ? TURN_ALERT_NOTIFICATION_ID : TURN_APPROACHING_NOTIFICATION_ID,
-        callStyle: isCalled,
-        // Turn CALLS get the incoming-call full-screen layout (renders over
-        // the keyguard when locked); approaching alerts stay heads-up only.
-        fullScreen: isCalled ? true : lockscreenTakeoverEnabled(),
-      }
-    : undefined;
+  // 0.8.10 — ALWAYS set callStyle/fullScreen/stable notificationId for turn
+  // calls even if reservationId is missing (previously undefined dropped them).
+  const nativeOpts = {
+    ...(reservationId ? { tag: `${TURN_ALERT_NOTIFICATION_TAG_PREFIX}${reservationId}` } : {}),
+    notificationId: isCalled ? TURN_ALERT_NOTIFICATION_ID : TURN_APPROACHING_NOTIFICATION_ID,
+    callStyle: isCalled,
+    fullScreen: isCalled ? true : lockscreenTakeoverEnabled(),
+  };
 
   // 1. Native lock-screen path (public lock-screen visibility + optional
   //    full-screen call takeover) — exactly what the mobile app was missing.
@@ -419,10 +419,36 @@ export async function scheduleTurnNotification(
     } else if (Notification.permission !== 'denied') {
       const permission = await Notification.requestPermission();
       if (permission === 'granted') {
-        // Retry
-        scheduleTurnNotification(title, body, ticketNumber);
+        // Retry with original options preserved (0.8.10 fix)
+        await scheduleTurnNotification(title, body, ticketNumber, stopLabel, kind, opts);
       }
     }
+  }
+}
+
+/** Android 14+ (API 34+): check whether USE_FULL_SCREEN_INTENT is granted. */
+export async function canUseFullScreenIntent(): Promise<boolean> {
+  if (!isCapacitorNative()) return true;
+  try {
+    const status = getBlastiNativeStatusPlugin();
+    if (!status?.canUseFullScreenIntent) return true;
+    const res = await status.canUseFullScreenIntent();
+    return res?.allowed !== false;
+  } catch {
+    return false;
+  }
+}
+
+/** Open the OS settings screen to grant full-screen call notifications (API 34+). */
+export async function openFullScreenIntentSettings(): Promise<boolean> {
+  if (!isCapacitorNative()) return false;
+  try {
+    const status = getBlastiNativeStatusPlugin();
+    if (!status?.openFullScreenIntentSettings) return false;
+    const res = await status.openFullScreenIntentSettings();
+    return res?.ok === true;
+  } catch {
+    return false;
   }
 }
 

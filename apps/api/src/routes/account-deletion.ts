@@ -12,6 +12,7 @@ import {
 } from '../lib/rate-limit'
 import { sendSms } from '../lib/sms-service'
 import { sendEmail } from '../lib/messaging/email-service'
+import { cancelAllPendingAlertsForUser } from '../lib/cancel-pending-alerts'
 
 // ─── Public no-auth account deletion (Law 18-07 §34-36 erasure right) ───────
 //
@@ -402,6 +403,8 @@ app.post('/confirm', async (c) => {
     await db.favorite.deleteMany({ where: { userId: user.id } })
     await db.notification.deleteMany({ where: { userId: user.id } })
     await db.verificationCode.deleteMany({ where: { userId: user.id } })
+    // Cancel any scheduled turn-alert / push / SMS delayed jobs so deleted users stop receiving alerts.
+    try { await cancelAllPendingAlertsForUser(user.id) } catch { /* best-effort */ }
     // Remove registered push devices / fingerprints / FCM tokens for this user.
     try { await db.deviceRegistration.deleteMany({ where: { userId: user.id } }) } catch { /* best-effort */ }
     // Scrub personal content from reviews (preserve numeric rating aggregate only).

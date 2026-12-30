@@ -97,6 +97,9 @@ import { FullResyncButton } from '@/components/shared/full-resync-button';
 // surface for agency accounts until now.
 import { OwnerAccountPreferences } from '@/components/agency/owner-account-preferences';
 import { ServiceFormDialog } from '@/components/agency/settings/ServiceFormDialog';
+import { LocationSettingsSection } from '@/components/agency/settings/LocationSettingsSection';
+import { LegalSettingsSection } from '@/components/agency/settings/LegalSettingsSection';
+import { StaffSettingsSection } from '@/components/agency/settings/StaffSettingsSection';
 
 interface AgencyService {
   id: string;
@@ -1056,226 +1059,57 @@ export function AgencySettings() {
                         </div>
                       )}
 
-                      {/* Task 83-b — Location Section: the agency-level
-                          canonical location (map picker + Algeria address
-                          fields), loaded from GET /api/agency/profile and
-                          saved via PATCH /api/agency/profile. */}
+                      {/* Task 83-b — Location Section (extracted) */}
                       {section.id === 'location' && (
-                        <div className="space-y-4">
-                          <p className="text-xs text-muted-foreground -mt-1 mb-2">{t('locationSettingsDesc')}</p>
-                          <MapLocationPicker
-                            value={{ latitude: locLatitude, longitude: locLongitude }}
-                            onChange={(lat, lng) => {
-                              lastLocPinAtRef.current = Date.now(); // r21-5 — explicit pick outranks the centroid follow
-                              setLocLatitude(lat);
-                              setLocLongitude(lng);
-                            }}
-                            onLocationSource={(source) => setLocSource(source)}
-                            addressFields={{ onDetected: handleGpsDetectedAddress }}
-                            height={340}
-                          />
-                          <div className="space-y-2">
-                            <Label className="text-sm flex items-center gap-2">
-                              <MapPin className="h-4 w-4 text-muted-foreground" />
-                              {t('location.streetAddress')}
-                            </Label>
-                            <Input
-                              value={locAddress}
-                              onChange={(e) => setLocAddress(e.target.value)}
-                              className="h-11"
-                            />
-                            {/* r26 — explicit GPS auto-fill (user request) */}
-                            <div className="flex justify-end">
-                              <GpsAddressButton onFilled={handleSettingsGpsOutcome} />
-                            </div>
-                          </div>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div className="space-y-2">
-                              <Label className="text-sm">{t('location.wilaya')}</Label>
-                              <WilayaSelect
-                                value={locWilaya}
-                                onValueChange={(code) => {
-                                  if (code === locWilaya) return;
-                                  lastLocWilayaEditAtRef.current = Date.now(); // r21-5 — user-driven wilaya change
-                                  setLocWilaya(code);
-                                  // Dependent list — the commune must belong
-                                  // to the newly selected wilaya.
-                                  setLocCommune('');
-                                }}
-                                lang={lang}
-                                placeholder={t('location.selectWilaya')}
-                                aria-label={t('location.wilaya')}
-                                triggerClassName="h-11 rounded-xl border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 data-[state=open]:border-emerald-400 focus-visible:border-emerald-400 focus-visible:ring-emerald-500/20"
-                              />
-                            </div>
-                            <div className="space-y-2">
-                              <Label className="text-sm">{t('location.commune')}</Label>
-                              <CommuneSelect
-                                wilayaCode={locWilaya}
-                                value={locCommune}
-                                onValueChange={setLocCommune}
-                                lang={lang}
-                                placeholder={t('location.selectCommune')}
-                                aria-label={t('location.commune')}
-                                triggerClassName="h-11 rounded-xl border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 data-[state=open]:border-emerald-400 focus-visible:border-emerald-400 focus-visible:ring-emerald-500/20"
-                              />
-                            </div>
-                          </div>
-                          <div className="space-y-2">
-                            <Label className="text-sm">{t('maps.postalCode')}</Label>
-                            <Input
-                              value={locPostalCode}
-                              onChange={(e) => {
-                                const value = e.target.value;
-                                setLocPostalCode(value);
-                                // r21-5 — zip → wilaya cascade (parity with
-                                // the create-agency wizard): the first two
-                                // digits ARE the wilaya code; a valid 01-58
-                                // prefix that differs from the current
-                                // selection switches it (and the debounced
-                                // centroid effect above follows the map).
-                                if (value.trim().length >= 2) {
-                                  const digits = value.replace(/\D/g, '');
-                                  const prefix = digits.slice(0, 2);
-                                  if (LOC_WILAYA_CODE_REGEX.test(prefix) && prefix !== locWilaya) {
-                                    lastLocWilayaEditAtRef.current = Date.now(); // zip cascade = user-driven
-                                    setLocWilaya(prefix);
-                                    // Dependent list — reset the commune.
-                                    setLocCommune('');
-                                  }
-                                }
-                              }}
-                              className="h-11 w-40"
-                              dir="ltr"
-                              maxLength={10}
-                              placeholder="28019"
-                            />
-                          </div>
-                          <Button
-                            className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl h-10 gap-2"
-                            onClick={handleSaveLocation}
-                            disabled={locSaving}
-                          >
-                            {locSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                            {t('saveLocation')}
-                          </Button>
-                        </div>
+                        <LocationSettingsSection
+                          t={t}
+                          lang={lang}
+                          locLatitude={locLatitude}
+                          locLongitude={locLongitude}
+                          locAddress={locAddress}
+                          locWilaya={locWilaya}
+                          locCommune={locCommune}
+                          locPostalCode={locPostalCode}
+                          locSaving={locSaving}
+                          locWilayaCodeRegex={LOC_WILAYA_CODE_REGEX}
+                          lastLocPinAtRef={lastLocPinAtRef}
+                          lastLocWilayaEditAtRef={lastLocWilayaEditAtRef}
+                          setLocLatitude={setLocLatitude}
+                          setLocLongitude={setLocLongitude}
+                          setLocSource={setLocSource}
+                          setLocAddress={setLocAddress}
+                          setLocWilaya={setLocWilaya}
+                          setLocCommune={setLocCommune}
+                          setLocPostalCode={setLocPostalCode}
+                          onDetectedAddress={handleGpsDetectedAddress}
+                          onGpsOutcome={handleSettingsGpsOutcome}
+                          onSave={handleSaveLocation}
+                        />
                       )}
 
-                      {/* ─── v0.6.53 — Legal Information section ───
-                          Billing/invoice identity (NIF/NIS/RIB/RC/service
-                          phone/legal name+address), loaded from the SAME
-                          GET /api/agency/profile fetch as the location
-                          section and saved via the same PATCH flow.
-                          legalRcType is a local label toggle only — the
-                          Agency model has no such column; it just relabels
-                          the RC input (default 'RC', not persisted). */}
+                      {/* v0.6.53 — Legal Information Section (extracted) */}
                       {section.id === 'legal' && (
-                        <div className="space-y-4">
-                          <p className="text-xs text-muted-foreground -mt-1 mb-2">
-                            {t('legalInfoSection')} — {t('legalInfoHint')}
-                          </p>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div className="space-y-2">
-                              <Label className="text-sm">{t('legalName')}</Label>
-                              <Input
-                                value={legalName}
-                                onChange={(e) => setLegalName(e.target.value)}
-                                className="h-11 min-h-[44px]"
-                                maxLength={120}
-                              />
-                            </div>
-                            <div className="space-y-2">
-                              <Label className="text-sm">{t('legalServicePhone')}</Label>
-                              <Input
-                                value={legalServicePhone}
-                                onChange={(e) => setLegalServicePhone(e.target.value)}
-                                className="h-11 min-h-[44px]"
-                                dir="ltr"
-                                maxLength={200}
-                                inputMode="tel"
-                              />
-                            </div>
-                          </div>
-                          <div className="space-y-2">
-                            <Label className="text-sm">{t('legalAddress')}</Label>
-                            <Input
-                              value={legalAddress}
-                              onChange={(e) => setLegalAddress(e.target.value)}
-                              className="h-11 min-h-[44px]"
-                              maxLength={300}
-                            />
-                          </div>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div className="space-y-2">
-                              <Label className="text-sm">{t('legalNif')}</Label>
-                              <Input
-                                value={legalNif}
-                                onChange={(e) => setLegalNif(e.target.value)}
-                                className="h-11 min-h-[44px]"
-                                dir="ltr"
-                                maxLength={60}
-                              />
-                            </div>
-                            <div className="space-y-2">
-                              <Label className="text-sm">{t('legalNis')}</Label>
-                              <Input
-                                value={legalNis}
-                                onChange={(e) => setLegalNis(e.target.value)}
-                                className="h-11 min-h-[44px]"
-                                dir="ltr"
-                                maxLength={60}
-                              />
-                            </div>
-                          </div>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div className="space-y-2">
-                              <Label className="text-sm">{t('legalRib')}</Label>
-                              <Input
-                                value={legalRib}
-                                onChange={(e) => setLegalRib(e.target.value)}
-                                className="h-11 min-h-[44px]"
-                                dir="ltr"
-                                maxLength={80}
-                              />
-                            </div>
-                            <div className="space-y-2">
-                              <Label className="text-sm">{t('legalRcType')}</Label>
-                              <Select
-                                value={legalRcType}
-                                onValueChange={(v) => setLegalRcType(v === 'AUTO_ENTREPRENEUR' ? 'AUTO_ENTREPRENEUR' : 'RC')}
-                              >
-                                <SelectTrigger className="min-h-[44px]" aria-label={t('legalRcType')}>
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="RC">{t('legalRcTypeRc')}</SelectItem>
-                                  <SelectItem value="AUTO_ENTREPRENEUR">{t('legalRcTypeAuto')}</SelectItem>
-                                </SelectContent>
-                              </Select>
-                            </div>
-                          </div>
-                          <div className="space-y-2">
-                            <Label className="text-sm">
-                              {legalRcType === 'AUTO_ENTREPRENEUR' ? t('legalRcTypeAuto') : t('legalRcTypeRc')}
-                            </Label>
-                            <Input
-                              value={legalRc}
-                              onChange={(e) => setLegalRc(e.target.value)}
-                              className="h-11 min-h-[44px]"
-                              dir="ltr"
-                              maxLength={60}
-                            />
-                          </div>
-                          <Button
-                            className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl h-10 gap-2"
-                            onClick={handleSaveLegalInfo}
-                            disabled={legalSaving}
-                          >
-                            {legalSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                            {t('save')}
-                          </Button>
-                        </div>
+                        <LegalSettingsSection
+                          t={t}
+                          legalName={legalName}
+                          legalServicePhone={legalServicePhone}
+                          legalAddress={legalAddress}
+                          legalNif={legalNif}
+                          legalNis={legalNis}
+                          legalRib={legalRib}
+                          legalRcType={legalRcType}
+                          legalRc={legalRc}
+                          legalSaving={legalSaving}
+                          setLegalName={setLegalName}
+                          setLegalServicePhone={setLegalServicePhone}
+                          setLegalAddress={setLegalAddress}
+                          setLegalNif={setLegalNif}
+                          setLegalNis={setLegalNis}
+                          setLegalRib={setLegalRib}
+                          setLegalRcType={setLegalRcType}
+                          setLegalRc={setLegalRc}
+                          onSave={handleSaveLegalInfo}
+                        />
                       )}
 
                       {/* Working Hours Section */}
@@ -1505,405 +1339,54 @@ export function AgencySettings() {
                         </div>
                       )}
 
-                      {/* Staff Management Section */}
+                      {/* Staff Management Section (extracted) */}
                       {section.id === 'staff' && (
-                        <div className="space-y-4">
-                          <div className="flex items-center justify-between">
-                            <Label className="text-sm flex items-center gap-2">
-                              <Users className="h-4 w-4 text-muted-foreground" />
-                              {t('staffList')}
-                            </Label>
-                            <Dialog open={addStaffOpen} onOpenChange={(open) => { setAddStaffOpen(open); if (!open) resetStaffForm(); }}>
-                              <DialogTrigger asChild>
-                                <Button
-                                  size="sm"
-                                  className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg h-8 text-xs"
-                                >
-                                  <Plus className="h-3.5 w-3.5 me-1" />
-                                  {t('createStaffAccount')}
-                                </Button>
-                              </DialogTrigger>
-                              <DialogContent className="sm:max-w-md">
-                                <DialogHeader>
-                                  <DialogTitle>{t('createStaffAccount')}</DialogTitle>
-                                  <DialogDescription className="sr-only">{t('createStaffAccount')}</DialogDescription>
-                                </DialogHeader>
-                                <div className="space-y-4 py-2">
-                                  <div className="space-y-2">
-                                    <Label>{t('staffUsername')}</Label>
-                                    <Input
-                                      value={newStaffUsername}
-                                      onChange={(e) => setNewStaffUsername(e.target.value)}
-                                      placeholder={t('enterUsername')}
-                                      className="h-11"
-                                      dir="ltr"
-                                    />
-                                  </div>
-                                  <div className="space-y-2">
-                                    <Label>{t('staffFullName')}</Label>
-                                    <Input
-                                      value={newStaffFullName}
-                                      onChange={(e) => setNewStaffFullName(e.target.value)}
-                                      placeholder={t('staffFullName')}
-                                      className="h-11"
-                                    />
-                                  </div>
-                                  <div className="space-y-2">
-                                    <div className="flex items-center justify-between">
-                                      <Label>{t('staffInitialPassword')}</Label>
-                                      <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="sm"
-                                        className="h-7 text-xs text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 dark:hover:text-emerald-300"
-                                        onClick={() => {
-                                          const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
-                                          let pwd = '';
-                                          for (let i = 0; i < 8; i++) {
-                                            pwd += chars.charAt(Math.floor(Math.random() * chars.length));
-                                          }
-                                          setNewStaffPassword(pwd);
-                                        }}
-                                      >
-                                        <RefreshCw className="h-3 w-3 me-1" />
-                                        {t('generatePassword')}
-                                      </Button>
-                                    </div>
-                                    <Input
-                                      type="text"
-                                      value={newStaffPassword}
-                                      onChange={(e) => setNewStaffPassword(e.target.value)}
-                                      placeholder={t('passwordMinLength')}
-                                      className="h-11"
-                                      dir="ltr"
-                                    />
-                                  </div>
-                                  <div className="space-y-2">
-                                    <Label>{t('staffRoleSelect')}</Label>
-                                    <Select value={newStaffRole} onValueChange={(v) => setNewStaffRole(v as 'STAFF' | 'MANAGER')}>
-                                      <SelectTrigger className="h-11">
-                                        <SelectValue />
-                                      </SelectTrigger>
-                                      <SelectContent>
-                                        <SelectItem value="STAFF">{t('staffRoleStaff')}</SelectItem>
-                                        <SelectItem value="MANAGER">{t('staffRoleManager')}</SelectItem>
-                                      </SelectContent>
-                                    </Select>
-                                  </div>
-                                  {/* Task 37: required branch select — a staff
-                                      account must be linked to a branch (same
-                                      contract as agency-employees.tsx). */}
-                                  <div className="space-y-2">
-                                    <Label className={newStaffBranchError ? 'text-red-600 dark:text-red-400' : undefined}>
-                                      {t('branch')}
-                                      <span className="text-red-500 ms-0.5">*</span>
-                                    </Label>
-                                    <Select
-                                      value={newStaffBranchId || undefined}
-                                      onValueChange={(v) => { setNewStaffBranchId(v); setNewStaffBranchError(false); }}
-                                    >
-                                      <SelectTrigger className={`h-11 ${newStaffBranchError ? 'border-red-400 dark:border-red-500' : ''}`}>
-                                        <SelectValue placeholder={t('selectBranch')} />
-                                      </SelectTrigger>
-                                      <SelectContent>
-                                        {branchList.length === 0 ? (
-                                          <div className="px-3 py-2 text-xs text-muted-foreground">{t('noBranches')}</div>
-                                        ) : (
-                                          branchList.map((b) => (
-                                            <SelectItem key={b.id} value={b.id}>
-                                              {(lang === 'ar' && b.nameAr) || (lang === 'fr' && b.nameFr) || b.name}
-                                              {b.isMain ? ` — ${t('mainBranch')}` : ''}
-                                            </SelectItem>
-                                          ))
-                                        )}
-                                      </SelectContent>
-                                    </Select>
-                                    {newStaffBranchError && (
-                                      <p className="text-[11px] text-red-500">{t('staffBranchRequired')}</p>
-                                    )}
-                                  </div>
-                                </div>
-                                <DialogFooter>
-                                  <Button variant="outline" onClick={() => { setAddStaffOpen(false); resetStaffForm(); }}>
-                                    {t('cancel')}
-                                  </Button>
-                                  <Button
-                                    className="bg-emerald-600 hover:bg-emerald-700 text-white"
-                                    onClick={handleCreateStaff}
-                                    disabled={addStaffLoading || !newStaffUsername.trim() || !newStaffFullName.trim() || !newStaffPassword}
-                                  >
-                                    {addStaffLoading ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : null}
-                                    {t('submit')}
-                                  </Button>
-                                </DialogFooter>
-                              </DialogContent>
-                            </Dialog>
-                          </div>
-                          {staffLoading ? (
-                            <div className="space-y-2">
-                              {[...Array(2)].map((_, i) => (
-                                <Skeleton key={i} className="h-14 rounded-xl" />
-                              ))}
-                            </div>
-                          ) : staffList.length === 0 ? (
-                            <p className="text-sm text-muted-foreground text-center py-4">{t('noData')}</p>
-                          ) : (
-                            <div className="space-y-2 max-h-[60dvh] md:max-h-96 overflow-y-auto">
-                              {staffList.map((staff) => {
-                                const isOwner = staff.role === 'OWNER';
-                                const isUserActive = staff.user.isActive;
-                                return (
-                                  <motion.div
-                                    key={staff.id}
-                                    initial={{ opacity: 0.95 }}
-                                    animate={{ opacity: 1 }}
-                                    className={`flex items-center justify-between p-3 rounded-xl transition-colors hover:bg-gray-100 dark:hover:bg-gray-800/50 ${
-                                      !isUserActive ? 'bg-gray-50/50 dark:bg-gray-900/30 opacity-70' : 'bg-gray-50 dark:bg-gray-900/50'
-                                    }`}
-                                  >
-                                    <div className="flex items-center gap-3 min-w-0">
-                                      <div className={`h-9 w-9 rounded-lg flex items-center justify-center flex-shrink-0 ${
-                                        isOwner
-                                          ? 'bg-amber-100 dark:bg-amber-900/30'
-                                          : staff.role === 'MANAGER'
-                                            ? 'bg-purple-100 dark:bg-purple-900/30'
-                                            : 'bg-emerald-100 dark:bg-emerald-900/30'
-                                      }`}>
-                                        <Shield className={`h-4.5 w-4.5 ${
-                                          isOwner
-                                            ? 'text-amber-700 dark:text-amber-400'
-                                            : staff.role === 'MANAGER'
-                                              ? 'text-purple-700 dark:text-purple-400'
-                                              : 'text-emerald-700 dark:text-emerald-400'
-                                        }`} />
-                                      </div>
-                                      <div className="min-w-0">
-                                        <div className="flex items-center gap-2">
-                                          <p className="text-sm font-medium text-foreground truncate">{staff.user.fullName}</p>
-                                          {isOwner && (
-                                            <span className="text-[9px] font-bold bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-400 px-1.5 py-0.5 rounded-full flex-shrink-0">{t('ownerRole')}</span>
-                                          )}
-                                          {!isOwner && staff.role === 'MANAGER' && (
-                                            <span className="text-[9px] font-bold bg-purple-100 dark:bg-purple-900/40 text-purple-700 dark:text-purple-400 px-1.5 py-0.5 rounded-full flex-shrink-0">{t('staffRoleManager')}</span>
-                                          )}
-                                          {!isOwner && staff.role === 'STAFF' && (
-                                            <span className="text-[9px] font-bold bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-400 px-1.5 py-0.5 rounded-full flex-shrink-0">{t('staffRoleStaff')}</span>
-                                          )}
-                                          {!isUserActive && (
-                                            <span className="text-[9px] font-bold bg-gray-200 dark:bg-gray-700/60 text-gray-500 dark:text-gray-400 px-1.5 py-0.5 rounded-full flex-shrink-0">{t('inactive')}</span>
-                                          )}
-                                        </div>
-                                        <p className="text-xs text-muted-foreground">@{staff.user.username}</p>
-                                        {staff.user.role === 'AGENCY_STAFF' && !isOwner && (
-                                          <p className="text-[10px] text-emerald-600 dark:text-emerald-400 mt-0.5">{t('initialAccountCreated')}</p>
-                                        )}
-                                      </div>
-                                    </div>
-                                    <div className="flex items-center gap-1.5 flex-shrink-0">
-                                      <span className="text-[10px] text-muted-foreground hidden sm:inline me-1">
-                                        {new Date(staff.joinedAt).toLocaleDateString(lang === 'ar' ? 'ar-DZ' : lang === 'fr' ? 'fr-DZ' : 'en-US')}
-                                      </span>
-                                      {/* Active/Inactive toggle */}
-                                      {!isOwner && (
-                                        <button
-                                          type="button"
-                                          role="switch"
-                                          aria-checked={isUserActive}
-                                          aria-label={isUserActive ? t('active') : t('inactive')}
-                                          onClick={() => handleToggleStaffActive(staff.id, isUserActive)}
-                                          className={`relative inline-flex h-6 w-11 flex-shrink-0 rounded-full transition-colors duration-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:ring-offset-2 dark:focus:ring-offset-gray-900 cursor-pointer ${
-                                            isUserActive
-                                              ? 'bg-emerald-500 shadow-inner shadow-emerald-600/30'
-                                              : 'bg-gray-300 dark:bg-gray-600 shadow-inner shadow-gray-400/30'
-                                          }`}
-                                        >
-                                          <span
-                                            className={`pointer-events-none absolute top-[2px] h-5 w-5 rounded-full shadow-md bg-white transition-all duration-300 ease-in-out ${
-                                              isUserActive ? 'start-[22px]' : 'start-[2px]'
-                                            }`}
-                                          />
-                                        </button>
-                                      )}
-                                      {/* Edit button */}
-                                      {!isOwner && (
-                                        <Button
-                                          size="sm"
-                                          variant="ghost"
-                                          className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
-                                          onClick={() => openEditStaffDialog(staff)}
-                                        >
-                                          <Edit3 className="h-3.5 w-3.5" />
-                                        </Button>
-                                      )}
-                                      {/* Delete button */}
-                                      {!isOwner && (
-                                        <Button
-                                          size="sm"
-                                          variant="ghost"
-                                          className="h-7 w-7 p-0 text-red-500 hover:text-red-600"
-                                          onClick={() => handleRemoveStaff(staff.id)}
-                                        >
-                                          <Trash2 className="h-3.5 w-3.5" />
-                                        </Button>
-                                      )}
-                                    </div>
-                                  </motion.div>
-                                );
-                              })}
-                            </div>
-                          )}
-
-                          {/* Staff Credentials Success Dialog */}
-                          <Dialog open={credentialsDialogOpen} onOpenChange={(open) => { setCredentialsDialogOpen(open); if (!open) setCreatedCredentials(null); }}>
-                            <DialogContent className="sm:max-w-md">
-                              <DialogHeader>
-                                <DialogTitle className="flex items-center gap-2">
-                                  <CheckCircle2 className="h-5 w-5 text-emerald-500" />
-                                  {t('staffAccountCreated')}
-                                </DialogTitle>
-                                <DialogDescription>{t('credentialsShareHint')}</DialogDescription>
-                              </DialogHeader>
-                              {createdCredentials && (
-                                <div className="space-y-4 py-2">
-                                  <div className="p-4 rounded-xl bg-gradient-to-br from-emerald-50 to-teal-50 dark:from-emerald-900/20 dark:to-teal-900/20 border border-emerald-200 dark:border-emerald-800/30">
-                                    <div className="space-y-3">
-                                      <div className="flex items-center justify-between">
-                                        <div>
-                                          <p className="text-xs text-muted-foreground">{t('username')}</p>
-                                          <p className="text-sm font-semibold text-foreground" dir="ltr">{createdCredentials.username}</p>
-                                        </div>
-                                      </div>
-                                      <div className="h-px bg-emerald-200 dark:bg-emerald-800/30" />
-                                      <div className="flex items-center justify-between">
-                                        <div>
-                                          <p className="text-xs text-muted-foreground">{t('password')}</p>
-                                          <p className="text-sm font-semibold text-foreground" dir="ltr">{createdCredentials.password}</p>
-                                        </div>
-                                      </div>
-                                    </div>
-                                  </div>
-                                  <div className="flex gap-2">
-                                    <Button
-                                      className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white"
-                                      onClick={async () => {
-                                        const text = `${t('username')}: ${createdCredentials.username}\n${t('password')}: ${createdCredentials.password}`;
-                                        try {
-                                          await navigator.clipboard.writeText(text);
-                                          setCredentialsCopied(true);
-                                          toast.success(t('credentialsCopied'));
-                                          setTimeout(() => setCredentialsCopied(false), 2000);
-                                        } catch {
-                                          toast.error(t('error'));
-                                        }
-                                      }}
-                                    >
-                                      {credentialsCopied ? (
-                                        <>
-                                          <CheckCircle2 className="h-4 w-4 me-1" />
-                                          {t('copied')}
-                                        </>
-                                      ) : (
-                                        <>
-                                          <Copy className="h-4 w-4 me-1" />
-                                          {t('copyCredentials')}
-                                        </>
-                                      )}
-                                    </Button>
-                                  </div>
-                                  <p className="text-xs text-amber-600 dark:text-amber-400 text-center">
-                                    {t('credentialsWarning')}
-                                  </p>
-                                </div>
-                              )}
-                            </DialogContent>
-                          </Dialog>
-
-                          {/* Edit Staff Dialog */}
-                          <Dialog open={editStaffOpen} onOpenChange={(open) => { setEditStaffOpen(open); if (!open) setEditingStaffId(null); }}>
-                            <DialogContent className="sm:max-w-md">
-                              <DialogHeader>
-                                <DialogTitle>{t('editStaffMember')}</DialogTitle>
-                                <DialogDescription className="sr-only">{t('editStaffMember')}</DialogDescription>
-                              </DialogHeader>
-                              <div className="space-y-4 py-2">
-                                <div className="space-y-2">
-                                  <Label>{t('staffFullName')}</Label>
-                                  <Input
-                                    value={editFullName}
-                                    onChange={(e) => setEditFullName(e.target.value)}
-                                    placeholder={t('staffFullName')}
-                                    className="h-11"
-                                  />
-                                </div>
-                                <div className="space-y-2">
-                                  <Label>{t('staffRoleSelect')}</Label>
-                                  <Select value={editRole} onValueChange={(v) => setEditRole(v as 'STAFF' | 'MANAGER')}>
-                                    <SelectTrigger className="h-11">
-                                      <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                      <SelectItem value="STAFF">{t('staffRoleStaff')}</SelectItem>
-                                      <SelectItem value="MANAGER">{t('staffRoleManager')}</SelectItem>
-                                    </SelectContent>
-                                  </Select>
-                                </div>
-                                <div className="flex items-center justify-between gap-3">
-                                  <div className="min-w-0 flex-1">
-                                    <p className="text-sm font-medium text-foreground">{t('status')}</p>
-                                    <p className="text-xs text-muted-foreground mt-0.5">{editIsActive ? t('active') : t('inactive')}</p>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    role="switch"
-                                    aria-checked={editIsActive}
-                                    onClick={() => setEditIsActive(!editIsActive)}
-                                    className={`relative inline-flex h-7 w-12 flex-shrink-0 rounded-full transition-colors duration-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:ring-offset-2 dark:focus:ring-offset-gray-900 cursor-pointer ${
-                                      editIsActive
-                                        ? 'bg-emerald-500 shadow-inner shadow-emerald-600/30'
-                                        : 'bg-gray-300 dark:bg-gray-600 shadow-inner shadow-gray-400/30'
-                                    }`}
-                                  >
-                                    <span
-                                      className={`pointer-events-none absolute top-[3px] h-5 w-5 rounded-full shadow-md bg-white transition-all duration-300 ease-in-out ${
-                                        editIsActive ? 'start-[25px]' : 'start-[3px]'
-                                      }`}
-                                    />
-                                  </button>
-                                </div>
-                                {/* Permissions Editor */}
-                                {editPermissions && (
-                                  <div className="mt-2">
-                                    <Separator className="mb-3" />
-                                    <p className="text-sm font-semibold text-foreground mb-2 flex items-center gap-2">
-                                      <Shield className="h-4 w-4 text-emerald-600" />
-                                      {t('permissions') || 'Permissions'}
-                                    </p>
-                                    <div className="max-h-64 overflow-y-auto">
-                                      <StaffPermissionsEditor
-                                        permissions={editPermissions}
-                                        onChange={setEditPermissions}
-                                        staffRole={editRole}
-                                      />
-                                    </div>
-                                  </div>
-                                )}
-                              </div>
-                              <DialogFooter>
-                                <Button variant="outline" onClick={() => { setEditStaffOpen(false); setEditingStaffId(null); }}>
-                                  {t('cancel')}
-                                </Button>
-                                <Button
-                                  className="bg-emerald-600 hover:bg-emerald-700 text-white"
-                                  onClick={handleUpdateStaff}
-                                  disabled={editStaffLoading || !editFullName.trim()}
-                                >
-                                  {editStaffLoading ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : null}
-                                  {t('save')}
-                                </Button>
-                              </DialogFooter>
-                            </DialogContent>
-                          </Dialog>
-                        </div>
+                        <StaffSettingsSection
+                          t={t}
+                          lang={lang}
+                          staffList={staffList}
+                          staffLoading={staffLoading}
+                          branchList={branchList}
+                          addStaffOpen={addStaffOpen}
+                          setAddStaffOpen={setAddStaffOpen}
+                          addStaffLoading={addStaffLoading}
+                          newStaffUsername={newStaffUsername}
+                          setNewStaffUsername={setNewStaffUsername}
+                          newStaffFullName={newStaffFullName}
+                          setNewStaffFullName={setNewStaffFullName}
+                          newStaffPassword={newStaffPassword}
+                          setNewStaffPassword={setNewStaffPassword}
+                          newStaffRole={newStaffRole}
+                          setNewStaffRole={setNewStaffRole}
+                          newStaffBranchId={newStaffBranchId}
+                          setNewStaffBranchId={setNewStaffBranchId}
+                          newStaffBranchError={newStaffBranchError}
+                          setNewStaffBranchError={setNewStaffBranchError}
+                          resetStaffForm={resetStaffForm}
+                          handleCreateStaff={handleCreateStaff}
+                          handleToggleStaffActive={handleToggleStaffActive}
+                          openEditStaffDialog={openEditStaffDialog}
+                          handleRemoveStaff={handleRemoveStaff}
+                          credentialsDialogOpen={credentialsDialogOpen}
+                          setCredentialsDialogOpen={setCredentialsDialogOpen}
+                          createdCredentials={createdCredentials}
+                          setCreatedCredentials={setCreatedCredentials}
+                          credentialsCopied={credentialsCopied}
+                          setCredentialsCopied={setCredentialsCopied}
+                          editStaffOpen={editStaffOpen}
+                          setEditStaffOpen={setEditStaffOpen}
+                          setEditingStaffId={setEditingStaffId}
+                          editFullName={editFullName}
+                          setEditFullName={setEditFullName}
+                          editRole={editRole}
+                          setEditRole={setEditRole}
+                          editIsActive={editIsActive}
+                          setEditIsActive={setEditIsActive}
+                          editPermissions={editPermissions}
+                          setEditPermissions={setEditPermissions}
+                          editStaffLoading={editStaffLoading}
+                          handleUpdateStaff={handleUpdateStaff}
+                        />
                       )}
 
                       {/* Branches Section — Task 37: real read-only summary

@@ -43,6 +43,8 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '@/lib/api-fetch';
+import { buildCloudUrl } from '@/lib/api-client';
+import { directAuthHeaders } from '@/lib/admin-download';
 import { useLanguage } from '@/hooks/use-language';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -374,6 +376,9 @@ export function AdminLogsExportDialog({
       if (state.q) p.set('q', state.q);
       if (state.limit) p.set('limit', state.limit);
     }
+    if (show['boot-stalls']) {
+      if (state.limit) p.set('limit', state.limit);
+    }
     if (show.server) {
       if (state.serverSources.length > 0) p.set('serverSources', state.serverSources.join(','));
       if (state.serverLines) p.set('serverLines', state.serverLines);
@@ -388,17 +393,31 @@ export function AdminLogsExportDialog({
     }
     if (state.deep && deepRelevant) p.set('deep', '1');
     return p.toString();
-  }, [state, anyVaultType, show.errors, show.raw, show.agent, show.server, deepRelevant]);
+  }, [state, anyVaultType, show.errors, show.raw, show.agent, show.transactions, show.queue, show['boot-stalls'], show.server, deepRelevant]);
+
+  const serverOnlyWithoutSources = state.types.length === 1 && state.types[0] === 'server' && state.serverSources.length === 0;
 
   const doDownload = useCallback(async () => {
     if (state.types.length === 0) {
       setError(t('logsExportNoTypes'));
       return;
     }
+    if (serverOnlyWithoutSources) {
+      setError(t('logsExportNoServerSources'));
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      const res = await apiFetch(`/api/logs/analysis/export?${buildQuery()}`);
+      // Binary-safe native fetch — preserves exact server formatting (pretty JSON,
+      // BOM CSV, NDJSON, MD), avoids apiFetch()'s 10s default abort on deep=1
+      // exports, and reads Content-Disposition filename accurately.
+      const urlStr = buildCloudUrl(`/api/logs/analysis/export?${buildQuery()}`);
+      const res = await fetch(urlStr, {
+        method: 'GET',
+        headers: directAuthHeaders(),
+        credentials: 'include',
+      });
       if (!res.ok) {
         let msg = `HTTP ${res.status}`;
         try {
@@ -410,8 +429,9 @@ export function AdminLogsExportDialog({
       }
       const blob = await res.blob();
       const cd = res.headers?.get?.('content-disposition') || '';
+      const star = /filename\*=(?:UTF-8|utf-8)''([^;]+)/.exec(cd);
       const m = /filename="?([^";]+)"?/.exec(cd);
-      const name = m?.[1] || `blasti-logs-export-${Date.now()}.${state.format}`;
+      const name = (star?.[1] ? decodeURIComponent(star[1].trim()) : m?.[1]) || `blasti-logs-export-${Date.now()}.${state.format}`;
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -427,7 +447,7 @@ export function AdminLogsExportDialog({
     } finally {
       setBusy(false);
     }
-  }, [state.types, state.format, buildQuery, t]);
+  }, [state.types, state.format, serverOnlyWithoutSources, buildQuery, t]);
 
   const toggleType = (type: string) => {
     setState((s) => {
@@ -821,7 +841,7 @@ export function AdminLogsExportDialog({
             </div>
             <Button
               onClick={() => void doDownload()}
-              disabled={busy || state.types.length === 0}
+              disabled={busy || state.types.length === 0 || serverOnlyWithoutSources}
               className={cn('min-w-44', downloadedOnce && 'border-2 border-violet-400 dark:border-violet-600')}
               size="sm"
             >

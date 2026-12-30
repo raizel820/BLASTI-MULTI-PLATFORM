@@ -1,9 +1,15 @@
 package com.blasti.dz;
 
+import android.animation.ObjectAnimator;
+import android.animation.PropertyValuesHolder;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.NotificationManager;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.res.AssetFileDescriptor;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -22,44 +28,28 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * BLASTI Turn-Call full-screen activity (0.6.145) — the "phone call" screen
- * for the LOCKED scenario of the customer call-turn notification.
+ * BLASTI Turn-Call full-screen activity (0.6.145, hardened 0.8.10) — the
+ * phone-call screen shown over the lock screen when a turn call fires while
+ * the device is locked or screen-off.
  *
- * USER SPEC (Task 19, scenario 3): when the app is closed / in background
- * AND the screen is locked, the turn call must present a FULL-SCREEN,
- * call-like alert with the ticket information and a STOP SLIDE button —
- * exactly like an incoming phone call.
- *
- * WHY A DEDICATED ACTIVITY (and not MainActivity): the manifest comment on
- * MainActivity explains that showWhenLocked/turnScreenOn were REMOVED from
- * the main activity because ANY foregrounding of the whole app painted the
- * ENTIRE app over the keyguard. This activity is the scoped replacement:
- * a lightweight, single-purpose screen that shows ONLY the ticket card and
- * the slide-to-stop control over the lock screen. The main app never
- * appears above the keyguard.
- *
- * BEHAVIOUR:
- *   • Launched by the notification's full-screen intent when the device is
- *     LOCKED and the alert is a turn CALL (notifyLockscreen → locked &&
- *     callStyle). setTurnScreenOn wakes the display; setShowWhenLocked
- *     paints over the keyguard (Android 8.1+ flags; legacy window flags
- *     before).
- *   • Loops the alarm ringtone (TYPE_ALARM) + a repeating call-like
- *     vibration pattern until the user stops the alert.
- *   • SLIDE-TO-STOP control at the bottom: dragging the thumb to the end of
- *     the track (or reaching the end mid-drag) stops everything — cancels
- *     the notification, kills the vibration/ringtone, records the dismissal
- *     in blasti-native-prefs (same keys as BlastiNotificationDismissReceiver
- *     so the web layer drops the pending in-app replay) and finishes back to
- *     the keyguard.
- *   • Falls back gracefully: every subsystem (sound, vibration, prefs) is
- *     best-effort; a failure never crashes the screen.
+ * 0.8.10 fixes:
+ *   • Slide-to-Stop track forced to LAYOUT_DIRECTION_LTR with Gravity.LEFT so
+ *     dragging right works identically in Arabic RTL, French, and English.
+ *   • Alarm MediaPlayer uses AssetFileDescriptor + AudioAttributes.USAGE_ALARM
+ *     so it still rings even when media volume is muted.
+ *   • Pulsing ticket hero animation + onNewIntent() refresh for singleTop.
+ *   • Listens for internal ACTION_STOP_TURN_ALERT broadcasts so stopping from
+ *     the notification shade immediately closes this call screen too.
  */
 public class BlastiTurnCallActivity extends Activity {
 
@@ -74,15 +64,56 @@ public class BlastiTurnCallActivity extends Activity {
 
     private MediaPlayer ringPlayer;
     private Vibrator vibrator;
+    private ObjectAnimator pulseAnimator;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private Runnable ringCapRunnable;
     private boolean stopped = false;
+    private boolean receiverRegistered = false;
+    private OnBackInvokedCallback backInvokedCallback;
+
+    private final BroadcastReceiver stopReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            stopAlert();
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        applyKeyguardFlags();
+        registerStopReceiver();
+        registerBackCallback();
+        bindFromIntent(getIntent());
+    }
 
-        // ── Keyguard + screen wake policy — SCOPED to this call screen only.
+    private void registerBackCallback() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            try {
+                backInvokedCallback = new OnBackInvokedCallback() {
+                    @Override public void onBackInvoked() {
+                        stopAlert();
+                    }
+                };
+                getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, backInvokedCallback);
+            } catch (Throwable ignored) { }
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        stopped = false;
+        stopMediaAndVibrationOnly();
+        try {
+            if (ringCapRunnable != null) mainHandler.removeCallbacks(ringCapRunnable);
+        } catch (Throwable ignored) { }
+        applyKeyguardFlags();
+        bindFromIntent(intent);
+    }
+
+    private void applyKeyguardFlags() {
         try {
             Window w = getWindow();
             if (Build.VERSION.SDK_INT >= 27) {
@@ -93,21 +124,43 @@ public class BlastiTurnCallActivity extends Activity {
                     | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
             }
             if (w != null) {
-                w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-                    | WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                if (Build.VERSION.SDK_INT >= 30) {
+                    WindowInsetsController controller = w.getInsetsController();
+                    if (controller != null) {
+                        controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                        controller.setSystemBarsBehavior(
+                            WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    }
+                } else {
+                    w.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                }
             }
         } catch (Throwable ignored) { }
+    }
 
-        String title = safeExtra(EXTRA_TITLE, "BLASTI");
-        String body = safeExtra(EXTRA_BODY, "");
-        String ticket = safeExtra(EXTRA_TICKET, "");
-        String stopLabel = safeExtra(EXTRA_STOP_LABEL, "اسحب لإيقاف التنبيه / Slide to stop");
+    private void registerStopReceiver() {
+        if (receiverRegistered) return;
+        try {
+            IntentFilter filter = new IntentFilter(BlastiNotificationDismissReceiver.ACTION_CLOSE_TURN_CALL_UI);
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(stopReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(stopReceiver, filter);
+            }
+            receiverRegistered = true;
+        } catch (Throwable ignored) { }
+    }
+
+    private void bindFromIntent(Intent intent) {
+        String title = safeExtra(intent, EXTRA_TITLE, "BLASTI");
+        String body = safeExtra(intent, EXTRA_BODY, "");
+        String ticket = safeExtra(intent, EXTRA_TICKET, "");
+        String stopLabel = safeExtra(intent, EXTRA_STOP_LABEL, "اسحب لإيقاف التنبيه / Slide to stop");
 
         startRingtone();
         startVibration();
 
-        // Safety cap — stop ringing after 90s but leave the notification
-        // (the heads-up/shade entry stays actionable without the takeover).
         ringCapRunnable = new Runnable() {
             @Override public void run() {
                 stopMediaAndVibrationOnly();
@@ -118,9 +171,9 @@ public class BlastiTurnCallActivity extends Activity {
         setContentView(buildUi(title, body, ticket, stopLabel));
     }
 
-    private String safeExtra(String key, String fallback) {
+    private String safeExtra(Intent intent, String key, String fallback) {
         try {
-            String v = getIntent() != null ? getIntent().getStringExtra(key) : null;
+            String v = intent != null ? intent.getStringExtra(key) : null;
             return (v == null || v.trim().isEmpty()) ? fallback : v;
         } catch (Throwable t) {
             return fallback;
@@ -148,7 +201,6 @@ public class BlastiTurnCallActivity extends Activity {
         columnLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         root.addView(column, columnLp);
 
-        // Brand row: logo dot + BLASTI
         TextView brand = new TextView(this);
         brand.setText("BLASTI · بلاصتي");
         brand.setTextColor(Color.parseColor("#8fd4b8"));
@@ -158,46 +210,55 @@ public class BlastiTurnCallActivity extends Activity {
         brand.setLetterSpacing(0.15f);
         column.addView(brand);
 
-        // Pulsing ring hint (simple animated alpha circle around the ticket)
         TextView callHint = new TextView(this);
         callHint.setText(title);
         callHint.setTextColor(Color.WHITE);
-        callHint.setTextSize(22);
+        callHint.setTextSize(26);
         callHint.setTypeface(Typeface.DEFAULT_BOLD);
         callHint.setGravity(Gravity.CENTER);
-        callHint.setPadding(0, dp(48), 0, dp(8));
+        callHint.setPadding(0, dp(44), 0, dp(8));
         column.addView(callHint);
 
-        // Ticket number — the hero element, call-avatar style.
+        // Ticket number — pulsing call avatar hero
         TextView ticketView = new TextView(this);
         String hero = (ticket == null || ticket.isEmpty()) ? "✔" : ticket;
         ticketView.setText(hero);
         ticketView.setTextColor(Color.WHITE);
-        ticketView.setTextSize(64);
+        ticketView.setTextSize(hero.length() > 5 ? 42 : 60);
         ticketView.setTypeface(Typeface.DEFAULT_BOLD);
         ticketView.setGravity(Gravity.CENTER);
         GradientDrawable ticketBg = new GradientDrawable();
         ticketBg.setShape(GradientDrawable.OVAL);
-        ticketBg.setColor(Color.parseColor("#10b981"));
+        ticketBg.setColor(brandGreen);
         ticketBg.setStroke(dp(3), Color.parseColor("#34d399"));
         ticketView.setBackground(ticketBg);
-        LinearLayout.LayoutParams ticketLp = new LinearLayout.LayoutParams(dp(180), dp(180));
+        LinearLayout.LayoutParams ticketLp = new LinearLayout.LayoutParams(dp(190), dp(190));
         ticketLp.gravity = Gravity.CENTER_HORIZONTAL;
         ticketLp.topMargin = dp(24);
         column.addView(ticketView, ticketLp);
 
-        // Body (agency / counter information)
+        try {
+            if (pulseAnimator != null) pulseAnimator.cancel();
+            pulseAnimator = ObjectAnimator.ofPropertyValuesHolder(
+                ticketView,
+                PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.07f, 1f),
+                PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.07f, 1f));
+            pulseAnimator.setDuration(1100);
+            pulseAnimator.setRepeatCount(ValueAnimator.INFINITE);
+            pulseAnimator.start();
+        } catch (Throwable ignored) { }
+
         if (body != null && !body.isEmpty()) {
             TextView bodyView = new TextView(this);
             bodyView.setText(body);
             bodyView.setTextColor(Color.parseColor("#c7d2df"));
-            bodyView.setTextSize(16);
+            bodyView.setTextSize(17);
             bodyView.setGravity(Gravity.CENTER);
             bodyView.setPadding(dp(12), dp(28), dp(12), 0);
             column.addView(bodyView);
         }
 
-        // Slide-to-stop — the required "stop slid toggle".
+        // Slide-to-stop (RTL-safe: always left → right)
         FrameLayout slideTrack = buildSlideToStop(stopLabel, brandGreen);
         FrameLayout.LayoutParams slideLp = new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, dp(64));
@@ -205,20 +266,42 @@ public class BlastiTurnCallActivity extends Activity {
         slideLp.setMargins(dp(24), 0, dp(24), dp(48));
         root.addView(slideTrack, slideLp);
 
+        // 0.8.10 — Android 15/16 edge-to-edge WindowInsets safety so the
+        // Slide-to-Stop bar never overlaps the gesture bar or navigation buttons.
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                final FrameLayout.LayoutParams colParams = columnLp;
+                final FrameLayout.LayoutParams slParams = slideLp;
+                final int baseTop = dp(72);
+                final int baseBottom = dp(48);
+                root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+                    @Override
+                    public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                        android.graphics.Insets bars = insets.getInsets(
+                            WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                        colParams.topMargin = baseTop + bars.top;
+                        column.setLayoutParams(colParams);
+                        slParams.bottomMargin = baseBottom + bars.bottom;
+                        slideTrack.setLayoutParams(slParams);
+                        return insets;
+                    }
+                });
+            } catch (Throwable ignored) { }
+        }
+
         return root;
     }
 
-    /**
-     * Call-style slide-to-stop: a rounded track with a hint label and a
-     * draggable thumb. Completing the drag fires stopAlert(); releasing
-     * early snaps the thumb back.
-     */
     private FrameLayout buildSlideToStop(final String stopLabel, int brandGreen) {
         final FrameLayout track = new FrameLayout(this);
+        // 0.8.10 RTL FIX: keep thumb anchored on the LEFT and sliding RIGHT
+        // even when the device locale is Arabic (`supportsRtl="true"`).
+        track.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+
         GradientDrawable trackBg = new GradientDrawable();
         trackBg.setCornerRadius(dp(32));
         trackBg.setColor(Color.parseColor("#16233a"));
-        trackBg.setStroke(1, Color.parseColor("#25354f"));
+        trackBg.setStroke(dp(1), Color.parseColor("#25354f"));
         track.setBackground(trackBg);
 
         final TextView hint = new TextView(this);
@@ -227,9 +310,9 @@ public class BlastiTurnCallActivity extends Activity {
         hint.setTextSize(14);
         hint.setTypeface(Typeface.DEFAULT_BOLD);
         hint.setGravity(Gravity.CENTER);
-        FrameLayout.LayoutParams hintLp = new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
-        track.addView(hint, hintLp);
+        hint.setPadding(dp(64), 0, dp(16), 0);
+        track.addView(hint, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         final FrameLayout thumbBox = new FrameLayout(this);
         GradientDrawable thumbBg = new GradientDrawable();
@@ -238,19 +321,19 @@ public class BlastiTurnCallActivity extends Activity {
         thumbBg.setStroke(dp(2), Color.parseColor("#6ee7b7"));
         thumbBox.setBackground(thumbBg);
         final TextView thumbIcon = new TextView(this);
-        thumbIcon.setText("⇥");
+        thumbIcon.setText("»");
         thumbIcon.setTextColor(Color.WHITE);
-        thumbIcon.setTextSize(22);
+        thumbIcon.setTextSize(26);
         thumbIcon.setTypeface(Typeface.DEFAULT_BOLD);
         thumbIcon.setGravity(Gravity.CENTER);
         thumbBox.addView(thumbIcon, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         FrameLayout.LayoutParams thumbLp = new FrameLayout.LayoutParams(dp(56), dp(56));
-        thumbLp.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
+        thumbLp.gravity = Gravity.LEFT | Gravity.CENTER_VERTICAL;
         thumbLp.setMargins(dp(4), 0, 0, 0);
         track.addView(thumbBox, thumbLp);
 
-        final int[] dragStart = { 0 };
+        final float[] dragStart = { 0f };
         final boolean[] dragging = { false };
 
         thumbBox.setOnTouchListener(new View.OnTouchListener() {
@@ -258,22 +341,19 @@ public class BlastiTurnCallActivity extends Activity {
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN: {
                         dragging[0] = true;
-                        dragStart[0] = (int) event.getRawX();
+                        dragStart[0] = event.getRawX() - thumbBox.getTranslationX();
                         hint.setAlpha(0.4f);
                         return true;
                     }
                     case MotionEvent.ACTION_MOVE: {
                         if (!dragging[0]) return true;
                         float dx = event.getRawX() - dragStart[0];
-                        int max = track.getWidth() - thumbBox.getWidth() - dp(8);
-                        if (max < 1) max = 1;
-                        dx = Math.max(0, Math.min(dx, max));
+                        int max = Math.max(1, track.getWidth() - thumbBox.getWidth() - dp(8));
+                        dx = Math.max(0f, Math.min(dx, max));
                         thumbBox.setTranslationX(dx);
                         if (dx >= max - dp(2)) {
-                            // Reached the end of the track mid-drag → stop now.
                             dragging[0] = false;
                             stopAlert();
-                            return true;
                         }
                         return true;
                     }
@@ -282,12 +362,11 @@ public class BlastiTurnCallActivity extends Activity {
                         if (!dragging[0]) return true;
                         dragging[0] = false;
                         float dx = thumbBox.getTranslationX();
-                        int max = track.getWidth() - thumbBox.getWidth() - dp(8);
-                        if (max > 0 && dx >= max * 0.85f) {
+                        int max = Math.max(1, track.getWidth() - thumbBox.getWidth() - dp(8));
+                        if (dx >= max * 0.80f) {
                             stopAlert();
                         } else {
-                            // Snap back (simple animation; frame-accurate not needed)
-                            thumbBox.animate().translationX(0).setDuration(180).start();
+                            thumbBox.animate().translationX(0f).setDuration(180).start();
                             hint.setAlpha(1f);
                         }
                         return true;
@@ -304,36 +383,48 @@ public class BlastiTurnCallActivity extends Activity {
     // ─── Alert lifecycle ────────────────────────────────────────────────────
 
     private void startRingtone() {
+        AudioAttributes alarmAttrs = new AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build();
+
+        // 0.8.10 FIX: bind USAGE_ALARM on the bundled raw WAV (MediaPlayer.create
+        // defaulted to STREAM_MUSIC, leaving the call screen silent when media
+        // volume was muted).
+        try {
+            int resId = getResources().getIdentifier("blasti_alarm", "raw", getPackageName());
+            if (resId != 0) {
+                AssetFileDescriptor afd = getResources().openRawResourceFd(resId);
+                if (afd != null) {
+                    MediaPlayer mp = new MediaPlayer();
+                    try {
+                        mp.setAudioAttributes(alarmAttrs);
+                        mp.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+                        mp.setLooping(true);
+                        mp.prepare();
+                        mp.start();
+                        ringPlayer = mp;
+                    } finally {
+                        try { afd.close(); } catch (Throwable ignored) { }
+                    }
+                    return;
+                }
+            }
+        } catch (Throwable ignored) {
+            ringPlayer = null;
+        }
+
         try {
             Uri alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
             if (alarmUri == null) alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
             if (alarmUri == null) return;
-            // Prefer the bundled BLASTI alarm when present (res/raw/blasti_alarm.wav).
-            try {
-                android.content.res.Resources res = getResources();
-                int resId = res.getIdentifier("blasti_alarm", "raw", getPackageName());
-                if (resId != 0) {
-                    ringPlayer = MediaPlayer.create(this, resId);
-                }
-            } catch (Throwable ignored) { }
-            if (ringPlayer == null) {
-                ringPlayer = new MediaPlayer();
-                try {
-                    ringPlayer.setDataSource(this, alarmUri);
-                    AudioAttributes attrs = new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build();
-                    ringPlayer.setAudioAttributes(attrs);
-                    ringPlayer.prepare();
-                } catch (Throwable t) {
-                    ringPlayer = null;
-                }
-            }
-            if (ringPlayer != null) {
-                ringPlayer.setLooping(true);
-                ringPlayer.start();
-            }
+            MediaPlayer mp = new MediaPlayer();
+            mp.setAudioAttributes(alarmAttrs);
+            mp.setDataSource(this, alarmUri);
+            mp.setLooping(true);
+            mp.prepare();
+            mp.start();
+            ringPlayer = mp;
         } catch (Throwable t) {
             ringPlayer = null;
         }
@@ -341,10 +432,13 @@ public class BlastiTurnCallActivity extends Activity {
 
     private void startVibration() {
         try {
-            Object vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
-            if (vm instanceof VibratorManager) {
-                vibrator = ((VibratorManager) vm).getDefaultVibrator();
-            } else {
+            if (Build.VERSION.SDK_INT >= 31) {
+                Object vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                if (vm instanceof VibratorManager) {
+                    vibrator = ((VibratorManager) vm).getDefaultVibrator();
+                }
+            }
+            if (vibrator == null) {
                 Object v = getSystemService(Context.VIBRATOR_SERVICE);
                 if (v instanceof Vibrator) vibrator = (Vibrator) v;
             }
@@ -362,6 +456,12 @@ public class BlastiTurnCallActivity extends Activity {
 
     private void stopMediaAndVibrationOnly() {
         try {
+            if (pulseAnimator != null) {
+                pulseAnimator.cancel();
+                pulseAnimator = null;
+            }
+        } catch (Throwable ignored) { }
+        try {
             if (ringPlayer != null) {
                 ringPlayer.stop();
                 ringPlayer.release();
@@ -372,11 +472,6 @@ public class BlastiTurnCallActivity extends Activity {
         vibrator = null;
     }
 
-    /**
-     * Full stop: kill the ring/vibration, cancel the notification, record
-     * the dismissal (web layer reconciles on resume) and return to the
-     * keyguard / previous surface.
-     */
     private void stopAlert() {
         if (stopped) return;
         stopped = true;
@@ -390,7 +485,6 @@ public class BlastiTurnCallActivity extends Activity {
             if (ringCapRunnable != null) mainHandler.removeCallbacks(ringCapRunnable);
         } catch (Throwable ignored) { }
 
-        // Cancel the notification (tag-aware, mirrors the dismiss receiver).
         try {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) {
@@ -399,8 +493,7 @@ public class BlastiTurnCallActivity extends Activity {
             }
         } catch (Throwable ignored) { }
 
-        // Record the dismissal so LockscreenNotificationGate drops the
-        // pending in-app replay of this event on resume.
+        BlastiNativeStatus.clearPendingTurnCallInternal(getApplicationContext());
         try {
             getSharedPreferences(BlastiNotificationDismissReceiver.PREFS_FILE, Context.MODE_PRIVATE)
                 .edit()
@@ -416,14 +509,22 @@ public class BlastiTurnCallActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        // The back gesture/gesture bar must not strand the user on the call
-        // screen: treat it exactly like the slide-to-stop.
         stopAlert();
     }
 
     @Override
     protected void onDestroy() {
         stopMediaAndVibrationOnly();
+        if (Build.VERSION.SDK_INT >= 33 && backInvokedCallback != null) {
+            try {
+                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backInvokedCallback);
+            } catch (Throwable ignored) { }
+            backInvokedCallback = null;
+        }
+        if (receiverRegistered) {
+            try { unregisterReceiver(stopReceiver); } catch (Throwable ignored) { }
+            receiverRegistered = false;
+        }
         try {
             if (ringCapRunnable != null) mainHandler.removeCallbacks(ringCapRunnable);
         } catch (Throwable ignored) { }

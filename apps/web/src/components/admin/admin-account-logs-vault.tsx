@@ -29,8 +29,12 @@ import {
   RefreshCw,
   ScrollText,
   Search,
+  X,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import { apiFetch } from '@/lib/api-fetch';
+import { buildCloudUrl } from '@/lib/api-client';
+import { directAuthHeaders } from '@/lib/admin-download';
 import { useLanguage } from '@/hooks/use-language';
 import { AdminLogsExportDialog } from '@/components/admin/admin-logs-export-dialog';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -100,6 +104,7 @@ export function AdminAccountLogsVault() {
   // Raw NDJSON viewer
   const [viewer, setViewer] = useState<{ uid: string; platform: string; file: string; content: string; truncated: boolean } | null>(null);
   const [viewerLoading, setViewerLoading] = useState(false);
+  const [downloadingFull, setDownloadingFull] = useState(false);
 
   // 0.6.66 — unified filtered export (raw scope)
   const [exportOpen, setExportOpen] = useState(false);
@@ -167,20 +172,42 @@ export function AdminAccountLogsVault() {
         ? `/api/logs/${encodeURIComponent(uid)}/${encodeURIComponent(platform)}/${encodeURIComponent(file)}`
         : `/api/logs/${encodeURIComponent(uid)}/${encodeURIComponent(file)}`;
       const res = await apiFetch(url);
+      if (!res.ok) {
+        toast.error(`HTTP ${res.status}`);
+        return;
+      }
       const text = await res.text();
-      if (!res.ok) return;
       const truncated = text.length > VIEWER_MAX_CHARS;
       setViewer({ uid, platform, file, content: truncated ? text.slice(0, VIEWER_MAX_CHARS) : text, truncated });
     } catch {
-      /* the dialog simply stays closed */
+      toast.error(t('logsVaultLoadingFile'));
     } finally {
       setViewerLoading(false);
     }
   };
 
-  const downloadFile = (uid: string, file: string, content: string) => {
+  const downloadFile = async (uid: string, platform: string, file: string, previewContent: string, truncated: boolean) => {
+    setDownloadingFull(true);
     try {
-      const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+      let blob: Blob;
+      if (truncated) {
+        // Fetch full file directly so truncated 50K previews never produce partial downloads.
+        const path = platform && platform !== 'legacy'
+          ? `/api/logs/${encodeURIComponent(uid)}/${encodeURIComponent(platform)}/${encodeURIComponent(file)}`
+          : `/api/logs/${encodeURIComponent(uid)}/${encodeURIComponent(file)}`;
+        const res = await fetch(buildCloudUrl(path), {
+          method: 'GET',
+          headers: directAuthHeaders(),
+          credentials: 'include',
+        });
+        if (!res.ok) {
+          toast.error(`HTTP ${res.status}`);
+          return;
+        }
+        blob = await res.blob();
+      } else {
+        blob = new Blob([previewContent], { type: 'text/plain;charset=utf-8' });
+      }
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -190,7 +217,9 @@ export function AdminAccountLogsVault() {
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
     } catch {
-      /* non-fatal */
+      toast.error('Download failed');
+    } finally {
+      setDownloadingFull(false);
     }
   };
 
@@ -234,9 +263,19 @@ export function AdminAccountLogsVault() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={t('logsVaultSearch')}
-              className="ps-9 h-9"
+              className="ps-9 pe-8 h-9"
               dir="ltr"
             />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                aria-label="Clear"
+                className="absolute end-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         )}
 
@@ -380,10 +419,11 @@ export function AdminAccountLogsVault() {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => downloadFile(viewer.uid, viewer.file, viewer.content)}
+                  disabled={downloadingFull}
+                  onClick={() => void downloadFile(viewer.uid, viewer.platform, viewer.file, viewer.content, viewer.truncated)}
                 >
-                  <Download className="h-3.5 w-3.5 me-1" />
-                  {t('logsVaultView')}
+                  {downloadingFull ? <Loader2 className="h-3.5 w-3.5 animate-spin me-1" /> : <Download className="h-3.5 w-3.5 me-1" />}
+                  {t('storageDownload')}
                 </Button>
               </div>
             </div>

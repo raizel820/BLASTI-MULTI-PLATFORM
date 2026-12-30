@@ -4872,8 +4872,12 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
         const minted = commandPayload && typeof commandPayload.deviceToken === 'string'
           ? commandPayload.deviceToken
           : ''
+        const crypto = require('crypto')
+        const presBuf = Buffer.from(presented, 'utf8')
+        const mintBuf = Buffer.from(minted, 'utf8')
         if (command && command.type === 'PAIRING_REQUEST' && command.status === 'PENDING'
-            && minted && presented && presented === minted) {
+            && minted && presented && presBuf.length === mintBuf.length
+            && crypto.timingSafeEqual(presBuf, mintBuf)) {
           device = await db.agencyDevice.findUnique({ where: { id: command.deviceId } }).catch(() => null)
         }
       }

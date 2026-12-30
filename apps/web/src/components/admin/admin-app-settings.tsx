@@ -26,10 +26,13 @@
  * and rendered with NO props — the NAMED export below must keep this name.
  */
 
+import { useEffect, useState } from 'react';
 import { useLanguage } from '@/hooks/use-language';
+import { apiFetch } from '@/lib/api-fetch';
 import { AdminDeployStatus } from '@/components/admin/admin-deploy-status';
 import { motion } from 'framer-motion';
-import { Package, Shield } from 'lucide-react';
+import { Package, Shield, Server, KeyRound, CheckCircle2 } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { InstallersTab } from './public-app/installers-tab';
 import { SigningTab } from './public-app/signing-tab';
@@ -39,9 +42,47 @@ import { DevicesTab } from './public-app/devices-tab';
 import { CompatTab } from './public-app/compat-tab';
 import { UpdateMessagesTab } from './public-app/update-messages-tab';
 import { SectionHeading } from './public-app/section-heading';
+import { platformIcon, platformLabel } from './public-app/shared';
+
+interface ActiveVerSummary {
+  platform: string;
+  version: string;
+}
 
 export function AdminAppSettings() {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
+  const [activeVersions, setActiveVersions] = useState<ActiveVerSummary[]>([]);
+  const [signingNode, setSigningNode] = useState<'oracle' | 'local' | null>(null);
+  const [signingReady, setSigningReady] = useState<boolean>(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const [actRes, signRes] = await Promise.all([
+        apiFetch('/api/app-versions/public/active').catch(() => null),
+        apiFetch('/api/app-signing').catch(() => null),
+      ]);
+      if (cancelled) return;
+      if (actRes?.ok) {
+        const d = await actRes.json().catch(() => null);
+        if (d?.success && Array.isArray(d.versions)) {
+          setActiveVersions(
+            d.versions
+              .filter((v: { platform?: string; version?: string }) => v?.platform && v?.version)
+              .map((v: { platform: string; version: string }) => ({ platform: v.platform, version: v.version })),
+          );
+        }
+      }
+      if (signRes?.ok) {
+        const s = await signRes.json().catch(() => null);
+        if (s?.success) {
+          setSigningNode(s.executionNode === 'oracle' ? 'oracle' : 'local');
+          setSigningReady(Boolean(s.configured && s.keytoolAvailable));
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
 
   return (
     <div className="p-4 lg:p-6 space-y-5">
@@ -89,25 +130,69 @@ export function AdminAppSettings() {
       {/* ─── Auto-deploy & watcher status ─── */}
       <AdminDeployStatus />
 
+      {/* ─── Live Node Split & Published Versions Strip ─── */}
+      <div className="grid grid-cols-1 lg:grid-cols-[1fr_auto] gap-3 rounded-xl border bg-card p-3.5 items-center">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <span className="text-[11px] font-semibold text-muted-foreground shrink-0">
+            {lang === 'ar' ? 'الإصدارات النشطة:' : lang === 'fr' ? 'Versions actives :' : 'Live versions:'}
+          </span>
+          {activeVersions.length === 0 ? (
+            <span className="text-[11px] text-muted-foreground">—</span>
+          ) : (
+            activeVersions.map((av) => {
+              const Icon = platformIcon(av.platform);
+              return (
+                <Badge key={av.platform} variant="secondary" className="gap-1 text-[11px] font-normal py-0.5">
+                  <Icon className="h-3 w-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>{platformLabel(av.platform, lang)}</span>
+                  <span className="font-mono font-semibold" dir="ltr">v{av.version}</span>
+                </Badge>
+              );
+            })
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-[11px] shrink-0">
+          <Badge variant="outline" className="gap-1 py-0.5">
+            <Server className="h-3 w-3 text-sky-600 dark:text-sky-400" />
+            <span>{lang === 'ar' ? 'المثبتات: العقدة الوطنية' : lang === 'fr' ? 'Installateurs : nœud local' : 'Installers: Local Node'}</span>
+          </Badge>
+          {signingNode && (
+            <Badge
+              variant="outline"
+              className={`gap-1 py-0.5 ${signingReady ? 'border-emerald-500/40 text-emerald-700 dark:text-emerald-300' : 'border-amber-500/40 text-amber-700 dark:text-amber-300'}`}
+            >
+              {signingReady ? <CheckCircle2 className="h-3 w-3" /> : <KeyRound className="h-3 w-3" />}
+              <span>
+                {signingNode === 'oracle'
+                  ? (lang === 'ar' ? 'التوقيع والـ JDK: أوراكل' : lang === 'fr' ? 'Signature & JDK : Oracle' : 'Signing & JDK: Oracle')
+                  : (lang === 'ar' ? 'التوقيع والـ JDK: محلي' : lang === 'fr' ? 'Signature & JDK : local' : 'Signing & JDK: Local')}
+              </span>
+            </Badge>
+          )}
+        </div>
+      </div>
+
       {/* ─── Tabs (0.6.147: 7 accreted tabs → 5 workflow-ordered tabs) ─── */}
       <Tabs defaultValue="installers" className="w-full">
-        <TabsList className="w-full sm:w-auto sm:flex-wrap h-auto flex-wrap p-1">
-          <TabsTrigger value="installers" className="text-xs sm:text-sm min-h-[36px] px-3">
-            {t('publicAppTabInstallers')}
-          </TabsTrigger>
-          <TabsTrigger value="signing" className="text-xs sm:text-sm min-h-[36px] px-3">
-            {t('publicAppTabSigningBuild')}
-          </TabsTrigger>
-          <TabsTrigger value="versions" className="text-xs sm:text-sm min-h-[36px] px-3">
-            {t('publicAppTabVersions')}
-          </TabsTrigger>
-          <TabsTrigger value="release" className="text-xs sm:text-sm min-h-[36px] px-3">
-            {t('publicAppTabRelease')}
-          </TabsTrigger>
-          <TabsTrigger value="insights" className="text-xs sm:text-sm min-h-[36px] px-3">
-            {t('publicAppTabInsights')}
-          </TabsTrigger>
-        </TabsList>
+        <div className="overflow-x-auto pb-1 -mx-1 px-1 custom-scrollbar">
+          <TabsList className="inline-flex h-auto min-w-max gap-1 p-1">
+            <TabsTrigger value="installers" className="text-xs sm:text-sm min-h-[36px] px-3 whitespace-nowrap">
+              {t('publicAppTabInstallers')}
+            </TabsTrigger>
+            <TabsTrigger value="signing" className="text-xs sm:text-sm min-h-[36px] px-3 whitespace-nowrap">
+              {t('publicAppTabSigningBuild')}
+            </TabsTrigger>
+            <TabsTrigger value="versions" className="text-xs sm:text-sm min-h-[36px] px-3 whitespace-nowrap">
+              {t('publicAppTabVersions')}
+            </TabsTrigger>
+            <TabsTrigger value="release" className="text-xs sm:text-sm min-h-[36px] px-3 whitespace-nowrap">
+              {t('publicAppTabRelease')}
+            </TabsTrigger>
+            <TabsTrigger value="insights" className="text-xs sm:text-sm min-h-[36px] px-3 whitespace-nowrap">
+              {t('publicAppTabInsights')}
+            </TabsTrigger>
+          </TabsList>
+        </div>
 
         <TabsContent value="installers" className="mt-3">
           <InstallersTab />

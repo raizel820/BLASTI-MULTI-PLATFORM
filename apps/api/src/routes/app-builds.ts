@@ -14,6 +14,11 @@ import { auditLog } from '../lib/audit'
 import { STORAGE_ROOT } from '../lib/storage'
 import { resolveJavaHome, resolveAndroidSdk, resolveKeytool, setupEnvCommand } from '../lib/android-env'
 import {
+  fetchOracleSigningStatus,
+  verifyArtifactOnOracle,
+  isOracleSigningConfigured,
+} from '../lib/oracle-signing-proxy'
+import {
   readSigningConfig,
   resolveSigningSource,
   signingBuildEnv,
@@ -939,11 +944,47 @@ app.post('/ci-artifacts', async (c: Context) => {
  * with its success/failure status and the key used — surviving restarts,
  * unlike the in-memory queue state.
  */
+/**
+ * Shared payload builder so GET /signing-status, POST /signing-cancel, and
+ * POST /signing-process-inbox ALL return the exact same Oracle-merged
+ * prechecks + persistent history (fixes Cancel / Process Inbox wiping UI state).
+ */
+async function buildFullSigningStatus() {
+  const history = await signOperationsHistory(40)
+  const base = signingStatusPayload()
+  let prechecks = base.prechecks
+  let executionNode: 'local' | 'oracle' = 'local'
+  let oracleSigning: Awaited<ReturnType<typeof fetchOracleSigningStatus>> = null
+  const localMissing = !base.prechecks.javaAvailable || !base.prechecks.keytoolAvailable || base.prechecks.signingSource === 'none'
+  if (localMissing && isOracleSigningConfigured()) {
+    oracleSigning = await fetchOracleSigningStatus()
+    if (oracleSigning?.reachable) {
+      executionNode = 'oracle'
+      prechecks = {
+        ...base.prechecks,
+        signingSource: oracleSigning.buildSource !== 'none' ? oracleSigning.buildSource : base.prechecks.signingSource,
+        signingVerified: oracleSigning.signing?.verified ?? base.prechecks.signingVerified,
+        javaAvailable: oracleSigning.javaAvailable,
+        sdkAvailable: oracleSigning.sdkAvailable,
+        keytoolAvailable: oracleSigning.keytoolAvailable,
+        jarsignerAvailable: oracleSigning.jarsignerAvailable,
+        apksignerAvailable: oracleSigning.apksignerAvailable,
+      }
+    }
+  }
+  return {
+    ...base,
+    prechecks,
+    executionNode,
+    oracleSigning,
+    history,
+  }
+}
+
 app.get('/signing-status', async (c: Context) => {
   try {
     await requireAdminOrDeployToken(c)
-    const history = await signOperationsHistory(40)
-    return c.json({ success: true, signing: { ...signingStatusPayload(), history } })
+    return c.json({ success: true, signing: await buildFullSigningStatus() })
   } catch (error: unknown) {
     const err = authErrorResponse(error)
     return c.json({ success: err.success, error: err.error }, err.status as never)
@@ -979,7 +1020,7 @@ app.post('/signing-cancel', async (c: Context) => {
     if (!ok) {
       return c.json({ success: false, error: 'No signing job with that id (or it already finished).' }, 404)
     }
-    return c.json({ success: true, message: 'Signing job cancelled.', signing: signingStatusPayload() })
+    return c.json({ success: true, message: 'Signing job cancelled.', signing: await buildFullSigningStatus() })
   } catch (error: unknown) {
     const err = authErrorResponse(error)
     return c.json({ success: err.success, error: err.error }, err.status as never)
@@ -1006,7 +1047,7 @@ app.post('/signing-process-inbox', async (c: Context) => {
       enqueued: result.enqueued,
       skipped: result.skipped,
       message: `Enqueued ${result.enqueued} inbox file(s) for signing${result.skipped.length > 0 ? ` — ${result.skipped.length} unparseable file(s) skipped` : ''}.`,
-      signing: signingStatusPayload(),
+      signing: await buildFullSigningStatus(),
     })
   } catch (error: unknown) {
     const err = authErrorResponse(error)
@@ -1043,7 +1084,27 @@ app.post('/verify-installer-signature', async (c: Context) => {
     }
 
     const kind = version.platform === 'android' ? 'apk' as const : 'aab' as const
-    const result = verifyAndroidArtifactSignature(kind, filePath, repoRoot())
+    const localPre = signingStatusPayload().prechecks
+    const localCanVerify = kind === 'aab' ? localPre.jarsignerAvailable : localPre.apksignerAvailable
+    let result: ReturnType<typeof verifyAndroidArtifactSignature>
+    let usedNode: 'local' | 'oracle' = 'local'
+    if (!localCanVerify && isOracleSigningConfigured()) {
+      const remote = await verifyArtifactOnOracle({
+        kind,
+        filePath,
+        fileName: version.fileName || path.basename(filePath),
+      })
+      usedNode = 'oracle'
+      result = {
+        ok: remote.ok,
+        status: remote.status as typeof result.status,
+        reason: remote.reason,
+        tool: remote.tool,
+        signerSha256: remote.signerSha256 ?? undefined,
+      }
+    } else {
+      result = verifyAndroidArtifactSignature(kind, filePath, repoRoot())
+    }
     const signedAt = new Date()
     // Honest stamping: 'signed' = ok (and matched when comparable);
     // 'mismatch' = wrong key; 'unsigned' = proven unsigned; 'unverified' =
@@ -1057,7 +1118,9 @@ app.post('/verify-installer-signature', async (c: Context) => {
         signStatus: status,
         signingKeyAlias: version.signingKeyAlias,
         signingKeySha256: result.signerSha256 ?? version.signingKeySha256,
-        signingKeySource: status === 'signed' ? resolveSigningSource() : version.signingKeySource,
+        signingKeySource: status === 'signed'
+          ? (usedNode === 'oracle' ? 'oracle-uploaded' : resolveSigningSource())
+          : version.signingKeySource,
         signingTool: result.tool ?? version.signingTool,
         signedAt,
       },

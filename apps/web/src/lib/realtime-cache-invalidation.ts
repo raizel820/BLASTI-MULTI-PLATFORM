@@ -13,6 +13,7 @@
  */
 
 import { IN_APP_PAYMENTS_ENABLED } from '@/lib/app-edition';
+import { apiClient } from './api-client';
 
 /** Event name → cache path prefixes to mark stale + revalidate. */
 const EVENT_PREFIXES: Record<string, string[]> = {
@@ -52,42 +53,27 @@ const EVENT_PREFIXES: Record<string, string[]> = {
 
 /** A full local/remote sync landed — everything may have changed. */
 export function handleSyncDataApplied(): void {
-  void (async () => {
-    const { apiClient } = await import('./api-client');
-    // 0.6.49 NOTE: `apiClient.invalidateAll()` reaches a STATIC method
-    // through the singleton — that used to throw "not a function" at
-    // runtime (dead bridge). The instance delegates on ApiClient fixed it;
-    // this call now actually soft-stales every cached GET + revalidates.
-    apiClient.invalidateAll();
-  })();
+  // 0.8.10 — synchronous invalidation (zero dynamic-import race before listeners refetch)
+  apiClient.invalidateAll();
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('blasti:data-changed', { detail: { event: 'sync:data-applied', prefixes: ['/'] } }));
+  }
 }
 
 /** Map one realtime event to its cache families. Unknown events are no-ops. */
 export function handleRealtimeCacheEvent(event: string): void {
   const prefixes = EVENT_PREFIXES[event];
   if (!prefixes || prefixes.length === 0) return;
-  void (async () => {
-    const { apiClient } = await import('./api-client');
-    // Same 0.6.49 static-through-instance fix as above — this bridge now
-    // really runs, which is what lets mounted views update in place on
-    // live queue/reservation/notification events instead of only on their
-    // own refetches.
-    // 0.6.126 — HARD invalidation for LIVE families (queue, reservations,
-    // notifications): the old soft-stale path painted the PRE-EVENT bytes on
-    // the next read and pushed the fresh body only into the cache — no view
-    // re-rendered from it (ApiClient.subscribeCache has zero call sites), so
-    // realtime-driven surfaces effectively updated on the ~30s TTL cadence
-    // instead of instantly. Deleting outright forces the very next fetch
-    // (realtime handler refetch or poll tick) to a REAL network round-trip
-    // that lands new data in the caller's setState.
-    // 0.7.00 (audit R2): agency:/staff:/payment:* edits landed only on the
-    // next 10-30s poll for the same reason — hard-invalidate them too.
-    const hard = event.startsWith('queue:')
-      || event.startsWith('reservation:')
-      || event.startsWith('notification:')
-      || event.startsWith('agency:')
-      || event.startsWith('staff:')
-      || (IN_APP_PAYMENTS_ENABLED && event.startsWith('payment:'));
-    apiClient.invalidatePrefixes(prefixes, { hard });
-  })();
+  // 0.8.10 — invalidate SYNCHRONOUSLY before page listeners refetch, eliminating
+  // the race where a fast realtime handler read pre-invalidation bytes.
+  const hard = event.startsWith('queue:')
+    || event.startsWith('reservation:')
+    || event.startsWith('notification:')
+    || event.startsWith('agency:')
+    || event.startsWith('staff:')
+    || (IN_APP_PAYMENTS_ENABLED && event.startsWith('payment:'));
+  apiClient.invalidatePrefixes(prefixes, { hard });
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('blasti:data-changed', { detail: { event, prefixes } }));
+  }
 }

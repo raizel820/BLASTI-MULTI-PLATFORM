@@ -6,6 +6,7 @@ import { useAppStore } from '@/store/use-app-store';
 import { useLanguage } from '@/hooks/use-language'
 import { type TranslationKeys } from '@/i18n';;
 import { useRealtime } from '@/hooks/use-realtime';
+import { debounceTrailing } from '@/lib/debounce';
 import { SlideToConfirm } from '@/components/shared/slide-to-confirm';
 import {
   PhoneCall, Users, Clock, CheckCircle2, Pause, Play,
@@ -349,12 +350,10 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
     try {
       const { fetchWithRetry } = await import('@/lib/fetch-with-retry');
       // 0.6.126 — cacheTtl 0: the serving dashboard must NEVER read the 30s
-      // GET cache. Realtime handlers + the 30s poll both land here; a cached
-      // hit meant called/next tickets only surfaced on the TTL cadence.
-      const [statsRes, queueRes, waitRes] = await Promise.all([
+      // GET cache. 0.8.10 — combine CALLED & WAITING into a single GET.
+      const [statsRes, queueRes] = await Promise.all([
         fetchWithRetry(`/api/agency/stats?agencyId=${encodeURIComponent(agencyId)}`, { cacheTtl: 0 }),
-        fetchWithRetry(`/api/agency/queue?agencyId=${encodeURIComponent(agencyId)}&status=CALLED`, { cacheTtl: 0 }),
-        fetchWithRetry(`/api/agency/queue?agencyId=${encodeURIComponent(agencyId)}&status=WAITING`, { cacheTtl: 0 }),
+        fetchWithRetry(`/api/agency/queue?agencyId=${encodeURIComponent(agencyId)}&status=WAITING,CALLED`, { cacheTtl: 0 }),
       ]);
 
       if (statsRes.ok) {
@@ -374,9 +373,11 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
 
       if (queueRes.ok) {
         const data = await queueRes.json();
-        const entries = data.entries ?? [];
-        if (entries.length > 0) {
-          const serving = entries[0];
+        const allEntries = Array.isArray(data.entries) ? data.entries : [];
+        const calledEntries = allEntries.filter((e: any) => e.status === 'CALLED' || e.status === 'SERVING');
+        const waitEntries = allEntries.filter((e: any) => e.status === 'WAITING');
+        if (calledEntries.length > 0) {
+          const serving = calledEntries[0];
           setCurrentlyServing({
             id: serving.id,
             displayNumber: serving.queueNumber || serving.displayNumber || '—',
@@ -388,13 +389,8 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
           // No one currently called — check if stats has a current number
           setCurrentlyServing(null);
         }
-      }
-
-      if (waitRes.ok) {
-        const wData = await waitRes.json();
-        const wEntries = Array.isArray(wData.entries) ? wData.entries : [];
         setWaitingList(
-          wEntries.slice(0, 12).map((item: any) => ({
+          waitEntries.slice(0, 12).map((item: any) => ({
             id: String(item.id),
             displayNumber: String(item.queueNumber || item.displayNumber || '—'),
             customerName: String(item.customerName || item.walkInCustomerName || ''),
@@ -455,49 +451,65 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
     };
   }, [agencyId, realtime.joinAgency, realtime.leaveAgency]);
 
+  // 0.8.10 — 200 ms trailing debounce for realtime bursts + visibilitychange refresh
+  const fetchDataRef = useRef(fetchData);
   useEffect(() => {
-    const unsubCalled = realtime.onQueueCalled((event: any) => {
+    fetchDataRef.current = fetchData;
+  }, [fetchData]);
+  const debouncedFetchRef = useRef<(() => void) & { cancel?: () => void } | null>(null);
+  useEffect(() => {
+    const fn = debounceTrailing(() => {
+      void fetchDataRef.current(false, true);
+    }, 200);
+    debouncedFetchRef.current = fn;
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') fn();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      fn.cancel?.();
+      debouncedFetchRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const refresh = () => { debouncedFetchRef.current?.(); };
+    const unsubCalled = realtime.onQueueCalled(() => {
       // New ticket called — pulse animation
       setIsPulsing(true);
       playSound();
       setTimeout(() => setIsPulsing(false), 1000);
-      fetchData();
+      refresh();
     });
 
-    const unsubCompleted = realtime.onQueueCompleted(() => {
-      fetchData();
-    });
-
-    const unsubNoShow = realtime.onQueueNoShow(() => {
-      fetchData();
-    });
-
-    const unsubJoined = realtime.onQueueJoined(() => {
-      fetchData();
-    });
-
-    const unsubPaused = realtime.onQueuePaused(() => {
-      fetchData();
-    });
-
-    const unsubResumed = realtime.onQueueResumed(() => {
-      fetchData();
-    });
-
-    const unsubCancelled = realtime.onQueueCancelled(() => {
-      fetchData();
-    });
+    const unsubCompleted = realtime.onQueueCompleted(refresh);
+    const unsubNoShow = realtime.onQueueNoShow(refresh);
+    const unsubJoined = realtime.onQueueJoined(refresh);
+    const unsubWalkIn = realtime.onQueueWalkIn(refresh);
+    const unsubUpdated = realtime.onQueueUpdated(refresh);
+    const unsubPaused = realtime.onQueuePaused(refresh);
+    const unsubResumed = realtime.onQueueResumed(refresh);
+    const unsubCancelled = realtime.onQueueCancelled(refresh);
+    const unsubResCreated = realtime.onReservationCreated(refresh);
+    const unsubResUpdated = realtime.onReservationUpdated(refresh);
+    const unsubResCancelled = realtime.onReservationCancelled(refresh);
 
     return () => {
       unsubCalled();
       unsubCompleted();
       unsubNoShow();
       unsubJoined();
+      unsubWalkIn();
+      unsubUpdated();
       unsubPaused();
       unsubResumed();
       unsubCancelled();
+      unsubResCreated();
+      unsubResUpdated();
+      unsubResCancelled();
     };
-  }, [realtime, fetchData, playSound]);
+  }, [realtime, playSound]);
 
   // 0.6.95 — instant subscription activation: refetch when a payment settles
   // so the subscription gate unlocks without waiting for the next poll.

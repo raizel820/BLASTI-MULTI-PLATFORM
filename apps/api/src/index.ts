@@ -1624,7 +1624,7 @@ interface AgencyHeartbeat {
 const agencyHeartbeats = new Map<string, AgencyHeartbeat>()
 
 // Socket.IO connection handling
-io.on('connection', async (socket) => {
+io.on('connection', (socket) => {
   totalConnections++
 
   // 0.7.25 — connection stability monitor: provisional 'anon' at connect;
@@ -1642,14 +1642,36 @@ io.on('connection', async (socket) => {
   // join:conversation waits briefly for the handshake auth to resolve.
   ;(socket as any)._authReady = authenticateSocket(socket)
     .then((user) => {
+      // 0.8.10 — do not clobber a mid-session `auth` upgrade that resolved first
+      if (!(socket as any)._authUpgraded) {
+        ;(socket as any)._authUser = user
+        ;(socket as any)._isAuthenticated = !!user
+      }
       // 0.7.25 — refine the provisional connection kind once the handshake
       // auth resolves (original connectedAt is preserved by the monitor)
-      if (user) {
+      if (user && !(socket as any)._authUpgraded) {
         updateSocketKind(socket.id, classifySocketKind({ isDevice: false, authRole: user.role, hasAgencyRoom: false }))
       }
       return user
     })
     .catch(() => null)
+
+  // 0.8.10 — shared helper so ALL room/auth handlers register synchronously
+  // before any await on connect, while still waiting up to 3s for handshake
+  // auth when a client emits join:* right after 'connect'.
+  const awaitAuthUser = async (): Promise<SessionToken | null> => {
+    let liveAuth = (socket as any)._authUser as SessionToken | null
+    if (!liveAuth && !(socket as any)._authUpgraded) {
+      const ready = (socket as any)._authReady as Promise<SessionToken | null> | undefined
+      if (ready) {
+        liveAuth = await Promise.race([
+          ready,
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000)),
+        ])
+      }
+    }
+    return liveAuth
+  }
   // ─── 0.7.17 — CHAT conversation rooms ────────────────────────────
   // Membership is verified against the DB on every join (like join:agency);
   // the room name is namespaced conversation:<id> so no other room handler
@@ -1769,40 +1791,38 @@ io.on('connection', async (socket) => {
     })
   })
 
-  // Phase 1b: Authenticate the socket connection
-  const authUser = (await (socket as any)._authReady) as SessionToken | null
-  const isAuthenticated = !!authUser
-
-  if (isAuthenticated) {
-    console.log(`⚡ Client connected: ${socket.id} (user: ${authUser!.username}, role: ${authUser!.role}) (total: ${io.engine.clientsCount})`)
-  } else {
-    console.log(`⚡ Client connected: ${socket.id} (unauthenticated/kiosk) (total: ${io.engine.clientsCount})`)
-  }
-
-  // Store auth state on socket for room join validation
-  ;(socket as any)._authUser = authUser
-  ;(socket as any)._isAuthenticated = isAuthenticated
-
-  // ─── Cancel pending carrier alerts when the customer app comes online ───
-  // If a customer connects via Socket.IO, they are actively using the app
-  // and don't need carrier (SMS/WhatsApp) alerts anymore.
-  if (isAuthenticated && authUser) {
-    try {
-      // Mark user as online in the database. updateMany (not update): a
-      // stateless JWT can name a user this cloud DB does not know (e.g. an
-      // offline-issued desktop token) — update() threw P2025 on every
-      // connect; updateMany silently matches zero rows instead.
-      await db.user.updateMany({ where: { id: authUser.id }, data: { isAppOnline: true } })
-
-      // 0.6.127 — one bulk cancel instead of findMany + N sequential
-      // updateManys. Reconnect storms (flaky mobile networks, API restart
-      // with hundreds of devices) used to serialize DB writes on the
-      // connect path against the queue-critical API.
-      await cancelAllPendingAlertsForUser(authUser.id)
-    } catch (error) {
-      console.error('[socket] Error cancelling pending alerts on connect:', error)
+  // Phase 1b: Non-blocking handshake completion (ALL socket.on listeners below
+  // register synchronously on the connect tick so fast emits like auth,
+  // join:room, join:agency, join:customer and e2e:ack are never dropped).
+  void (socket as any)._authReady.then(async (authUser: SessionToken | null) => {
+    const isAuthenticated = !!authUser
+    if (isAuthenticated) {
+      console.log(`⚡ Client connected: ${socket.id} (user: ${authUser!.username}, role: ${authUser!.role}) (total: ${io.engine.clientsCount})`)
+    } else {
+      console.log(`⚡ Client connected: ${socket.id} (unauthenticated/kiosk) (total: ${io.engine.clientsCount})`)
     }
-  }
+
+    // ─── Cancel pending carrier alerts when the customer app comes online ───
+    // If a customer connects via Socket.IO, they are actively using the app
+    // and don't need carrier (SMS/WhatsApp) alerts anymore.
+    if (isAuthenticated && authUser) {
+      try {
+        // Mark user as online in the database. updateMany (not update): a
+        // stateless JWT can name a user this cloud DB does not know (e.g. an
+        // offline-issued desktop token) — update() threw P2025 on every
+        // connect; updateMany silently matches zero rows instead.
+        await db.user.updateMany({ where: { id: authUser.id }, data: { isAppOnline: true } })
+
+        // 0.6.127 — one bulk cancel instead of findMany + N sequential
+        // updateManys. Reconnect storms (flaky mobile networks, API restart
+        // with hundreds of devices) used to serialize DB writes on the
+        // connect path against the queue-critical API.
+        await cancelAllPendingAlertsForUser(authUser.id)
+      } catch (error) {
+        console.error('[socket] Error cancelling pending alerts on connect:', error)
+      }
+    }
+  })
 
   // ── Part AG: agency-room membership check ────────────────────────────
   // An authenticated principal may only join agency rooms it is actually
@@ -1811,8 +1831,8 @@ io.on('connection', async (socket) => {
   // enforced in BOTH join:room('agency:*') and join:agency(id).
   const authorizedForAgency = async (agencyId: string): Promise<boolean> => {
     if (!agencyId) return false
-    const auth = (socket as any)._authUser
     const isDevice = (socket as any)._isDevice
+    const auth = isDevice ? (socket as any)._authUser : await awaitAuthUser()
     if (isDevice) {
       // Devices are bound to exactly one agency at registration.
       try {
@@ -1860,6 +1880,7 @@ io.on('connection', async (socket) => {
     }
     try {
       const session = await verifySessionToken(token)
+      ;(socket as any)._authUpgraded = true
       ;(socket as any)._authUser = session
       ;(socket as any)._isAuthenticated = true
       // 0.7.25 — auth upgrade refines the connection-monitor kind mid-session
@@ -1882,8 +1903,8 @@ io.on('connection', async (socket) => {
       // ownership — join:room now enforces the SAME rules instead of a bare
       // isAuthenticated check.
       if (room.startsWith('admin:')) {
-        // 0.6.127 — live auth state (see join:customer note above)
-        const liveAuth = (socket as any)._authUser as SessionToken | null
+        // 0.8.10 — wait for handshake auth if still in flight, then read live auth state
+        const liveAuth = await awaitAuthUser()
         if (!liveAuth || liveAuth.role !== 'SUPER_ADMIN') {
           console.warn(`[AUTH] Socket ${socket.id} (${liveAuth?.username || 'anon'}) tried join:room ${room} without SUPER_ADMIN — rejected`)
           return
@@ -1891,8 +1912,8 @@ io.on('connection', async (socket) => {
       }
       if (room.startsWith('customer:')) {
         const roomUserId = room.substring('customer:'.length)
-        // 0.6.127 — live auth state (see join:customer note above)
-        const liveAuth = (socket as any)._authUser as SessionToken | null
+        // 0.8.10 — wait for handshake auth if still in flight, then read live auth state
+        const liveAuth = await awaitAuthUser()
         const owns = !!(socket as any)._isAuthenticated && !!liveAuth && (liveAuth.id === roomUserId || liveAuth.role === 'SUPER_ADMIN')
         if (!owns) {
           console.warn(`[AUTH] Socket ${socket.id} (user: ${liveAuth?.username || 'anon'}) tried join:room customer:${roomUserId} without ownership — rejected`)
@@ -1964,14 +1985,12 @@ io.on('connection', async (socket) => {
     }
   })
 
-  socket.on('join:customer', (id: string) => {
-    // 0.6.127 — read the LIVE auth state from the socket, not the
-    // connection-time closure: a socket that authenticated via the 'auth'
-    // upgrade (pre-login connect → SPA login) still had null closure values
-    // here, so its customer-room join was REJECTED after a successful auth
-    // ack. Same for join:room's customer/admin branches below.
-    const liveAuth = (socket as any)._authUser as SessionToken | null
-    const liveAuthed = !!(socket as any)._isAuthenticated
+  socket.on('join:customer', async (id: string) => {
+    // 0.6.127 + 0.8.10 — wait briefly for handshake auth if still in flight,
+    // then read LIVE auth state so fast post-connect joins and mid-session
+    // 'auth' upgrades both succeed cleanly.
+    const liveAuth = await awaitAuthUser()
+    const liveAuthed = !!(socket as any)._isAuthenticated && !!liveAuth
     // Phase 1b: Customers can only join their own room unless admin
     if (id) {
       if (liveAuthed && liveAuth && (liveAuth.id === id || liveAuth.role === 'SUPER_ADMIN')) {
@@ -2163,9 +2182,10 @@ io.on('connection', async (socket) => {
     if (id) ackEvent(id)
   })
 
-  socket.on('join:admin', () => {
-    // Phase 1b: Only authenticated admins can join admin room
-    if (isAuthenticated && authUser && authUser.role === 'SUPER_ADMIN') {
+  socket.on('join:admin', async () => {
+    // Phase 1b + 0.8.10: wait briefly for handshake auth and read live auth state
+    const liveAuth = await awaitAuthUser()
+    if (liveAuth && (socket as any)._isAuthenticated && liveAuth.role === 'SUPER_ADMIN') {
       socket.join('admin:global')
     } else {
       console.warn(`[AUTH] Socket ${socket.id} tried to join admin:global — not authorized`)

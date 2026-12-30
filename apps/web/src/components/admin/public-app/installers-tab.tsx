@@ -47,6 +47,9 @@ import {
   Monitor,
   Download,
   ShieldCheck,
+  Search,
+  Copy,
+  X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -201,6 +204,7 @@ export function InstallersTab() {
   const [typeFilter, setTypeFilter] = useState<string>('all');
   // 0.6.59 — artifact-category filter (android/desktop × installer/delta/ref)
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
 
   // ── 0.6.50 — view prefs: hide delta-related files + sort order ──
   const [hideDelta, setHideDelta] = useState<boolean>(() => loadViewPrefs().hideDelta);
@@ -266,9 +270,13 @@ export function InstallersTab() {
 
   useEffect(() => {
     fetchFiles();
-    const interval = setInterval(() => fetchFiles(true), AUTO_REFRESH_MS);
+    const interval = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (uploadOpen || activatingKey || batchDownloading || downloadingKey) return;
+      fetchFiles(true);
+    }, AUTO_REFRESH_MS);
     return () => clearInterval(interval);
-  }, [fetchFiles]);
+  }, [fetchFiles, uploadOpen, activatingKey, batchDownloading, downloadingKey]);
 
   // 0.6.160 — verify ONE installer's signature with the server-side gate and
   // stamp the result (signStatus + key) onto its row — the Installers-tab
@@ -282,12 +290,19 @@ export function InstallersTab() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ appVersionId: versionId }),
+        timeout: 60_000,
       });
       const data = await res.json().catch(() => null);
       if (res.ok && data?.success) {
         const status = String(data.status ?? '');
-        if (status === 'signed') toast.success(t('signVerifyOk'));
-        else toast.info(t('signVerifyDone'));
+        const reason = typeof data.result?.reason === 'string' ? data.result.reason : '';
+        if (status === 'signed') {
+          toast.success(t('signVerifyOk'), { description: reason || undefined });
+        } else if (status === 'mismatch' || status === 'unsigned') {
+          toast.error(`${t('signVerifyFailed')}: ${status}`, { description: reason || undefined });
+        } else {
+          toast.warning(`${t('signVerifyDone')}: ${status}`, { description: reason || undefined });
+        }
         await fetchFiles(true);
       } else {
         toast.error(`${t('signVerifyFailed')}: ${data?.error ?? res.status}`);
@@ -303,11 +318,23 @@ export function InstallersTab() {
   // deliberately OVERRIDES the "hide delta files" checkbox (the admin asked
   // to see exactly those rows); otherwise the hide-delta view is preserved.
   const baseFiles = useMemo(() => {
+    let list = files;
     if (categoryFilter !== 'all') {
-      return files.filter((f) => matchesArtifactCategory(f, categoryFilter as ArtifactCategory));
+      list = list.filter((f) => matchesArtifactCategory(f, categoryFilter as ArtifactCategory));
+    } else if (hideDelta) {
+      list = list.filter((f) => !isDeltaRelated(f));
     }
-    return hideDelta ? files.filter((f) => !isDeltaRelated(f)) : files;
-  }, [files, hideDelta, categoryFilter]);
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      list = list.filter((f) =>
+        f.name.toLowerCase().includes(q) ||
+        f.storageKey.toLowerCase().includes(q) ||
+        (f.parsed?.version || '').toLowerCase().includes(q) ||
+        (f.version?.version || '').toLowerCase().includes(q),
+      );
+    }
+    return list;
+  }, [files, hideDelta, categoryFilter, searchQuery]);
   const hiddenDeltaCount = useMemo(
     () => (hideDelta ? files.filter((f) => isDeltaRelated(f)).length : 0),
     [files, hideDelta],
@@ -456,15 +483,37 @@ export function InstallersTab() {
 
   const clearSelection = useCallback(() => setSelected(new Set()), []);
 
+  const visibleKeys = useMemo(() => {
+    const s = new Set<string>();
+    for (const g of typeVisibleGroups) for (const r of g.rows) s.add(r.storageKey);
+    return s;
+  }, [typeVisibleGroups]);
+  const hiddenSelectedCount = useMemo(
+    () => [...selected].filter((k) => !visibleKeys.has(k)).length,
+    [selected, visibleKeys],
+  );
+
+  const copyStorageKey = useCallback(async (storageKey: string) => {
+    try {
+      await navigator.clipboard.writeText(`app-versions/${storageKey}`);
+      toast.success(t('storageCopied'));
+    } catch { /* clipboard unavailable */ }
+  }, [t]);
+
   const doDownload = useCallback(
     async (file: InstallerDiskFile) => {
       setDownloadingKey(file.storageKey);
-      const res = await downloadAdminStorageFile(`app-versions/${file.storageKey}`, file.name);
-      setDownloadingKey(null);
-      if (res.ok) {
-        toast.success(t('publicAppDownloadDone'), { description: res.filename });
-      } else {
-        toast.error(t('publicAppDownloadFailed'), { description: res.error || `HTTP ${res.status}` });
+      try {
+        const res = await downloadAdminStorageFile(`app-versions/${file.storageKey}`, file.name);
+        if (res.ok) {
+          toast.success(t('publicAppDownloadDone'), { description: res.filename });
+        } else {
+          toast.error(t('publicAppDownloadFailed'), { description: res.error || `HTTP ${res.status}` });
+        }
+      } catch (err) {
+        toast.error(t('publicAppDownloadFailed'), { description: err instanceof Error ? err.message : undefined });
+      } finally {
+        setDownloadingKey(null);
       }
     },
     [t],
@@ -473,14 +522,19 @@ export function InstallersTab() {
   const doDownloadSelected = useCallback(async () => {
     if (selected.size === 0) return;
     setBatchDownloading(true);
-    const paths = [...selected].map((key) => `app-versions/${key}`);
-    const res = await downloadAdminStorageBatch(paths);
-    setBatchDownloading(false);
-    if (res.ok) {
-      toast.success(t('publicAppDownloadBatchDone'), { description: `${selected.size} · ${res.filename}` });
-      clearSelection();
-    } else {
-      toast.error(t('publicAppDownloadBatchFailed'), { description: res.error || `HTTP ${res.status}` });
+    try {
+      const paths = [...selected].map((key) => `app-versions/${key}`);
+      const res = await downloadAdminStorageBatch(paths);
+      if (res.ok) {
+        toast.success(t('publicAppDownloadBatchDone'), { description: `${selected.size} · ${res.filename}` });
+        clearSelection();
+      } else {
+        toast.error(t('publicAppDownloadBatchFailed'), { description: res.error || `HTTP ${res.status}` });
+      }
+    } catch (err) {
+      toast.error(t('publicAppDownloadBatchFailed'), { description: err instanceof Error ? err.message : undefined });
+    } finally {
+      setBatchDownloading(false);
     }
   }, [selected, clearSelection, t]);
 
@@ -610,6 +664,26 @@ export function InstallersTab() {
           {/* Filter chips — All + every platform present, with counts */}
           {!loading && files.length > 0 && (
             <div className="space-y-2">
+              <div className="relative max-w-md">
+                <Search className="absolute start-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+                <Input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={t('search')}
+                  className="ps-8 pe-8 h-9 text-xs"
+                  aria-label={t('search')}
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label={t('publicAppFilterClear')}
+                    className="absolute end-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
               <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t('publicAppFilterPlatform')}>
                 <Button
                   size="sm"
@@ -773,7 +847,14 @@ export function InstallersTab() {
           {!loading && selected.size > 0 && (
             <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2">
               <Badge variant="secondary" className="rounded-full">{selected.size}</Badge>
-              <span className="text-xs text-muted-foreground">{t('publicAppSelectedCount')}</span>
+              <span className="text-xs text-muted-foreground">
+                {t('publicAppSelectedCount')}
+                {hiddenSelectedCount > 0 && (
+                  <span className="ms-1 text-amber-600 dark:text-amber-400">
+                    ({hiddenSelectedCount} {lang === 'ar' ? 'مخفي بالفلتر' : lang === 'fr' ? 'masqués' : 'hidden'})
+                  </span>
+                )}
+              </span>
               <Button
                 size="sm"
                 className="h-8 text-xs ms-auto"
@@ -830,6 +911,21 @@ export function InstallersTab() {
               </div>
               <p className="text-sm font-medium text-foreground">{t('publicAppFilterNoMatch')}</p>
               <div className="flex flex-wrap items-center justify-center gap-2">
+                {searchQuery && (
+                  <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => setSearchQuery('')}>
+                    {t('publicAppFilterClear')}
+                  </Button>
+                )}
+                {filter !== 'all' && (
+                  <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => setFilter('all')}>
+                    {t('publicAppFilterAll')}
+                  </Button>
+                )}
+                {categoryFilter !== 'all' && (
+                  <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => setCategoryFilter('all')}>
+                    {t('publicAppFilterAllCategories')}
+                  </Button>
+                )}
                 {typeFilter !== 'all' && (
                   <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => setTypeFilter('all')}>
                     {t('publicAppFilterAllTypes')}
@@ -1022,13 +1118,11 @@ export function InstallersTab() {
                               </TableCell>
                               <TableCell className="text-end">
                                 <div className="flex items-center justify-end gap-1">
-                                  {/* 0.6.160 — verify the binary's signature with
-                                      the same gate the server applies on upload;
-                                      stamps the signing label on the row. */}
+                                  {/* Release-key verification applies to release APK & Play AAB only
+                                      (matches backend guard — debug APKs use the debug keystore). */}
                                   {file.kind === 'installer' &&
                                     (file.platform === 'android' ||
-                                      file.platform === 'android-bundle' ||
-                                      file.platform === 'android-debug') &&
+                                      file.platform === 'android-bundle') &&
                                     file.version?.id && (
                                     <Button
                                       variant="ghost"
@@ -1046,6 +1140,16 @@ export function InstallersTab() {
                                       )}
                                     </Button>
                                   )}
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="h-8 w-8 p-0"
+                                    aria-label={t('storageCopyPath')}
+                                    title={t('storageCopyPath')}
+                                    onClick={() => void copyStorageKey(file.storageKey)}
+                                  >
+                                    <Copy className="h-3.5 w-3.5" />
+                                  </Button>
                                   {/* 0.6.147 — per-file download (single-file, browser save) */}
                                   <Button
                                     variant="ghost"

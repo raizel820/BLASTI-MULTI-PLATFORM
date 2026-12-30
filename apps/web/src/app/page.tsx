@@ -251,16 +251,28 @@ function warmRoleViews(role: string): void {
       () => import('@/components/agency/agency-devices'),
       () => import('@/components/agency/agency-support'),
       () => import('@/components/agency/agency-chat'),
+      () => import('@/components/agency/agency-fullscreen'),
+      () => import('@/components/agency/agency-fullscreen-history'),
     ];
   } else if (role === 'SUPER_ADMIN') {
     roleViews = [
       () => import('@/components/admin/admin-agencies'),
       () => import('@/components/admin/admin-users'),
       () => import('@/components/admin/admin-transactions'),
+      () => import('@/components/admin/admin-billing-manager'),
       () => import('@/components/admin/admin-audit-logs'),
       () => import('@/components/admin/admin-analytics'),
       () => import('@/components/admin/admin-tickets'),
       () => import('@/components/admin/admin-settings'),
+      () => import('@/components/admin/admin-backup-manager'),
+      () => import('@/components/admin/admin-performance-monitor'),
+      () => import('@/components/admin/admin-legal-manager'),
+      () => import('@/components/admin/admin-hardware'),
+      () => import('@/components/admin/admin-hardware-requests'),
+      () => import('@/components/admin/admin-enterprise-requests'),
+      () => import('@/components/admin/admin-translation-agent'),
+      () => import('@/components/admin/admin-ai-services-manager'),
+      () => import('@/components/admin/admin-posters-manager'),
       // Task 5-a: Agencies Management group chunks (hub + wrappers + pages).
       () => import('@/components/admin/admin-agencies-management'),
       () => import('@/components/admin/admin-agencies-management-agencies-page'),
@@ -1187,17 +1199,11 @@ export default function Home() {
   if (currentView === 'agency-fullscreen' || currentView === 'agency-fullscreen-history') {
     return (
       <>
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={currentView}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.3 }}
-          >
+        <div key={currentView} className="blasti-view-enter">
+          <Suspense fallback={<BlastiSkeleton />}>
             {currentView === 'agency-fullscreen' ? <AgencyFullscreen /> : <AgencyFullscreenHistory />}
-          </motion.div>
-        </AnimatePresence>
+          </Suspense>
+        </div>
         <Toaster richColors position="top-center" />
       </>
     );
@@ -1211,25 +1217,13 @@ export default function Home() {
     setTimeout(() => setView(fallbackView), 0);
     return (
       <>
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={fallbackView}
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.2 }}
-          >
-            {/* 0.6.48 — the unified login covers every shell; any browser
-                — including a phone browser — falls back to the landing page.
-                0.6.160 — the fallback is the CLASSIC home page (the ViewRouter
-                maps 'landing' → LandingClassic; the pre-0.6.159 LandingNew
-                reference here bypassed the ViewRouter and rendered the
-                modern showcase for an unauthenticated 'landing' route). */}
+        <div key={fallbackView} className="blasti-view-enter">
+          <Suspense fallback={<BlastiSkeleton />}>
             {fallbackView === 'login' ? (
               <UnifiedLoginForm />
             ) : <LandingClassic />}
-          </motion.div>
-        </AnimatePresence>
+          </Suspense>
+        </div>
         <Toaster richColors position="top-center" />
         <OfflineDiagnosisPanel
           open={showDiagnosis}
@@ -1243,17 +1237,9 @@ export default function Home() {
   if (isAuthPage || !isAuthenticated) {
     return (
       <>
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={currentView}
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.2 }}
-          >
-            <ViewRouter />
-          </motion.div>
-        </AnimatePresence>
+        <div key={currentView} className="blasti-view-enter">
+          <ViewRouter />
+        </div>
         <Toaster richColors position="top-center" />
         <OfflineDiagnosisPanel
           open={showDiagnosis}

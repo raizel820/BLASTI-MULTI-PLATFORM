@@ -14387,6 +14387,7 @@ async function startLocalApi(dbPath, port, options) {
       getSession: () => (sessionToken && sessionUser ? { token: sessionToken, user: sessionUser } : null),
       statusSnapshot: () => lanAuthority.statusSnapshot(),
       setPreferredMaster: (id) => lanAuthority.setPreferredMaster(id),
+      setWorkspaceBeaconSecret: (secret) => lanAuthority.setWorkspaceBeaconSecret(secret),
       // 0.6.100 — cloud verdict relay: the owner approved/rejected pending LAN
       // join requests from the web Device Manager on another device.
       applyJoinVerdicts: (verdicts) => lanAuthority.applyJoinVerdicts(verdicts),

@@ -24,6 +24,7 @@ import {
   AlertTriangle,
   BellOff,
   Zap,
+  RefreshCw,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -85,10 +86,13 @@ export function PusherTab() {
   const [sending, setSending] = useState(false);
 
   const [deleting, setDeleting] = useState<PushRow | null>(null);
+  const [confirmMandatoryOpen, setConfirmMandatoryOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const fetchAll = useCallback(async (isRefresh = false) => {
-    if (!isRefresh) setLoading(true);
+    if (isRefresh) setRefreshing(true);
+    else setLoading(true);
     try {
       const [pushesRes, versionsRes, activeRes] = await Promise.all([
         apiFetch('/api/app-installs/pushes'),
@@ -122,6 +126,7 @@ export function PusherTab() {
       setError(err instanceof Error ? err.message : 'Network error');
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, []);
 
@@ -353,7 +358,9 @@ export function PusherTab() {
                 </SelectTrigger>
                 <SelectContent>
                   {targetVersions.map((v) => {
-                    const isActive = activeByPlatform[v.platform] === v.version;
+                    // Only a published row gets the ACTIVE badge — prevents a draft sharing
+                    // the same version string from showing both ACTIVE and DRAFT badges.
+                    const isActive = v.isPublished && activeByPlatform[v.platform] === v.version;
                     return (
                       <SelectItem key={v.id} value={v.id} className="py-2">
                         <span className="flex flex-col items-start gap-0.5 max-w-full" dir="ltr">
@@ -460,7 +467,14 @@ export function PusherTab() {
           )}
 
           <div className="flex justify-end">
-            <Button className="h-10" onClick={() => void sendPush()} disabled={sending || !appVersionId}>
+            <Button
+              className="h-10"
+              onClick={() => {
+                if (pushType === 'mandatory') setConfirmMandatoryOpen(true);
+                else void sendPush();
+              }}
+              disabled={sending || !appVersionId}
+            >
               {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
               {t('publicAppSendPush')}
             </Button>
@@ -470,12 +484,25 @@ export function PusherTab() {
 
       {/* ─── Pushes list ─── */}
       <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
-            <BellRing className="h-4 w-4 text-primary" />
-            {t('publicAppPushesTitle')}
-          </CardTitle>
-          <CardDescription className="text-xs">{t('publicAppPushesDesc')}</CardDescription>
+        <CardHeader className="flex flex-row items-start justify-between gap-2">
+          <div className="space-y-1">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <BellRing className="h-4 w-4 text-primary" />
+              {t('publicAppPushesTitle')}
+            </CardTitle>
+            <CardDescription className="text-xs">{t('publicAppPushesDesc')}</CardDescription>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8 shrink-0 text-xs"
+            disabled={refreshing || loading}
+            onClick={() => void fetchAll(true)}
+            aria-label={t('publicAppRefresh')}
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            {t('publicAppRefresh')}
+          </Button>
         </CardHeader>
         <CardContent className="space-y-3">
           {loading && (
@@ -613,6 +640,35 @@ export function PusherTab() {
             })}
         </CardContent>
       </Card>
+
+      {/* ─── Mandatory push safety confirmation ─── */}
+      <AlertDialog open={confirmMandatoryOpen} onOpenChange={setConfirmMandatoryOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="flex items-center gap-2 text-destructive">
+              <Zap className="h-4 w-4" />
+              {t('publicAppPushTypeMandatory')}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('publicAppPushTypeMandatoryHint')}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="h-10" disabled={sending}>{t('publicAppCancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              className="h-10 bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              disabled={sending}
+              onClick={(e) => {
+                e.preventDefault();
+                setConfirmMandatoryOpen(false);
+                void sendPush();
+              }}
+            >
+              {t('publicAppSendPush')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* ─── Delete push confirmation ─── */}
       <AlertDialog open={!!deleting} onOpenChange={(open) => !open && setDeleting(null)}>

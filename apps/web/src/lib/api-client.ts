@@ -1108,6 +1108,17 @@ export class ApiClient {
   // suffix, so two sessions never read each other's entries.
 
   private static getCache = new Map<string, { data: unknown; etag: string | null; ts: number; path: string }>();
+  // 0.8.10 — Separate instant-paint snapshot for uncacheable live paths
+  // (/api/agency/queue, /api/agency/stats, /api/agency-devices, /queue-status).
+  // Normal GETs STILL always hit the network for realtime accuracy, while
+  // peekCache() can paint the previous response in 0 ms on revisit (zero flash).
+  private static lastPaintCache = new Map<string, { data: unknown; ts: number; path: string }>();
+  private static readonly LAST_PAINT_MAX_ENTRIES = 60;
+  private static readonly PASSIVE_TELEMETRY_HEADERS = new Set([
+    'x-blasti-fingerprint',
+    'x-blasti-android-id',
+    'accept',
+  ]);
   private static getCacheRevalidating = new Set<string>();
   private static getCacheLastRevalidate = new Map<string, number>();
   private static getCachePersistTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1213,6 +1224,7 @@ export class ApiClient {
   /** Wipe everything (logout / account switch). Memory + persisted. */
   static wipeGetCache(): void {
     ApiClient.getCache.clear();
+    ApiClient.lastPaintCache.clear();
     ApiClient.getCacheRevalidating.clear();
     ApiClient.getCacheLastRevalidate.clear();
     if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
@@ -1244,6 +1256,12 @@ export class ApiClient {
     for (const entry of ApiClient.getCache.values()) {
       const match = exact ? entry.path === path : entry.path === path || entry.path.split('?')[0] === bare;
       if (match && (!best || entry.ts > best.ts)) best = { data: entry.data, ts: entry.ts };
+    }
+    if (!best) {
+      for (const entry of ApiClient.lastPaintCache.values()) {
+        const match = exact ? entry.path === path : entry.path === path || entry.path.split('?')[0] === bare;
+        if (match && (!best || entry.ts > best.ts)) best = { data: entry.data, ts: entry.ts };
+      }
     }
     return best;
   }
@@ -1433,13 +1451,17 @@ export class ApiClient {
     options?: RequestOptions,
   ): Promise<ApiResponse<T>> {
     const m = (method || 'GET').toUpperCase();
-    // apiFetch() always passes a headers object (often `{}` after
-    // normalization) — treat an EMPTY headers bag as "no custom headers".
+    // 0.8.10 — CRITICAL PERF FIX: apiFetch() attaches passive fraud-signal
+    // headers (`x-blasti-fingerprint`, `x-blasti-android-id`) to EVERY call.
+    // Previously `Object.keys(headers).length > 0` treated them as custom
+    // headers and DISABLED ApiClient's entire GET cache + in-flight dedup
+    // across all 226+ apiFetch() callers! Ignore passive telemetry headers.
     let hasCustomHeaders = false;
     if (options?.headers) {
-      hasCustomHeaders = options.headers instanceof Headers
-        ? [...options.headers.keys()].length > 0
-        : Object.keys(options.headers).length > 0;
+      const keys = options.headers instanceof Headers
+        ? [...options.headers.keys()]
+        : Object.keys(options.headers);
+      hasCustomHeaders = keys.some((k) => !ApiClient.PASSIVE_TELEMETRY_HEADERS.has(k.toLowerCase()));
     }
     const dedupable = m === 'GET' && !options?.signal && !hasCustomHeaders;
     if (!dedupable) {
@@ -1495,19 +1517,29 @@ export class ApiClient {
     const p = this.requestUncached<T>(method, path, body, options)
       .then((res) => {
         // cache-1 write path — completed 200 GETs land in the cache.
-        if (cacheable && res.status === 200) {
-          ApiClient.getCache.set(key, {
-            data: res.data,
-            etag: res.headers.get('ETag'),
-            ts: Date.now(),
-            path,
-          });
-          // In-memory trim (persist re-caps too).
-          if (ApiClient.getCache.size > ApiClient.GET_CACHE_MAX_ENTRIES + 40) {
-            const oldest = [...ApiClient.getCache.entries()].sort((a, b) => a[1].ts - b[1].ts)[0];
-            if (oldest) ApiClient.getCache.delete(oldest[0]);
+        if (res.status === 200) {
+          if (cacheable) {
+            ApiClient.getCache.set(key, {
+              data: res.data,
+              etag: res.headers.get('ETag'),
+              ts: Date.now(),
+              path,
+            });
+            // In-memory trim (persist re-caps too).
+            if (ApiClient.getCache.size > ApiClient.GET_CACHE_MAX_ENTRIES + 40) {
+              const oldest = [...ApiClient.getCache.entries()].sort((a, b) => a[1].ts - b[1].ts)[0];
+              if (oldest) ApiClient.getCache.delete(oldest[0]);
+            }
+            ApiClient.persistGetCache();
+          } else {
+            // 0.8.10 — keep instant-paint snapshot ONLY (never served instead
+            // of network on uncacheable live paths).
+            ApiClient.lastPaintCache.set(key, { data: res.data, ts: Date.now(), path });
+            if (ApiClient.lastPaintCache.size > ApiClient.LAST_PAINT_MAX_ENTRIES) {
+              const oldestKey = ApiClient.lastPaintCache.keys().next().value;
+              if (oldestKey) ApiClient.lastPaintCache.delete(oldestKey);
+            }
           }
-          ApiClient.persistGetCache();
         }
         return res;
       })

@@ -259,6 +259,7 @@ export async function sendTurnCallPush(
     agencyId: params.agencyId ?? '',
     agencyName: params.agencyName ?? '',
     agencyNameAr: params.agencyNameAr ?? '',
+    agencyNameFr: params.agencyNameFr ?? '',
     counterName: params.counterName ?? '',
   })
 }

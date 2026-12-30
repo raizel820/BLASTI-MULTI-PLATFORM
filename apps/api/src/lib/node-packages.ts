@@ -85,7 +85,7 @@ export interface NodeSnapshot {
   kernel: string
   arch: string
   uptimeSec: number
-  cpu: { model: string; cores: number; loadAvg: number[] }
+  cpu: { model: string; cores: number; loadAvg: number[]; usagePct?: number | null }
   memory: { totalMb: number; usedMb: number; availableMb: number; usagePct: number }
   disk: { totalGb: number; usedGb: number; freeGb: number; usagePct: number } | null
   services: ServiceStatus[]
@@ -100,6 +100,42 @@ function readDistro(): string | null {
     return /^PRETTY_NAME="?([^"\n]+)"?/m.exec(txt)?.[1] ?? null
   } catch {
     return null
+  }
+}
+
+// 0.8.10 — steady-state rolling /proc/stat CPU% (zero blocking sleep / zero spawn spike)
+let rollingCpuSample: { idle: number; total: number; at: number } | null = null
+let rollingCpuPct: number | null = null
+
+function readRollingCpuPct(): number | null {
+  try {
+    const firstLine = fs.readFileSync('/proc/stat', 'utf8').split('\n')[0]
+    if (!firstLine.startsWith('cpu ')) return null
+    const cols = firstLine.trim().split(/\s+/).slice(1).map(Number)
+    if (cols.length < 4) return null
+    const [user, nice, sys, idle, iowait = 0, irq = 0, softirq = 0, steal = 0] = cols
+    const cur = {
+      idle: idle + iowait,
+      total: user + nice + sys + idle + iowait + irq + softirq + steal,
+      at: Date.now(),
+    }
+    if (!rollingCpuSample) {
+      rollingCpuSample = cur
+      const cores = os.cpus()?.length || 1
+      return Math.min(100, Math.round((os.loadavg()[0] / cores) * 100))
+    }
+    if (cur.at - rollingCpuSample.at < 5000 && rollingCpuPct !== null) {
+      return rollingCpuPct
+    }
+    const dTotal = cur.total - rollingCpuSample.total
+    const dIdle = cur.idle - rollingCpuSample.idle
+    if (dTotal <= 0) return rollingCpuPct
+    rollingCpuPct = Math.max(0, Math.min(100, Math.round(((dTotal - dIdle) / dTotal) * 1000) / 10))
+    rollingCpuSample = cur
+    return rollingCpuPct
+  } catch {
+    const cores = os.cpus()?.length || 1
+    return Math.min(100, Math.round((os.loadavg()[0] / cores) * 100))
   }
 }
 
@@ -245,6 +281,7 @@ export async function collectNodeSnapshot(role: 'national' | 'oracle'): Promise<
       model: os.cpus()[0]?.model ?? 'unknown',
       cores: os.cpus().length,
       loadAvg: os.loadavg().map((n) => Math.round(n * 100) / 100),
+      usagePct: readRollingCpuPct(),
     },
     memory: readMemory(),
     disk,

@@ -14,7 +14,7 @@ import { Skeleton } from '@/components/ui/skeleton';
  */
 export function BlastiSkeleton() {
   return (
-    <div className="flex flex-col items-center justify-center min-h-[50vh] gap-6 px-4">
+    <div className="flex flex-col items-center justify-center min-h-[50vh] gap-5 px-4 bg-background/95">
       {/* Logo text */}
       <div className="flex flex-col items-center gap-2">
         <h1 className="text-3xl font-bold tracking-tight">

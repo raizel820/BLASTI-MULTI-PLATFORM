@@ -62,10 +62,23 @@ export async function cancelAllPendingAlertsForUser(
 
   if (activeReservations.length === 0) return 0
 
-  let totalCancelled = 0
-  for (const res of activeReservations) {
-    totalCancelled += await cancelPendingCustomerAlerts(userId, res.id)
+  const result = await db.delayedJob.updateMany({
+    where: {
+      userId,
+      reservationId: { in: activeReservations.map((r) => r.id) },
+      status: 'PENDING',
+    },
+    data: {
+      status: 'CANCELLED',
+    },
+  })
+
+  if (result.count > 0) {
+    console.log(
+      `[cancel-pending-alerts] Cancelled ${result.count} pending alerts ` +
+      `for user=${userId} across ${activeReservations.length} active reservation(s)`,
+    )
   }
 
-  return totalCancelled
+  return result.count
 }

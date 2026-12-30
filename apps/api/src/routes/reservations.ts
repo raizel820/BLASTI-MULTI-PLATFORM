@@ -14,6 +14,7 @@ import { checkClosingTimeGate, evaluateAndUpdateClosingAutoStop } from '../lib/c
 import type { ETAResult } from '../lib/eta-calculator'
 import { z } from 'zod'
 import { recordSyncChange, recordSyncChangeNow } from '../lib/sync-helpers'
+import { noteSyncChange } from '../lib/sync-notify'
 import { tri } from '../lib/notification-copy'
 // Task 2-a — reservation-state mutations invalidate the cached public GETs
 // that expose reservation-derived numbers (/api/stats, /api/agencies
@@ -276,7 +277,8 @@ app.post('/', async (c) => {
       estimatedWait = Math.max(1, joinEta.estimatedMaxMinutes)
     }
 
-    const reservation = await db.$transaction(async (tx) => {
+    const { reservation, syncNotifs } = await db.$transaction(async (tx) => {
+      const syncNotifs: Array<{ model: string; seq: number }> = []
       const dupCheck = await tx.reservation.findFirst({ where: duplicateWhere })
       if (dupCheck) throw new Error('DUPLICATE')
 
@@ -312,14 +314,14 @@ app.post('/', async (c) => {
       // Spec Part O: transactional route mutations record their own SyncChange
       // INSIDE the tx (the extension cannot see tx ops) — the change feed must
       // not miss a customer joining the queue.
-      await recordSyncChange({ tx, agencyId, model: 'Reservation', recordId: res.id, operation: 'create' })
+      syncNotifs.push({ model: 'Reservation', seq: await recordSyncChange({ tx, agencyId, model: 'Reservation', recordId: res.id, operation: 'create' }) })
 
       if (agency.queueSettings.length > 0) {
         await tx.queueSettings.update({
           where: { id: agency.queueSettings[0].id },
           data: { lastIssuedNumber: nextNumber },
         })
-        await recordSyncChange({ tx, agencyId, model: 'QueueSettings', recordId: agency.queueSettings[0].id, operation: 'update' })
+        syncNotifs.push({ model: 'QueueSettings', seq: await recordSyncChange({ tx, agencyId, model: 'QueueSettings', recordId: agency.queueSettings[0].id, operation: 'update' }) })
       }
 
       const dateLabel = targetDate ? ` (${targetDate})` : ''
@@ -333,7 +335,7 @@ app.post('/', async (c) => {
           message: joinedCopy.message,
         },
       })
-      await recordSyncChange({ tx, agencyId, model: 'Notification', recordId: notif.id, operation: 'create' })
+      syncNotifs.push({ model: 'Notification', seq: await recordSyncChange({ tx, agencyId, model: 'Notification', recordId: notif.id, operation: 'create' }) })
 
       await tx.auditLog.create({
         data: {
@@ -345,8 +347,11 @@ app.post('/', async (c) => {
         },
       })
 
-      return res
+      return { reservation: res, syncNotifs }
     })
+
+    // 0.8.10 — notify Desktop immediately post-commit (~150 ms flush instead of 6–10 s pull wait)
+    for (const n of syncNotifs) noteSyncChange(agencyId, n.model, n.seq)
 
     // Task 2-a — a new ticket changes the numbers the cached public GETs show.
     invalidateResponseCacheTag('stats', 'agencies')
@@ -659,6 +664,7 @@ app.post('/reclaim', async (c) => {
       : userLang === 'fr' ? reservation.agency.nameFr || reservation.agency.name
       : reservation.agency.name
 
+    const reclaimSyncNotifs: Array<{ model: string; seq: number }> = []
     await db.$transaction(async (tx) => {
       const currentQueueNumber = await tx.reservation.findFirst({
         where: { agencyId: reservation.agencyId, status: 'CALLED', id: { not: reservation.id } },
@@ -675,7 +681,7 @@ app.post('/reclaim', async (c) => {
       } catch {
         await tx.reservation.update({ where: { id: reservation.id }, data: { status: newStatus } })
       }
-      await recordSyncChange({ tx, agencyId: reservation.agencyId, model: 'Reservation', recordId: reservation.id, operation: 'update' })
+      reclaimSyncNotifs.push({ model: 'Reservation', seq: await recordSyncChange({ tx, agencyId: reservation.agencyId, model: 'Reservation', recordId: reservation.id, operation: 'update' }) })
 
       if (reservation.userId) {
         // 0.7.14 — trilingual copy (ar|fr|en).
@@ -688,7 +694,7 @@ app.post('/reclaim', async (c) => {
             message: reclaimCopy.message,
           },
         })
-        await recordSyncChange({ tx, agencyId: reservation.agencyId, model: 'Notification', recordId: notif.id, operation: 'create' })
+        reclaimSyncNotifs.push({ model: 'Notification', seq: await recordSyncChange({ tx, agencyId: reservation.agencyId, model: 'Notification', recordId: notif.id, operation: 'create' }) })
       }
 
       await tx.auditLog.create({
@@ -701,6 +707,7 @@ app.post('/reclaim', async (c) => {
         },
       })
     })
+    for (const n of reclaimSyncNotifs) noteSyncChange(reservation.agencyId, n.model, n.seq)
 
     emitReservationEvent('reservation:updated', reservation.agencyId, reservation.userId ?? undefined, { reservationId: reservation.id, displayNumber: reservation.displayNumber, action: 'reclaimed' })
     emitQueueEvent('queue:updated', reservation.agencyId, { reservationId: reservation.id, displayNumber: reservation.displayNumber, action: 'reclaimed' })
@@ -1116,6 +1123,7 @@ app.post('/:id/postpone', async (c) => {
     const targetReservation = laterReservations[laterReservations.length - 1]
     const targetQueueNumber = targetReservation.queueNumber
 
+    const postponeSyncNotifs: Array<{ model: string; seq: number }> = []
     const updated = await db.$transaction(async (tx) => {
       // 0.8.10 fix: scope atomic shift to SAME serviceId & reservedDate, and
       // use a collision-safe negative sentinel based on Date.now() slice.
@@ -1137,7 +1145,7 @@ app.post('/:id/postpone', async (c) => {
       // extension — record a change for every shifted ticket (laterReservations
       // is exactly the affected set: same filters, ordered, take: positions).
       for (const shifted of laterReservations) {
-        await recordSyncChange({ tx, agencyId: reservation.agencyId, model: 'Reservation', recordId: shifted.id, operation: 'update' })
+        postponeSyncNotifs.push({ model: 'Reservation', seq: await recordSyncChange({ tx, agencyId: reservation.agencyId, model: 'Reservation', recordId: shifted.id, operation: 'update' }) })
       }
 
       const newQueueNumber = targetQueueNumber
@@ -1147,7 +1155,7 @@ app.post('/:id/postpone', async (c) => {
         where: { id: reservation.id },
         data: { queueNumber: newQueueNumber, postponeCount: reservation.postponeCount + 1 },
       })
-      await recordSyncChange({ tx, agencyId: reservation.agencyId, model: 'Reservation', recordId: result.id, operation: 'update' })
+      postponeSyncNotifs.push({ model: 'Reservation', seq: await recordSyncChange({ tx, agencyId: reservation.agencyId, model: 'Reservation', recordId: result.id, operation: 'update' }) })
 
       if (reservation.userId) {
         // 0.7.14 — trilingual copy (ar|fr|en).
@@ -1160,7 +1168,7 @@ app.post('/:id/postpone', async (c) => {
             message: postponedCopy.message,
           },
         })
-        await recordSyncChange({ tx, agencyId: reservation.agencyId, model: 'Notification', recordId: notif.id, operation: 'create' })
+        postponeSyncNotifs.push({ model: 'Notification', seq: await recordSyncChange({ tx, agencyId: reservation.agencyId, model: 'Notification', recordId: notif.id, operation: 'create' }) })
       }
 
       await tx.auditLog.create({
@@ -1175,6 +1183,7 @@ app.post('/:id/postpone', async (c) => {
 
       return result
     })
+    for (const n of postponeSyncNotifs) noteSyncChange(reservation.agencyId, n.model, n.seq)
 
     emitReservationEvent('reservation:updated', reservation.agencyId, reservation.userId ?? undefined, { reservationId: id, displayNumber: reservation.displayNumber, action: 'postponed', positions, newQueueNumber: updated.queueNumber })
     emitQueueEvent('queue:position-changed', reservation.agencyId, { reservationId: id, displayNumber: reservation.displayNumber, action: 'postponed', positions })
@@ -1455,9 +1464,10 @@ app.post('/:id/cancel', async (c) => {
       return c.json({ success: false, error: 'Only WAITING reservations can be cancelled' }, 400)
     }
 
+    const cancelSyncNotifs: Array<{ model: string; seq: number }> = []
     await db.$transaction(async (tx) => {
       await tx.reservation.update({ where: { id }, data: { status: 'CANCELLED', cancelledAt: new Date() } })
-      await recordSyncChange({ tx, agencyId: reservation.agencyId, model: 'Reservation', recordId: id, operation: 'update' })
+      cancelSyncNotifs.push({ model: 'Reservation', seq: await recordSyncChange({ tx, agencyId: reservation.agencyId, model: 'Reservation', recordId: id, operation: 'update' }) })
 
       if (reservation.userId) {
         // 0.7.14 — trilingual copy (ar|fr|en) via the shared builder.
@@ -1465,7 +1475,7 @@ app.post('/:id/cancel', async (c) => {
         const notif = await tx.notification.create({
           data: { userId: reservation.userId, type: 'RESERVATION_CANCELLED', title: cancelCopy.title, message: cancelCopy.message },
         })
-        await recordSyncChange({ tx, agencyId: reservation.agencyId, model: 'Notification', recordId: notif.id, operation: 'create' })
+        cancelSyncNotifs.push({ model: 'Notification', seq: await recordSyncChange({ tx, agencyId: reservation.agencyId, model: 'Notification', recordId: notif.id, operation: 'create' }) })
       }
 
       await tx.auditLog.create({
@@ -1478,6 +1488,7 @@ app.post('/:id/cancel', async (c) => {
         },
       })
     })
+    for (const n of cancelSyncNotifs) noteSyncChange(reservation.agencyId, n.model, n.seq)
 
     emitReservationEvent('reservation:cancelled', reservation.agencyId, reservation.userId ?? undefined, { reservationId: id, displayNumber: reservation.displayNumber, agencyId: reservation.agencyId })
     emitQueueEvent('queue:updated', reservation.agencyId, { reservationId: id, displayNumber: reservation.displayNumber, action: 'cancelled' })

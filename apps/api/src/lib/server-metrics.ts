@@ -353,6 +353,7 @@ async function pruneOldSamples(): Promise<void> {
 // ─── The collector tick ─────────────────────────────────────────────────────
 
 let lastCpu: CpuTicks | null = null
+let lastCpuSnapshot: { usagePct: number; iowaitPct: number; measuredAt: number } | null = null
 let lastDisk: { read: number; written: number } | null = null
 let lastNet: { rx: number; tx: number } | null = null
 let lastTickAt = Date.now()
@@ -381,6 +382,11 @@ function takeSystemSample(): {
     if (dTotal > 0) {
       cpuUsagePct = Math.max(0, Math.min(100, ((cpu.busy - lastCpu.busy) / dTotal) * 100))
       cpuIowaitPct = Math.max(0, Math.min(100, ((cpu.iowait - lastCpu.iowait) / dTotal) * 100))
+      lastCpuSnapshot = {
+        usagePct: Math.round(cpuUsagePct * 10) / 10,
+        iowaitPct: Math.round(cpuIowaitPct * 10) / 10,
+        measuredAt: now,
+      }
     }
   }
   if (cpu) lastCpu = cpu
@@ -450,6 +456,14 @@ let tickTimer: ReturnType<typeof setInterval> | null = null
 let pruneTimer: ReturnType<typeof setInterval> | null = null
 
 /**
+ * Latest steady-state CPU usage measured over the collector's rolling window
+ * (typically 60s), avoiding short probe-induced spikes from /proc/stat sleeps.
+ */
+export function getLatestCpuSnapshot(): { usagePct: number; iowaitPct: number; measuredAt: number } | null {
+  return lastCpuSnapshot
+}
+
+/**
  * Boot the 60s resource sampler. Idempotent — a second call is a no-op (the
  * API process boot path is the only caller).
  */
@@ -462,6 +476,26 @@ export function startServerMetricsCollector(): void {
   lastDisk = readDiskStatsSectors()
   lastNet = readNetBytes()
   lastTickAt = Date.now()
+
+  // Warm the steady-state CPU snapshot 3s after boot so admin pages get a
+  // calm baseline immediately without spawning a blocking 250ms sample during
+  // concurrent /dual-nodes probes.
+  const warmTimer = setTimeout(() => {
+    const cpuNow = readCpuTicks()
+    if (cpuNow && lastCpu) {
+      const dTotal = cpuNow.total - lastCpu.total
+      if (dTotal > 0) {
+        const usagePct = Math.max(0, Math.min(100, ((cpuNow.busy - lastCpu.busy) / dTotal) * 100))
+        const iowaitPct = Math.max(0, Math.min(100, ((cpuNow.iowait - lastCpu.iowait) / dTotal) * 100))
+        lastCpuSnapshot = {
+          usagePct: Math.round(usagePct * 10) / 10,
+          iowaitPct: Math.round(iowaitPct * 10) / 10,
+          measuredAt: Date.now(),
+        }
+      }
+    }
+  }, 3000)
+  warmTimer.unref?.()
 
   void recordBootOutage()
   void pruneOldSamples()

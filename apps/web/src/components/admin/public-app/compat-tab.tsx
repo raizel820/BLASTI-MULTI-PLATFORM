@@ -16,6 +16,24 @@ import { useLanguage } from '@/hooks/use-language';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { isValidSemver } from '@/lib/admin-upload';
 import { Loader2, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 
 interface Gate {
@@ -64,6 +82,7 @@ export function CompatTab() {
   const [map, setMap] = useState<CompatMap | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Gate | null>(null);
   const [form, setForm] = useState({ feature: '', minAppVersion: '', severity: 'soft' as Gate['severity'], description: '' });
 
   const load = useCallback(async () => {
@@ -85,6 +104,10 @@ export function CompatTab() {
   const saveGate = async () => {
     if (!form.feature.trim() || !form.minAppVersion.trim()) {
       toast.error(t('compatGateFieldsRequired'));
+      return;
+    }
+    if (!isValidSemver(form.minAppVersion.trim())) {
+      toast.error(t('publicAppVersionInvalidVersion'));
       return;
     }
     setSaving(true);
@@ -206,7 +229,7 @@ export function CompatTab() {
                   <p className="text-xs font-semibold font-mono" dir="ltr">{g.feature} <span className="text-muted-foreground">≥ {g.minAppVersion}</span></p>
                   <p className="text-xs text-muted-foreground line-clamp-2">{(lang === 'ar' && g.descriptionAr) || (lang === 'fr' && g.descriptionFr) || g.description}</p>
                 </div>
-                <Button variant="ghost" size="sm" onClick={() => void deleteGate(g.id)} aria-label={`delete ${g.feature}`} className="h-8 w-8 p-0 text-destructive shrink-0">
+                <Button variant="ghost" size="sm" onClick={() => setDeleteTarget(g)} aria-label={`delete ${g.feature}`} className="h-8 w-8 p-0 text-destructive shrink-0">
                   <Trash2 className="h-3.5 w-3.5" />
                 </Button>
               </div>
@@ -223,16 +246,19 @@ export function CompatTab() {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <Input dir="ltr" placeholder={t('compatFeatureKey')} value={form.feature} onChange={(e) => setForm({ ...form, feature: e.target.value })} className="h-9 text-xs font-mono" />
             <Input dir="ltr" placeholder="0.6.30" value={form.minAppVersion} onChange={(e) => setForm({ ...form, minAppVersion: e.target.value })} className="h-9 text-xs font-mono" />
-            <select
+            <Select
               value={form.severity}
-              onChange={(e) => setForm({ ...form, severity: e.target.value as Gate['severity'] })}
-              className="h-9 rounded-md border bg-background px-2 text-xs"
-              aria-label={t('compatSeverity')}
+              onValueChange={(v) => setForm({ ...form, severity: v as Gate['severity'] })}
             >
-              <option value="soft">{t('compatSeveritySoft')}</option>
-              <option value="critical">{t('compatSeverityCritical')}</option>
-              <option value="server">{t('compatSeverityServer')}</option>
-            </select>
+              <SelectTrigger className="h-9 text-xs" aria-label={t('compatSeverity')}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="soft" className="text-xs">{t('compatSeveritySoft')}</SelectItem>
+                <SelectItem value="critical" className="text-xs">{t('compatSeverityCritical')}</SelectItem>
+                <SelectItem value="server" className="text-xs">{t('compatSeverityServer')}</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
           <Input placeholder={t('compatDescription')} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="h-9 text-xs" />
           <Button size="sm" onClick={() => void saveGate()} disabled={saving} className="gap-2">
@@ -241,6 +267,32 @@ export function CompatTab() {
           </Button>
         </div>
       </div>
+
+      <AlertDialog open={!!deleteTarget} onOpenChange={(o) => !o && setDeleteTarget(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('publicAppDelete')}</AlertDialogTitle>
+            <AlertDialogDescription className="font-mono" dir="ltr">
+              {deleteTarget ? `${deleteTarget.feature} ≥ ${deleteTarget.minAppVersion}` : ''}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="h-10">{t('publicAppCancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              className="h-10 bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={(e) => {
+                e.preventDefault();
+                if (deleteTarget) {
+                  void deleteGate(deleteTarget.id);
+                  setDeleteTarget(null);
+                }
+              }}
+            >
+              {t('publicAppDelete')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

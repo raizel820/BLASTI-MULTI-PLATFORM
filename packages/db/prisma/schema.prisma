@@ -3055,7 +3055,7 @@ model ChatMessage {
 model ChatAttachment {
   id             String   @id @default(cuid())
   /// Null until the composer sends the message that owns it.
-  messageId      String?  @unique
+  messageId      String?
   conversationId String
   uploaderId     String
   /// 'image' | 'audio' | 'video' | 'file'

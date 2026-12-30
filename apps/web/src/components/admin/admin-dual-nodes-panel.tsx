@@ -66,7 +66,7 @@ interface NodeSnapshot {
   kernel?: string;
   arch?: string;
   uptimeSec?: number;
-  cpu?: { model: string; cores: number; loadAvg: number[] };
+  cpu?: { model: string; cores: number; loadAvg: number[]; usagePct?: number | null };
   memory?: { totalMb: number; usedMb: number; availableMb: number; usagePct: number };
   disk?: { totalGb: number; usedGb: number; freeGb: number; usagePct: number } | null;
   services?: NodeService[];
@@ -405,17 +405,23 @@ export function AdminDualNodesPanel() {
 
               <div className="grid grid-cols-3 gap-2">
                 <div className="rounded-lg border border-border/50 p-2 space-y-1">
-                  <div className="flex items-center justify-between text-[10px]">
-                    <span className="flex items-center gap-1"><Cpu className="h-3 w-3" /> CPU</span>
-                    <span className="font-mono font-semibold">
-                      {isNational && vpsMeta?.cpuUsagePct !== null && vpsMeta?.cpuUsagePct !== undefined
-                        ? `${vpsMeta.cpuUsagePct}%`
-                        : `${snapshot.cpu?.cores ?? '—'}c`}
-                    </span>
-                  </div>
-                  {isNational && vpsMeta?.cpuUsagePct !== null && vpsMeta?.cpuUsagePct !== undefined && (
-                    <Progress value={vpsMeta.cpuUsagePct} className="h-1" />
-                  )}
+                  {(() => {
+                    const cpuPct =
+                      isNational && vpsMeta?.cpuUsagePct !== null && vpsMeta?.cpuUsagePct !== undefined
+                        ? vpsMeta.cpuUsagePct
+                        : snapshot.cpu?.usagePct ?? null;
+                    return (
+                      <>
+                        <div className="flex items-center justify-between text-[10px]">
+                          <span className="flex items-center gap-1"><Cpu className="h-3 w-3" /> CPU</span>
+                          <span className="font-mono font-semibold">
+                            {cpuPct !== null ? `${cpuPct}%` : `${snapshot.cpu?.cores ?? '—'}c`}
+                          </span>
+                        </div>
+                        {cpuPct !== null && <Progress value={cpuPct} className="h-1" />}
+                      </>
+                    );
+                  })()}
                   <p className="text-[10px] text-muted-foreground font-mono">
                     {snapshot.cpu?.cores ?? '—'}c · load {snapshot.cpu?.loadAvg?.[0] ?? '—'}
                   </p>
