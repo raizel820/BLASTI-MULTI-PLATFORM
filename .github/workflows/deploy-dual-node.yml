@@ -14,6 +14,13 @@ name: Deploy Dual-Node (Oracle + Algeria National)
 #     4. Triggers one-way Channel 9.4 public mirror push (National → Oracle)
 
 on:
+  push:
+    branches:
+      - master
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - '.project-memory/**'
   workflow_dispatch:
     inputs:
       deploy_oracle:
