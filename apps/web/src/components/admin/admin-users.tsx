@@ -2,7 +2,8 @@
 import { apiFetch } from '@/lib/api-fetch';;
 import { apiClient } from '@/lib/api-client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { fetchWithRetry } from '@/lib/fetch-with-retry';
 import { useLanguage } from '@/hooks/use-language';
 import { apiErrorText } from '@/lib/api-error-i18n';
 import { Button } from '@/components/ui/button';
@@ -87,7 +88,10 @@ export function AdminUsers() {
   const [deleteUserId, setDeleteUserId] = useState<string | null>(null);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
 
+  const requestSeqRef = useRef(0);
+
   const fetchUsers = useCallback(async (targetPage: number, loadMore: boolean) => {
+    const seq = ++requestSeqRef.current;
     const params = new URLSearchParams();
     if (debouncedSearch) params.set('search', debouncedSearch);
     if (roleFilter) params.set('role', roleFilter);
@@ -99,10 +103,6 @@ export function AdminUsers() {
     if (loadMore) {
       setLoadingMore(true);
     } else {
-      // 0.6.49 — instant paint from the ApiClient GET-cache: switching back
-      // to Users with the same filters/page repaints the last known list
-      // immediately; the fetch below revalidates it silently (ETag via
-      // cache-1). Nothing cached for this identity → previous skeleton.
       const cachedUsers = apiClient.peekCache(requestUrl);
       const cachedPayload = cachedUsers?.data as { users?: UserItem[]; total?: number } | null | undefined;
       if (cachedPayload && Array.isArray(cachedPayload.users)) {
@@ -116,11 +116,11 @@ export function AdminUsers() {
     }
     setLoadError(false);
     try {
-      const { fetchWithRetry } = await import('@/lib/fetch-with-retry');
-
       const res = await fetchWithRetry(requestUrl);
+      if (seq !== requestSeqRef.current) return;
       if (res.ok) {
         const data = await res.json();
+        if (seq !== requestSeqRef.current) return;
         if (loadMore) {
           setUsers((prev) => [...prev, ...(data.users ?? [])]);
         } else {
@@ -132,13 +132,16 @@ export function AdminUsers() {
         setLoadError(true);
       }
     } catch {
+      if (seq !== requestSeqRef.current) return;
       setLoadError(true);
       toast.error(t('errorLoadingData'));
     } finally {
-      setLoading(false);
-      setLoadingMore(false);
+      if (seq === requestSeqRef.current) {
+        setLoading(false);
+        setLoadingMore(false);
+      }
     }
-  }, [debouncedSearch, roleFilter, statusFilter, t]);
+  }, [debouncedSearch, roleFilter, statusFilter]);
 
   useEffect(() => {
     fetchUsers(1, false);

@@ -244,7 +244,7 @@ function formatDate(iso: string, lang: string): string {
 // ─── Component ──────────────────────────────────────────────────────────────
 
 export function AdminEnterpriseRequests() {
-  const { setView } = useAppStore();
+  const setView = useAppStore((s) => s.setView);
   const { t, lang } = useLanguage();
 
   const [requests, setRequests] = useState<EnterpriseRequest[]>([]);

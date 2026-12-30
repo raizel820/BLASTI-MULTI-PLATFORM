@@ -227,79 +227,27 @@ function warmRoleViews(role: string): void {
   if (role === 'CUSTOMER') {
     roleViews = [
       () => import('@/components/customer/customer-queue'),
-      () => import('@/components/customer/customer-settings'),
-      () => import('@/components/customer/customer-profile'),
-      () => import('@/components/customer/customer-history'),
-      () => import('@/components/customer/customer-favorites'),
       () => import('@/components/customer/customer-search'),
-      () => import('@/components/customer/customer-reservation'),
-      () => import('@/components/customer/customer-notifications'),
-      () => import('@/components/customer/customer-agency-profile'),
-      () => import('@/components/customer/customer-branch-profile'),
-      () => import('@/components/customer/customer-support'),
-      () => import('@/components/customer/customer-analytics'),
+      () => import('@/components/customer/customer-history'),
+      () => import('@/components/customer/customer-profile'),
     ];
   } else if (role === 'AGENCY_OWNER' || role === 'AGENCY_STAFF') {
     roleViews = [
       () => import('@/components/agency/agency-settings'),
-      () => import('@/components/agency/agency-profile'),
       () => import('@/components/agency/agency-branches'),
       () => import('@/components/agency/agency-employees'),
-      () => import('@/components/agency/agency-reviews'),
       () => import('@/components/agency/analytics/analytics-dashboard'),
-      () => import('@/components/agency/agency-subscription'),
       () => import('@/components/agency/agency-devices'),
-      () => import('@/components/agency/agency-support'),
-      () => import('@/components/agency/agency-chat'),
-      () => import('@/components/agency/agency-fullscreen'),
-      () => import('@/components/agency/agency-fullscreen-history'),
     ];
   } else if (role === 'SUPER_ADMIN') {
+    // Only warm the highest-traffic admin views; warming all 40+ chunks at
+    // login saturated mobile/low-RAM CPUs and slowed real clicks.
     roleViews = [
-      () => import('@/components/admin/admin-agencies'),
       () => import('@/components/admin/admin-users'),
-      () => import('@/components/admin/admin-transactions'),
-      () => import('@/components/admin/admin-billing-manager'),
-      () => import('@/components/admin/admin-audit-logs'),
-      () => import('@/components/admin/admin-analytics'),
-      () => import('@/components/admin/admin-tickets'),
-      () => import('@/components/admin/admin-settings'),
-      () => import('@/components/admin/admin-backup-manager'),
-      () => import('@/components/admin/admin-performance-monitor'),
-      () => import('@/components/admin/admin-legal-manager'),
-      () => import('@/components/admin/admin-hardware'),
-      () => import('@/components/admin/admin-hardware-requests'),
-      () => import('@/components/admin/admin-enterprise-requests'),
-      () => import('@/components/admin/admin-translation-agent'),
-      () => import('@/components/admin/admin-ai-services-manager'),
-      () => import('@/components/admin/admin-posters-manager'),
-      // Task 5-a: Agencies Management group chunks (hub + wrappers + pages).
       () => import('@/components/admin/admin-agencies-management'),
-      () => import('@/components/admin/admin-agencies-management-agencies-page'),
-      () => import('@/components/admin/admin-agencies-management-services-page'),
-      () => import('@/components/admin/admin-category-manager'),
-      () => import('@/components/admin/admin-category-language'),
-      // Task 5: Platform Settings subsection pages (one chunk each).
-      () => import('@/components/admin/admin-settings-vps-page'),
-      () => import('@/components/admin/admin-settings-providers-page'),
-      () => import('@/components/admin/admin-settings-maps-page'),
-      () => import('@/components/admin/admin-payment-gateway-settings'),
-      () => import('@/components/admin/admin-settings-financial-page'),
-      // r21-6 — unified Payment Center chunk warmed alongside the settings pages.
-      () => import('@/components/admin/admin-payment-settings'),
-      () => import('@/components/admin/admin-settings-security-page'),
-      () => import('@/components/admin/admin-settings-fraud-page'),
-      () => import('@/components/admin/admin-settings-faq-page'),
-      () => import('@/components/admin/admin-settings-config-page'),
-      () => import('@/components/admin/admin-settings-env-page'),
-      () => import('@/components/admin/admin-maps-settings'),
-      () => import('@/components/admin/admin-subscription-plans'),
-      () => import('@/components/admin/admin-app-settings'),
-      () => import('@/components/admin/admin-db-manager'),
-      // Task 2: Storage Manager — same admin group, warmed alongside db.
-      () => import('@/components/admin/admin-storage-manager'),
-      // logs-2 (0.6.19): Logs Manager warmed alongside the other storage pages.
-      () => import('@/components/admin/admin-logs-manager'),
+      () => import('@/components/admin/admin-billing-manager'),
+      () => import('@/components/admin/admin-analytics'),
+      () => import('@/components/admin/admin-settings'),
     ];
   }
   warmViews([...roleViews, ...shared]);
@@ -347,15 +295,52 @@ function ViewSpinner() {
   return <BlastiSkeleton />;
 }
 
-const ViewRouter = memo(function ViewRouter() {
-  const currentView = useAppStore((s) => s.currentView);
-  const { platform } = usePlatform();
+// Keep-Alive LRU cache for frequent tab-switched views so leaving a page and
+// returning quickly renders in 0 ms with preserved DOM, state, and scroll.
+// Excludes auth, landing, fullscreen/kiosk, and parameterized detail views.
+const KEEP_ALIVE_MAX = 4;
+const KEEP_ALIVE_VIEWS = new Set<string>([
+  'customer-home',
+  'customer-history',
+  'customer-favorites',
+  'customer-search',
+  'customer-notifications',
+  'customer-settings',
+  'customer-profile',
+  'customer-analytics',
+  'agency-dashboard',
+  'agency-settings',
+  'agency-profile',
+  'agency-branches',
+  'agency-branches-profile',
+  'agency-employees',
+  'agency-reviews',
+  'agency-analytics',
+  'agency-subscription',
+  'agency-devices',
+  'agency-support',
+  'agency-fullscreen-history',
+  'admin-dashboard',
+  'admin-users',
+  'admin-agencies',
+  'admin-agencies-management',
+  'admin-services-management',
+  'admin-billing-manager',
+  'admin-transactions',
+  'admin-analytics',
+  'admin-audit',
+  'admin-legal',
+  'admin-tickets',
+  'admin-settings',
+  'admin-storage',
+  'admin-logs-manager',
+  'admin-backups',
+  'admin-app-settings',
+  'admin-subscription-plans',
+]);
 
-  return (
-    <ErrorBoundary>
-      <Suspense fallback={<ViewSpinner />}>
-        {(() => {
-          switch (currentView) {
+function renderViewContent(currentView: string, platform: { isCapacitor: boolean; isMobile: boolean }) {
+  switch (currentView) {
             case 'landing':
               // 0.6.159 — the home page IS the classic homepage.
               return <LandingClassic />;
@@ -596,8 +581,61 @@ const ViewRouter = memo(function ViewRouter() {
               return <PublicLegalPage />;
             default:
               return <LandingNew />;
-          }
-        })()}
+  }
+}
+
+const ViewRouter = memo(function ViewRouter() {
+  const currentView = useAppStore((s) => s.currentView);
+  const userId = useAppStore((s) => s.user?.id ?? null);
+  const { platform } = usePlatform();
+  const [cachedViews, setCachedViews] = useState<string[]>([]);
+  const lastUserIdRef = useRef<string | null>(userId);
+
+  // Drop keep-alive DOM trees immediately on logout / account switch.
+  useEffect(() => {
+    if (lastUserIdRef.current !== userId) {
+      lastUserIdRef.current = userId;
+      setCachedViews([]);
+    }
+  }, [userId]);
+
+  useEffect(() => {
+    if (!userId || !KEEP_ALIVE_VIEWS.has(currentView)) return;
+    setCachedViews((prev) => {
+      if (prev.length > 0 && prev[prev.length - 1] === currentView) return prev;
+      const next = prev.filter((v) => v !== currentView);
+      next.push(currentView);
+      if (next.length > KEEP_ALIVE_MAX) {
+        return next.slice(next.length - KEEP_ALIVE_MAX);
+      }
+      return next;
+    });
+  }, [currentView, userId]);
+
+  const isKeepAliveActive = Boolean(userId && KEEP_ALIVE_VIEWS.has(currentView));
+  const viewsToRender = isKeepAliveActive
+    ? (cachedViews.includes(currentView) ? cachedViews : [...cachedViews, currentView])
+    : [];
+
+  return (
+    <ErrorBoundary>
+      <Suspense fallback={<ViewSpinner />}>
+        {isKeepAliveActive ? (
+          viewsToRender.map((v) => {
+            const active = v === currentView;
+            return (
+              <div
+                key={`${userId}:${v}`}
+                style={active ? undefined : { display: 'none' }}
+                aria-hidden={!active}
+              >
+                {renderViewContent(v, platform)}
+              </div>
+            );
+          })
+        ) : (
+          renderViewContent(currentView, platform)
+        )}
       </Suspense>
     </ErrorBoundary>
   );

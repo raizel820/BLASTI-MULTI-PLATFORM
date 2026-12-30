@@ -1,4 +1,5 @@
 'use client';
+import { fetchWithRetry } from '@/lib/fetch-with-retry';
 
 import { useEffect, useState } from 'react';
 import { useAppStore, hydrateFromSession, setViewFromHash, parseHashToView, parseJoinCodeFromHash, updateHashForView, isHashChangeSuppressed } from '@/store/use-app-store';
@@ -278,7 +279,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       let webCancelled = cancelled;
       (async () => {
         try {
-          const { fetchWithRetry } = await import('@/lib/fetch-with-retry');
           // Bounded wait: an unreachable/hanging API must never stall boot —
           // a network failure simply skips the check (offline tolerance).
           const signal = typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal

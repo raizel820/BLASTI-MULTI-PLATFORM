@@ -158,7 +158,7 @@ const MANAGER_AUTHORITIES: { key: keyof StaffPermissions; labelKey: string }[] =
 ];
 
 export function AgencyEmployees() {
-  const { user } = useAppStore();
+  const user = useAppStore((s) => s.user);
   const { t, lang } = useLanguage();
   const agencyId = user?.agencyId || '';
   // 0.6.16 — resume revalidation nonce (see lib/resume-refresh.ts).

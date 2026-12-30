@@ -1,4 +1,5 @@
 'use client';
+import { fetchWithRetry } from '@/lib/fetch-with-retry';
 /**
  * Customer History — Task 79-b rebuild (Design System v2).
  *
@@ -100,7 +101,8 @@ const statusChipConfig: Record<string, { chip: string; icon: typeof CheckCircle2
 };
 
 export function CustomerHistory() {
-  const { user, setView } = useAppStore();
+  const user = useAppStore((s) => s.user);
+  const setView = useAppStore((s) => s.setView);
   const { t, lang } = useLanguage();
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -176,7 +178,6 @@ export function CustomerHistory() {
       setLoading(false);
     }
     try {
-      const { fetchWithRetry } = await import('@/lib/fetch-with-retry');
       const res = await fetchWithRetry(`/api/reservations/history?userId=${user.id}`);
       if (res.ok) {
         const data = await res.json();

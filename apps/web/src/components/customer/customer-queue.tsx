@@ -127,7 +127,8 @@ interface Reservation {
 }
 
 export function CustomerQueue() {
-  const { setView, user } = useAppStore();
+  const setView = useAppStore((s) => s.setView);
+  const user = useAppStore((s) => s.user);
   const { t, lang } = useLanguage();
   const [reservations, setReservations] = useState<Reservation[]>([]);
 

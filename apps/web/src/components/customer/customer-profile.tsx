@@ -43,7 +43,9 @@ import { ProfileInvoices } from './profile/profile-invoices';
 import { ProfileDangerZone } from './profile/profile-danger-zone';
 
 export function CustomerProfile() {
-  const { user, logout, setView } = useAppStore();
+  const user = useAppStore((s) => s.user);
+  const logout = useAppStore((s) => s.logout);
+  const setView = useAppStore((s) => s.setView);
   const { t, lang } = useLanguage();
   const { theme, setTheme } = useTheme();
 

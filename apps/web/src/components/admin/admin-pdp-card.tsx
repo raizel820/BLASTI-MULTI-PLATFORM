@@ -16,7 +16,7 @@ import { Button } from '@/components/ui/button';
 import { ShieldCheck, ShieldOff, ChevronRight } from 'lucide-react';
 
 export function AdminPdpDashboardCard() {
-  const { setView } = useAppStore();
+  const setView = useAppStore((s) => s.setView);
   const { t } = useLanguage();
   const [enabled, setEnabled] = useState<boolean | null>(null);
 

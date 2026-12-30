@@ -365,7 +365,7 @@ function HeroParticles({ compact = false }: { compact?: boolean }) {
 }
 
 export function LandingClassic() {
-  const { setView } = useAppStore();
+  const setView = useAppStore((s) => s.setView);
   const { t, lang: uiLang } = useLanguage();
   const lang: LandingLanguage = (uiLang === 'en' || uiLang === 'fr') ? uiLang : 'ar';
   const statsRef = useRef<HTMLDivElement>(null);

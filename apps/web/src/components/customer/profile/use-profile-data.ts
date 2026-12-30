@@ -18,7 +18,9 @@ import type {
 } from '@/components/customer/profile/profile-types';
 
 export function useProfileData() {
-  const { user, setUser, logout } = useAppStore();
+  const user = useAppStore((s) => s.user);
+  const setUser = useAppStore((s) => s.setUser);
+  const logout = useAppStore((s) => s.logout);
   const { t, lang } = useLanguage();
 
   const [phoneNumber, setPhoneNumber] = useState(user?.phoneNumber || '');

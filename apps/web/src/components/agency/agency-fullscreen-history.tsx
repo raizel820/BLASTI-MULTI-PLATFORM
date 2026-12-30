@@ -48,6 +48,7 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import { QueueStatusBadge } from '@/components/shared/queue-status-badge';
 import { apiFetch } from '@/lib/api-fetch';
+import { apiClient } from '@/lib/api-client';
 
 // ─── Types ────────────────────────────────────────────────────────────────
 
@@ -148,7 +149,8 @@ const ALL_STATUSES = ['WAITING', 'CALLED', 'COMPLETED', 'CANCELLED', 'NO_SHOW'];
 // ─── Component ───────────────────────────────────────────────────────────
 
 export function AgencyFullscreenHistory() {
-  const { user, setView } = useAppStore();
+  const user = useAppStore((s) => s.user);
+  const setView = useAppStore((s) => s.setView);
   const { lang, t } = useLanguage();
   const isMobile = useIsMobile();
   const rtl = isRTL(lang);
@@ -179,7 +181,7 @@ export function AgencyFullscreenHistory() {
 
   // Refs
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
+  const requestSeqRef = useRef(0);
   const listContainerRef = useRef<HTMLDivElement>(null);
 
   const limit = 20;
@@ -221,43 +223,51 @@ export function AgencyFullscreenHistory() {
   // ─── Fetch History ───────────────────────────────────────────────────
 
   const fetchHistory = useCallback(async () => {
-    // Abort previous request
-    if (abortRef.current) {
-      abortRef.current.abort();
-    }
-    abortRef.current = new AbortController();
+    const seq = ++requestSeqRef.current;
+    const params = new URLSearchParams();
+    params.set('page', String(page));
+    params.set('limit', String(limit));
 
-    setLoading(true);
+    if (debouncedSearch) params.set('search', debouncedSearch);
+    if (statusFilter !== 'ALL') params.set('status', statusFilter);
+    if (serviceFilter !== 'ALL') params.set('serviceId', serviceFilter);
+    if (dateFrom) params.set('dateFrom', dateFrom);
+    if (dateTo) params.set('dateTo', dateTo);
+
+    const requestUrl = `/api/agency/history?${params.toString()}`;
+    const cached = apiClient.peekCache(requestUrl);
+    const cachedData = cached?.data as HistoryResponse | null | undefined;
+    if (cachedData && Array.isArray(cachedData.reservations)) {
+      setReservations(cachedData.reservations);
+      setTotal(cachedData.total || 0);
+      setTotalPages(cachedData.totalPages || 0);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError(null);
 
     try {
-      const params = new URLSearchParams();
-      params.set('page', String(page));
-      params.set('limit', String(limit));
-
-      if (debouncedSearch) params.set('search', debouncedSearch);
-      if (statusFilter !== 'ALL') params.set('status', statusFilter);
-      if (serviceFilter !== 'ALL') params.set('serviceId', serviceFilter);
-      if (dateFrom) params.set('dateFrom', dateFrom);
-      if (dateTo) params.set('dateTo', dateTo);
-
-      const res = await apiFetch(`/api/agency/history?${params.toString()}`, {
-        signal: abortRef.current.signal,
-      });
+      // Omit AbortSignal so ApiClient GET cache + in-flight dedup stay active.
+      const res = await apiFetch(requestUrl);
+      if (seq !== requestSeqRef.current) return;
 
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       }
 
       const data: HistoryResponse = await res.json();
+      if (seq !== requestSeqRef.current) return;
       setReservations(data.reservations || []);
       setTotal(data.total || 0);
       setTotalPages(data.totalPages || 0);
     } catch (err: unknown) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (seq !== requestSeqRef.current) return;
       setError(err instanceof Error ? err.message : 'Failed to load history');
     } finally {
-      setLoading(false);
+      if (seq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [page, debouncedSearch, statusFilter, serviceFilter, dateFrom, dateTo]);
 

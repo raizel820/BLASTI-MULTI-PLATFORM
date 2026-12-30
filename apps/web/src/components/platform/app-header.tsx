@@ -65,7 +65,8 @@ export interface AppHeaderProps {
 }
 
 export function AppHeader({ onMenu, userId }: AppHeaderProps) {
-  const { user, logout } = useAppStore();
+  const user = useAppStore((s) => s.user);
+  const logout = useAppStore((s) => s.logout);
   const { t, lang } = useLanguage();
   const { src: avatarSrc, handleError: onAvatarError } = useAvatarSrc(user?.avatarUrl);
 

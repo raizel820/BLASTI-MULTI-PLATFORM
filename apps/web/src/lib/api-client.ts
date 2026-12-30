@@ -1463,8 +1463,12 @@ export class ApiClient {
         : Object.keys(options.headers);
       hasCustomHeaders = keys.some((k) => !ApiClient.PASSIVE_TELEMETRY_HEADERS.has(k.toLowerCase()));
     }
-    const dedupable = m === 'GET' && !options?.signal && !hasCustomHeaders;
-    if (!dedupable) {
+    const isGetWithoutCustomHeaders = m === 'GET' && !hasCustomHeaders;
+    // Only coalesce in-flight GETs when caller did NOT pass its own AbortSignal,
+    // so aborting one caller can never cancel another caller's shared promise.
+    // GET CACHE read/write still works even when `options?.signal` IS passed!
+    const canCoalesce = isGetWithoutCustomHeaders && !options?.signal;
+    if (!isGetWithoutCustomHeaders) {
       const p = this.requestUncached<T>(method, path, body, options);
       // Mutations invalidate their cache family (GETs never reach here).
       if (m !== 'GET') {
@@ -1510,9 +1514,11 @@ export class ApiClient {
       }
     }
 
-    const existing = ApiClient.inflightGets.get(key);
-    if (existing) {
-      return existing as Promise<ApiResponse<T>>;
+    if (canCoalesce) {
+      const existing = ApiClient.inflightGets.get(key);
+      if (existing) {
+        return existing as Promise<ApiResponse<T>>;
+      }
     }
     const p = this.requestUncached<T>(method, path, body, options)
       .then((res) => {
@@ -1544,9 +1550,9 @@ export class ApiClient {
         return res;
       })
       .finally(() => {
-        ApiClient.inflightGets.delete(key);
+        if (canCoalesce) ApiClient.inflightGets.delete(key);
       });
-    ApiClient.inflightGets.set(key, p as Promise<ApiResponse<unknown>>);
+    if (canCoalesce) ApiClient.inflightGets.set(key, p as Promise<ApiResponse<unknown>>);
     return p;
   }
 

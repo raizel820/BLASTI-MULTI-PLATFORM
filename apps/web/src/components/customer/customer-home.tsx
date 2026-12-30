@@ -1,4 +1,5 @@
 'use client';
+import { fetchWithRetry } from '@/lib/fetch-with-retry';
 
 /**
  * CustomerHome — SIMPLIFIED (customer UX simplification round).
@@ -256,7 +257,6 @@ export function CustomerHome() {
       setLoading(false);
     }
     try {
-      const { fetchWithRetry } = await import('@/lib/fetch-with-retry');
       const res = await fetchWithRetry('/api/agencies');
       if (res.ok) {
         const data = await res.json();
@@ -431,7 +431,6 @@ export function CustomerHome() {
   const fetchAgencyDetail = async (code: string) => {
     setLoadingDetail(true);
     try {
-      const { fetchWithRetry } = await import('@/lib/fetch-with-retry');
       const res = await fetchWithRetry(`/api/agencies/code/${encodeURIComponent(code)}`);
       if (res.ok) {
         const data = await res.json();

@@ -2,7 +2,7 @@
 
 import { useAppStore } from '@/store/use-app-store';
 import { t as translate, setDictionary, type TranslationKeys, type Language } from '@/i18n';
-import { useSyncExternalStore, useCallback } from 'react';
+import { useSyncExternalStore, useCallback, useEffect } from 'react';
 
 // Simple external store for language changes outside of Zustand (pre-login)
 let currentLang: Language = 'ar';
@@ -124,12 +124,14 @@ export function adoptLocalLanguagePreference<T extends { language?: string; id?:
 }
 
 export function useLanguage() {
-  const user = useAppStore((s) => s.user);
+  // Select ONLY language string so 275+ callers never re-render when unrelated
+  // fields on `user` update (avatar, verification flags, profile refreshes).
+  const userLang = useAppStore((s) => s.user?.language);
 
-  const getSnapshot = () => {
-    if (user?.language) return user.language;
-    return currentLang;
-  };
+  const getSnapshot = useCallback(
+    () => (userLang || currentLang) as Language,
+    [userLang],
+  );
 
   const getServerSnapshot = () => 'ar' as Language;
 
@@ -140,10 +142,12 @@ export function useLanguage() {
   useSyncExternalStore(subscribeToDict, () => dictVersion, () => dictVersion);
 
   // Post-login language (user.language can differ from the stored one) —
-  // make sure that dictionary is on its way too.
-  if (typeof window !== 'undefined' && (effectiveLang === 'fr' || effectiveLang === 'en')) {
-    void ensureDictionary(effectiveLang);
-  }
+  // load on-demand dictionary outside render.
+  useEffect(() => {
+    if (effectiveLang === 'fr' || effectiveLang === 'en') {
+      void ensureDictionary(effectiveLang);
+    }
+  }, [effectiveLang]);
 
   const t = useCallback((key: TranslationKeys, params?: Record<string, string>) => translate(key, effectiveLang, params), [effectiveLang]);
 

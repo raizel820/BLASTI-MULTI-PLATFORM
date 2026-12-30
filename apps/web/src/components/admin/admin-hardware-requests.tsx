@@ -170,7 +170,7 @@ function formatPrice(amount: number): string {
 // ─── Component ──────────────────────────────────────────────────────────────
 
 export function AdminHardwareRequests() {
-  const { setView } = useAppStore();
+  const setView = useAppStore((s) => s.setView);
   const { t, lang } = useLanguage();
   const isRTL = lang === 'ar';
 

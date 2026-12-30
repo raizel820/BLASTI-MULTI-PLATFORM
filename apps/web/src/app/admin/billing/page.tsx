@@ -9,7 +9,9 @@ import { Loader2 } from 'lucide-react'
 // "Managing Sales and Operations". Same SUPER_ADMIN guard + hash routing
 // pattern as admin/transactions: set the SPA view, then bounce to '/'.
 export default function AdminBillingPage() {
-  const { setView, user, isAuthenticated } = useAppStore()
+  const setView = useAppStore((s) => s.setView);
+  const user = useAppStore((s) => s.user);
+  const isAuthenticated = useAppStore((s) => s.isAuthenticated);
   const router = useRouter()
 
   useEffect(() => {

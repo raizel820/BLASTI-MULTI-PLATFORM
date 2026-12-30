@@ -1,4 +1,5 @@
 'use client';
+import { fetchWithRetry } from '@/lib/fetch-with-retry';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence, type Variants } from 'framer-motion';
@@ -81,7 +82,8 @@ const newTicketPulse: Variants = {
 // ─── Component ─────────────────────────────────────────────────────────────
 
 export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: SimpleMobileDashboardProps) {
-  const { user, setView } = useAppStore();
+  const user = useAppStore((s) => s.user);
+  const setView = useAppStore((s) => s.setView);
   const { t, lang } = useLanguage();
   const realtime = useRealtime();
 
@@ -348,7 +350,6 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
     if (showRefreshing) setRefreshing(true);
 
     try {
-      const { fetchWithRetry } = await import('@/lib/fetch-with-retry');
       // 0.6.126 — cacheTtl 0: the serving dashboard must NEVER read the 30s
       // GET cache. 0.8.10 — combine CALLED & WAITING into a single GET.
       const [statsRes, queueRes] = await Promise.all([

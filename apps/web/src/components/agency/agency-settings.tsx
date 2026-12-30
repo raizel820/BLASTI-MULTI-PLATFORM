@@ -171,7 +171,8 @@ const SECTIONS: SettingsSection[] = [
 ];
 
 export function AgencySettings() {
-  const { user, logout } = useAppStore();
+  const user = useAppStore((s) => s.user);
+  const logout = useAppStore((s) => s.logout);
   const { t, lang } = useLanguage();
   // 0.6.16 — resume revalidation nonce (see lib/resume-refresh.ts).
   const [resumeNonce, setResumeNonce] = useState(0);

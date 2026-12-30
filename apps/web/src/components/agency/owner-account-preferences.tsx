@@ -40,7 +40,7 @@ import { toast } from 'sonner';
 import { NotificationPrefs } from '@/components/customer/notification-prefs';
 
 export function OwnerAccountPreferences() {
-  const { user } = useAppStore();
+  const user = useAppStore((s) => s.user);
   const { t } = useLanguage();
   const [reminderMinutes, setReminderMinutes] = useState(10);
   const [smsEnabled, setSmsEnabled] = useState(true);

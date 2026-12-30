@@ -4372,12 +4372,14 @@ app.get('/users', async (c) => {
       db.user.count({ where }),
     ])
 
-    // Fetch agency names for agency owners
+    // Fetch agency names for agency owners (skip DB call when page is empty)
     const userIds = users.map((u) => u.id)
-    const agencies = await db.agency.findMany({
-      where: { ownerId: { in: userIds } },
-      select: { ownerId: true, name: true, nameAr: true, nameFr: true },
-    })
+    const agencies = userIds.length
+      ? await db.agency.findMany({
+          where: { ownerId: { in: userIds } },
+          select: { ownerId: true, name: true, nameAr: true, nameFr: true },
+        })
+      : []
     const agencyMap = Object.fromEntries(agencies.map((a) => [a.ownerId, a]))
 
     const enrichedUsers = users.map((u) => ({

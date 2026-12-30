@@ -239,7 +239,7 @@ interface StaffMember {
 }
 
 export function AgencyBranches() {
-  const { user } = useAppStore();
+  const user = useAppStore((s) => s.user);
   const { t, lang } = useLanguage();
   const agencyId = user?.agencyId;
 

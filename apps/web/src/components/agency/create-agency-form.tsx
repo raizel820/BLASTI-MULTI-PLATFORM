@@ -344,7 +344,10 @@ interface CreateAgencyFormProps {
 
 export function CreateAgencyForm({ onAgencyCreated }: CreateAgencyFormProps) {
   const { t } = useLanguage();
-  const { user, setUser, setSessionToken, logout } = useAppStore();
+  const user = useAppStore((s) => s.user);
+  const setUser = useAppStore((s) => s.setUser);
+  const setSessionToken = useAppStore((s) => s.setSessionToken);
+  const logout = useAppStore((s) => s.logout);
   const [step, setStep] = useState(0);
   const [direction, setDirection] = useState(1);
   const [creating, setCreating] = useState(false);

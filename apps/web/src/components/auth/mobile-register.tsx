@@ -230,7 +230,9 @@ function useUsernameAvailability(username: string, pendingToken?: string | null)
 }
 
 export function MobileRegisterForm() {
-  const { setUser, setView, setSessionToken } = useAppStore();
+  const setUser = useAppStore((s) => s.setUser);
+  const setView = useAppStore((s) => s.setView);
+  const setSessionToken = useAppStore((s) => s.setSessionToken);
   const { t, lang } = useLanguage();
   const { platform } = usePlatform();
   const copy = MOBILE_REGISTER_COPY[lang === 'ar' ? 'ar' : lang === 'fr' ? 'fr' : 'en'];

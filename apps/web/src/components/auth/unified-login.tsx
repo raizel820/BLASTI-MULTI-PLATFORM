@@ -95,7 +95,10 @@ type LoginMode = 'desktop' | 'native' | 'web'
 type AuthView = 'login' | 'forgot-password' | 'reset-password' | 'verify'
 
 export function UnifiedLoginForm() {
-  const { setUser, setView, goBack, setSessionToken } = useAppStore()
+  const setUser = useAppStore((s) => s.setUser);
+  const setView = useAppStore((s) => s.setView);
+  const goBack = useAppStore((s) => s.goBack);
+  const setSessionToken = useAppStore((s) => s.setSessionToken);
   const { t, lang } = useLanguage()
   const { platform } = usePlatform()
   const router = useRouter()

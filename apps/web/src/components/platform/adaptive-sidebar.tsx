@@ -201,7 +201,10 @@ function useDrawerChrome(open: boolean, onClose: () => void): void {
 }
 
 export function AdaptiveAgencySidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { currentView, setView, logout, user } = useAppStore();
+  const currentView = useAppStore((s) => s.currentView);
+  const setView = useAppStore((s) => s.setView);
+  const logout = useAppStore((s) => s.logout);
+  const user = useAppStore((s) => s.user);
   // Avatar with retry + native-fetch fallback (mobile placeholder fix).
   const { src: avatarSrc, handleError: onAvatarError } = useAvatarSrc(user?.avatarUrl);
   const { t, lang } = useLanguage();
@@ -649,7 +652,10 @@ function AdminNavGroupItem({
 // ─── Admin Sidebar ────────────────────────────────────────────────────────────
 
 export function AdaptiveAdminSidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { currentView, setView, logout, user } = useAppStore();
+  const currentView = useAppStore((s) => s.currentView);
+  const setView = useAppStore((s) => s.setView);
+  const logout = useAppStore((s) => s.logout);
+  const user = useAppStore((s) => s.user);
   // Avatar with retry + native-fetch fallback (mobile placeholder fix).
   const { src: avatarSrc, handleError: onAvatarError } = useAvatarSrc(user?.avatarUrl);
   const { t } = useLanguage();

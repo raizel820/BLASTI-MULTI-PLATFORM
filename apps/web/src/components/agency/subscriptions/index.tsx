@@ -69,7 +69,7 @@ type T = (key: TranslationKeys, params?: Record<string, string>) => string;
 const DORMANT_BANNER_KEY = 'blasti-sub-dormant-banner-dismissed';
 
 export function AgencySubscription() {
-  const { user } = useAppStore();
+  const user = useAppStore((s) => s.user);
   const { t, lang } = useLanguage() as unknown as { t: T; lang: 'ar' | 'fr' | 'en' };
 
   const [data, setData] = useState<SubscriptionData | null>(null);

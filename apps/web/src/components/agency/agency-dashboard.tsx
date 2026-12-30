@@ -1,4 +1,5 @@
 'use client';
+import { fetchWithRetry } from '@/lib/fetch-with-retry';
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useAppStore } from '@/store/use-app-store';
@@ -249,7 +250,8 @@ function SectionHeader({ icon: Icon, title, count, action }: { icon: any; title:
 
 // ─── Main Dashboard Component ───────────────────
 export function AgencyDashboard() {
-  const { user, setView } = useAppStore();
+  const user = useAppStore((s) => s.user);
+  const setView = useAppStore((s) => s.setView);
   const { t, lang } = useLanguage();
 
   // Task 5-b — per-category terminology scope for the OWNER side. The agency
@@ -416,7 +418,6 @@ export function AgencyDashboard() {
     // full-page skeleton. Nothing cached → previous skeleton behavior.
     if (paintedSections > 0) setLoading(false);
     try {
-      const { fetchWithRetry } = await import('@/lib/fetch-with-retry');
 
       // Use allSettled so a single section failure (e.g. analytics timeout)
       // never kills the entire dashboard — each section is independent.

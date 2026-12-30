@@ -161,7 +161,7 @@ export function AgencyHistorySheet({
   onOpenChange: (open: boolean) => void;
 }) {
   const { t } = useLanguage();
-  const { user } = useAppStore();
+  const user = useAppStore((s) => s.user);
   const lang = user?.language ?? 'ar';
 
   // State

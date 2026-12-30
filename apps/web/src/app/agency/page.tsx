@@ -6,7 +6,9 @@ import { useAppStore } from '@/store/use-app-store'
 import { Loader2 } from 'lucide-react'
 
 export default function AgencyPage() {
-  const { setView, user, isAuthenticated } = useAppStore()
+  const setView = useAppStore((s) => s.setView);
+  const user = useAppStore((s) => s.user);
+  const isAuthenticated = useAppStore((s) => s.isAuthenticated);
   const router = useRouter()
 
   useEffect(() => {

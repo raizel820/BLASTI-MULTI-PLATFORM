@@ -377,7 +377,7 @@ function ReviewCard({
 
 // ─── Main Agency Reviews Component ─────────────
 export function AgencyReviews() {
-  const { user } = useAppStore();
+  const user = useAppStore((s) => s.user);
   const { t, lang } = useLanguage();
   const agencyId = user?.agencyId || '';
   // 0.6.16 — resume revalidation nonce (see lib/resume-refresh.ts).

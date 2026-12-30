@@ -73,6 +73,7 @@ apps/mobile/android/uploaded-signing/
 VPS SSH/
 # Persistent local AI project memory (kept locally, never pushed to GitHub)
 .project-memory/
+scripts/e2e/
 # 0.6.136 — machine-specific Android build-toolchain paths (JDK + SDK),
 # written by scripts/setup-android-build-env.sh. PATHS ONLY — no secrets —
 # but generated per server, so never committed.

@@ -444,7 +444,7 @@ function LimitField({
 // ─── Main component ──────────────────────────────────────────────────────────
 
 export function AdminSubscriptionPlans() {
-  const { setView } = useAppStore();
+  const setView = useAppStore((s) => s.setView);
   const { t, lang } = useLanguage();
 
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);

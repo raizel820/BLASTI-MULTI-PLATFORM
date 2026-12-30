@@ -26,8 +26,8 @@ import { Toaster } from 'sonner'
 
 export default function AgencyLoginPage() {
   const router = useRouter()
-  const { isAuthenticated, user } = useAppStore()
-
+  const isAuthenticated = useAppStore((s) => s.isAuthenticated);
+  const user = useAppStore((s) => s.user);
   // Already signed in (persisted session)? Continue straight to the console —
   // the desktop app must never stop on the sign-in screen while a live session
   // exists. Same contract as /auth/login: the store rehydrates the saved user

@@ -1,4 +1,5 @@
 'use client'
+import { fetchWithRetry } from '@/lib/fetch-with-retry';
 import { apiFetch } from '@/lib/api-fetch';;
 import { APP_VERSION } from '@/lib/version';
 
@@ -511,7 +512,9 @@ function TrendBadge({ trend, value }: { trend: 'up' | 'down' | 'neutral'; value:
 // ─── Main Component ────────────────────────────────────────────────────────
 
 export function AdminDashboard() {
-  const { setView, user, logout } = useAppStore();
+  const setView = useAppStore((s) => s.setView);
+  const user = useAppStore((s) => s.user);
+  const logout = useAppStore((s) => s.logout);
   const { t, lang } = useLanguage();
   // 0.7.02 — PDP status card state lives inside <AdminPdpDashboardCard>.
   const [stats, setStats] = useState<AdminStats | null>(null);
@@ -679,7 +682,6 @@ export function AdminDashboard() {
     setFetchError(false);
     setIsAuthError(false);
     try {
-      const { fetchWithRetry } = await import('@/lib/fetch-with-retry');
       const [dashRes, agenciesRes] = await Promise.all([
         fetchWithRetry('/api/admin/dashboard'),
         fetchWithRetry('/api/agencies'),

@@ -91,7 +91,9 @@ import { BiometricSettingsCard } from '@/components/shared/biometric-settings';
 import { ProfileSoundSettings } from './profile/profile-sound-settings';
 
 export function CustomerSettings() {
-  const { user, setUser, logout } = useAppStore();
+  const user = useAppStore((s) => s.user);
+  const setUser = useAppStore((s) => s.setUser);
+  const logout = useAppStore((s) => s.logout);
   const { t, lang } = useLanguage();
   const { theme, setTheme } = useTheme();
 

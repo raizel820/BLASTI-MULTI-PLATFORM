@@ -325,7 +325,8 @@ function QRShowButton({ onClick, label }: { onClick: () => void; label?: string 
 // ─── Component ────────────────────────────────────────────────────────────
 
 export function AgencyFullscreen() {
-  const { user, setView } = useAppStore();
+  const user = useAppStore((s) => s.user);
+  const setView = useAppStore((s) => s.setView);
   const { t, lang } = useLanguage();
   const dir = isRTL(lang) ? 'rtl' : 'ltr';
   const agencyId = user?.agencyId || '';

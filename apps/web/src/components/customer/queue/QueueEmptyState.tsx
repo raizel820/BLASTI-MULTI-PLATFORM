@@ -13,7 +13,7 @@ import { TicketCheck, Search } from 'lucide-react';
 
 export function QueueEmptyState() {
   const { t } = useLanguage();
-  const { setView } = useAppStore();
+  const setView = useAppStore((s) => s.setView);
 
   return (
     <div className="px-4 py-4 pb-24">

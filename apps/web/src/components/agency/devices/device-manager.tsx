@@ -123,7 +123,7 @@ function kioskPrinterConfigWithAssignment(device: AgencyDevice | null, printerId
 }
 
 export function DeviceManager() {
-  const { user } = useAppStore();
+  const user = useAppStore((s) => s.user);
   const { t, lang } = useLanguage();
   const realtime = useRealtime();
   const agencyId = user?.agencyId;

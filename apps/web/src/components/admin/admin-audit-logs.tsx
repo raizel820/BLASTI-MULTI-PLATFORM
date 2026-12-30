@@ -1,4 +1,5 @@
 'use client'
+import { fetchWithRetry } from '@/lib/fetch-with-retry';
 import { apiFetch } from '@/lib/api-fetch';;
 
 import { useState, useEffect, useCallback, useRef } from 'react';
@@ -123,7 +124,6 @@ export function AdminAuditLogs() {
     if (!isPoll) setLoading(true);
     setLoadError(false);
     try {
-      const { fetchWithRetry } = await import('@/lib/fetch-with-retry');
       const params = new URLSearchParams();
       if (actionFilter !== 'ALL') params.set('action', actionFilter);
       if (entityFilter !== 'ALL') params.set('entityType', entityFilter);

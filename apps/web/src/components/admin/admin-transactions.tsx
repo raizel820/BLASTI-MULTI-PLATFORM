@@ -114,7 +114,7 @@ function getProxiedUrl(url: string): string {
 }
 
 export function AdminTransactions() {
-  const { user } = useAppStore();
+  const user = useAppStore((s) => s.user);
   const { t, lang } = useLanguage();
   const [payments, setPayments] = useState<AdminPayment[]>([]);
   const [loading, setLoading] = useState(true);

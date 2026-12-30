@@ -170,7 +170,7 @@ function getLocalizedTierLabel(t: CommitmentTier, lang: string): string {
 }
 
 export function AdminHardware() {
-  const { setView } = useAppStore();
+  const setView = useAppStore((s) => s.setView);
   const { t, lang } = useLanguage();
 
   // Products state

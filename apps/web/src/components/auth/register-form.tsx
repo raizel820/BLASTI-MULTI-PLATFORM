@@ -337,7 +337,10 @@ function useUsernameAvailability(username: string, pendingToken?: string | null)
 }
 
 export function RegisterForm() {
-  const { setUser, setView, goBack, setSessionToken } = useAppStore();
+  const setUser = useAppStore((s) => s.setUser);
+  const setView = useAppStore((s) => s.setView);
+  const goBack = useAppStore((s) => s.goBack);
+  const setSessionToken = useAppStore((s) => s.setSessionToken);
   const { t, lang } = useLanguage();
   // The DESKTOP app serves agencies only → register as an agency account there.
   // The MOBILE app is customer-first: it defaults to CUSTOMER but still shows

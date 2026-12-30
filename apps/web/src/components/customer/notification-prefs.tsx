@@ -84,7 +84,7 @@ const SAVE_ERROR_FALLBACK = [
 ] as const
 
 export function NotificationPrefs() {
-  const { user } = useAppStore()
+  const user = useAppStore((s) => s.user);
   const { t, lang } = useLanguage()
 
   const [pref, setPref] = useState<NotificationPrefValue>('APP_ONLY')

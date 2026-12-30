@@ -167,7 +167,7 @@ function formatWorkingDays(csv: string, lang: 'en' | 'ar' | 'fr'): string {
 }
 
 export function AgencyProfile() {
-  const { user } = useAppStore();
+  const user = useAppStore((s) => s.user);
   const { t, lang } = useLanguage();
   // 0.6.16 — resume revalidation nonce (see lib/resume-refresh.ts).
   const [resumeNonce, setResumeNonce] = useState(0);

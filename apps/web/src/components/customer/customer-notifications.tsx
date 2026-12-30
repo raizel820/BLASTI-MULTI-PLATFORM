@@ -1,4 +1,5 @@
 'use client';
+import { fetchWithRetry } from '@/lib/fetch-with-retry';
 
 /**
  * Task 79-a — CustomerNotifications v2: THE single full-page notification
@@ -241,7 +242,8 @@ function NotificationRow({
 }
 
 export function CustomerNotifications() {
-  const { user, setView } = useAppStore();
+  const user = useAppStore((s) => s.user);
+  const setView = useAppStore((s) => s.setView);
   const { t, lang } = useLanguage();
   const realtime = useRealtime();
   const [notifications, setNotifications] = useState<Notification[]>([]);
@@ -276,7 +278,6 @@ export function CustomerNotifications() {
       setLoading(false);
     }
     try {
-      const { fetchWithRetry } = await import('@/lib/fetch-with-retry');
       const res = await fetchWithRetry(`/api/notifications?userId=${user.id}`);
       if (res.ok) {
         const data = await res.json();
