@@ -1,5 +1,6 @@
 'use client'
-import { apiFetch } from '@/lib/api-fetch';;
+import { apiFetch } from '@/lib/api-fetch';
+import { apiClient } from '@/lib/api-client';;
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useAppStore } from '@/store/use-app-store';
@@ -397,8 +398,16 @@ export function AgencyReviews() {
 
   const fetchReviews = useCallback(async () => {
     if (!agencyId) return;
+    const requestUrl = `/api/reviews?agencyId=${encodeURIComponent(agencyId)}&limit=100`;
+    const cached = apiClient.peekCache(requestUrl)?.data as { reviews?: Review[]; averageRating?: number; totalCount?: number } | undefined;
+    if (cached && Array.isArray(cached.reviews)) {
+      setReviews(cached.reviews);
+      setAverageRating(cached.averageRating ?? 0);
+      setTotalCount(cached.totalCount ?? 0);
+      setLoading(false);
+    }
     try {
-      const res = await apiFetch(`/api/reviews?agencyId=${encodeURIComponent(agencyId)}&limit=100`);
+      const res = await apiFetch(requestUrl);
       if (res.ok) {
         const data = await res.json();
         setReviews(data.reviews ?? []);
@@ -410,7 +419,7 @@ export function AgencyReviews() {
     } finally {
       setLoading(false);
     }
-  }, [agencyId, t]);
+  }, [agencyId]);
 
   useEffect(() => {
     fetchReviews();

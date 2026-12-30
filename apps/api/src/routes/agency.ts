@@ -2896,13 +2896,16 @@ app.get('/analytics/overview', async (c) => {
     const pq = resolvePeriodFromQuery(c, '30d')
     if (!pq.ok) return c.json({ success: false, error: pq.message }, 400)
 
-    const [rows, agency, branchRows, staffRows, deviceRows, todayStart] = await Promise.all([
+    const algiersNow = new Date(Date.now() + 60 * 60 * 1000)
+    const todayStart = new Date(Date.UTC(algiersNow.getUTCFullYear(), algiersNow.getUTCMonth(), algiersNow.getUTCDate()) - 60 * 60 * 1000)
+
+    const [rows, agency, branchRows, staffRows, deviceRows, countersTotal] = await Promise.all([
       fetchOwnerReservationRows(c, agencyId, pq.range.start, pq.range.end),
       db.agency.findUnique({ where: { id: agencyId }, select: { id: true, name: true, category: true, isQueueOpen: true, workingHoursStart: true, workingHoursEnd: true } }),
       db.branch.findMany({ where: { agencyId }, select: { id: true, name: true, isActive: true } }),
       db.agencyStaff.findMany({ where: { agencyId, isActive: true }, select: { id: true } }),
       db.agencyDevice.findMany({ where: { agencyId }, select: { id: true, status: true, lastHeartbeatAt: true } }),
-      Promise.resolve(new Date(new Date().setUTCHours(0, 0, 0, 0))),
+      db.counter.count({ where: { branch: { agencyId } } }),
     ])
 
     const agg = aggregateReservations(rows, pq.range)
@@ -2922,7 +2925,7 @@ app.get('/analytics/overview', async (c) => {
           branchesTotal: branchRows.length,
           branchesActive: branchRows.filter((b) => b.isActive).length,
           staffActive: staffRows.length,
-          countersTotal: await db.counter.count({ where: { branch: { agencyId } } }),
+          countersTotal,
           devicesTotal: deviceRows.length,
           devicesOnline: onlineDevices,
         },
@@ -4390,14 +4393,14 @@ app.post('/queue/toggle-pause', async (c) => {
       await recordSyncChangeNow({ agencyId, model: 'QueueSettings', recordId: queueSettings.id, operation: 'update' })
     } catch { /* capture must never fail the business write */ }
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         action: newPausedState ? 'QUEUE_PAUSE' : 'QUEUE_RESUME',
         entityType: 'AGENCY',
         entityId: agencyId,
         details: JSON.stringify({ paused: newPausedState }),
       },
-    })
+    }).catch(() => {})
 
     // Emit realtime events (non-blocking — fire and forget)
     emitQueueEvent(newPausedState ? 'queue:paused' : 'queue:resumed', agencyId, {
@@ -7382,7 +7385,7 @@ app.post('/subscription/unsubscribe', async (c) => {
       const downgradeSummary = await handleDowngrade(agency.id, 'FREE')
 
       // Audit log for downgrade
-      await db.auditLog.create({
+      void db.auditLog.create({
         data: {
           userId,
           action: 'SUBSCRIPTION_DOWNGRADE',
@@ -7395,7 +7398,7 @@ app.post('/subscription/unsubscribe', async (c) => {
             gracePeriodEndsAt: downgradeSummary.gracePeriodEndsAt?.toISOString(),
           }),
         },
-      })
+      }).catch(() => {})
     }
 
     return c.json({ success: true })
@@ -7785,7 +7788,7 @@ app.post('/enterprise-request', async (c) => {
       },
     })
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: user.id,
         action: 'ENTERPRISE_REQUEST_CREATE',
@@ -7800,7 +7803,7 @@ app.post('/enterprise-request', async (c) => {
           hardwareNeeded: hardwareNeeded ?? true,
         }),
       },
-    })
+    }).catch(() => {})
 
     return c.json({ success: true, request })
   } catch (error) {
@@ -7904,7 +7907,7 @@ app.post('/subscription/cancel', async (c) => {
     // failure (DB hiccup, etc.) must never bubble up as a 500 and make the
     // client think the cancellation failed.
     try {
-      await db.auditLog.create({
+      void db.auditLog.create({
         data: {
           userId: user.id,
           action: 'SUBSCRIPTION_CANCEL',
@@ -7917,7 +7920,7 @@ app.post('/subscription/cancel', async (c) => {
             landedOn: 'FREE',
           }),
         },
-      })
+      }).catch(() => {})
     } catch (auditError) {
       console.error('[agency] subscription/cancel: audit log write failed (cancel still succeeded):', auditError)
     }
@@ -7997,7 +8000,7 @@ app.post('/subscription/activate-free', async (c) => {
     }
 
     try {
-      await db.auditLog.create({
+      void db.auditLog.create({
         data: {
           userId: user.id,
           action: 'SUBSCRIPTION_ACTIVATE_FREE',
@@ -8009,7 +8012,7 @@ app.post('/subscription/activate-free', async (c) => {
             previousStatus: agency.subscriptionStatus,
           }),
         },
-      })
+      }).catch(() => {})
     } catch (auditError) {
       console.error('[agency] subscription/activate-free: audit log write failed (activation still succeeded):', auditError)
     }
@@ -8131,7 +8134,7 @@ app.post('/hardware/orders', async (c) => {
       include: { items: { include: { product: true } } },
     })
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: user.id,
         action: 'HARDWARE_ORDER_CREATE',
@@ -8139,7 +8142,7 @@ app.post('/hardware/orders', async (c) => {
         entityId: order.id,
         details: JSON.stringify({ paymentModel, totalBasePrice, monthlyExtra, upfrontTotal }),
       },
-    })
+    }).catch(() => {})
 
     return c.json({ success: true, order })
   } catch (error) {
@@ -8201,7 +8204,7 @@ app.post('/enterprise-request', async (c) => {
       },
     })
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: user.id,
         action: 'ENTERPRISE_REQUEST_CREATE',
@@ -8209,7 +8212,7 @@ app.post('/enterprise-request', async (c) => {
         entityId: request.id,
         details: JSON.stringify({ agencyName: agency.name }),
       },
-    })
+    }).catch(() => {})
 
     return c.json({ success: true, request })
   } catch (error) {

@@ -1283,7 +1283,7 @@ app.post('/:id/rate', async (c) => {
       data: { rating },
     })
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: reservation.userId ?? undefined,
         action: 'RATING_SUBMITTED',
@@ -1291,7 +1291,7 @@ app.post('/:id/rate', async (c) => {
         entityId: reservation.id,
         details: JSON.stringify({ rating, feedback: feedbackText || null }),
       },
-    })
+    }).catch(() => {})
 
     return c.json({ success: true, rating, feedback: feedbackText || null, ratedAt: new Date().toISOString() })
   } catch (error: unknown) {
@@ -1624,7 +1624,7 @@ app.put('/:id/status', async (c) => {
       })
     }
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: reservation.userId ?? undefined,
         action: status === 'COMPLETED' ? 'QUEUE_COMPLETE' : status === 'CANCELLED' ? 'QUEUE_CANCEL' : status === 'NO_SHOW' ? 'QUEUE_NOSHOW' : 'QUEUE_CALL',
@@ -1632,7 +1632,7 @@ app.put('/:id/status', async (c) => {
         entityId: id,
         details: JSON.stringify({ reservationId: id, previousStatus: reservation.status, newStatus: status, displayNumber: reservation.displayNumber }),
       },
-    })
+    }).catch(() => {})
 
     const queueEventTypeMap: Record<string, QueueEventType> = {
       CALLED: 'queue:called', COMPLETED: 'queue:completed', CANCELLED: 'queue:cancelled', NO_SHOW: 'queue:no-show', SERVING: 'queue:updated',
@@ -1758,7 +1758,7 @@ app.post('/:id/toggle-fixed-time', async (c) => {
       })
     }
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: reservation.userId || undefined,
         action: fixedTimeEnabled ? 'FIXED_TIME_ENABLE' : 'FIXED_TIME_DISABLE',
@@ -1766,7 +1766,7 @@ app.post('/:id/toggle-fixed-time', async (c) => {
         entityId: id,
         details: JSON.stringify({ preferredTime: reservation.preferredTime, fixedTimeEnabled }),
       },
-    })
+    }).catch(() => {})
 
     emitReservationEvent('reservation:updated', reservation.agencyId, reservation.userId ?? undefined, { reservationId: id, displayNumber: reservation.displayNumber, action: fixedTimeEnabled ? 'fixed-time-enabled' : 'fixed-time-disabled', fixedTimeEnabled, preferredTime: reservation.preferredTime })
 

@@ -423,7 +423,7 @@ app.post('/confirm', async (c) => {
 
     // Durable evidence row (no IP stored here — see PDP-mode policy).
     try {
-      await db.auditLog.create({
+      void db.auditLog.create({
         data: {
           userId: user.id,
           action: 'ACCOUNT_SELF_DELETED',
@@ -431,7 +431,7 @@ app.post('/confirm', async (c) => {
           entityId: user.id,
           details: JSON.stringify({ role: user.role, erasedAt: new Date().toISOString(), method: 'public-deletion-flow' }),
         },
-      })
+      }).catch(() => {})
     } catch { /* evidence is best-effort — the erasure already happened */ }
 
     requests.delete(matched.id)

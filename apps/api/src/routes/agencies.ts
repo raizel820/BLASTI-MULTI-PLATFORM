@@ -1336,7 +1336,7 @@ app.post('/', async (c) => {
       console.warn('[agencies] free-plan auto-activation failed (non-fatal):', (freeActivateErr as Error)?.message)
     }
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: user.id,
         action: 'AGENCY_CREATE',
@@ -1344,7 +1344,7 @@ app.post('/', async (c) => {
         entityId: agency.id,
         details: JSON.stringify({ name, customCode: finalCustomCode, category, ownerId: resolvedOwnerId }),
       },
-    })
+    }).catch(() => {})
 
     // 0.6.164 Fraud Guard — Persistent Phone Hash Registry: the owner's
     // VERIFIED phone (OTP-verified at signup) is hashed into the permanent

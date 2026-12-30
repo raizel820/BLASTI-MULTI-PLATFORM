@@ -1,5 +1,6 @@
 'use client'
-import { apiFetch } from '@/lib/api-fetch';;
+import { apiFetch } from '@/lib/api-fetch';
+import { apiClient } from '@/lib/api-client';;
 
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useAppStore } from '@/store/use-app-store';
@@ -165,20 +166,27 @@ export function AdminTransactions() {
     fetchPayments();
   }, [statusFilter, typeFilter, debouncedSearch, fromDate, toDate, page]);
 
+  const txRequestSeqRef = useRef(0);
+
   const fetchPayments = async () => {
-    setLoading(true);
+    const seq = ++txRequestSeqRef.current;
+    const params = new URLSearchParams();
+    if (statusFilter !== 'ALL') params.set('status', statusFilter);
+    if (typeFilter !== 'ALL') params.set('type', typeFilter);
+    if (debouncedSearch) params.set('q', debouncedSearch);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(fromDate)) params.set('from', fromDate);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(toDate)) params.set('to', toDate);
+    params.set('limit', String(PAGE_SIZE));
+    params.set('offset', String(page * PAGE_SIZE));
+    const requestUrl = `/api/transactions?${params.toString()}`;
+    const hasCached = Boolean(apiClient.peekCache(requestUrl));
+    if (!hasCached) setLoading(true);
     try {
-      const params = new URLSearchParams();
-      if (statusFilter !== 'ALL') params.set('status', statusFilter);
-      if (typeFilter !== 'ALL') params.set('type', typeFilter);
-      if (debouncedSearch) params.set('q', debouncedSearch);
-      if (/^\d{4}-\d{2}-\d{2}$/.test(fromDate)) params.set('from', fromDate);
-      if (/^\d{4}-\d{2}-\d{2}$/.test(toDate)) params.set('to', toDate);
-      params.set('limit', String(PAGE_SIZE));
-      params.set('offset', String(page * PAGE_SIZE));
-      const res = await apiFetch(`/api/transactions?${params.toString()}`);
+      const res = await apiFetch(requestUrl);
+      if (seq !== txRequestSeqRef.current) return;
       if (res.ok) {
         const data = await res.json();
+        if (seq !== txRequestSeqRef.current) return;
         // 0.6.55 — server totals + invoice coverage ride every response.
         if (data.totals) setTotals(data.totals as TxTotals);
         if (Array.isArray(data.invoiceSourceIds)) setInvoiceSourceIds(data.invoiceSourceIds as string[]);

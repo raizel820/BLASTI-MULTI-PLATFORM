@@ -263,9 +263,9 @@ app.put('/pause', async (c) => {
       data: { isPaused: true, pausedAt: new Date() },
     })
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: { userId: user.id, action: 'SETTINGS_UPDATE', entityType: 'AGENCY', entityId: agencyId, details: JSON.stringify({ action: 'PAUSE_QUEUE' }) },
-    })
+    }).catch(() => {})
 
     emitQueueEvent('queue:paused', agencyId, { action: 'pause' })
     emitKioskEvent(agencyId, { action: 'queue-paused' })
@@ -328,9 +328,9 @@ app.put('/resume', async (c) => {
       data: { isPaused: false, pausedAt: null },
     })
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: { userId: user.id, action: 'SETTINGS_UPDATE', entityType: 'AGENCY', entityId: agencyId, details: JSON.stringify({ action: 'RESUME_QUEUE' }) },
-    })
+    }).catch(() => {})
 
     emitQueueEvent('queue:resumed', agencyId, { action: 'resume' })
     emitKioskEvent(agencyId, { action: 'queue-resumed' })
@@ -394,9 +394,9 @@ app.put('/settings', async (c) => {
 
     const updatedAgency = await db.agency.update({ where: { id: agencyId }, data: updateData })
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: { userId: user.id, action: 'SETTINGS_UPDATE', entityType: 'AGENCY', entityId: agencyId, details: JSON.stringify({ averageServiceTime, maxActiveReservations, isQueueOpen }) },
-    })
+    }).catch(() => {})
 
     emitQueueEvent('queue:settings-updated', agencyId, { action: 'settings-updated', averageServiceTime, maxActiveReservations, isQueueOpen })
 

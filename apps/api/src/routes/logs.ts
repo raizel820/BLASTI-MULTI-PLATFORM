@@ -65,6 +65,8 @@ import {
   bootBackfill,
   queryErrors,
   getError,
+  updateErrorTriage,
+  type BugStatus,
   analysisSummary,
   listDailyFiles,
   readDailyFile,
@@ -637,6 +639,9 @@ function analysisFiltersFromQuery(c: { req: { query(name: string): string | unde
     to: q('to') || undefined,
     // 0.6.55 — filter the error index by the triggering reason.
     trigger: q('trigger') || undefined,
+    status: (['open', 'investigating', 'resolved', 'ignored'].includes(q('status') || '') ? q('status') : undefined) as BugStatus | undefined,
+    regressedOnly: q('regressed') === '1' || q('regressed') === 'true',
+    sortBy: (['severity', 'count', 'lastSeen', 'firstSeen', 'uids'].includes(q('sortBy') || '') ? q('sortBy') : undefined) as AnalysisFilters['sortBy'],
     limit: intOr(q('limit'), 100),
   }
 }
@@ -1769,6 +1774,25 @@ app.get('/analysis/errors/:fp', async (c) => {
   return c.json({ success: true, error: rec })
 })
 
+/** PATCH /api/logs/analysis/errors/:fp — update developer triage status & note. */
+app.patch('/analysis/errors/:fp', async (c) => {
+  try { await requireRole(c, 'SUPER_ADMIN') } catch (error) {
+    const err = authErrorResponse(error)
+    return c.json({ success: false, error: err.error }, err.status as any)
+  }
+  const fp = c.req.param('fp').replace(/[^a-f0-9]/gi, '')
+  const body = await c.req.json().catch(() => ({})) as { status?: string; note?: string; resolvedVersion?: string }
+  const allowedStatus = new Set(['open', 'investigating', 'resolved', 'ignored'])
+  const status = body.status && allowedStatus.has(body.status) ? (body.status as BugStatus) : undefined
+  const updated = updateErrorTriage(fp, {
+    ...(status ? { status } : {}),
+    ...(typeof body.note === 'string' ? { note: body.note } : {}),
+    ...(typeof body.resolvedVersion === 'string' ? { resolvedVersion: body.resolvedVersion } : {}),
+  })
+  if (!updated) return c.json({ success: false, error: 'Error fingerprint not found' }, 404)
+  return c.json({ success: true, error: updated, summary: analysisSummary() })
+})
+
 /**
  * GET /api/logs/analysis — the filtered, severity-sorted error index.
  * Filters: uid, platform, role, appVersion, device, severity, minCount,
@@ -2079,7 +2103,7 @@ app.post('/cleanup', async (c) => {
   // 7. record the cleanup AFTER the purge — this audit row intentionally
   // survives the wipe (it is the proof the purge happened)
   try {
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: user.id,
         action: body.mode === 'all' ? 'LOGS_CLEANUP_ALL' : 'LOGS_CLEANUP_RETENTION',
@@ -2087,7 +2111,7 @@ app.post('/cleanup', async (c) => {
         entityId: 'logs-manager',
         details: JSON.stringify(result).slice(0, 2000),
       },
-    })
+    }).catch(() => {})
   } catch { /* audit row is best-effort */ }
 
   return c.json({ success: true, data: result })

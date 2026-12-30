@@ -263,7 +263,7 @@ app.post('/agencies', async (c) => {
       include: { branches: true },
     })
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: admin.id,
         action: 'AGENCY_CREATE',
@@ -271,7 +271,7 @@ app.post('/agencies', async (c) => {
         entityId: agency.id,
         details: JSON.stringify({ agencyName: name, category }),
       },
-    })
+    }).catch(() => {})
 
     return c.json({ success: true, agency }, 201)
   } catch (error) {
@@ -432,7 +432,7 @@ app.patch('/agencies/:id', async (c) => {
       return c.json({ error: 'Invalid action. Use suspend, activate, or delete.' }, 400)
     }
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: admin.id,
         action: `AGENCY_${action.toUpperCase()}`,
@@ -440,7 +440,7 @@ app.patch('/agencies/:id', async (c) => {
         entityId: id,
         details: JSON.stringify({ agencyName: agency.name, action }),
       },
-    })
+    }).catch(() => {})
 
     return c.json({ success: true })
   } catch (error) {
@@ -492,7 +492,7 @@ app.delete('/agencies/:id', async (c) => {
       })
     }
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: admin.id,
         action: 'AGENCY_DELETE',
@@ -500,7 +500,7 @@ app.delete('/agencies/:id', async (c) => {
         entityId: id,
         details: JSON.stringify({ action: 'delete' }),
       },
-    })
+    }).catch(() => {})
 
     return c.json({ success: true })
   } catch (error) {
@@ -602,7 +602,7 @@ app.post('/agencies/:id/extend-subscription', async (c) => {
       console.warn('[admin] extend-subscription: invoice creation failed (extension kept):', invoiceErr)
     }
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: admin.id,
         action: 'SUBSCRIPTION_EXTEND',
@@ -617,7 +617,7 @@ app.post('/agencies/:id/extend-subscription', async (c) => {
           newExpiry: newExpiry.toISOString(),
         }),
       },
-    })
+    }).catch(() => {})
 
     // Compute days remaining from now for convenience
     const daysRemaining = Math.max(
@@ -762,7 +762,7 @@ app.post('/agencies/:id/change-subscription-plan', async (c) => {
       console.warn('[admin] change-subscription-plan: invoice creation failed (switch kept):', invoiceErr)
     }
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: admin.id,
         action: 'SUBSCRIPTION_PLAN_CHANGE',
@@ -778,7 +778,7 @@ app.post('/agencies/:id/change-subscription-plan', async (c) => {
           newExpiry: newExpiry?.toISOString() ?? null,
         }),
       },
-    })
+    }).catch(() => {})
 
     return c.json({
       success: true,
@@ -1382,17 +1382,19 @@ app.get('/analytics/users', async (c) => {
     if (!pq.ok) return c.json({ success: false, error: pq.message }, 400)
     const { start, end } = pq.range
     const roleFilter = c.req.query('role')
+    const validRoles = new Set(['CUSTOMER', 'AGENCY_OWNER', 'AGENCY_STAFF', 'SUPER_ADMIN'])
+    const roleWhere = roleFilter && validRoles.has(roleFilter) ? { role: roleFilter as 'CUSTOMER' | 'AGENCY_OWNER' | 'AGENCY_STAFF' | 'SUPER_ADMIN' } : {}
 
     const now = new Date()
     const [totalUsers, activeUsers, suspendedUsers, verifiedUsers, newUsersInPeriod, byRole, newByRole, newRows, dau, wau, mau] = await Promise.all([
-      db.user.count(),
-      db.user.count({ where: { isActive: true } }),
-      db.user.count({ where: { isActive: false } }),
-      db.user.count({ where: { OR: [{ emailVerified: true }, { phoneVerified: true }] } }),
-      db.user.count({ where: { createdAt: { gte: start, lte: end } } }),
-      db.user.groupBy({ by: ['role'], _count: { id: true } }),
-      db.user.groupBy({ by: ['role'], where: { createdAt: { gte: start, lte: end } }, _count: { id: true } }),
-      db.user.findMany({ where: { createdAt: { gte: start, lte: end } }, select: { createdAt: true } }),
+      db.user.count({ where: roleWhere }),
+      db.user.count({ where: { ...roleWhere, isActive: true } }),
+      db.user.count({ where: { ...roleWhere, isActive: false } }),
+      db.user.count({ where: { ...roleWhere, OR: [{ emailVerified: true }, { phoneVerified: true }] } }),
+      db.user.count({ where: { ...roleWhere, createdAt: { gte: start, lte: end } } }),
+      db.user.groupBy({ by: ['role'], where: roleWhere, _count: { id: true } }),
+      db.user.groupBy({ by: ['role'], where: { ...roleWhere, createdAt: { gte: start, lte: end } }, _count: { id: true } }),
+      db.user.findMany({ where: { ...roleWhere, createdAt: { gte: start, lte: end } }, select: { createdAt: true } }),
       // Activity proxies (§11 DAU/WAU/MAU) = distinct users with ≥1 reservation
       // in the trailing 24h / 7d / 30d windows.
       db.reservation.findMany({ where: { joinedAt: { gte: new Date(now.getTime() - 24 * 3600e3) }, userId: { not: null } }, select: { userId: true }, distinct: ['userId'] }),
@@ -3675,7 +3677,7 @@ app.put('/sms-settings', async (c) => {
       },
     })
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: admin.id,
         action: 'SMS_SETTINGS_UPDATED',
@@ -3687,7 +3689,7 @@ app.put('/sms-settings', async (c) => {
           apiKeyChanged,
         }),
       },
-    })
+    }).catch(() => {})
 
     return c.json(await buildSmsSettingsResponse(updated))
   } catch (error) {
@@ -3721,7 +3723,7 @@ app.post('/sms-settings', async (c) => {
     }
 
     const result = await testSms(phoneNumber)
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: admin.id,
         action: 'SMS_SEND',
@@ -3729,7 +3731,7 @@ app.post('/sms-settings', async (c) => {
         entityId: result.logId ?? 'test',
         details: JSON.stringify({ phoneNumber, success: result.success, error: result.error ?? null }),
       },
-    })
+    }).catch(() => {})
 
     if (!result.success) {
       return c.json({ success: false, error: result.error ?? 'SMS_SEND_FAILED' }, 400)
@@ -4014,7 +4016,7 @@ app.post('/transactions/:id', async (c) => {
       })
     }
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: admin.id,
         action: action === 'approve' ? 'PAYMENT_APPROVE' : 'PAYMENT_REJECT',
@@ -4022,7 +4024,7 @@ app.post('/transactions/:id', async (c) => {
         entityId: id,
         details: JSON.stringify({ plan: transaction.plan, amount: transaction.amount, reason }),
       },
-    })
+    }).catch(() => {})
 
     // Approve/reject flips the agency subscription state that the public
     // revenue tiles (/api/stats) and the agency directory display — drop
@@ -4223,7 +4225,7 @@ app.post('/transactions/:id/reconcile', async (c) => {
     }
 
     const auditAndInvalidate = async (details: Record<string, unknown>) => {
-      await db.auditLog.create({
+      void db.auditLog.create({
         data: {
           userId: admin.id,
           action: 'PAYMENT_RECONCILE',
@@ -4231,7 +4233,7 @@ app.post('/transactions/:id/reconcile', async (c) => {
           entityId: id,
           details: JSON.stringify({ action, providerRef: transaction.providerRef, ...details }),
         },
-      })
+      }).catch(() => {})
       // Public revenue tiles (/api/stats) and the agency directory carry
       // settlement state — drop their cached responses immediately.
       invalidateResponseCacheTag('stats', 'agencies')
@@ -4444,7 +4446,8 @@ app.patch('/users', async (c) => {
         })
       }
 
-      await db.auditLog.create({
+      // Fire-and-forget audit log so PATCH /users returns immediately.
+      void db.auditLog.create({
         data: {
           userId: admin.id,
           action: 'USER_SUSPEND',
@@ -4452,7 +4455,7 @@ app.patch('/users', async (c) => {
           entityId: userId,
           details: JSON.stringify({ fullName: targetUser.fullName, role: targetUser.role }),
         },
-      })
+      }).catch(() => {})
 
       return c.json({ success: true, user })
     }
@@ -4472,7 +4475,8 @@ app.patch('/users', async (c) => {
         })
       }
 
-      await db.auditLog.create({
+      // Fire-and-forget audit log so PATCH /users returns immediately.
+      void db.auditLog.create({
         data: {
           userId: admin.id,
           action: 'USER_ACTIVATE',
@@ -4480,7 +4484,7 @@ app.patch('/users', async (c) => {
           entityId: userId,
           details: JSON.stringify({ fullName: targetUser.fullName, role: targetUser.role }),
         },
-      })
+      }).catch(() => {})
 
       return c.json({ success: true, user })
     }
@@ -4614,7 +4618,8 @@ app.delete('/users', async (c) => {
       await tx.user.delete({ where: { id: userId } })
     })
 
-    await db.auditLog.create({
+    // Fire-and-forget audit log so DELETE /users returns immediately after tx commit.
+    void db.auditLog.create({
       data: {
         userId: admin.id,
         action: 'USER_DELETE',
@@ -4622,7 +4627,7 @@ app.delete('/users', async (c) => {
         entityId: userId,
         details: JSON.stringify({ fullName: targetUser.fullName, role: targetUser.role, username: targetUser.username }),
       },
-    })
+    }).catch(() => {})
 
     return c.json({ success: true, message: 'User deleted successfully' })
   } catch (error) {
@@ -4710,7 +4715,7 @@ app.post('/users/:id/reset-password', async (c) => {
     })
 
     // Create audit log
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: admin.id,
         action: 'SETTINGS_UPDATE',
@@ -4718,7 +4723,7 @@ app.post('/users/:id/reset-password', async (c) => {
         entityId: user.id,
         details: JSON.stringify({ action: 'password_reset', targetUser: user.username }),
       },
-    })
+    }).catch(() => {})
 
     return c.json({
       success: true,
@@ -4776,7 +4781,7 @@ app.post('/subscription-plans', async (c) => {
 
     const plan = await db.subscriptionPlan.create({ data })
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: admin.id,
         action: 'SUBSCRIPTION_PLAN_CREATE',
@@ -4784,7 +4789,7 @@ app.post('/subscription-plans', async (c) => {
         entityId: plan.id,
         details: JSON.stringify({ planName: plan.name, displayName: plan.displayName }),
       },
-    })
+    }).catch(() => {})
 
     return c.json({ success: true, plan }, 201)
   } catch (error) {
@@ -4826,7 +4831,7 @@ app.patch('/subscription-plans/:id', async (c) => {
       data,
     })
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: admin.id,
         action: 'SUBSCRIPTION_PLAN_UPDATE',
@@ -4834,7 +4839,7 @@ app.patch('/subscription-plans/:id', async (c) => {
         entityId: plan.id,
         details: JSON.stringify({ planName: plan.name, updatedFields: Object.keys(data) }),
       },
-    })
+    }).catch(() => {})
 
     return c.json({ success: true, plan })
   } catch (error) {
@@ -4869,7 +4874,7 @@ app.delete('/subscription-plans/:id', async (c) => {
 
     await db.subscriptionPlan.delete({ where: { id } })
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: admin.id,
         action: 'SUBSCRIPTION_PLAN_DELETE',
@@ -4877,7 +4882,7 @@ app.delete('/subscription-plans/:id', async (c) => {
         entityId: id,
         details: JSON.stringify({ planName: existing.name }),
       },
-    })
+    }).catch(() => {})
 
     return c.json({ success: true })
   } catch (error) {
@@ -4925,7 +4930,7 @@ app.post('/hardware', async (c) => {
 
     const product = await db.hardwareProduct.create({ data })
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: admin.id,
         action: 'HARDWARE_PRODUCT_CREATE',
@@ -4933,7 +4938,7 @@ app.post('/hardware', async (c) => {
         entityId: product.id,
         details: JSON.stringify({ name: product.name, category: product.category, basePrice: product.basePrice }),
       },
-    })
+    }).catch(() => {})
 
     return c.json({ success: true, product }, 201)
   } catch (error) {
@@ -4994,7 +4999,7 @@ app.patch('/hardware/settings', async (c) => {
       update: data,
     })
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: admin.id,
         action: 'HARDWARE_SETTINGS_UPDATE',
@@ -5002,7 +5007,7 @@ app.patch('/hardware/settings', async (c) => {
         entityId: 'singleton',
         details: JSON.stringify(data),
       },
-    })
+    }).catch(() => {})
 
     return c.json({ success: true, settings })
   } catch (error) {
@@ -5038,7 +5043,7 @@ app.patch('/hardware/commitment-tiers/:id', async (c) => {
       data,
     })
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: admin.id,
         action: 'HARDWARE_TIER_UPDATE',
@@ -5046,7 +5051,7 @@ app.patch('/hardware/commitment-tiers/:id', async (c) => {
         entityId: tier.id,
         details: JSON.stringify({ months: tier.months, updatedFields: Object.keys(data) }),
       },
-    })
+    }).catch(() => {})
 
     return c.json({ success: true, tier })
   } catch (error) {
@@ -5086,7 +5091,7 @@ app.patch('/hardware/:id', async (c) => {
       data,
     })
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: admin.id,
         action: 'HARDWARE_PRODUCT_UPDATE',
@@ -5094,7 +5099,7 @@ app.patch('/hardware/:id', async (c) => {
         entityId: product.id,
         details: JSON.stringify({ name: product.name, updatedFields: Object.keys(data) }),
       },
-    })
+    }).catch(() => {})
 
     return c.json({ success: true, product })
   } catch (error) {
@@ -5135,7 +5140,7 @@ app.delete('/hardware/:id', async (c) => {
       await tx.hardwareProduct.delete({ where: { id } })
     })
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: admin.id,
         action: 'HARDWARE_PRODUCT_DELETE',
@@ -5143,7 +5148,7 @@ app.delete('/hardware/:id', async (c) => {
         entityId: id,
         details: JSON.stringify({ name: existing.name }),
       },
-    })
+    }).catch(() => {})
 
     return c.json({ success: true })
   } catch (error) {
@@ -5225,7 +5230,7 @@ app.post('/enterprise-requests/:id', async (c) => {
       },
     })
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: admin.id,
         action: `ENTERPRISE_REQUEST_${status}`,
@@ -5239,7 +5244,7 @@ app.post('/enterprise-requests/:id', async (c) => {
           adminNotes: adminNotes ?? null,
         }),
       },
-    })
+    }).catch(() => {})
 
     return c.json({ success: true, request })
   } catch (error) {
@@ -5398,7 +5403,7 @@ app.post('/hardware', async (c) => {
     const product = await db.hardwareProduct.create({
       data: { name, nameAr, nameFr, description, category, basePrice: basePrice || 0, sortOrder: sortOrder || 0 },
     })
-    await db.auditLog.create({ data: { userId: admin.id, action: 'HARDWARE_CREATE', entityType: 'HARDWARE_PRODUCT', entityId: product.id, details: JSON.stringify({ name }) } })
+    void db.auditLog.create({ data: { userId: admin.id, action: 'HARDWARE_CREATE', entityType: 'HARDWARE_PRODUCT', entityId: product.id, details: JSON.stringify({ name }) } }).catch(() => {})
     return c.json({ success: true, product })
   } catch (error) {
     const err = authErrorResponse(error)
@@ -5426,7 +5431,7 @@ app.delete('/hardware/:id', async (c) => {
     const admin = await requireAdmin(c)
     const id = c.req.param('id')
     await db.hardwareProduct.delete({ where: { id } })
-    await db.auditLog.create({ data: { userId: admin.id, action: 'HARDWARE_DELETE', entityType: 'HARDWARE_PRODUCT', entityId: id, details: '{}' } })
+    void db.auditLog.create({ data: { userId: admin.id, action: 'HARDWARE_DELETE', entityType: 'HARDWARE_PRODUCT', entityId: id, details: '{}' } }).catch(() => {})
     return c.json({ success: true })
   } catch (error) {
     const err = authErrorResponse(error)
@@ -5458,7 +5463,7 @@ app.patch('/hardware/settings', async (c) => {
       update: { ...(hardwareEnabled !== undefined ? { hardwareEnabled } : {}), ...(upfrontDiscount !== undefined ? { upfrontDiscount } : {}) },
       create: { id: 'singleton', hardwareEnabled: hardwareEnabled ?? true, upfrontDiscount: upfrontDiscount ?? 0 },
     })
-    await db.auditLog.create({ data: { userId: admin.id, action: 'HARDWARE_SETTINGS_UPDATE', entityType: 'SETTINGS', entityId: 'singleton', details: JSON.stringify({ hardwareEnabled, upfrontDiscount }) } })
+    void db.auditLog.create({ data: { userId: admin.id, action: 'HARDWARE_SETTINGS_UPDATE', entityType: 'SETTINGS', entityId: 'singleton', details: JSON.stringify({ hardwareEnabled, upfrontDiscount }) } }).catch(() => {})
     return c.json({ success: true, settings })
   } catch (error) {
     const err = authErrorResponse(error)
@@ -5519,7 +5524,7 @@ app.post('/enterprise-requests/:id', async (c) => {
       where: { id },
       data: { status, adminNotes: adminNotes || undefined },
     })
-    await db.auditLog.create({ data: { userId: admin.id, action: 'ENTERPRISE_REQUEST_UPDATE', entityType: 'ENTERPRISE_REQUEST', entityId: id, details: JSON.stringify({ status }) } })
+    void db.auditLog.create({ data: { userId: admin.id, action: 'ENTERPRISE_REQUEST_UPDATE', entityType: 'ENTERPRISE_REQUEST', entityId: id, details: JSON.stringify({ status }) } }).catch(() => {})
     return c.json({ success: true, request })
   } catch (error) {
     const err = authErrorResponse(error)
@@ -5563,7 +5568,7 @@ app.post('/enterprise-requests/:id/create-plan', async (c) => {
       data: { subscriptionPlanId: plan.id, subscriptionTier: name, subscriptionStatus: 'ACTIVE', subscriptionStartsAt: now, subscriptionExpiresAt: expiry },
     })
 
-    await db.auditLog.create({ data: { userId: admin.id, action: 'ENTERPRISE_PLAN_CREATE', entityType: 'SUBSCRIPTION_PLAN', entityId: plan.id, details: JSON.stringify({ requestId: id, agencyId: request.agencyId }) } })
+    void db.auditLog.create({ data: { userId: admin.id, action: 'ENTERPRISE_PLAN_CREATE', entityType: 'SUBSCRIPTION_PLAN', entityId: plan.id, details: JSON.stringify({ requestId: id, agencyId: request.agencyId }) } }).catch(() => {})
     return c.json({ success: true, plan, request: await db.enterpriseContractRequest.findUnique({ where: { id } }) })
   } catch (error) {
     const err = authErrorResponse(error)
@@ -5664,7 +5669,7 @@ app.post('/hardware/orders/:id', async (c) => {
       },
     })
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: admin.id,
         action: `HARDWARE_ORDER_${status}`,
@@ -5677,7 +5682,7 @@ app.post('/hardware/orders/:id', async (c) => {
           adminNotes: adminNotes ?? null,
         }),
       },
-    })
+    }).catch(() => {})
 
     // 0.6.55 — FULFILLED hardware orders are billable NOW: issue the legal
     // HARDWARE invoice (idempotent) instead of leaving the advertised
@@ -5763,7 +5768,7 @@ app.put('/settings/maps', async (c) => {
       const next = w.encrypted ? (w.value === '' ? null : 'CONFIGURED') : w.value
       if (prev === next) continue // unchanged — no event
       try {
-        await db.auditLog.create({
+        void db.auditLog.create({
           data: {
             userId: admin.id,
             action: `${w.key}.changed`,
@@ -5778,7 +5783,7 @@ app.put('/settings/maps', async (c) => {
                 : { from: prev, to: next }),
             }),
           },
-        })
+        }).catch(() => {})
       } catch (auditErr) {
         console.warn(`[admin settings/maps] audit write failed for ${w.key}:`, (auditErr as Error)?.message)
       }

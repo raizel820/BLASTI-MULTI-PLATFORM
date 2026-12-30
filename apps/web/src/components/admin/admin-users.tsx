@@ -152,6 +152,10 @@ export function AdminUsers() {
   };
 
   const handleToggleStatus = async (userId: string, currentActive: boolean) => {
+    const previousUsers = users;
+    const nextActive = !currentActive;
+    // Optimistic update: flip status immediately without blocking the UI.
+    setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, isActive: nextActive } : u)));
     setActionLoading(userId);
     try {
       const action = currentActive ? 'suspend' : 'activate';
@@ -161,14 +165,13 @@ export function AdminUsers() {
         body: JSON.stringify({ userId, action }),
       });
       if (res.ok) {
-        toast.success(
-          currentActive ? t('suspendUser') : t('activateUser')
-        );
-        fetchUsers(1, false);
+        toast.success(currentActive ? t('suspendUser') : t('activateUser'));
       } else {
+        setUsers(previousUsers);
         toast.error(t('error'));
       }
     } catch {
+      setUsers(previousUsers);
       toast.error(t('error'));
     } finally {
       setActionLoading(null);
@@ -199,6 +202,8 @@ export function AdminUsers() {
   };
 
   const handleDeleteUser = async (userId: string) => {
+    // Irreversible action: wait for server confirmation before closing dialog
+    // or removing the row, while still skipping redundant full-list refetch.
     setActionLoading(userId);
     try {
       const res = await apiFetch('/api/admin/users', {
@@ -210,8 +215,9 @@ export function AdminUsers() {
         setDeleteDialogOpen(false);
         setDeleteUserId(null);
         setDeleteConfirmText('');
+        setUsers((prev) => prev.filter((u) => u.id !== userId));
+        setTotal((prev) => Math.max(0, prev - 1));
         toast.success(t('accountDeleted') || 'Account deleted successfully');
-        fetchUsers(1, false);
       } else {
         const data = await res.json();
         toast.error(data.error ? apiErrorText(data.error, lang) : t('error'));

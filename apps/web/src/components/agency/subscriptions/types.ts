@@ -110,6 +110,15 @@ export interface ProrationQuote {
   listTotal?: number;
   discountAmount?: number;
   upgradeCredit?: number;
+  creditOverflow?: number;
+  minimumApplied?: boolean;
+  credit?: {
+    eligible?: boolean;
+    creditApplied?: number;
+    creditOverflow?: number;
+    remainingValue?: number;
+    daysRemaining?: number;
+  };
   chargeAmount?: number;
   currency?: string;
   plan?: string;

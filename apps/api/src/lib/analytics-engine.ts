@@ -82,6 +82,19 @@ export function hoursSpan(start: Date, end: Date): number {
 
 // ─── Core reservation aggregation ────────────────────────────────────────────
 
+// Algeria operates on fixed UTC+1 (Africa/Algiers, no DST).
+const ALGIERS_OFFSET_MS = 60 * 60 * 1000
+const MAX_VALID_WAIT_MS = 12 * 60 * 60 * 1000
+const MAX_VALID_SERVICE_MS = 6 * 60 * 60 * 1000
+const SLA_WAIT_MS = 15 * 60 * 1000
+
+export function percentile(nums: number[], p: number): number | null {
+  if (nums.length === 0) return null
+  const sorted = [...nums].sort((a, b) => a - b)
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1))
+  return round1(sorted[idx])
+}
+
 export interface ReservationKpis {
   total: number
   byStatus: Record<string, number>
@@ -101,7 +114,9 @@ export interface ReservationKpis {
   uniqueCustomers: number
   avgWaitMinutes: number | null
   medianWaitMinutes: number | null
+  p90WaitMinutes: number | null
   maxWaitMinutes: number | null
+  sla15Rate: number
   avgServiceMinutes: number | null
   medianServiceMinutes: number | null
   maxServiceMinutes: number | null
@@ -177,6 +192,7 @@ export function aggregateReservations(
   const weekdayCounts = new Array<number>(7).fill(0)
   const dailyTotals = new Map<string, number>()
 
+  let sla15Hits = 0
   for (const r of rows) {
     byStatus[r.status] = (byStatus[r.status] ?? 0) + 1
     if (r.status === 'COMPLETED') completed++
@@ -186,20 +202,29 @@ export function aggregateReservations(
     else if (r.userId) onlineCount++
     if (r.userId) uniqueCustomers.add(r.userId)
 
+    let validWaitMs: number | null = null
     if (r.calledAt) {
       const waitMs = r.calledAt.getTime() - r.joinedAt.getTime()
-      waitMinutes.push(waitMs / 60000)
+      if (waitMs >= 0 && waitMs <= MAX_VALID_WAIT_MS) {
+        validWaitMs = waitMs
+        waitMinutes.push(waitMs / 60000)
+        if (waitMs <= SLA_WAIT_MS) sla15Hits++
+      }
     }
     if (r.calledAt && r.completedAt) {
       const svcMs = r.completedAt.getTime() - r.calledAt.getTime()
-      serviceMinutes.push(svcMs / 60000)
+      if (svcMs >= 0 && svcMs <= MAX_VALID_SERVICE_MS) {
+        serviceMinutes.push(svcMs / 60000)
+      }
     }
 
-    const hour = r.joinedAt.getUTCHours()
-    const weekday = r.joinedAt.getUTCDay()
+    // Use Algeria local time (UTC+1) for peak-hour & weekday analytics.
+    const algiersDate = new Date(r.joinedAt.getTime() + ALGIERS_OFFSET_MS)
+    const hour = algiersDate.getUTCHours()
+    const weekday = algiersDate.getUTCDay()
     hourlyCounts[hour]++
     weekdayCounts[weekday]++
-    const dKey = utcDateKey(r.joinedAt)
+    const dKey = utcDateKey(algiersDate)
     dailyTotals.set(dKey, (dailyTotals.get(dKey) ?? 0) + 1)
 
     const bKey = bucketKeyOf(r.joinedAt, granularity)
@@ -211,8 +236,8 @@ export function aggregateReservations(
       if (r.status === 'NO_SHOW') bucket.noShow++
       if (r.isWalkIn) bucket.walkIn++
       else if (r.userId) bucket.online++
-      if (r.calledAt) {
-        bucket.waitSumMs += r.calledAt.getTime() - r.joinedAt.getTime()
+      if (validWaitMs !== null) {
+        bucket.waitSumMs += validWaitMs
         bucket.waitCount++
       }
     }
@@ -238,7 +263,9 @@ export function aggregateReservations(
     uniqueCustomers: uniqueCustomers.size,
     avgWaitMinutes: mean(waitMinutes),
     medianWaitMinutes: median(waitMinutes),
+    p90WaitMinutes: percentile(waitMinutes, 90),
     maxWaitMinutes: maxOf(waitMinutes),
+    sla15Rate: rateOf(sla15Hits, waitMinutes.length),
     avgServiceMinutes: mean(serviceMinutes),
     medianServiceMinutes: median(serviceMinutes),
     maxServiceMinutes: maxOf(serviceMinutes),
@@ -341,12 +368,18 @@ export function groupReservationStats(
     if (r.isWalkIn) acc.walkIn++
     else if (r.userId) acc.online++
     if (r.calledAt) {
-      acc.waitMs += r.calledAt.getTime() - r.joinedAt.getTime()
-      acc.waitCount++
+      const waitMs = r.calledAt.getTime() - r.joinedAt.getTime()
+      if (waitMs >= 0 && waitMs <= MAX_VALID_WAIT_MS) {
+        acc.waitMs += waitMs
+        acc.waitCount++
+      }
     }
     if (r.calledAt && r.completedAt) {
-      acc.svcMs += r.completedAt.getTime() - r.calledAt.getTime()
-      acc.svcCount++
+      const svcMs = r.completedAt.getTime() - r.calledAt.getTime()
+      if (svcMs >= 0 && svcMs <= MAX_VALID_SERVICE_MS) {
+        acc.svcMs += svcMs
+        acc.svcCount++
+      }
     }
     accs.set(key, acc)
   }
@@ -394,7 +427,7 @@ export function aggregateRatings(
     average: count > 0 ? round1(sum / count) : null,
     distribution: dist.map((c, i) => ({ stars: i + 1, count: c })),
     withResponse,
-    responseRate: rateOf(withResponse, rows.length),
+    responseRate: rateOf(withResponse, count),
   }
 }
 

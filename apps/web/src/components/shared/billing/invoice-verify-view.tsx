@@ -89,11 +89,19 @@ export function InvoiceVerifyView() {
               <dt className="text-muted-foreground">{t('billingType')}</dt>
               <dd>{result.invoice.sourceType === 'SMS' ? t('billingTypeSms') : t('billingTypeSubscription')}</dd>
               <dt className="text-muted-foreground">{t('billingAmount')}</dt>
-              <dd className="font-semibold">{result.invoice.amount.toLocaleString()} {result.invoice.currency}</dd>
+              <dd className="font-semibold tabular-nums" dir="ltr">{result.invoice.amount.toLocaleString()} {result.invoice.currency}</dd>
               <dt className="text-muted-foreground">{t('billingIssuedAt')}</dt>
-              <dd>{new Date(result.invoice.issuedAt).toLocaleDateString()}</dd>
+              <dd className="tabular-nums" dir="ltr">{new Date(result.invoice.issuedAt).toLocaleDateString()}</dd>
               <dt className="text-muted-foreground">{t('billingVerification')}</dt>
-              <dd>{t('billingVerifiedTimes', { n: String(result.invoice.verificationCount) })}</dd>
+              <dd className="tabular-nums">{t('billingVerifiedTimes', { n: String(result.invoice.verificationCount) })}</dd>
+              {'integritySeal' in result.invoice && result.invoice.integritySeal ? (
+                <>
+                  <dt className="text-muted-foreground">HMAC-SHA256</dt>
+                  <dd className="font-mono text-xs tabular-nums text-emerald-700 dark:text-emerald-300" dir="ltr">
+                    {String(result.invoice.integritySeal)}
+                  </dd>
+                </>
+              ) : null}
             </dl>
           </div>
         )}

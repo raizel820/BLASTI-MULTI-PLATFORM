@@ -498,6 +498,23 @@ export function CheckoutDialog({
                   </div>
                 </div>
 
+                {/* Transparent downgrade / minimum-charge notice */}
+                {(() => {
+                  const overflow = Number(quote?.credit?.creditOverflow ?? quote?.creditOverflow ?? 0);
+                  const minApplied = Boolean(quote?.minimumApplied);
+                  if (!minApplied && overflow <= 0) return null;
+                  const msg = lang === 'ar'
+                    ? `${minApplied ? 'الحد الأدنى للدفع الإلكتروني هو 100 دج. ' : ''}${overflow > 0 ? `يوجد رصيد متبقٍ قدره ${overflow.toLocaleString()} دج غير مستخدَم في هذه الخطة.` : ''}`
+                    : lang === 'fr'
+                      ? `${minApplied ? 'Le montant minimal en ligne est de 100 DZD. ' : ''}${overflow > 0 ? `Crédit excédentaire non consommé : ${overflow.toLocaleString()} DZD.` : ''}`
+                      : `${minApplied ? 'Minimum online checkout is 100 DZD. ' : ''}${overflow > 0 ? `Unused remaining credit on downgrade: ${overflow.toLocaleString()} DZD.` : ''}`;
+                  return (
+                    <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] font-medium leading-relaxed text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200 tabular-nums">
+                      <span>⚠️ {msg}</span>
+                    </div>
+                  );
+                })()}
+
                 {/* 0.6.170 — FREE plan: instant activation, no payment steps */}
                 {isFreeCheckout && (
                   <div className="flex items-start gap-2.5 rounded-xl bg-emerald-50 p-3 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">

@@ -168,6 +168,8 @@ export interface ProrationResult {
   listTotal: number
   /** Credit actually applied — capped at listTotal (DZD) */
   creditApplied: number
+  /** Leftover unused credit when downgrading below remaining value (DZD) */
+  creditOverflow: number
   /** Amount the agency is charged (DZD) */
   chargeAmount: number
   /** true when the gateway minimum lifted the charge above (listTotal − credit) */
@@ -181,9 +183,11 @@ export interface ProrationResult {
  * this transparently so the agency sees it BEFORE paying.
  */
 export function applyProration(listTotal: number, remainingValue: number): ProrationResult {
-  const creditApplied = Math.max(0, Math.min(remainingValue, listTotal))
+  const safeRemaining = Math.max(0, remainingValue)
+  const creditApplied = Math.min(safeRemaining, listTotal)
+  const creditOverflow = Math.max(0, safeRemaining - listTotal)
   const rawCharge = listTotal - creditApplied
   const minimumApplied = rawCharge < MIN_ONLINE_CHECKOUT_AMOUNT
   const chargeAmount = minimumApplied ? MIN_ONLINE_CHECKOUT_AMOUNT : rawCharge
-  return { listTotal, creditApplied, chargeAmount, minimumApplied }
+  return { listTotal, creditApplied, creditOverflow, chargeAmount, minimumApplied }
 }

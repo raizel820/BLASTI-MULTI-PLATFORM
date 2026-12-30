@@ -10,6 +10,7 @@
  */
 
 import type { Message, Messaging } from 'firebase-admin/messaging'
+import { recordServerError } from './logs-analyzer'
 import { initializeApp, getApps, cert } from 'firebase-admin/app'
 import { getMessaging } from 'firebase-admin/messaging'
 import { readFileSync } from 'fs'
@@ -77,6 +78,7 @@ function getFirebaseMessaging(): Messaging | null {
       '[NotificationRouter] Firebase Admin init failed — push disabled:',
       error instanceof Error ? error.message : error
     )
+    recordServerError('fcm-init', error, { level: 'warn', trigger: 'fcm-push' })
     cachedMessaging = null
   }
 

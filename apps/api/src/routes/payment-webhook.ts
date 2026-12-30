@@ -179,6 +179,13 @@ app.post('/', async (c) => {
     return c.json({ success: true })
   } catch (error) {
     console.error('[payment-webhook] Error processing webhook:', error)
+    appendTxEvent({
+      stage: 'webhook_rejected',
+      message: 'Chargily webhook processing failed (500)',
+      level: 'error',
+      data: { error: error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300) },
+      identity: { role: 'SERVER' },
+    })
     return c.json({ success: false, error: 'Webhook processing failed' }, 500)
   }
 })

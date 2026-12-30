@@ -207,7 +207,7 @@ app.post('/approve/:id', async (c) => {
       return updatedPurchase
     })
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: admin.id,
         action: 'SMS_PURCHASE_APPROVE',
@@ -215,7 +215,7 @@ app.post('/approve/:id', async (c) => {
         entityId: purchaseId,
         details: JSON.stringify({ approvedFor: purchase.userId, quantity: purchase.quantity }),
       },
-    })
+    }).catch(() => {})
 
     // 0.6.81 — admin review outcome in the tx stream.
     appendTxEvent({
@@ -289,7 +289,7 @@ app.post('/reject/:id', async (c) => {
       return updatedPurchase
     })
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: admin.id,
         action: 'SMS_PURCHASE_REJECT',
@@ -297,7 +297,7 @@ app.post('/reject/:id', async (c) => {
         entityId: purchaseId,
         details: JSON.stringify({ rejectedFor: purchase.userId, quantity: purchase.quantity }),
       },
-    })
+    }).catch(() => {})
 
     // 0.6.81 — admin review outcome in the tx stream.
     appendTxEvent({

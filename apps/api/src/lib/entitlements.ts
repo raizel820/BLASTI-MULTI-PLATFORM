@@ -139,14 +139,15 @@ function benefitsFromPlan(plan: BenefitsRow | null): EntitlementBenefits {
   const num = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback)
   const bool = (v: unknown, fallback: boolean) => (typeof v === 'boolean' ? v : fallback)
   const str = (v: unknown, fallback: string) => (typeof v === 'string' && v ? v : fallback)
+  // Strict fail-closed FREE defaults when NO plan row resolves (NEVER -1/unlimited!).
   return {
-    maxBranches: num(plan?.maxBranches, -1),
-    maxServices: num(plan?.maxServices, -1),
-    maxStaff: num(plan?.maxStaff, -1),
-    maxActiveReservations: num(plan?.maxActiveReservations, -1),
-    maxCountersPerBranch: num(plan?.maxCountersPerBranch, -1),
-    maxActiveQueuesPerBranch: num(plan?.maxActiveQueuesPerBranch, -1),
-    monthlyTicketsCap: num(plan?.monthlyTicketsCap, -1),
+    maxBranches: num(plan?.maxBranches, 1),
+    maxServices: num(plan?.maxServices, 3),
+    maxStaff: num(plan?.maxStaff, 1),
+    maxActiveReservations: num(plan?.maxActiveReservations, 50),
+    maxCountersPerBranch: num(plan?.maxCountersPerBranch, 1),
+    maxActiveQueuesPerBranch: num(plan?.maxActiveQueuesPerBranch, 1),
+    monthlyTicketsCap: num(plan?.monthlyTicketsCap, 200),
     analyticsLevel: str(plan?.analyticsLevel, 'NONE'),
     analyticsEnabled: bool(plan?.analyticsEnabled, false),
     onlineReservation: bool(plan?.onlineReservation, true),
@@ -185,7 +186,17 @@ export async function signEntitlementForAgency(agencyId: string): Promise<Signed
 
   let plan: BenefitsRow | null = null
   let planName = agency.subscriptionTier || 'FREE'
-  if (agency.subscriptionPlanId) {
+  let effectiveStatus = agency.subscriptionStatus
+  // Fail-closed expiry check: if ACTIVE/TRIAL has already passed expiry before
+  // the cron sweeper flipped it, NEVER sign a 30-day offline paid snapshot.
+  const isExpired =
+    Boolean(agency.subscriptionExpiresAt) &&
+    agency.subscriptionExpiresAt!.getTime() <= Date.now() &&
+    ['ACTIVE', 'TRIAL'].includes(String(agency.subscriptionStatus || '').toUpperCase())
+  if (isExpired) {
+    effectiveStatus = 'FREE'
+    planName = 'FREE'
+  } else if (agency.subscriptionPlanId) {
     plan = await db.subscriptionPlan.findUnique({ where: { id: agency.subscriptionPlanId }, select: BENEFITS_SELECT })
     if (plan) {
       const named = await db.subscriptionPlan.findUnique({ where: { id: agency.subscriptionPlanId }, select: { name: true, displayName: true } })
@@ -203,11 +214,11 @@ export async function signEntitlementForAgency(agencyId: string): Promise<Signed
     v: 1,
     agencyId: agency.id,
     agencyCode: agency.customCode || '',
-    planId: agency.subscriptionPlanId ?? null,
+    planId: isExpired ? null : (agency.subscriptionPlanId ?? null),
     planName,
     displayName: planName === 'FREE' ? 'Free' : planName,
-    status: String(agency.subscriptionStatus || 'INACTIVE').toUpperCase(),
-    subscriptionExpiresAt: agency.subscriptionExpiresAt ? agency.subscriptionExpiresAt.toISOString() : null,
+    status: String(effectiveStatus || 'INACTIVE').toUpperCase(),
+    subscriptionExpiresAt: isExpired ? null : (agency.subscriptionExpiresAt ? agency.subscriptionExpiresAt.toISOString() : null),
     benefits: benefitsFromPlan(plan),
     iat: now,
     exp: now + ENTITLEMENT_TTL_MS,

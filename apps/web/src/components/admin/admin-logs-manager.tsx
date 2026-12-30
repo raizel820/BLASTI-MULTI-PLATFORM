@@ -85,6 +85,8 @@ import { type TranslationKeys } from '@/i18n';
 
 // ─── Types (mirror apps/api/src/lib/logs-analyzer.ts payloads) ───────────────
 
+type BugStatus = 'open' | 'investigating' | 'resolved' | 'ignored';
+
 interface ErrorRec {
   fp: string;
   tag: string;
@@ -95,6 +97,11 @@ interface ErrorRec {
   severityScore: number;
   firstSeen: string;
   lastSeen: string;
+  status?: BugStatus;
+  note?: string;
+  resolvedAt?: string;
+  resolvedVersion?: string;
+  regressed?: boolean;
   samples: Array<{ ts: string; message: string; data?: unknown }>;
   affected: {
     uids: string[];
@@ -114,8 +121,36 @@ interface AnalysisSummary {
   byPlatform: Record<string, number>;
   /** 0.6.55 — fingerprints per error-trigger reason. */
   byTrigger?: Record<string, number>;
+  byStatus?: Record<string, number>;
+  byVersion?: Record<string, number>;
+  regressedCount?: number;
   last24h: number;
   updatedAt: string;
+}
+
+const BUG_STATUS_META: Record<BugStatus, { label: string; cls: string }> = {
+  open: { label: 'Open', cls: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-900' },
+  investigating: { label: 'Investigating', cls: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900' },
+  resolved: { label: 'Resolved', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900' },
+  ignored: { label: 'Ignored', cls: 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-900 dark:text-slate-400 dark:border-slate-700' },
+};
+
+function formatAiBugBrief(e: ErrorRec): string {
+  const samples = e.samples.slice(-5).map((s) => `- [${s.ts}] ${s.message}${s.data ? `\n  \`data:\` ${JSON.stringify(s.data).slice(0, 300)}` : ''}`).join('\n');
+  return [
+    `### Bug Brief — \`${e.tag}\` (${e.severity}, score ${e.severityScore})`,
+    `- **Fingerprint:** \`${e.fp}\``,
+    `- **Status:** \`${e.status ?? 'open'}\`${e.regressed ? ' (**REGRESSED**)' : ''}`,
+    `- **Count:** ${e.count} · **Affected UIDs:** ${e.affected.uids.length}`,
+    `- **Platforms:** ${e.affected.platforms.join(', ') || '—'} · **Roles:** ${e.affected.roles.join(', ') || '—'}`,
+    `- **Versions:** ${e.affected.appVersions.join(', ') || '—'}`,
+    `- **Triggers:** ${(e.affected.triggers ?? []).join(', ') || '—'}`,
+    `- **First / Last Seen:** ${e.firstSeen} → ${e.lastSeen}`,
+    e.note ? `- **Dev Note:** ${e.note}` : '',
+    '',
+    '**Latest Samples:**',
+    samples || '- (no samples)',
+  ].filter((l) => l !== '').join('\n');
 }
 
 interface DailyFileInfo {
@@ -325,12 +360,14 @@ interface Filters {
   device: string;
   severity: string;
   trigger: string;
+  status: string;
+  sortBy: string;
   minCount: string;
   from: string;
   to: string;
 }
 
-const EMPTY_FILTERS: Filters = { q: '', uid: '', platform: '', role: '', appVersion: '', device: '', severity: '', trigger: '', minCount: '', from: '', to: '' };
+const EMPTY_FILTERS: Filters = { q: '', uid: '', platform: '', role: '', appVersion: '', device: '', severity: '', trigger: '', status: '', sortBy: 'severity', minCount: '', from: '', to: '' };
 
 export function AdminLogsManager() {
   const { t } = useLanguage();
@@ -492,6 +529,9 @@ export function AdminLogsManager() {
     if (f.device) p.set('device', f.device);
     if (f.severity) p.set('severity', f.severity);
     if (f.trigger) p.set('trigger', f.trigger);
+    if (f.status === 'regressed') p.set('regressed', '1');
+    else if (f.status) p.set('status', f.status);
+    if (f.sortBy && f.sortBy !== 'severity') p.set('sortBy', f.sortBy);
     if (f.minCount) p.set('minCount', f.minCount);
     if (f.from) p.set('from', f.from);
     if (f.to) p.set('to', f.to);
@@ -634,6 +674,41 @@ export function AdminLogsManager() {
       setReportLoading(false);
     }
   };
+
+  const [triageNote, setTriageNote] = useState('');
+  const [triageSaving, setTriageSaving] = useState(false);
+
+  const saveErrorTriage = async (fp: string, status?: BugStatus) => {
+    setTriageSaving(true);
+    try {
+      const res = await apiFetch(`/api/logs/analysis/errors/${encodeURIComponent(fp)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...(status ? { status } : {}),
+          note: triageNote,
+        }),
+      });
+      const body = await res.json().catch(() => null);
+      if (res.ok && body?.error) {
+        const updated = body.error as ErrorRec;
+        setDetail(updated);
+        setErrors((prev) => (prev ? prev.map((x) => (x.fp === fp ? updated : x)) : prev));
+        if (body.summary) setSummary(body.summary as AnalysisSummary);
+        toast.success(status ? `Status → ${status}` : 'Note saved');
+      } else {
+        toast.error(t('error'));
+      }
+    } catch {
+      toast.error(t('error'));
+    } finally {
+      setTriageSaving(false);
+    }
+  };
+
+  useEffect(() => {
+    setTriageNote(detail?.note ?? '');
+  }, [detail?.fp, detail?.note]);
 
   const doCopy = async (text: string) => {
     const ok = await copyText(text);
@@ -931,6 +1006,27 @@ export function AdminLogsManager() {
                     })()}
                   </SelectContent>
                 </Select>
+                <Select value={filters.status || 'all'} onValueChange={(v) => setFilters((f) => ({ ...f, status: v === 'all' ? '' : v }))}>
+                  <SelectTrigger className="w-36 h-9"><SelectValue placeholder="Status" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">Status: All</SelectItem>
+                    <SelectItem value="open">Open ({summary?.byStatus?.open ?? 0})</SelectItem>
+                    <SelectItem value="investigating">Investigating ({summary?.byStatus?.investigating ?? 0})</SelectItem>
+                    <SelectItem value="resolved">Resolved ({summary?.byStatus?.resolved ?? 0})</SelectItem>
+                    <SelectItem value="ignored">Ignored ({summary?.byStatus?.ignored ?? 0})</SelectItem>
+                    <SelectItem value="regressed">Regressed ({summary?.regressedCount ?? 0})</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Select value={filters.sortBy || 'severity'} onValueChange={(v) => setFilters((f) => ({ ...f, sortBy: v }))}>
+                  <SelectTrigger className="w-36 h-9"><SelectValue placeholder="Sort" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="severity">Sort: Severity</SelectItem>
+                    <SelectItem value="count">Sort: Count</SelectItem>
+                    <SelectItem value="uids">Sort: Users</SelectItem>
+                    <SelectItem value="lastSeen">Sort: Newest</SelectItem>
+                    <SelectItem value="firstSeen">Sort: First Seen</SelectItem>
+                  </SelectContent>
+                </Select>
                 <Input type="date" value={filters.from} onChange={(e) => setFilters((f) => ({ ...f, from: e.target.value }))} className="w-36 h-9" dir="ltr" title={t('logsManagerFilterFrom')} />
                 <Input type="date" value={filters.to} onChange={(e) => setFilters((f) => ({ ...f, to: e.target.value }))} className="w-36 h-9" dir="ltr" title={t('logsManagerFilterTo')} />
                 <Button size="sm" className="h-9" onClick={() => fetchErrors()}>{t('logsManagerApply')}</Button>
@@ -962,8 +1058,44 @@ export function AdminLogsManager() {
           {/* Errors table */}
           <Card>
             <CardHeader className="pb-2">
-              <CardTitle className="text-sm">{t('logsManagerErrorsIndex')}</CardTitle>
-              <CardDescription className="text-[11px]">{t('logsManagerErrorsDesc')}</CardDescription>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <CardTitle className="text-sm">{t('logsManagerErrorsIndex')}</CardTitle>
+                  <CardDescription className="text-[11px]">{t('logsManagerErrorsDesc')}</CardDescription>
+                </div>
+                {(summary?.regressedCount ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setFilters((f) => ({ ...f, status: f.status === 'regressed' ? '' : 'regressed' }))}
+                    className="inline-flex items-center gap-1 rounded-full border border-red-300 bg-red-50 px-2.5 py-0.5 text-[11px] font-semibold text-red-700 hover:bg-red-100 dark:border-red-900 dark:bg-red-950/50 dark:text-red-300"
+                  >
+                    <AlertTriangle className="h-3 w-3" />
+                    {summary?.regressedCount} REGRESSED
+                  </button>
+                )}
+              </div>
+              {summary?.byVersion && Object.keys(summary.byVersion).length > 0 && (
+                <div className="flex items-center gap-1.5 flex-wrap pt-1.5">
+                  <span className="text-[10px] text-muted-foreground">Versions:</span>
+                  {Object.entries(summary.byVersion)
+                    .sort((a, b) => b[0].localeCompare(a[0]))
+                    .slice(0, 8)
+                    .map(([ver, cnt]) => {
+                      const active = filters.appVersion === ver;
+                      return (
+                        <button
+                          key={ver}
+                          type="button"
+                          onClick={() => setFilters((f) => ({ ...f, appVersion: active ? '' : ver }))}
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-mono transition-colors ${active ? 'border-emerald-600 bg-emerald-600 text-white' : 'bg-muted/50 hover:bg-muted text-foreground'}`}
+                          dir="ltr"
+                        >
+                          v{ver}: {cnt}
+                        </button>
+                      );
+                    })}
+                </div>
+              )}
             </CardHeader>
             <CardContent>
               {loading ? (
@@ -990,6 +1122,7 @@ export function AdminLogsManager() {
                             <TableHead className="w-16 text-center">{t('logsManagerColUids')}</TableHead>
                             <TableHead className="w-28">{t('logsManagerColPlatforms')}</TableHead>
                             <TableHead className="w-40">{t('logsManagerColLastSeen')}</TableHead>
+                            <TableHead className="w-24 text-center">Triage</TableHead>
                           </TableRow>
                         </TableHeader>
                         <TableBody>
@@ -1008,11 +1141,53 @@ export function AdminLogsManager() {
                                   <span className="text-[10px] text-muted-foreground">—</span>
                                 )}
                               </TableCell>
-                              <TableCell><span className="text-xs line-clamp-2" dir="ltr">{e.message}</span></TableCell>
+                              <TableCell>
+                                <div className="space-y-1">
+                                  <div className="flex items-center gap-1 flex-wrap">
+                                    {(() => {
+                                      const st = (e.status ?? 'open') as BugStatus;
+                                      const meta = BUG_STATUS_META[st] ?? BUG_STATUS_META.open;
+                                      return <Badge variant="outline" className={`text-[9px] px-1.5 py-0 ${meta.cls}`}>{meta.label}</Badge>;
+                                    })()}
+                                    {e.regressed && (
+                                      <Badge variant="outline" className="text-[9px] px-1.5 py-0 bg-red-50 text-red-700 border-red-300 dark:bg-red-950/50 dark:text-red-300">REGRESSED</Badge>
+                                    )}
+                                  </div>
+                                  <span className="text-xs line-clamp-2" dir="ltr">{e.message}</span>
+                                </div>
+                              </TableCell>
                               <TableCell className="text-center text-xs font-semibold" dir="ltr">{e.count}</TableCell>
                               <TableCell className="text-center text-xs" dir="ltr">{e.affected.uids.length}</TableCell>
                               <TableCell><span className="text-[10px]" dir="ltr">{e.affected.platforms.join(', ')}</span></TableCell>
                               <TableCell><span className="text-[10px] text-muted-foreground" dir="ltr">{new Date(e.lastSeen).toLocaleString()}</span></TableCell>
+                              <TableCell onClick={(ev) => ev.stopPropagation()}>
+                                <div className="flex items-center justify-center gap-1">
+                                  {(e.status ?? 'open') !== 'resolved' && (
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      className="h-7 w-7 p-0 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
+                                      title="Mark Resolved"
+                                      disabled={triageSaving}
+                                      onClick={() => void saveErrorTriage(e.fp, 'resolved')}
+                                    >
+                                      <Check className="h-3.5 w-3.5" />
+                                    </Button>
+                                  )}
+                                  {(e.status ?? 'open') !== 'ignored' && (
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      className="h-7 w-7 p-0 text-muted-foreground hover:bg-muted"
+                                      title="Ignore"
+                                      disabled={triageSaving}
+                                      onClick={() => void saveErrorTriage(e.fp, 'ignored')}
+                                    >
+                                      <X className="h-3.5 w-3.5" />
+                                    </Button>
+                                  )}
+                                </div>
+                              </TableCell>
                             </TableRow>
                           ))}
                         </TableBody>
@@ -1156,7 +1331,50 @@ export function AdminLogsManager() {
                   {detail.samples.map((s) => `[${dualTsClient(s.ts)}] ${s.message}${s.data ? `\n  data: ${JSON.stringify(s.data).slice(0, 400)}` : ''}`).join('\n\n')}
                 </pre>
               </div>
+              <div className="rounded-lg border p-3 space-y-2 bg-muted/20">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-[11px] font-semibold">Bug Triage</span>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {(['open', 'investigating', 'resolved', 'ignored'] as BugStatus[]).map((st) => {
+                      const active = (detail.status ?? 'open') === st;
+                      return (
+                        <Button
+                          key={st}
+                          size="sm"
+                          variant={active ? 'default' : 'outline'}
+                          className="h-7 px-2 text-[10px]"
+                          disabled={triageSaving}
+                          onClick={() => void saveErrorTriage(detail.fp, st)}
+                        >
+                          {BUG_STATUS_META[st].label}
+                        </Button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Input
+                    value={triageNote}
+                    onChange={(e) => setTriageNote(e.target.value)}
+                    placeholder="Developer note (root cause, PR, version fixed…)"
+                    className="h-8 text-xs"
+                  />
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 text-xs shrink-0"
+                    disabled={triageSaving}
+                    onClick={() => void saveErrorTriage(detail.fp)}
+                  >
+                    {triageSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Save'}
+                  </Button>
+                </div>
+              </div>
               <div className="flex justify-end gap-2 flex-wrap">
+                <Button variant="default" size="sm" onClick={() => void doCopy(formatAiBugBrief(detail))}>
+                  {copied ? <Check className="h-3.5 w-3.5 me-1" /> : <Copy className="h-3.5 w-3.5 me-1" />}
+                  Copy AI Fix Brief
+                </Button>
                 <Button variant="outline" size="sm" onClick={() => void doCopy(detail.fp)}>
                   {copied ? <Check className="h-3.5 w-3.5 me-1" /> : <Copy className="h-3.5 w-3.5 me-1" />}
                   {copied ? t('logsManagerCopied') : t('logsManagerCopyFp')}

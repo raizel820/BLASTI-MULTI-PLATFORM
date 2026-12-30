@@ -26,6 +26,7 @@ import { verifySessionToken, SessionToken } from './lib/auth'
 // Task 55-b — data-consumption recorder (contract agent-ctx/55-data-consumption-contract.md §2.2)
 import { recordDataUsage, classifyTrafficType, normalizeNetworkType, resolveAgencyIdFallback } from './lib/data-usage'
 import { startServerMetricsCollector, recordComponentRequest } from './lib/server-metrics'
+import { recordServerError } from './lib/logs-analyzer'
 // 0.7.25 — SUPER_ADMIN performance monitoring engine (RED/USE metrics,
 // traces/logs/metrics observability, connection stability, E2E event latency)
 import { startPerfMonitor, recordRequest } from './lib/perf-monitor'
@@ -386,6 +387,9 @@ app.use('*', cors({
 // blocks clickjacking of API-served pages, and HSTS matters when the API is
 // reached directly over HTTPS (Caddy terminates TLS in front of the web app).
 app.use('*', async (c, next) => {
+  // Correlation / Request ID for end-to-end tracing across API, logs, and UI.
+  const reqId = c.req.header('x-request-id') || randomUUID().slice(0, 12)
+  c.header('x-request-id', reqId)
   await next()
   c.header('X-Content-Type-Options', 'nosniff')
   c.header('X-Frame-Options', 'DENY')
@@ -724,7 +728,10 @@ app.onError((err, c) => {
     const authErr = err as { statusCode: number; message: string }
     return c.json({ success: false, error: authErr.message }, authErr.statusCode as 400)
   }
-  return c.json({ success: false, error: 'Internal server error' }, 500)
+  // Feed unhandled 500 server errors into the Logs Manager analyzer & regression tracker.
+  const requestId = c.res.headers.get('x-request-id') || c.req.header('x-request-id') || undefined
+  recordServerError('api-onError', err, { method: c.req.method, path: c.req.path, trigger: 'server-crash', ...(requestId ? { data: { requestId } } : {}) })
+  return c.json({ success: false, error: 'Internal server error', ...(requestId ? { requestId } : {}) }, 500)
 })
 
 // ─── Health & Info Endpoints ────────────────────────────────────────────────
@@ -2425,9 +2432,11 @@ httpServer.listen(PORT, HOST, async () => {
 // MUST be registered before any async operations
 process.on('unhandledRejection', (reason) => {
   console.error('Unhandled rejection:', reason)
+  recordServerError('unhandled-rejection', reason, { trigger: 'server-crash' })
 })
 process.on('uncaughtException', (err) => {
   console.error('Uncaught exception:', err)
+  recordServerError('uncaught-exception', err, { trigger: 'server-crash' })
   // In production, consider exiting and letting the process manager restart.
   // In development, we keep running for easier debugging.
   // To enable auto-restart, set CRASH_ON_UNCAUGHT=1

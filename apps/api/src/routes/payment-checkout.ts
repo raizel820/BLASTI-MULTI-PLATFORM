@@ -396,7 +396,7 @@ app.post('/create-checkout', async (c) => {
         method: paymentMethod.toUpperCase(),
       })
 
-      await db.auditLog.create({
+      void db.auditLog.create({
         data: {
           userId: user.id,
           action: 'PAYMENT_CHECKOUT_CREATED',
@@ -417,7 +417,7 @@ app.post('/create-checkout', async (c) => {
             paymentMethod,
           }),
         },
-      })
+      }).catch(() => {})
 
       return c.json({
         success: true,
@@ -536,7 +536,7 @@ app.post('/create-checkout', async (c) => {
         method: paymentMethod.toUpperCase(),
       })
 
-      await db.auditLog.create({
+      void db.auditLog.create({
         data: {
           userId: user.id,
           action: 'SMS_PURCHASE_CHECKOUT_CREATED',
@@ -549,7 +549,7 @@ app.post('/create-checkout', async (c) => {
             paymentMethod,
           }),
         },
-      })
+      }).catch(() => {})
 
       return c.json({
         success: true,
@@ -706,7 +706,7 @@ app.post('/create-checkout', async (c) => {
       method: paymentMethod.toUpperCase(),
     })
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: user.id,
         action: 'PAYMENT_CHECKOUT_CREATED',
@@ -720,7 +720,7 @@ app.post('/create-checkout', async (c) => {
           type: 'hardware',
         }),
       },
-    })
+    }).catch(() => {})
 
     return c.json({
       success: true,
@@ -866,6 +866,7 @@ app.get('/subscription-quote', async (c) => {
           paidAmount: creditInfo.paidAmount,
           remainingValue: creditInfo.remainingValue,
           creditApplied: proration.creditApplied,
+          creditOverflow: proration.creditOverflow,
         },
         chargeAmount: proration.chargeAmount,
         minimumApplied: proration.minimumApplied,

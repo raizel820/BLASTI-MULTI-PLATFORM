@@ -447,7 +447,7 @@ app.put('/:id/review', async (c) => {
       await db.agency.update({ where: { id: existingTransaction.agencyId }, data: { subscriptionStatus: 'INACTIVE' } })
     }
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: reviewedBy,
         action: status === 'APPROVED' ? 'PAYMENT_APPROVE' : 'PAYMENT_REJECT',
@@ -455,7 +455,7 @@ app.put('/:id/review', async (c) => {
         entityId: id,
         details: JSON.stringify({ transactionId: id, agencyId: existingTransaction.agencyId, amount: existingTransaction.amount, plan: existingTransaction.plan, status, rejectionReason }),
       },
-    })
+    }).catch(() => {})
 
     return c.json({ success: true, transaction: updatedTransaction })
   } catch (error: unknown) {
@@ -600,7 +600,7 @@ app.post('/:id/cancel', async (c) => {
       await db.agency.update({ where: { id: agencyId }, data: { subscriptionStatus: 'INACTIVE' } })
     }
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: user.id,
         action: isPlatformAdmin ? 'PAYMENT_ADMIN_CANCEL' : 'PAYMENT_AGENCY_CANCEL',
@@ -616,7 +616,7 @@ app.post('/:id/cancel', async (c) => {
           ageMinutes: Math.round(ageMs / 60000),
         }),
       },
-    })
+    }).catch(() => {})
 
     appendTxEvent({
       stage: 'payment_canceled',

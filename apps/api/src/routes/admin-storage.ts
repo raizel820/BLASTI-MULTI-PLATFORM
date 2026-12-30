@@ -160,29 +160,35 @@ const SYSTEM_DIRS = new Set(['app-versions'])
 const YEAR_RE = /^\d{4}$/
 const MONTH_RE = /^(0[1-9]|1[0-2])$/
 
+/** Sensitive filenames/folders that must never be exposed via Storage Manager. */
+const SENSITIVE_NAME_RE = /^(?:\.env(?:\..+)?|secrets?|signing|credentials?\.json|blasti-release-signing\.json|\.android-env\.json|signing-master\.key)$|\.(?:jks|keystore|pem|key|p12|pfx)$/i
+
+function isSensitiveSegment(seg: string): boolean {
+  return SENSITIVE_NAME_RE.test(seg)
+}
+
 /**
- * GENERIC folder-segment rule for the storage manager tree. Accepts any
- * folder name an admin may create ("general-test", "sub folder", "2025")
- * AND is a strict superset of SAFE_TYPE_RE (legacy buckets), YEAR_RE,
- * MONTH_RE and the old GROUP_NAME_RE (lowercase+dash, e.g. the
- * app-versions/desktop installer split) — so every pre-existing layout keeps
- * validating. '..' anywhere in the segment and the exact names '.' / '..' are
- * rejected.
+ * GENERIC folder-segment rule for the storage manager tree. Allows leading `_`
+ * so non-sensitive internal folders (e.g. `logs/_analysis`, `logs/_daily`,
+ * `logs/_transactions`, `logs/_monitoring`) are fully browsable, while
+ * rejecting traversal (`..`) and sensitive secret/signing paths.
  */
-const FOLDER_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,63}$/
+const FOLDER_NAME_RE = /^[A-Za-z0-9_][A-Za-z0-9._ -]{0,63}$/
 
 function isValidFolderSegment(seg: string): boolean {
   if (seg === '.' || seg === '..' || seg.includes('..')) return false
+  if (isSensitiveSegment(seg)) return false
   return FOLDER_NAME_RE.test(seg)
 }
 
 /** First path segment (the bucket): system dirs, or any valid folder name. */
 function isValidBucketSegment(seg: string): boolean {
+  if (isSensitiveSegment(seg)) return false
   return SYSTEM_DIRS.has(seg) || isValidFolderSegment(seg)
 }
 
-/** Max folder segments of a FILE path including the bucket (see header doc). */
-const MAX_PATH_DEPTH = 5
+/** Max folder segments of a FILE path including the bucket (bumped 5→8 for deep log/backup trees). */
+const MAX_PATH_DEPTH = 8
 
 interface WalkedFile {
   rel: string // relative path from STORAGE_ROOT, POSIX separators
@@ -503,35 +509,42 @@ app.get('/browse', async (c) => {
       return c.json({ success: false, error: 'Folder not found' }, 404)
     }
 
-    // Subfolders (any level) with recursive file/byte/subfolder aggregates.
-    const folders: BrowseFolderRow[] = []
-    const dirEntries = entries.filter((x) => x.isDirectory() && isValidFolderSegment(x.name))
-    dirEntries.sort((a, b) => a.name.localeCompare(b.name))
-    for (const e of dirEntries) {
-      const childRel = parts.length ? `${normalizedRel}/${e.name}` : e.name
-      const agg = await aggregateDir(path.join(folderAbs, e.name))
-      folders.push({ name: e.name, path: childRel, files: agg.files, bytes: agg.bytes, folders: agg.folders })
-    }
+    // Subfolders (any level) with recursive aggregates — run in parallel for fast browsing.
+    const dirEntries = entries
+      .filter((x) => x.isDirectory() && isValidFolderSegment(x.name))
+      .sort((a, b) => a.name.localeCompare(b.name))
+    const folders: BrowseFolderRow[] = await Promise.all(
+      dirEntries.map(async (e) => {
+        const childRel = parts.length ? `${normalizedRel}/${e.name}` : e.name
+        const agg = await aggregateDir(path.join(folderAbs, e.name))
+        return { name: e.name, path: childRel, files: agg.files, bytes: agg.bytes, folders: agg.folders }
+      }),
+    )
 
-    // The folder's own files (any level — month folders, group folders,
-    // admin folders, and any stray flat files at the root of a bucket).
+    // The folder's own non-sensitive files — stat concurrently.
     const tracked = await loadTrackedMap()
-    const files: BrowseFileRow[] = []
-    for (const e of entries.filter((x) => x.isFile())) {
-      try {
-        const st = await fs.promises.stat(path.join(folderAbs, e.name))
-        const rel = parts.length ? `${normalizedRel}/${e.name}` : e.name
-        files.push({
-          name: e.name,
-          storagePath: rel,
-          size: st.size,
-          mtimeMs: st.mtimeMs,
-          url: publicFilePathForStoragePath(rel),
-          tracked: tracked.has(rel),
-        })
-      } catch { /* raced */ }
-    }
-    files.sort((a, b) => b.mtimeMs - a.mtimeMs)
+    const fileEntries = entries.filter((x) => x.isFile() && !isSensitiveSegment(x.name))
+    const fileRows = await Promise.all(
+      fileEntries.map(async (e): Promise<BrowseFileRow | null> => {
+        try {
+          const st = await fs.promises.stat(path.join(folderAbs, e.name))
+          const rel = parts.length ? `${normalizedRel}/${e.name}` : e.name
+          return {
+            name: e.name,
+            storagePath: rel,
+            size: st.size,
+            mtimeMs: st.mtimeMs,
+            url: publicFilePathForStoragePath(rel),
+            tracked: tracked.has(rel),
+          }
+        } catch {
+          return null
+        }
+      }),
+    )
+    const files: BrowseFileRow[] = fileRows
+      .filter((r): r is BrowseFileRow => r !== null)
+      .sort((a, b) => b.mtimeMs - a.mtimeMs)
 
     const totals = {
       files: files.length + folders.reduce((n, f) => n + f.files, 0),
@@ -805,6 +818,7 @@ function resolveManagerPath(storagePath: string): string | null {
   if (!isValidBucketSegment(bucket)) return null
   if (rest.some((p) => p === '.' || p === '..')) return null
   const file = rest[rest.length - 1]
+  if (isSensitiveSegment(file)) return null
   if (!MANAGER_FILENAME_RE.test(file) || file.includes('..')) return null
   for (const seg of rest.slice(0, -1)) {
     // Any folder level (year/month/group names still pass — superset rule)

@@ -56,6 +56,8 @@ interface HitSample {
   data?: unknown
 }
 
+export type BugStatus = 'open' | 'investigating' | 'resolved' | 'ignored'
+
 export interface ErrorRecord {
   fp: string
   tag: string
@@ -67,6 +69,12 @@ export interface ErrorRecord {
   severityScore: number
   firstSeen: string
   lastSeen: string
+  /** Triage lifecycle for developer workflow. */
+  status?: BugStatus
+  note?: string
+  resolvedAt?: string
+  resolvedVersion?: string
+  regressed?: boolean
   samples: HitSample[]
   affected: {
     uids: string[]
@@ -215,6 +223,18 @@ function addError(meta: LogMeta, level: 'warn' | 'error', tag: string, message: 
     errors.set(fp, rec)
   }
   rec.count += 1
+  // Automatic regression detection: if a previously resolved bug fires again
+  // after its resolvedAt timestamp (or in a newer appVersion), reopen it.
+  if (rec.status === 'resolved') {
+    const resolvedTs = rec.resolvedAt ? new Date(rec.resolvedAt).getTime() : 0
+    const hitTs = new Date(ts).getTime()
+    if (!resolvedTs || hitTs > resolvedTs) {
+      rec.status = 'open'
+      rec.regressed = true
+      console.warn(`[LOGS-ALERT] REGRESSED bug fp=${rec.fp} tag=${rec.tag} version=${meta.appVersion} message="${rec.message.slice(0, 100)}"`)
+    }
+  }
+  const prevSeverity = rec.severity
   rec.lastSeen = ts > rec.lastSeen ? ts : rec.lastSeen
   rec.message = message.slice(0, 500) // freshest sample wins for the list view
   if (rec.samples.length >= MAX_SAMPLES_PER_FP) rec.samples.shift()
@@ -233,6 +253,9 @@ function addError(meta: LogMeta, level: 'warn' | 'error', tag: string, message: 
   const scored = scoreSeverity({ level: rec.level, count: rec.count, affected: rec.affected, lastSeen: rec.lastSeen, tag: rec.tag })
   rec.severityScore = scored.score
   rec.severity = scored.severity
+  if (rec.severity === 'CRITICAL' && prevSeverity !== 'CRITICAL') {
+    console.warn(`[LOGS-ALERT] CRITICAL bug fp=${rec.fp} tag=${rec.tag} score=${rec.severityScore} count=${rec.count} uids=${rec.affected.uids.length}`)
+  }
 }
 
 function dailyKey(platform: string, date: string): string {
@@ -351,6 +374,49 @@ export function analyzeBatch(meta: LogMeta, entries: Array<Record<string, unknow
  * 0.6.55 — canonical error-trigger slug. Lowercase, [a-z0-9-_], ≤ 24 chars.
  * Unknown shapes collapse to undefined rather than polluting the index.
  */
+/**
+ * Lightweight helper for server-side routes, global `app.onError`, and process
+ * crash hooks (`unhandledRejection` / `uncaughtException`) to feed errors
+ * straight into the Logs Manager's fingerprinted index + regression detector.
+ * Best-effort: never throws.
+ */
+export function recordServerError(
+  tag: string,
+  err: unknown,
+  opts?: { level?: 'warn' | 'error'; trigger?: string; path?: string; method?: string; uid?: string | null; role?: string; data?: unknown },
+): void {
+  try {
+    const now = new Date().toISOString()
+    const message = err instanceof Error ? err.message : String(err)
+    const stack = err instanceof Error && err.stack ? err.stack.split('\n').slice(0, 6).join('\n') : undefined
+    analyzeBatch(
+      {
+        uid: opts?.uid ?? 'server',
+        role: opts?.role ?? 'SERVER',
+        platform: 'api',
+        appVersion: process.env.BLASTI_VERSION || '0.8.25',
+        device: 'national-node',
+        date: now.slice(0, 10),
+        trigger: opts?.trigger ?? 'server-error',
+      },
+      [
+        {
+          ts: now,
+          level: opts?.level ?? 'error',
+          tag,
+          message: opts?.method && opts?.path ? `${opts.method} ${opts.path}: ${message}` : message,
+          trigger: opts?.trigger ?? 'server-error',
+          data: {
+            ...(opts?.data && typeof opts.data === 'object' ? opts.data as Record<string, unknown> : opts?.data !== undefined ? { value: opts.data } : {}),
+            ...(stack ? { stack } : {}),
+          },
+        },
+      ],
+      false,
+    )
+  } catch { /* never break request handling or shutdown */ }
+}
+
 export function normalizeTrigger(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined
   const s = raw.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 24)
@@ -445,6 +511,10 @@ export interface AnalysisFilters {
   to?: string
   /** 0.6.55 — error-trigger reason (update / profile-image / …). */
   trigger?: string
+  /** Triage lifecycle filter. */
+  status?: BugStatus
+  regressedOnly?: boolean
+  sortBy?: 'severity' | 'count' | 'lastSeen' | 'firstSeen' | 'uids'
   limit?: number
 }
 
@@ -455,6 +525,8 @@ function matchesFilters(rec: ErrorRecord, f: AnalysisFilters): boolean {
   if (f.appVersion && !rec.affected.appVersions.includes(f.appVersion)) return false
   if (f.device && !rec.affected.devices.some((d) => d.toLowerCase().includes(f.device!.toLowerCase()))) return false
   if (f.severity && rec.severity !== f.severity) return false
+  if (f.status && (rec.status ?? 'open') !== f.status) return false
+  if (f.regressedOnly && !rec.regressed) return false
   if (f.minCount && rec.count < f.minCount) return false
   // 0.6.55 — trigger filter: exact slug match against the bug's trigger set.
   if (f.trigger) {
@@ -465,16 +537,25 @@ function matchesFilters(rec: ErrorRecord, f: AnalysisFilters): boolean {
   if (f.to && rec.firstSeen.slice(0, 10) > f.to) return false
   if (f.q) {
     const q = f.q.toLowerCase()
-    const hay = `${rec.tag} ${rec.message}`.toLowerCase()
+    const hay = `${rec.tag} ${rec.message} ${rec.note ?? ''}`.toLowerCase()
     if (!hay.includes(q)) return false
   }
   return true
 }
 
 export function queryErrors(f: AnalysisFilters): { updatedAt: string; total: number; errors: ErrorRecord[] } {
+  const sortBy = f.sortBy ?? 'severity'
   const all = [...errors.values()]
     .filter((r) => matchesFilters(r, f))
-    .sort((a, b) => b.severityScore - a.severityScore || b.count - a.count)
+    .sort((a, b) => {
+      switch (sortBy) {
+        case 'count': return b.count - a.count || b.severityScore - a.severityScore
+        case 'lastSeen': return b.lastSeen.localeCompare(a.lastSeen)
+        case 'firstSeen': return b.firstSeen.localeCompare(a.firstSeen)
+        case 'uids': return b.affected.uids.length - a.affected.uids.length || b.count - a.count
+        default: return b.severityScore - a.severityScore || b.count - a.count
+      }
+    })
   const limit = Math.min(f.limit ?? 100, 500)
   return { updatedAt: new Date().toISOString(), total: all.length, errors: all.slice(0, limit) }
 }
@@ -483,26 +564,61 @@ export function getError(fp: string): ErrorRecord | null {
   return errors.get(fp) ?? null
 }
 
+/** Update developer triage metadata for one bug fingerprint and persist. */
+export function updateErrorTriage(
+  fp: string,
+  patch: { status?: BugStatus; note?: string; resolvedVersion?: string },
+): ErrorRecord | null {
+  const rec = errors.get(fp)
+  if (!rec) return null
+  if (patch.status) {
+    rec.status = patch.status
+    if (patch.status === 'resolved') {
+      rec.resolvedAt = new Date().toISOString()
+      rec.regressed = false
+      if (patch.resolvedVersion !== undefined) rec.resolvedVersion = patch.resolvedVersion.slice(0, 40)
+    } else if (patch.status === 'ignored') {
+      rec.regressed = false
+    }
+  }
+  if (patch.note !== undefined) rec.note = patch.note.slice(0, 600)
+  if (patch.resolvedVersion !== undefined && !patch.status) {
+    rec.resolvedVersion = patch.resolvedVersion.slice(0, 40)
+  }
+  markDirty()
+  return rec
+}
+
 export function analysisSummary(): {
   totalErrors: number
   bySeverity: Record<string, number>
   byPlatform: Record<string, number>
   byTrigger: Record<string, number>
+  byStatus: Record<string, number>
+  byVersion: Record<string, number>
+  regressedCount: number
   last24h: number
   updatedAt: string
 } {
   const bySeverity: Record<string, number> = { LOW: 0, MEDIUM: 0, HIGH: 0, CRITICAL: 0 }
   const byPlatform: Record<string, number> = {}
   const byTrigger: Record<string, number> = {}
+  const byStatus: Record<string, number> = { open: 0, investigating: 0, resolved: 0, ignored: 0 }
+  const byVersion: Record<string, number> = {}
+  let regressedCount = 0
   let last24h = 0
   const cutoff = Date.now() - 24 * 60 * 60_000
   for (const r of errors.values()) {
     bySeverity[r.severity] = (bySeverity[r.severity] ?? 0) + 1
+    const st = r.status ?? 'open'
+    byStatus[st] = (byStatus[st] ?? 0) + 1
+    if (r.regressed) regressedCount += 1
     for (const p of r.affected.platforms) byPlatform[p] = (byPlatform[p] ?? 0) + 1
     for (const trig of r.affected.triggers ?? []) byTrigger[trig] = (byTrigger[trig] ?? 0) + 1
+    for (const ver of r.affected.appVersions ?? []) byVersion[ver] = (byVersion[ver] ?? 0) + 1
     if (new Date(r.lastSeen).getTime() >= cutoff) last24h += 1
   }
-  return { totalErrors: errors.size, bySeverity, byPlatform, byTrigger, last24h, updatedAt: new Date().toISOString() }
+  return { totalErrors: errors.size, bySeverity, byPlatform, byTrigger, byStatus, byVersion, regressedCount, last24h, updatedAt: new Date().toISOString() }
 }
 
 export function listDailyFiles(): Array<{ platform: string; date: string; file: string; bytes: number }> {

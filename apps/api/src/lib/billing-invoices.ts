@@ -17,7 +17,7 @@
  */
 
 import { db } from '@blasti/db'
-import { randomBytes } from 'crypto'
+import { randomBytes, createHmac } from 'crypto'
 import { getConfig, getConfigByCategory, setConfig } from './config-manager'
 import { getOperatorLegalInfo, OPERATOR_NAME_FALLBACK, type OperatorLegalInfo } from './legal-server'
 import { resolveAgencyIdForUser } from './sync-helpers'
@@ -750,11 +750,52 @@ export interface InvoiceVerificationResult {
   }
 }
 
+/**
+ * Compute a deterministic HMAC-SHA256 integrity seal over an invoice's
+ * immutable point-in-time snapshot fields so any post-issuance tampering
+ * (amount, recipient, issuer, tx detail, issuedAt) immediately changes the
+ * public seal shown on the QR verification page.
+ */
+export function computeInvoiceIntegritySeal(inv: {
+  year: number
+  number: number
+  sourceType: string
+  amount: number
+  currency: string
+  recipientName: string
+  recipientType: string
+  issuerSnapshot: string
+  recipientSnapshot?: string
+  detailsSnapshot?: string
+  issuedAt: Date
+}): string {
+  const secret =
+    process.env.INVOICE_SEAL_SECRET ||
+    process.env.SESSION_SECRET ||
+    process.env.JWT_SECRET ||
+    'blasti-invoice-seal-dev-fallback'
+  const canonical = JSON.stringify([
+    inv.year,
+    inv.number,
+    inv.sourceType,
+    inv.amount,
+    inv.currency,
+    inv.recipientName,
+    inv.recipientType,
+    inv.issuerSnapshot,
+    inv.recipientSnapshot ?? '',
+    inv.detailsSnapshot ?? '',
+    inv.issuedAt.toISOString(),
+  ])
+  return createHmac('sha256', secret).update(canonical).digest('hex').slice(0, 16)
+}
+
 /** Public verify-url summary — never leaks legal RIBs or full details. */
 function toPublicSummary(inv: {
   year: number; number: number; sourceType: string; status: string
   amount: number; currency: string; recipientName: string; recipientType: string
-  issuerSnapshot: string; issuedAt: Date; verificationCount: number
+  issuerSnapshot: string; recipientSnapshot?: string; detailsSnapshot?: string
+  issuedAt: Date; verificationCount: number
   lastVerifiedAt: Date | null
 }) {
   let issuerName = 'BLASTI'
@@ -773,6 +814,7 @@ function toPublicSummary(inv: {
     recipientName: inv.recipientName,
     recipientType: inv.recipientType,
     issuerName,
+    integritySeal: computeInvoiceIntegritySeal(inv),
     issuedAt: inv.issuedAt.toISOString(),
     verificationCount: inv.verificationCount,
     lastVerifiedAt: inv.lastVerifiedAt ? inv.lastVerifiedAt.toISOString() : null,

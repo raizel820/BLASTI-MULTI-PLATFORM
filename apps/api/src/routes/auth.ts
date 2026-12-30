@@ -388,14 +388,14 @@ app.post('/login', async (c) => {
     }
 
     // Create audit log
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: {
         userId: user.id,
         action: 'LOGIN',
         entityType: 'USER',
         entityId: user.id,
       },
-    })
+    }).catch(() => {})
 
     // Return user data (exclude passwordHash)
     const { passwordHash: _, ...userData } = user
@@ -952,9 +952,9 @@ app.post('/register', async (c) => {
         const token = await createSessionToken(sessionUser, SESSION_MAX_AGE, registerPlatform, sessionId)
         await setSessionCookie(c, sessionUser, registerPlatform, sessionId)
 
-        await db.auditLog.create({
+        void db.auditLog.create({
           data: { userId: user.id, action: 'REGISTERED', entityType: 'USER', entityId: user.id },
-        })
+        }).catch(() => {})
 
         return c.json(
           {
@@ -1485,9 +1485,9 @@ app.post('/verify', async (c) => {
     const token = await createSessionToken(sessionUser, SESSION_MAX_AGE, verifyPlatform, sessionId)
     await setSessionCookie(c, sessionUser, verifyPlatform, sessionId)
 
-    await db.auditLog.create({
+    void db.auditLog.create({
       data: { userId: user.id, action: 'ACCOUNT_VERIFIED', entityType: 'USER', entityId: user.id },
-    })
+    }).catch(() => {})
 
     return c.json({
       success: true,

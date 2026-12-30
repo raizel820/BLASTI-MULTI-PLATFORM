@@ -166,9 +166,14 @@ export function InvoicePreviewDialog({ invoice, open, onOpenChange }: InvoicePre
             <Eye className="h-4 w-4 sm:h-5 sm:w-5 text-teal-600" aria-hidden="true" />
             {t('billingPreview')} — <span dir="ltr">{invoice.displayNumber}</span>
           </DialogTitle>
-          <DialogDescription className="text-xs sm:text-sm">
+          <DialogDescription className="text-xs sm:text-sm flex items-center gap-2 flex-wrap">
             <span dir="auto">{invoice.recipientName}</span> ·{' '}
-            <Price amount={invoice.amount} currency={invoice.currency} lang={lang} amountClassName="font-semibold" />
+            <Price amount={invoice.amount} currency={invoice.currency} lang={lang} amountClassName="font-semibold tabular-nums" />
+            {'integritySeal' in invoice && (invoice as { integritySeal?: string }).integritySeal ? (
+              <span className="inline-flex items-center rounded-md border border-emerald-300/70 bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300" dir="ltr">
+                HMAC: {(invoice as { integritySeal?: string }).integritySeal}
+              </span>
+            ) : null}
           </DialogDescription>
         </DialogHeader>
 

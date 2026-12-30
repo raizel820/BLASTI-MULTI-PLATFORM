@@ -25,6 +25,7 @@ import {
   ensureInvoiceForSmsPurchase,
   ensureInvoiceForHardwareOrder,
   verifyInvoiceByToken,
+  computeInvoiceIntegritySeal,
 } from '../lib/billing-invoices'
 import {
   requireAuth,
@@ -70,6 +71,7 @@ function parseInvoice(inv: {
   return {
     id: inv.id,
     displayNumber: formatInvoiceNumber(inv.year, inv.number),
+    integritySeal: computeInvoiceIntegritySeal(inv),
     number: inv.number,
     year: inv.year,
     sourceType: inv.sourceType,
@@ -147,7 +149,7 @@ app.put('/legal-info', async (c) => {
     const body = legalInfoSchema.parse(await c.req.json())
     const info = await saveBlastiLegalInfo(body)
     try {
-      await db.auditLog.create({
+      void db.auditLog.create({
         data: {
           userId: admin.id,
           action: 'BILLING_LEGAL_INFO_UPDATE',
@@ -155,7 +157,7 @@ app.put('/legal-info', async (c) => {
           entityId: 'billing_legal',
           details: JSON.stringify({ updated: Object.keys(body) }),
         },
-      })
+      }).catch(() => {})
     } catch { /* audit best-effort */ }
     return c.json({ success: true, legalInfo: info })
   } catch (error) {
@@ -335,7 +337,7 @@ app.post('/invoices/backfill-all', async (c) => {
     }
 
     try {
-      await db.auditLog.create({
+      void db.auditLog.create({
         data: {
           userId: admin.id,
           action: 'INVOICE_BACKFILL_RUN',
@@ -343,7 +345,7 @@ app.post('/invoices/backfill-all', async (c) => {
           entityId: 'backfill-all',
           details: JSON.stringify({ created, failed, remaining: Math.max(0, missing.length - created - failed), scanned: candidateIds.length }),
         },
-      })
+      }).catch(() => {})
     } catch { /* audit best-effort */ }
 
     return c.json({
@@ -451,22 +453,32 @@ app.post('/invoices/ensure', async (c) => {
 app.post('/invoices/:id/cancel', async (c) => {
   try {
     const admin = await requireAdmin(c)
+    const body = await c.req.json().catch(() => ({})) as { reason?: string }
+    const reason = typeof body?.reason === 'string' ? body.reason.trim().slice(0, 400) : ''
     const inv = await db.invoice.findUnique({ where: { id: c.req.param('id') } })
     if (!inv) return c.json({ success: false, error: 'Invoice not found' }, 404)
+    if (inv.status === 'CANCELLED') {
+      return c.json({ success: false, error: 'Invoice is already cancelled' }, 409)
+    }
     const updated = await db.invoice.update({
       where: { id: inv.id },
       data: { status: 'CANCELLED' },
     })
     try {
-      await db.auditLog.create({
+      void db.auditLog.create({
         data: {
           userId: admin.id,
           action: 'INVOICE_CANCEL',
           entityType: 'INVOICE',
           entityId: inv.id,
-          details: JSON.stringify({ displayNumber: formatInvoiceNumber(inv.year, inv.number) }),
+          details: JSON.stringify({
+            displayNumber: formatInvoiceNumber(inv.year, inv.number),
+            integritySeal: computeInvoiceIntegritySeal(inv),
+            cancelledBy: admin.id,
+            ...(reason ? { reason } : {}),
+          }),
         },
-      })
+      }).catch(() => {})
     } catch { /* audit best-effort */ }
     return c.json({ success: true, invoice: parseInvoice(updated) })
   } catch (error) {

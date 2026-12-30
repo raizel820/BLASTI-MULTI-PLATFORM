@@ -87,7 +87,7 @@ const ticketInclude = {
 
 async function audit(action: string, userId: string, entityId: string, details: string) {
   try {
-    await db.auditLog.create({ data: { userId, action, entityType: 'SUPPORT_TICKET', entityId, details } })
+    void db.auditLog.create({ data: { userId, action, entityType: 'SUPPORT_TICKET', entityId, details } }).catch(() => {})
   } catch { /* audit is best-effort */ }
 }
 

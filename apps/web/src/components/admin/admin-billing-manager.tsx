@@ -208,6 +208,12 @@ export function AdminBillingManager() {
 
         {/* ── Tab 2: Invoices & Receipts (shared panel, admin mode) ───── */}
         <TabsContent value="invoices" className="mt-0 space-y-4">
+          <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 dark:border-emerald-900/50 dark:bg-emerald-950/20 px-4 py-2.5 flex items-center gap-2 text-xs text-emerald-900 dark:text-emerald-200">
+            <span className="inline-flex h-2 w-2 rounded-full bg-emerald-500 shrink-0" />
+            <span>
+              <strong>Immutable Invoice Ledger:</strong> issued snapshots are locked & sealed with <strong>HMAC-SHA256</strong> (`integritySeal`) verifiable via QR. Issuer identity stays synced with <em>Legal & Agreements</em> (`legal.operator.*`).
+            </span>
+          </div>
           {/* 0.6.55 — LEGACY BACKFILL banner: old-system payments without an
               invoice. Zero-missing stays silent — the ledger is complete. */}
           {backfill && backfill.missing > 0 && (

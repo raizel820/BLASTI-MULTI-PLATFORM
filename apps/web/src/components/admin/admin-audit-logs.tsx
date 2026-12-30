@@ -1,6 +1,7 @@
 'use client'
 import { fetchWithRetry } from '@/lib/fetch-with-retry';
-import { apiFetch } from '@/lib/api-fetch';;
+import { apiFetch } from '@/lib/api-fetch';
+import { apiClient } from '@/lib/api-client';;
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useLanguage } from '@/hooks/use-language';
@@ -119,24 +120,39 @@ export function AdminAuditLogs() {
 
   // Auto-refresh polling every 30s
   const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const requestSeqRef = useRef(0);
 
   const fetchLogs = useCallback(async (isPoll = false) => {
-    if (!isPoll) setLoading(true);
+    const seq = ++requestSeqRef.current;
+    const params = new URLSearchParams();
+    if (actionFilter !== 'ALL') params.set('action', actionFilter);
+    if (entityFilter !== 'ALL') params.set('entityType', entityFilter);
+    if (userFilter !== 'ALL') params.set('userId', userFilter);
+    if (searchDebounced.trim()) params.set('search', searchDebounced.trim());
+    if (startDate) params.set('startDate', startDate);
+    if (endDate) params.set('endDate', endDate);
+    params.set('limit', String(PAGE_SIZE));
+    params.set('offset', String((page - 1) * PAGE_SIZE));
+    const requestUrl = `/api/admin/audit-logs?${params.toString()}`;
+
+    if (!isPoll) {
+      const cached = apiClient.peekCache(requestUrl)?.data as { auditLogs?: AuditLog[]; total?: number; filters?: FilterOptions } | undefined;
+      if (cached && Array.isArray(cached.auditLogs)) {
+        setLogs(cached.auditLogs);
+        setTotalLogs(cached.total ?? 0);
+        if (cached.filters) setFilters(cached.filters);
+        setLoading(false);
+      } else {
+        setLoading(true);
+      }
+    }
     setLoadError(false);
     try {
-      const params = new URLSearchParams();
-      if (actionFilter !== 'ALL') params.set('action', actionFilter);
-      if (entityFilter !== 'ALL') params.set('entityType', entityFilter);
-      if (userFilter !== 'ALL') params.set('userId', userFilter);
-      if (searchDebounced.trim()) params.set('search', searchDebounced.trim());
-      if (startDate) params.set('startDate', startDate);
-      if (endDate) params.set('endDate', endDate);
-      params.set('limit', String(PAGE_SIZE));
-      params.set('offset', String((page - 1) * PAGE_SIZE));
-
-      const res = await fetchWithRetry(`/api/admin/audit-logs?${params.toString()}`);
+      const res = await fetchWithRetry(requestUrl);
+      if (seq !== requestSeqRef.current) return;
       if (res.ok) {
         const data = await res.json();
+        if (seq !== requestSeqRef.current) return;
         setLogs(data.auditLogs ?? []);
         setTotalLogs(data.total ?? 0);
         if (data.filters) {
@@ -147,12 +163,13 @@ export function AdminAuditLogs() {
         toast.error(t('errorLoadingData'));
       }
     } catch {
+      if (seq !== requestSeqRef.current) return;
       setLoadError(true);
       toast.error(t('errorLoadingData'));
     } finally {
-      setLoading(false);
+      if (seq === requestSeqRef.current) setLoading(false);
     }
-  }, [actionFilter, entityFilter, userFilter, searchDebounced, startDate, endDate, page, t]);
+  }, [actionFilter, entityFilter, userFilter, searchDebounced, startDate, endDate, page]);
 
   // Initial fetch + refetch on filter changes
   useEffect(() => {
