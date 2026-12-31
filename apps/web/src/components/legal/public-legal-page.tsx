@@ -40,6 +40,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { APP_VERSION } from '@/lib/version';
 import {
   useAppStore,
   updateDocumentDirection,
@@ -442,7 +443,12 @@ function DeleteAccountFlowPanel({
         {step === 3 && (
           <div className="space-y-3">
             <p className="text-xs leading-6 text-red-600 dark:text-red-400 font-bold">{t('acctDeleteConfirmTitle')}</p>
-            <p className="text-xs leading-6 text-muted-foreground">{t('acctDeleteConfirmHint')}</p>
+            <p className="text-xs leading-6 text-muted-foreground flex flex-wrap items-center gap-1.5">
+              <span>{t('acctDeleteConfirmHint')}</span>
+              <code dir="ltr" className="px-1.5 py-0.5 rounded bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-300 font-mono text-xs font-bold">
+                DELETE
+              </code>
+            </p>
             <input
               className={inputCls}
               value={confirmWord}
@@ -758,7 +764,7 @@ export function PublicLegalPage({ pathKind }: { pathKind?: PublicLegalKind | nul
                         </span>
                       )}
                       <Badge variant="outline" className="text-[10px] font-mono" dir="ltr">
-                        v0.8.20
+                        v{APP_VERSION}
                       </Badge>
                     </div>
                   </div>
@@ -843,7 +849,7 @@ export function PublicLegalPage({ pathKind }: { pathKind?: PublicLegalKind | nul
               <div
                 dir={contentArabic ? 'rtl' : 'ltr'}
                 lang={contentArabic ? 'ar' : lang}
-                className="px-5 md:px-7 py-6 whitespace-pre-wrap text-sm leading-7 text-foreground/90"
+                className="px-5 md:px-7 py-6 whitespace-pre-wrap text-[15px] leading-8 text-foreground/90 max-w-prose"
               >
                 {activeDoc.content}
               </div>

@@ -12,6 +12,7 @@ import {
   Monitor,
   Timer,
   AlertTriangle,
+  Loader2,
   X,
 } from 'lucide-react';
 import type { TicketInfo, QueueStats, KioskViewportSize } from './kiosk-types';
@@ -203,6 +204,7 @@ interface KioskTicketDisplayProps {
   ticketQrUrl: string | null;
   showQrDetail: boolean;
   printError: string | null;
+  isPrinting?: boolean;
   inactivitySeconds: number;
   onPrint: () => void;
   onReset: () => void;
@@ -223,6 +225,7 @@ export function KioskTicketDisplay({
   ticketQrUrl,
   showQrDetail,
   printError,
+  isPrinting = false,
   inactivitySeconds,
   onPrint,
   onReset,
@@ -459,20 +462,23 @@ export function KioskTicketDisplay({
           finish for the next customer. The QR toggle is a small secondary
           control so it does not compete with them. */}
       <div className={`shrink-0 flex ${isXs ? 'gap-2 mt-2' : 'gap-3 mt-3'} print:hidden`}>
-        {!isOfflineMode && (
-          <motion.button
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ delay: entrance(0.9) }}
-            whileHover={{ scale: 1.02 }}
-            whileTap={{ scale: 0.98 }}
-            onClick={onPrint}
-            className={`${actionBtnBase} flex-1 bg-white/20 backdrop-blur-sm text-white hover:bg-white/30`}
-          >
+        <motion.button
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ delay: entrance(0.9) }}
+          whileHover={{ scale: isPrinting ? 1 : 1.02 }}
+          whileTap={{ scale: isPrinting ? 1 : 0.98 }}
+          onClick={onPrint}
+          disabled={isPrinting}
+          className={`${actionBtnBase} flex-1 bg-white text-emerald-800 hover:bg-emerald-50 font-bold shadow-lg disabled:opacity-70 disabled:cursor-wait`}
+        >
+          {isPrinting ? (
+            <Loader2 className={`${isXs ? 'h-4 w-4' : 'h-5 w-5'} animate-spin`} />
+          ) : (
             <Printer className={isXs ? 'h-4 w-4' : 'h-5 w-5'} />
-            {t('kioskPrintReceipt')}
-          </motion.button>
-        )}
+          )}
+          {t('kioskPrintReceipt')}
+        </motion.button>
         {ticketQrUrl && !isOfflineMode && (
           <motion.button
             initial={{ opacity: 0 }}
@@ -495,9 +501,7 @@ export function KioskTicketDisplay({
           whileHover={{ scale: 1.02 }}
           whileTap={{ scale: 0.98 }}
           onClick={onReset}
-          className={`${actionBtnBase} ${
-            isOfflineMode ? 'flex-1 bg-amber-500/80 hover:bg-amber-500 text-white' : 'flex-1 bg-amber-500/90 backdrop-blur-sm text-white hover:bg-amber-600/90'
-          }`}
+          className={`${actionBtnBase} flex-1 border border-white/40 bg-white/10 hover:bg-white/20 text-white`}
         >
           {isOfflineMode ? <WifiOff className={isXs ? 'h-4 w-4' : 'h-5 w-5'} /> : <CheckCircle className={isXs ? 'h-4 w-4' : 'h-5 w-5'} />}
           {t('kioskNextCustomer')}

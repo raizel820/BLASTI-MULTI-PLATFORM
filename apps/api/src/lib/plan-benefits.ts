@@ -176,7 +176,12 @@ export async function resolveAgencyPlan(agencyId: string): Promise<ResolvedAgenc
   if (!agency) return null
 
   let plan: AgencyPlan | null = null
-  if (agency.subscriptionPlanId) {
+  // Fail-closed paid-plan downgrade: only resolve the linked paid plan while
+  // the subscription is actively operational (ACTIVE/TRIAL and unexpired).
+  // Once expired or inactive, drop straight to the FREE catalog plan so a
+  // dormant paid plan can never grant paid caps even if dormantOperations=true.
+  const operational = isSubscriptionOperational(agency)
+  if (operational && agency.subscriptionPlanId) {
     plan = await db.subscriptionPlan.findUnique({
       where: { id: agency.subscriptionPlanId },
       select: PLAN_SELECT,

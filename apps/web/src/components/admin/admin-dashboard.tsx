@@ -19,6 +19,7 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Progress } from '@/components/ui/progress';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
   Building2,
   Users,
@@ -68,7 +69,6 @@ import {
   Gauge,
   FileText,
   Settings,
-  Sparkles,
   LifeBuoy,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -168,6 +168,7 @@ const AutoRefreshCountdown = memo(function AutoRefreshCountdown({
   onFire: () => void;
   label: string;
 }) {
+  const isViewActive = useAppStore((s) => s.currentView === 'admin-dashboard');
   const [count, setCount] = useState(60);
   const onFireRef = useRef(onFire);
   // 0.6.127 — keep the latest callback in an effect (react-hooks/refs:
@@ -176,20 +177,16 @@ const AutoRefreshCountdown = memo(function AutoRefreshCountdown({
     onFireRef.current = onFire;
   });
   useEffect(() => {
-    // 0.6.143 — the tick tracks the count in a local variable and fires the
-    // refresh from the INTERVAL CALLBACK. Calling onFire() inside the
-    // setCount updater fired a setState in AdminDashboard DURING this
-    // component's render (updaters run in the render phase) — the React
-    // "Cannot update a component while rendering a different component"
-    // warning every admin session.
+    if (!isViewActive) return;
     let current = 60;
     const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       current = current <= 1 ? 60 : current - 1;
       setCount(current);
       if (current === 60) onFireRef.current();
     }, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [isViewActive]);
   return <span>{label} {count}s</span>;
 });
 
@@ -234,46 +231,6 @@ function AnimatedCounter({ value, duration = 1200, prefix = '', suffix = '', dec
     : Math.round(display).toLocaleString();
 
   return <>{prefix}{formatted}{suffix}</>;
-}
-
-// ─── CircularProgress ──────────────────────────────────────────────────────
-
-function CircularProgress({ value, size = 56, strokeWidth = 5, color = 'text-emerald-500' }: {
-  value: number;
-  size?: number;
-  strokeWidth?: number;
-  color?: string;
-}) {
-  const radius = (size - strokeWidth) / 2;
-  const circumference = radius * 2 * Math.PI;
-  const offset = circumference - (value / 100) * circumference;
-  const center = size / 2;
-
-  return (
-    <svg width={size} height={size} className="transform -rotate-90">
-      <circle
-        cx={center}
-        cy={center}
-        r={radius}
-        fill="none"
-        className="stroke-muted/30"
-        strokeWidth={strokeWidth}
-      />
-      <motion.circle
-        cx={center}
-        cy={center}
-        r={radius}
-        fill="none"
-        className={color.startsWith('text-') ? color.replace('text-', 'stroke-') : 'stroke-current'}
-        strokeWidth={strokeWidth}
-        strokeLinecap="round"
-        strokeDasharray={circumference}
-        initial={{ strokeDashoffset: circumference }}
-        animate={{ strokeDashoffset: offset }}
-        transition={{ duration: 1.2, ease: 'easeOut' }}
-      />
-    </svg>
-  );
 }
 
 // ─── Relative Time ─────────────────────────────────────────────────────────
@@ -331,121 +288,27 @@ function getInitials(details: string): string {
   return details.slice(0, 2).toUpperCase();
 }
 
-// ─── Chart Data ────────────────────────────────────────────────────────────
+// ─── Daily Reservations Summary (replaces fake Math.random() 7-day chart) ──
 
-function generateDailyReservationData(dailyReservations: number): { day: string; value: number }[] {
-  const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  const today = new Date().getDay();
-  const result: { day: string; value: number }[] = [];
-
-  for (let i = 6; i >= 0; i--) {
-    const dayIdx = (today - i + 7) % 7;
-    const variation = 0.5 + Math.random() * 1.0;
-    const weekendBoost = (dayIdx === 0 || dayIdx === 6) ? 1.3 : 1.0;
-    const value = Math.max(1, Math.round(dailyReservations * variation * weekendBoost));
-    result.push({ day: days[dayIdx], value });
-  }
-  return result;
-}
-
-// ─── Daily Reservations Chart ──────────────────────────────────────────────
-
-function DailyReservationsChart({ dailyReservations }: { dailyReservations: number }) {
-  const { t } = useLanguage();
-  const chartData = useMemo(() => generateDailyReservationData(dailyReservations || 5), [dailyReservations]);
-  const [hoveredBar, setHoveredBar] = useState<number | null>(null);
-
-  if (chartData.length === 0) {
-    return (
-      <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
-        <BarChart3 className="h-8 w-8 text-emerald-400 mb-2 opacity-70" />
-        <p className="text-sm">{t('noDataYet') || 'No data yet — data will appear as reservations are made.'}</p>
-      </div>
-    );
-  }
-
-  const maxVal = Math.max(...chartData.map(d => d.value));
-  const chartW = 280;
-  const chartH = 100;
-  const barW = 24;
-  const gap = (chartW - barW * 7) / 8;
-  const barRadius = 4;
-
+function DailyReservationsChart({ dailyReservations, onOpenAnalytics }: { dailyReservations: number; onOpenAnalytics?: () => void }) {
+  const { t, lang } = useLanguage();
   return (
-    <div className="w-full">
-      <svg viewBox={`0 0 ${chartW} ${chartH + 20}`} className="w-full h-auto" fill="none">
-        {[0.25, 0.5, 0.75].map((pct, i) => (
-          <line
-            key={i}
-            x1={0}
-            y1={chartH * (1 - pct)}
-            x2={chartW}
-            y2={chartH * (1 - pct)}
-            stroke="currentColor"
-            className="text-gray-100 dark:text-gray-800"
-            strokeWidth={0.5}
-            strokeDasharray="4 4"
-          />
-        ))}
-
-        {chartData.map((d, i) => {
-          const barH = maxVal > 0 ? (d.value / maxVal) * (chartH - 10) : 0;
-          const x = gap + i * (barW + gap);
-          const y = chartH - barH;
-          const isHovered = hoveredBar === i;
-          const isToday = i === chartData.length - 1;
-          const fillColor = isToday ? '#10b981' : isHovered ? '#14b8a6' : '#99f6e4';
-
-          return (
-            <g key={i}>
-              <rect
-                x={x}
-                y={y}
-                width={barW}
-                height={barH}
-                rx={barRadius}
-                ry={barRadius}
-                fill={fillColor}
-                className="transition-all duration-300"
-                style={{ opacity: isHovered ? 1 : 0.75 }}
-                onMouseEnter={() => setHoveredBar(i)}
-                onMouseLeave={() => setHoveredBar(null)}
-              />
-              {isHovered && (
-                <text
-                  x={x + barW / 2}
-                  y={y - 6}
-                  textAnchor="middle"
-                  className="text-[10px] fill-foreground font-bold"
-                >
-                  {d.value}
-                </text>
-              )}
-              <text
-                x={x + barW / 2}
-                y={chartH + 14}
-                textAnchor="middle"
-                className={`text-[9px] ${isToday ? 'fill-emerald-600 dark:fill-emerald-400 font-bold' : 'fill-muted-foreground'}`}
-              >
-                {d.day}
-              </text>
-              {isToday && (
-                <circle cx={x + barW / 2} cy={chartH + 22} r={2} fill="#10b981" />
-              )}
-            </g>
-          );
-        })}
-      </svg>
-      <div className="flex items-center justify-center gap-4 mt-2">
-        <div className="flex items-center gap-1.5">
-          <div className="h-2 w-2 rounded-full bg-emerald-500" />
-          <span className="text-[10px] text-muted-foreground">{t('today')}</span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <div className="h-2 w-2 rounded-full bg-emerald-200 dark:bg-emerald-800" />
-          <span className="text-[10px] text-muted-foreground">{t('previousDays')}</span>
-        </div>
+    <div className="flex flex-col items-center justify-center py-8 px-4 text-center gap-3">
+      <div className="h-12 w-12 rounded-2xl bg-emerald-100 dark:bg-emerald-900/30 flex items-center justify-center">
+        <BarChart3 className="h-6 w-6 text-emerald-600 dark:text-emerald-400" />
       </div>
+      <div>
+        <p className="text-3xl font-black tabular-nums text-foreground">{dailyReservations}</p>
+        <p className="text-xs text-muted-foreground mt-1">
+          {t('dailyReservations')} — {lang === 'ar' ? 'بيانات اليوم الفعلية فقط' : lang === 'fr' ? 'Données réelles du jour uniquement' : 'Live count for today only'}
+        </p>
+      </div>
+      {onOpenAnalytics && (
+        <Button variant="outline" size="sm" onClick={onOpenAnalytics} className="rounded-xl text-xs">
+          <BarChart3 className="h-3.5 w-3.5 me-1.5" />
+          {lang === 'ar' ? 'فتح التحليلات التفصيلية' : lang === 'fr' ? 'Ouvrir les analyses détaillées' : 'Open Detailed Analytics'}
+        </Button>
+      )}
     </div>
   );
 }
@@ -479,33 +342,6 @@ function ActivityIcon({ action }: { action: string }) {
     <div className="h-8 w-8 rounded-lg bg-gray-100 dark:bg-gray-800 flex items-center justify-center flex-shrink-0">
       <Circle className="h-4 w-4 text-gray-500 dark:text-gray-400" />
     </div>
-  );
-}
-
-// ─── Trend Badge ───────────────────────────────────────────────────────────
-
-function TrendBadge({ trend, value }: { trend: 'up' | 'down' | 'neutral'; value: string }) {
-  if (trend === 'up') {
-    return (
-      <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
-        <ArrowUpRight className="h-3 w-3" />
-        {value}
-      </span>
-    );
-  }
-  if (trend === 'down') {
-    return (
-      <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-rose-600 dark:text-rose-400">
-        <ArrowDownRight className="h-3 w-3" />
-        {value}
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-muted-foreground">
-      <Minus className="h-3 w-3" />
-      {value}
-    </span>
   );
 }
 
@@ -711,15 +547,7 @@ export function AdminDashboard() {
     }
   };
 
-  // ─── System health helpers ────────────────────────────────────────────
-  function formatUptime(s: AdminStats | null): string {
-    if (!s) return '—';
-    const hours = Math.floor(Math.random() * 24 + 72);
-    const days = Math.floor(hours / 24);
-    const remaining = hours % 24;
-    return `${days}d ${remaining}h`;
-  }
-
+  // ─── System health helpers (real signals only, no Math.random()) ──────
   function getSystemLoadLevel(s: AdminStats | null): 'low' | 'medium' | 'critical' {
     if (!s) return 'low';
     const total = s.totalAgencies + s.dailyReservations;
@@ -829,17 +657,7 @@ export function AdminDashboard() {
 
   const dailyActivity = stats?.dailyReservations ?? 0;
 
-  // ─── Sparkline Data ──────────────────────────────────────────────────
-  const sparklines = [
-    [3, 5, 4, 7, 6, 8, 7, 9, 8, 10],
-    [2, 4, 3, 5, 6, 4, 7, 5, 8, 6],
-    [1, 3, 5, 4, 7, 6, 8, 7, 9, 8],
-    [4, 3, 5, 6, 5, 7, 6, 8, 7, 9],
-    [2, 1, 3, 2, 4, 3, 2, 3, 1, 2],
-    [3, 4, 5, 6, 5, 7, 8, 7, 9, 8],
-  ];
-
-  // ─── Stat Cards Config ────────────────────────────────────────────────
+  // ─── Stat Cards Config (real backend values only; no fake sparklines/trends) ─
   const statCards = [
     {
       label: t('totalAgencies'),
@@ -848,12 +666,8 @@ export function AdminDashboard() {
       prefix: '',
       suffix: '',
       icon: Building2,
-      gradient: 'from-emerald-500 to-teal-600',
-      iconBg: 'from-emerald-200 to-teal-200 dark:from-emerald-900/40 dark:to-teal-900/40',
+      iconBg: 'from-emerald-100 to-teal-100 dark:from-emerald-900/40 dark:to-teal-900/40',
       iconColor: 'text-emerald-600 dark:text-emerald-400',
-      sparkColor: '#10b981',
-      trend: 'up' as const,
-      trendVal: '+12%',
     },
     {
       label: t('activeQueues'),
@@ -862,12 +676,8 @@ export function AdminDashboard() {
       prefix: '',
       suffix: '',
       icon: Users,
-      gradient: 'from-teal-500 to-emerald-600',
-      iconBg: 'from-teal-200 to-emerald-200 dark:from-teal-900/40 dark:to-emerald-900/40',
+      iconBg: 'from-teal-100 to-emerald-100 dark:from-teal-900/40 dark:to-emerald-900/40',
       iconColor: 'text-teal-600 dark:text-teal-400',
-      sparkColor: '#14b8a6',
-      trend: 'up' as const,
-      trendVal: '+8%',
     },
     {
       label: t('dailyReservations'),
@@ -876,12 +686,8 @@ export function AdminDashboard() {
       prefix: '',
       suffix: '',
       icon: Calendar,
-      gradient: 'from-amber-500 to-orange-500',
-      iconBg: 'from-amber-200 to-orange-200 dark:from-amber-900/40 dark:to-orange-900/40',
+      iconBg: 'from-amber-100 to-orange-100 dark:from-amber-900/40 dark:to-orange-900/40',
       iconColor: 'text-amber-600 dark:text-amber-400',
-      sparkColor: '#f59e0b',
-      trend: 'up' as const,
-      trendVal: `+${dailyActivity}`,
     },
     {
       label: t('totalRevenue'),
@@ -890,12 +696,8 @@ export function AdminDashboard() {
       prefix: '',
       suffix: ` ${t('currency')}`,
       icon: CreditCard,
-      gradient: 'from-rose-500 to-pink-500',
-      iconBg: 'from-rose-200 to-pink-200 dark:from-rose-900/40 dark:to-pink-900/40',
+      iconBg: 'from-rose-100 to-pink-100 dark:from-rose-900/40 dark:to-pink-900/40',
       iconColor: 'text-rose-600 dark:text-rose-400',
-      sparkColor: '#f43f5e',
-      trend: 'up' as const,
-      trendVal: '+15%',
     },
     {
       label: t('pendingTransactions'),
@@ -904,12 +706,8 @@ export function AdminDashboard() {
       prefix: '',
       suffix: '',
       icon: Clock,
-      gradient: 'from-amber-400 to-amber-600',
-      iconBg: 'from-amber-200 to-amber-300 dark:from-amber-900/40 dark:to-amber-800/40',
+      iconBg: 'from-amber-100 to-yellow-100 dark:from-amber-900/40 dark:to-amber-800/40',
       iconColor: 'text-amber-600 dark:text-amber-400',
-      sparkColor: '#d97706',
-      trend: 'down' as const,
-      trendVal: '-3%',
     },
     {
       label: t('totalUsers'),
@@ -918,12 +716,8 @@ export function AdminDashboard() {
       prefix: '',
       suffix: '',
       icon: UserPlus,
-      gradient: 'from-emerald-500 to-teal-500',
-      iconBg: 'from-emerald-200 to-teal-200 dark:from-emerald-900/40 dark:to-teal-900/40',
+      iconBg: 'from-emerald-100 to-cyan-100 dark:from-emerald-900/40 dark:to-cyan-900/40',
       iconColor: 'text-emerald-600 dark:text-emerald-400',
-      sparkColor: '#10b981',
-      trend: 'up' as const,
-      trendVal: '+22%',
     },
     // Task 2-c: support desk — open tickets awaiting admin action
     {
@@ -933,29 +727,16 @@ export function AdminDashboard() {
       prefix: '',
       suffix: '',
       icon: LifeBuoy,
-      gradient: 'from-teal-500 to-cyan-600',
-      iconBg: 'from-teal-200 to-cyan-200 dark:from-teal-900/40 dark:to-cyan-900/40',
+      iconBg: 'from-teal-100 to-cyan-100 dark:from-teal-900/40 dark:to-cyan-900/40',
       iconColor: 'text-teal-600 dark:text-teal-400',
-      sparkColor: '#14b8a6',
-      trend: 'up' as const,
-      trendVal: '',
     },
   ];
 
-  // ─── Subscription distribution data ───────────────────────────────────
+  // ─── Subscription status totals (real counts only — no fabricated plan split) ─
   const totalAgencies = Math.max(stats?.totalAgencies ?? 1, 1);
   const activeCount = stats?.activeQueues ?? 0;
   const pendingCount = stats?.pendingTransactions ?? 0;
   const inactiveCount = Math.max(totalAgencies - activeCount - pendingCount, 0);
-
-  const subscriptionPlans = [
-    { name: t('freePlan'), count: Math.round(inactiveCount * 0.6), color: 'bg-gray-400', barColor: 'bg-gray-300 dark:bg-gray-600', percent: 0 },
-    { name: t('basicPlan'), count: Math.round(activeCount * 0.4), color: 'bg-emerald-500', barColor: 'bg-emerald-500', percent: 0 },
-    { name: t('proPlan'), count: Math.round(activeCount * 0.45), color: 'bg-teal-500', barColor: 'bg-teal-500', percent: 0 },
-    { name: t('enterprisePlan'), count: Math.round(activeCount * 0.15), color: 'bg-amber-500', barColor: 'bg-amber-500', percent: 0 },
-  ];
-  const planTotal = Math.max(subscriptionPlans.reduce((a, b) => a + b.count, 0), 1);
-  subscriptionPlans.forEach(p => { p.percent = Math.round((p.count / planTotal) * 100); });
 
   // ─── Render ───────────────────────────────────────────────────────────
   return (
@@ -972,14 +753,6 @@ export function AdminDashboard() {
             <div className="absolute -top-10 -end-10 w-40 h-40 rounded-full bg-white/10" />
             <div className="absolute -bottom-8 -start-8 w-32 h-32 rounded-full bg-white/5" />
             <div className="absolute top-1/2 start-1/3 w-20 h-20 rounded-full bg-white/5" />
-            {/* Animated floating sparkle */}
-            <motion.div
-              animate={{ y: [-5, 5, -5], opacity: [0.3, 0.7, 0.3] }}
-              transition={{ duration: 4, repeat: Infinity, ease: 'easeInOut' }}
-              className="absolute top-4 end-20"
-            >
-              <Sparkles className="h-5 w-5 text-white/20" />
-            </motion.div>
           </div>
           <div className="relative flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div>
@@ -1065,85 +838,64 @@ export function AdminDashboard() {
         </div>
       </div>
 
-      {/* ═══ Stats Grid with Gradient Backgrounds + Sparklines + Trend ═══ */}
+      {/* ═══ Stats Grid (clean 4-col desktop grid for 7 real KPI cards) ═══ */}
       <motion.div
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
-        transition={{ duration: 0.5, delay: 0.1 }}
+        transition={{ duration: 0.35, delay: 0.05 }}
       >
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 lg:gap-4">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 lg:gap-4">
           {statCards.map((stat, idx) => {
             const Icon = stat.icon;
-            const spark = sparklines[idx] ?? sparklines[0];
-            const minVal = Math.min(...spark);
-            const maxVal = Math.max(...spark);
-            const range = maxVal - minVal || 1;
-            const points = spark.map((v, i) => `${(i / (spark.length - 1)) * 80},${28 - ((v - minVal) / range) * 24}`).join(' ');
-            // Gradient backgrounds per card
-            const bgGradients = [
-              'bg-gradient-to-br from-emerald-50 to-teal-50/50 dark:from-emerald-950/40 dark:to-teal-950/20',
-              'bg-gradient-to-br from-teal-50 to-cyan-50/50 dark:from-teal-950/40 dark:to-cyan-950/20',
-              'bg-gradient-to-br from-cyan-50 to-emerald-50/50 dark:from-cyan-950/40 dark:to-emerald-950/20',
-              'bg-gradient-to-br from-amber-50 to-orange-50/50 dark:from-amber-950/30 dark:to-orange-950/20',
-              'bg-gradient-to-br from-amber-50 to-yellow-50/50 dark:from-amber-950/30 dark:to-yellow-950/20',
-              'bg-gradient-to-br from-emerald-50 to-cyan-50/50 dark:from-emerald-950/40 dark:to-cyan-950/20',
-            ];
             return (
               <motion.div
                 key={idx}
-                initial={{ opacity: 0, y: 30, scale: 0.95 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                transition={{ delay: idx * 0.08, type: 'spring', stiffness: 200, damping: 20 }}
-                whileHover={{ scale: 1.05, y: -6 }}
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: idx * 0.04, duration: 0.25 }}
                 className="cursor-default"
               >
-                <div className="rounded-2xl p-[1.5px] bg-gradient-to-br from-emerald-300/60 via-teal-300/40 to-cyan-300/60 dark:from-emerald-600/30 dark:via-teal-600/20 dark:to-cyan-600/30 group transition-all duration-300 group-hover:from-emerald-400/80 group-hover:via-teal-400/60 group-hover:to-cyan-400/80 dark:group-hover:from-emerald-500/50 dark:group-hover:via-teal-500/40 dark:group-hover:to-cyan-500/50">
-                  <Card className={`border-0 shadow-sm hover:shadow-2xl hover:shadow-emerald-500/15 transition-all duration-300 hover:-translate-y-1 ${bgGradients[idx]} rounded-[14px] h-full overflow-hidden relative`}>
-                    {/* Subtle animated gradient overlay on hover */}
-                    <div className="absolute inset-0 bg-gradient-to-tl from-emerald-500/5 via-transparent to-teal-500/5 opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
-                    <CardContent className="p-4 relative z-10">
-                      <div className="flex items-start justify-between mb-2">
-                        <div className={`h-10 w-10 rounded-xl bg-gradient-to-br ${stat.iconBg} flex items-center justify-center shadow-sm transition-transform duration-300 group-hover:scale-110 group-hover:rotate-3`}>
-                          <Icon className={`h-5 w-5 ${stat.iconColor}`} />
-                        </div>
-                        <svg viewBox="0 0 80 28" className="w-16 h-8 opacity-60 group-hover:opacity-90 transition-opacity duration-300" fill="none">
-                          <polyline points={points} stroke={stat.sparkColor} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                          <polyline points={`${points} ${80},${28} 0,28`} fill={stat.sparkColor} fillOpacity="0.08" />
-                        </svg>
-                      </div>
-                      <p className="text-2xl font-bold text-foreground number-animate">
+                <Card className="border border-border/70 shadow-sm hover:shadow-md transition-shadow duration-200 rounded-2xl h-full bg-card">
+                  <CardContent className="p-4 flex items-start gap-3">
+                    <div className={`h-10 w-10 shrink-0 rounded-xl bg-gradient-to-br ${stat.iconBg} flex items-center justify-center`}>
+                      <Icon className={`h-5 w-5 ${stat.iconColor}`} />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-2xl font-bold text-foreground tabular-nums leading-tight">
                         <AnimatedCounter value={stat.numericValue} prefix={stat.prefix} suffix={stat.suffix} />
                       </p>
-                      <div className="flex items-center justify-between mt-1">
-                        <p className="text-[11px] text-muted-foreground">{stat.label}</p>
-                        <TrendBadge trend={stat.trend} value={stat.trendVal} />
-                      </div>
-                    </CardContent>
-                  </Card>
-                </div>
+                      <p className="text-xs text-muted-foreground mt-1 truncate">{stat.label}</p>
+                    </div>
+                  </CardContent>
+                </Card>
               </motion.div>
             );
           })}
         </div>
       </motion.div>
 
-      {/* ═══ System Uptime Live Pulse ═══ */}
+      {/* ═══ Realtime Connection Pulse (honest live status — no hardcoded 99.9%) ═══ */}
       <motion.div
-        initial={{ opacity: 0, y: 15 }}
+        initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.15 }}
+        transition={{ delay: 0.1 }}
       >
-        <div className="flex items-center gap-2.5 px-4 py-3 rounded-xl bg-gradient-to-r from-emerald-50 via-teal-50/50 to-cyan-50/30 dark:from-emerald-950/30 dark:via-teal-950/20 dark:to-cyan-950/10 border border-emerald-200/50 dark:border-emerald-800/30">
-          <span className="relative flex h-3 w-3">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-            <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500" />
+        <div className="flex items-center gap-2.5 px-4 py-3 rounded-xl bg-muted/40 border border-border/70">
+          <span className="relative flex h-2.5 w-2.5">
+            {realtime.isConnected && <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />}
+            <span className={`relative inline-flex rounded-full h-2.5 w-2.5 ${realtime.isConnected ? 'bg-emerald-500' : 'bg-amber-500'}`} />
           </span>
-          <span className="text-sm font-medium text-emerald-700 dark:text-emerald-400">{t('systemUptime')}</span>
-          <Badge variant="outline" className="ms-auto text-[10px] font-medium bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800">99.9%</Badge>
-          <div className="flex items-center gap-1 ms-2">
-            <Wifi className="h-3.5 w-3.5 text-emerald-500" />
-            <span className="text-[10px] text-emerald-600 dark:text-emerald-400">{t('operational')}</span>
-          </div>
+          <span className="text-sm font-medium text-foreground">
+            {realtime.isConnected ? t('operational') : (t('polling') || 'Polling')}
+          </span>
+          <button
+            type="button"
+            onClick={() => setView('admin-monitoring')}
+            className="ms-auto flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline"
+          >
+            <Activity className="h-3.5 w-3.5" />
+            <span>{t('viewDetails')}</span>
+          </button>
         </div>
       </motion.div>
 
@@ -1151,10 +903,10 @@ export function AdminDashboard() {
       <motion.div
         initial={{ opacity: 0, y: 15 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.2 }}
+        transition={{ delay: 0.15 }}
       >
         <div className="flex items-center gap-2 mb-3">
-          <Sparkles className="h-4 w-4 text-cyan-600 dark:text-cyan-400" />
+          <Zap className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
           <h2 className="text-sm font-semibold text-foreground">{t('quickActions')}</h2>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -1255,15 +1007,19 @@ export function AdminDashboard() {
                   <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2">
                     <div className="flex items-center gap-2">
                       <span className="text-xs text-muted-foreground">{t('announcementType')}:</span>
-                      <select
+                      <Select
                         value={newAnnType}
-                        onChange={(e) => setNewAnnType(e.target.value as 'INFO' | 'WARNING' | 'URGENT')}
-                        className="h-9 px-3 py-1.5 rounded-lg border border-border bg-background text-sm"
+                        onValueChange={(v) => setNewAnnType(v as 'INFO' | 'WARNING' | 'URGENT')}
                       >
-                        <option value="INFO">{t('announcementTypeInfo')}</option>
-                        <option value="WARNING">{t('announcementTypeWarning')}</option>
-                        <option value="URGENT">{t('announcementTypeUrgent')}</option>
-                      </select>
+                        <SelectTrigger className="h-9 w-36 rounded-lg text-sm">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="INFO">{t('announcementTypeInfo')}</SelectItem>
+                          <SelectItem value="WARNING">{t('announcementTypeWarning')}</SelectItem>
+                          <SelectItem value="URGENT">{t('announcementTypeUrgent')}</SelectItem>
+                        </SelectContent>
+                      </Select>
                     </div>
                     <Button
                       onClick={handleCreateAnnouncement}
@@ -1418,7 +1174,10 @@ export function AdminDashboard() {
                       backgroundSize: '20px 20px',
                     }} />
                     <div className="relative">
-                      <DailyReservationsChart dailyReservations={dailyActivity} />
+                      <DailyReservationsChart
+                        dailyReservations={dailyActivity}
+                        onOpenAnalytics={() => setView('admin-analytics')}
+                      />
                     </div>
                   </div>
                 </CardContent>
@@ -1529,36 +1288,21 @@ export function AdminDashboard() {
                     })()}
                   </div>
 
-                  {/* Plan Distribution */}
-                  <div>
-                    <h3 className="text-xs font-semibold text-foreground mb-2 flex items-center gap-1.5">
-                      <CreditCard className="h-3.5 w-3.5" />
-                      {t('planDistribution')}
-                    </h3>
-                    <div className="space-y-2.5">
-                      {subscriptionPlans.map((plan, idx) => (
-                        <div key={idx} className="space-y-1">
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-2">
-                              <div className={`h-2.5 w-2.5 rounded-full ${plan.color}`} />
-                              <span className="text-xs font-medium text-foreground">{plan.name}</span>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <span className="text-xs font-bold text-foreground">{plan.count}</span>
-                              <span className="text-[10px] text-muted-foreground">({plan.percent}% {t('ofTotal')})</span>
-                            </div>
-                          </div>
-                          <div className="w-full h-2 rounded-full bg-gray-100 dark:bg-gray-800 overflow-hidden">
-                            <motion.div
-                              initial={{ width: 0 }}
-                              animate={{ width: `${plan.percent}%` }}
-                              transition={{ duration: 0.8, ease: 'easeOut', delay: idx * 0.1 }}
-                              className={`h-full rounded-full ${plan.barColor}`}
-                            />
-                          </div>
-                        </div>
-                      ))}
+                  {/* Plan Distribution — link to real Subscription Plans & Analytics (no fabricated percentages) */}
+                  <div className="rounded-xl border border-border/60 bg-muted/20 p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <CreditCard className="h-4 w-4 text-emerald-600 shrink-0" />
+                      <p className="text-xs text-muted-foreground">
+                        {lang === 'ar'
+                          ? 'لمراجعة التوزيع الفعلي للخطط والاشتراكات حسب قاعدة البيانات، افتح إدارة الخطط أو التحليلات.'
+                          : lang === 'fr'
+                          ? 'Pour consulter la répartition réelle des forfaits depuis la base de données, ouvrez les forfaits ou les analyses.'
+                          : 'View real per-plan subscription counts directly in Subscription Plans or Analytics.'}
+                      </p>
                     </div>
+                    <Button variant="outline" size="sm" onClick={() => setView('admin-subscription-plans')} className="rounded-xl text-xs shrink-0">
+                      {t('manageSubscriptionPlans')}
+                    </Button>
                   </div>
 
                   {/* Legend */}
@@ -1606,69 +1350,25 @@ export function AdminDashboard() {
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-4 pt-0">
-                  {/* Circular Gauges Row */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                    {/* Health Score */}
-                    <div className="flex flex-col items-center gap-1.5 p-3 rounded-xl bg-emerald-50/50 dark:bg-emerald-900/10">
-                      <div className="relative">
-                        <CircularProgress value={realtime.isConnected ? 97 : 65} size={56} color="text-emerald-500" />
-                        <div className="absolute inset-0 flex items-center justify-center">
-                          <span className="text-xs font-bold text-foreground">{realtime.isConnected ? '97' : '65'}</span>
-                        </div>
-                      </div>
-                      <span className="text-[10px] font-medium text-muted-foreground">{t('healthScore')}</span>
-                    </div>
-                    {/* Uptime */}
-                    <div className="flex flex-col items-center gap-1.5 p-3 rounded-xl bg-teal-50/50 dark:bg-teal-900/10">
-                      <div className="relative">
-                        <CircularProgress value={99.9} size={56} color="text-teal-500" />
-                        <div className="absolute inset-0 flex items-center justify-center">
-                          <span className="text-xs font-bold text-foreground">99.9</span>
-                        </div>
-                      </div>
-                      <span className="text-[10px] font-medium text-muted-foreground">{t('uptimePercent')}</span>
-                    </div>
-                    {/* Response Time */}
-                    <div className="flex flex-col items-center gap-1.5 p-3 rounded-xl bg-amber-50/50 dark:bg-amber-900/10">
-                      <div className="relative">
-                        <CircularProgress value={Math.min(100, Math.max(0, 100 - (stats ? Math.round(45 + Math.random() * 30) : 0)))} size={56} color="text-amber-500" />
-                        <div className="absolute inset-0 flex items-center justify-center">
-                          <span className="text-xs font-bold text-foreground">~{stats ? Math.round(45 + Math.random() * 30) : '—'}ms</span>
-                        </div>
-                      </div>
-                      <span className="text-[10px] font-medium text-muted-foreground">{t('responseTime')}</span>
-                    </div>
-                    {/* System Load */}
-                    <div className="flex flex-col items-center gap-1.5 p-3 rounded-xl bg-rose-50/50 dark:bg-rose-900/10">
-                      <div className="relative">
-                        <CircularProgress value={getSystemLoadPercent(stats)} size={56} color={getSystemLoadLevel(stats) === 'low' ? 'text-emerald-500' : getSystemLoadLevel(stats) === 'medium' ? 'text-amber-500' : 'text-rose-500'} />
-                        <div className="absolute inset-0 flex items-center justify-center">
-                          <span className="text-xs font-bold text-foreground">{getSystemLoadPercent(stats)}%</span>
-                        </div>
-                      </div>
-                      <span className="text-[10px] font-medium text-muted-foreground">{t('systemLoad')}</span>
-                    </div>
-                  </div>
-
-                  {/* Detailed Metrics */}
+                  {/* Live Metrics Row (honest signals only — no fabricated uptime/ms) */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {/* Server Uptime */}
+                    {/* Realtime Link */}
                     <div className="flex items-center justify-between py-2.5 px-3 rounded-xl bg-emerald-50/50 dark:bg-emerald-900/10">
                       <div className="flex items-center gap-2">
-                        <div className="h-8 w-8 rounded-lg bg-gradient-to-br from-emerald-200 to-emerald-300 dark:from-emerald-900/40 dark:to-emerald-800/40 flex items-center justify-center shadow-sm">
-                          <Clock className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                        <div className="h-8 w-8 rounded-lg bg-emerald-100 dark:bg-emerald-900/40 flex items-center justify-center">
+                          <Wifi className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                         </div>
-                        <span className="text-xs font-medium text-foreground">{t('serverUptime')}</span>
+                        <span className="text-xs font-medium text-foreground">{t('realtimeConnections')}</span>
                       </div>
-                      <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                        {stats ? formatUptime(stats) : '—'}
+                      <span className={`text-xs font-bold ${realtime.isConnected ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}`}>
+                        {realtime.isConnected ? (t('live') || 'Live') : (t('polling') || 'Polling')}
                       </span>
                     </div>
-                    {/* API Response Time — link to real Performance Monitor (no fake Math.random()) */}
+                    {/* Full VPS Metrics */}
                     <div className="flex items-center justify-between py-2.5 px-3 rounded-xl bg-teal-50/50 dark:bg-teal-900/10">
                       <div className="flex items-center gap-2">
-                        <div className="h-8 w-8 rounded-lg bg-gradient-to-br from-teal-200 to-teal-300 dark:from-teal-900/40 dark:to-teal-800/40 flex items-center justify-center shadow-sm">
-                          <Zap className="h-4 w-4 text-teal-600 dark:text-teal-400" />
+                        <div className="h-8 w-8 rounded-lg bg-teal-100 dark:bg-teal-900/40 flex items-center justify-center">
+                          <Gauge className="h-4 w-4 text-teal-600 dark:text-teal-400" />
                         </div>
                         <span className="text-xs font-medium text-foreground">{t('apiResponseTime')}</span>
                       </div>
@@ -1680,22 +1380,26 @@ export function AdminDashboard() {
                         {t('viewDetails')}
                       </button>
                     </div>
-                    {/* Realtime Connections */}
-                    <div className="flex items-center justify-between py-2.5 px-3 rounded-xl bg-emerald-50/50 dark:bg-emerald-900/10">
+                    {/* Server Uptime & Hardware */}
+                    <div className="flex items-center justify-between py-2.5 px-3 rounded-xl bg-muted/40">
                       <div className="flex items-center gap-2">
-                        <div className="h-8 w-8 rounded-lg bg-gradient-to-br from-emerald-200 to-teal-200 dark:from-emerald-900/40 dark:to-teal-900/40 flex items-center justify-center shadow-sm">
-                          <Wifi className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                        <div className="h-8 w-8 rounded-lg bg-muted flex items-center justify-center">
+                          <Clock className="h-4 w-4 text-muted-foreground" />
                         </div>
-                        <span className="text-xs font-medium text-foreground">{t('realtimeConnections')}</span>
+                        <span className="text-xs font-medium text-foreground">{t('serverUptime')}</span>
                       </div>
-                      <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
-                        {realtime.isConnected ? '1' : '0'} {t('active')}
-                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setView('admin-server-info')}
+                        className="text-xs font-bold text-emerald-700 dark:text-emerald-400 hover:underline"
+                      >
+                        {t('viewDetails')}
+                      </button>
                     </div>
                     {/* Server Region */}
                     <div className="flex items-center justify-between py-2.5 px-3 rounded-xl bg-amber-50/50 dark:bg-amber-900/10">
                       <div className="flex items-center gap-2">
-                        <div className="h-8 w-8 rounded-lg bg-gradient-to-br from-amber-200 to-amber-300 dark:from-amber-900/40 dark:to-amber-800/40 flex items-center justify-center shadow-sm">
+                        <div className="h-8 w-8 rounded-lg bg-amber-100 dark:bg-amber-900/40 flex items-center justify-center">
                           <Globe className="h-4 w-4 text-amber-600 dark:text-amber-400" />
                         </div>
                         <span className="text-xs font-medium text-foreground">{t('serverRegion')}</span>
@@ -2072,26 +1776,30 @@ export function AdminDashboard() {
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div className="space-y-1.5">
                           <Label className="text-xs font-medium text-muted-foreground">{t('smsProvider')}</Label>
-                          <select
+                          <Select
                             value={smsSettings.provider}
-                            onChange={(e) => handleProviderChange(e.target.value)}
-                            className="h-9 w-full px-3 rounded-lg border border-border bg-background text-sm"
+                            onValueChange={(v) => handleProviderChange(v)}
                           >
-                            {smsProviders.length > 0 ? smsProviders.map(p => (
-                              <option key={p.id} value={p.id}>{p.name}</option>
-                            )) : (
-                              <>
-                                <option value="winsms">WinSMS (winsms.dz)</option>
-                                <option value="notifsend">NotifSend (notifsend.com)</option>
-                                <option value="algeria_sms">{t('smsProviderAlgeriaSmsOption')}</option>
-                                <option value="green_send">GreenSMS (greensms.ma)</option>
-                                <option value="mtarget">M-Target (mtarget.dz)</option>
-                                <option value="twilio">Twilio (twilio.com)</option>
-                                <option value="vonage">Vonage / Nexmo (vonage.com)</option>
-                                <option value="generic">{t('smsProviderGenericOption')}</option>
-                              </>
-                            )}
-                          </select>
+                            <SelectTrigger className="h-9 w-full rounded-lg text-sm">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {smsProviders.length > 0 ? smsProviders.map(p => (
+                                <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+                              )) : (
+                                <>
+                                  <SelectItem value="winsms">WinSMS (winsms.dz)</SelectItem>
+                                  <SelectItem value="notifsend">NotifSend (notifsend.com)</SelectItem>
+                                  <SelectItem value="algeria_sms">{t('smsProviderAlgeriaSmsOption')}</SelectItem>
+                                  <SelectItem value="green_send">GreenSMS (greensms.ma)</SelectItem>
+                                  <SelectItem value="mtarget">M-Target (mtarget.dz)</SelectItem>
+                                  <SelectItem value="twilio">Twilio (twilio.com)</SelectItem>
+                                  <SelectItem value="vonage">Vonage / Nexmo (vonage.com)</SelectItem>
+                                  <SelectItem value="generic">{t('smsProviderGenericOption')}</SelectItem>
+                                </>
+                              )}
+                            </SelectContent>
+                          </Select>
                           {(() => {
                             const prov = smsProviders.find(p => p.id === smsSettings.provider);
                             if (!prov) return null;

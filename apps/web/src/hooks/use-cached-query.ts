@@ -35,13 +35,19 @@ export function useCachedQuery<T = unknown>(
   const seqRef = useRef(0);
 
   const runFetch = useCallback(async () => {
-    if (!url) return;
     const seq = ++seqRef.current;
+    if (!url) {
+      setData(null);
+      setLoading(false);
+      setError(null);
+      return;
+    }
     const cached = apiClient.peekCache(url);
     if (cached) {
       setData(cached.data as T);
       setLoading(false);
     } else {
+      setData(null);
       setLoading(true);
     }
     setError(null);
@@ -67,12 +73,16 @@ export function useCachedQuery<T = unknown>(
     void runFetch();
   }, [runFetch]);
 
-  // Re-sync automatically when ApiClient revalidates or invalidates this path.
+  // Re-sync automatically when ApiClient revalidates or invalidates this exact path.
   useEffect(() => {
     if (!url) return;
     const bare = url.split('?')[0];
     return apiClient.subscribeCache((keys) => {
-      if (keys.some((k) => k.includes(bare))) {
+      const matched = keys.some((k) => {
+        const keyPath = (k.includes(' ') ? k.slice(k.indexOf(' ') + 1) : k).split('?')[0];
+        return keyPath === bare;
+      });
+      if (matched) {
         const fresh = apiClient.peekCache(url);
         if (fresh) setData(fresh.data as T);
       }

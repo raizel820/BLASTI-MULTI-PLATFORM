@@ -750,6 +750,24 @@ export interface InvoiceVerificationResult {
   }
 }
 
+let cachedSealKey: Buffer | string | null = null
+
+function getInvoiceSealKey(): Buffer | string {
+  if (cachedSealKey) return cachedSealKey
+  if (process.env.INVOICE_SEAL_SECRET) {
+    cachedSealKey = process.env.INVOICE_SEAL_SECRET
+    return cachedSealKey
+  }
+  // Domain-separated subkey derivation so SESSION_SECRET / JWT_SECRET is never
+  // used raw inside a public QR verification hash.
+  const baseSecret =
+    process.env.SESSION_SECRET ||
+    process.env.JWT_SECRET ||
+    'blasti-invoice-seal-dev-fallback'
+  cachedSealKey = createHmac('sha256', baseSecret).update('blasti:invoice-integrity-seal:v1').digest()
+  return cachedSealKey
+}
+
 /**
  * Compute a deterministic HMAC-SHA256 integrity seal over an invoice's
  * immutable point-in-time snapshot fields so any post-issuance tampering
@@ -769,11 +787,7 @@ export function computeInvoiceIntegritySeal(inv: {
   detailsSnapshot?: string
   issuedAt: Date
 }): string {
-  const secret =
-    process.env.INVOICE_SEAL_SECRET ||
-    process.env.SESSION_SECRET ||
-    process.env.JWT_SECRET ||
-    'blasti-invoice-seal-dev-fallback'
+  const secret = getInvoiceSealKey()
   const canonical = JSON.stringify([
     inv.year,
     inv.number,

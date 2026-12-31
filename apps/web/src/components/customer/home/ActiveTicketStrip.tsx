@@ -128,10 +128,12 @@ export function ActiveTicketStrip({ tickets, t, lang, onOpenQueue, onFindAgency 
             </span>
           )}
           <span className="text-center">
-            <span className="block text-xl font-black leading-none tracking-tight text-foreground">
-              {displayNumber.startsWith('#') ? displayNumber : `#${hero.position}`}
+            <span dir="ltr" className="block text-xl font-black leading-none tracking-tight text-foreground font-ticket">
+              {displayNumber}
             </span>
-            <span className="block text-[9px] text-muted-foreground mt-0.5">{t('queuePosition')}</span>
+            <span className="block text-xs text-muted-foreground mt-0.5">
+              {hero.position > 0 ? `#${hero.position}` : t('queuePosition')}
+            </span>
           </span>
         </span>
       </div>

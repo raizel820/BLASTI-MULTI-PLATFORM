@@ -904,8 +904,8 @@ export function CustomerHome() {
             <Badge variant="outline" className="text-[10px]">
               {getCategoryLabel(selectedAgency.category, t)}
             </Badge>
-            {selectedAgency.subscriptionStatus !== 'ACTIVE' && (
-              <Badge variant="outline" className="text-[10px] bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400 border-amber-200">
+            {selectedAgency.subscriptionStatus !== 'ACTIVE' && !selectedAgency.isQueueOpen && (
+              <Badge variant="outline" className="text-xs bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400 border-amber-200">
                 {t('inactiveAgency')}
               </Badge>
             )}
@@ -964,14 +964,14 @@ export function CustomerHome() {
             </div>
           </div>
 
-          {/* Queue Unavailable Message for Inactive Subscriptions */}
-          {selectedAgency.subscriptionStatus !== 'ACTIVE' && (
+          {/* Queue availability hint — server enforces FREE dormantOperations vs paid caps */}
+          {selectedAgency.subscriptionStatus !== 'ACTIVE' && (selectedAgency.isPaused || !selectedAgency.isQueueOpen) && (
             <div className="mb-3 p-2.5 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800">
               <p className="text-xs text-amber-700 dark:text-amber-300 font-medium">{t('queueUnavailable')}</p>
             </div>
           )}
 
-          {/* Services — same join flow (date dialog) */}
+          {/* Services — same join flow (date dialog). Never block FREE agencies client-side. */}
           {selectedAgency.services.length > 0 && (
             <div className="mb-3">
               <h3 className="text-sm font-semibold text-foreground mb-2">{t('selectService')}</h3>
@@ -980,15 +980,15 @@ export function CustomerHome() {
                   <button
                     key={svc.id}
                     onClick={() => handleJoinQueue(selectedAgency.id, svc.id)}
-                    disabled={selectedAgency.isPaused || !selectedAgency.isQueueOpen || selectedAgency.subscriptionStatus !== 'ACTIVE'}
-                    className="w-full flex items-center justify-between p-2.5 rounded-xl border border-border hover:border-emerald-300 hover:bg-emerald-50/50 dark:hover:bg-emerald-900/10 transition-colors disabled:opacity-50"
+                    disabled={selectedAgency.isPaused || !selectedAgency.isQueueOpen}
+                    className="w-full flex items-center justify-between p-3 min-h-[44px] rounded-xl border border-border hover:border-emerald-300 hover:bg-emerald-50/50 dark:hover:bg-emerald-900/10 transition-colors disabled:opacity-50"
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="text-[13px] font-medium truncate">
                         {lang === 'ar' && svc.nameAr ? svc.nameAr : lang === 'fr' && svc.nameFr ? svc.nameFr : svc.name}
                       </span>
                       {svc.waitingCount > 0 && (
-                        <Badge variant="secondary" className="text-[9px] flex-shrink-0">
+                        <Badge variant="secondary" className="text-xs flex-shrink-0">
                           {svc.waitingCount} {t('waiting')}
                         </Badge>
                       )}
@@ -1005,9 +1005,9 @@ export function CustomerHome() {
             <Button
               className="w-full h-11 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl"
               onClick={() => handleJoinQueue(selectedAgency.id)}
-              disabled={selectedAgency.isPaused || !selectedAgency.isQueueOpen || selectedAgency.subscriptionStatus !== 'ACTIVE'}
+              disabled={selectedAgency.isPaused || !selectedAgency.isQueueOpen}
             >
-              {selectedAgency.subscriptionStatus !== 'ACTIVE' ? t('queueUnavailable') : selectedAgency.isQueueOpen ? t('joinQueue') : t('closed')}
+              {selectedAgency.isPaused ? t('paused') : selectedAgency.isQueueOpen ? t('joinQueue') : t('closed')}
             </Button>
           )}
 
@@ -1092,7 +1092,7 @@ export function CustomerHome() {
           )}
           <button
             onClick={() => setQrScannerOpen(true)}
-            className="h-8 w-8 rounded-lg flex items-center justify-center bg-emerald-600 hover:bg-emerald-700 text-white transition-colors"
+            className="h-9 w-9 rounded-lg flex items-center justify-center bg-emerald-600 hover:bg-emerald-700 text-white transition-colors"
             aria-label={t('scanQrCode')}
           >
             <ScanLine className="h-4 w-4" />
@@ -1117,23 +1117,27 @@ export function CustomerHome() {
                   </button>
                 </div>
                 {recentSearches.map((term) => (
-                  <button
+                  <div
                     key={term}
-                    onClick={() => handleSearchSelect(term)}
-                    className="w-full flex items-center justify-between px-3 py-2.5 hover:bg-muted/50 transition-colors text-start"
+                    className="w-full flex items-center justify-between px-2 py-1 hover:bg-muted/50 transition-colors"
                   >
-                    <div className="flex items-center gap-2 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => handleSearchSelect(term)}
+                      className="flex-1 flex items-center gap-2 min-w-0 text-start px-1 py-1.5 min-h-[36px]"
+                    >
                       <Search className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" />
                       <span className="text-sm text-foreground truncate">{term}</span>
-                    </div>
+                    </button>
                     <button
-                      onClick={(e) => { e.stopPropagation(); removeRecentSearch(term); }}
-                      className="h-5 w-5 rounded-full flex items-center justify-center hover:bg-gray-200 dark:hover:bg-gray-700 flex-shrink-0"
+                      type="button"
+                      onClick={() => removeRecentSearch(term)}
+                      className="h-8 w-8 rounded-full flex items-center justify-center hover:bg-gray-200 dark:hover:bg-gray-700 flex-shrink-0"
                       aria-label={t('clearSearch')}
                     >
-                      <X className="h-3 w-3 text-muted-foreground" />
+                      <X className="h-3.5 w-3.5 text-muted-foreground" />
                     </button>
-                  </button>
+                  </div>
                 ))}
               </>
             ) : searchSuggestions.length > 0 ? (
@@ -1348,7 +1352,7 @@ export function CustomerHome() {
                 </button>
                 <button
                   onClick={(e) => toggleFavorite(e, agency.id)}
-                  className="h-8 w-8 rounded-lg flex items-center justify-center flex-shrink-0 hover:bg-muted transition-colors"
+                  className="h-10 w-10 rounded-lg flex items-center justify-center flex-shrink-0 hover:bg-muted transition-colors"
                   aria-label={t('favorites')}
                   disabled={togglingFav === agency.id}
                 >

@@ -865,6 +865,9 @@ app.post('/register', async (c) => {
           phoneVerified: !pdpActive,
           // Task 5 — optional Algeria address (absent → NULL columns).
           // 0.7.00 PDP — customers store ONLY wilaya + commune here.
+          // Stamp normal-mode consent time at registration so accounts created
+          // while PDP mode is OFF never get false-positive re-onboarding prompts.
+          ...(pdpActive ? {} : { pdpConsentAt: new Date() }),
           wilaya: registerWilaya,
           commune: registerCommune,
         },
@@ -1264,6 +1267,7 @@ app.post('/verify', async (c) => {
           avatarUrl: refreshed.avatarUrl || undefined,
           emailVerified: refreshed.emailVerified,
           phoneVerified: refreshed.phoneVerified,
+          pdpConsentAt: new Date(),
           wilaya: refreshed.wilaya ?? undefined,
           commune: refreshed.commune ?? undefined,
         },
@@ -2064,13 +2068,14 @@ app.post('/forgot-password', async (c) => {
         delivered = Boolean(r?.success)
       }
       if (!delivered) {
-        if (process.env.NODE_ENV === 'production') {
+        if (process.env.NODE_ENV === 'development') {
+          // Dev-only fallback: NEVER emit reset tokens when NODE_ENV is
+          // production, staging, or unset (fail-closed).
+          console.log(`[Forgot Password] Reset token for user "${user.username}": ${resetToken} (expires in 15 min)`)
+        } else {
           // STRICT: no verified channel → the code is NEVER emitted (the
           // generic response below prevents account enumeration either way).
-          console.warn(`[Forgot Password] "${user.username}" has NO verified contact — reset code withheld (strict rule)`)
-        } else {
-          // Dev fallback: console log so dev environments never lose the token
-          console.log(`[Forgot Password] Reset token for user "${user.username}": ${resetToken} (expires in 15 min)`)
+          console.warn(`[Forgot Password] "${user.username}" has NO verified contact — reset code withheld (strict fail-closed rule)`)
         }
       }
     }

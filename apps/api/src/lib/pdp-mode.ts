@@ -100,12 +100,19 @@ export async function setPdpMode(enabled: boolean, adminId: string): Promise<voi
 /**
  * True when the user still owes the post-disable re-onboarding (normal-mode
  * terms consent + missing-info completion). Pending when the mode was EVER
- * disabled at an epoch later than the user's last consent (or the user never
- * consented).
+ * disabled at an epoch later than the user's last consent (or the user was
+ * created BEFORE the disable epoch and never consented).
+ *
+ * Accounts created AFTER `disableEpoch` in normal mode already accepted
+ * normal-mode terms at signup and must NEVER be interrupted by re-onboarding.
  */
-export async function isPdpReOnboardingPending(pdpConsentAt: Date | null): Promise<boolean> {
+export async function isPdpReOnboardingPending(
+  pdpConsentAt: Date | null,
+  createdAt?: Date | null,
+): Promise<boolean> {
   const epoch = await getPdpDisableEpoch()
   if (!epoch) return false
+  if (createdAt && createdAt.getTime() >= epoch) return false
   if (!pdpConsentAt) return true
   return pdpConsentAt.getTime() < epoch
 }

@@ -244,6 +244,7 @@ function NotificationRow({
 export function CustomerNotifications() {
   const user = useAppStore((s) => s.user);
   const setView = useAppStore((s) => s.setView);
+  const isViewActive = useAppStore((s) => s.currentView === 'customer-notifications');
   const { t, lang } = useLanguage();
   const realtime = useRealtime();
   const [notifications, setNotifications] = useState<Notification[]>([]);
@@ -311,15 +312,15 @@ export function CustomerNotifications() {
     fetchNotifications();
   }, [fetchNotifications, resumeNonce]);
 
-  // Auto-refresh every 30s — paused while the tab/app is hidden (Performance
-  // Round: the realtime socket pushes notification:* events anyway).
+  // Auto-refresh every 30s — paused while the tab/app or Keep-Alive view is hidden
   useEffect(() => {
+    if (!isViewActive) return;
     const interval = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
       fetchNotifications();
     }, 30000);
     return () => clearInterval(interval);
-  }, [fetchNotifications]);
+  }, [isViewActive, fetchNotifications]);
 
   // Cleanup pending refresh timer
   useEffect(() => {

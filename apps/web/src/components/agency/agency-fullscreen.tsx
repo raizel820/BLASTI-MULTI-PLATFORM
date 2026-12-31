@@ -34,6 +34,7 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
+  AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -66,6 +67,7 @@ import {
   Monitor,
   LogIn,
   Plus,
+  Volume2,
   AlertTriangle,
   CalendarClock,
 } from 'lucide-react';
@@ -1285,6 +1287,27 @@ export function AgencyFullscreen() {
     }
   };
 
+  const handleRecall = async (reservationId: string) => {
+    setActionLoading(`${reservationId}-recall`);
+    try {
+      const res = await apiFetch(`/api/agency/queue/${encodeURIComponent(reservationId)}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'recall' }),
+      });
+      if (res.ok) {
+        try { logQueue('ticket_recalled', 'Ticket recalled', { agencyId, ticketId: reservationId, status: 'CALLED' }); } catch { /* never block */ }
+        toast.success(lang === 'ar' ? 'تمت إعادة النداء' : lang === 'fr' ? 'Ticket rappelé' : 'Ticket recalled');
+        fetchAll();
+      } else {
+        toast.error(t('error'));
+      }
+    } catch {
+      toast.error(t('error'));
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
   const handleComplete = async (reservationId: string) => {
     setActionLoading(`${reservationId}-complete`);
     try {
@@ -2105,21 +2128,75 @@ export function AgencyFullscreen() {
                           </td>
                           <td className="px-2 py-2 text-center">
                             <div className="flex items-center justify-center gap-1">
-                              <Button onClick={() => handleComplete(entry.id)} disabled={!!actionLoading} variant="ghost" size="icon"
-                                aria-label={t('completeService') || 'Complete'} title={t('completeService') || 'Complete'}
-                                className="h-8 w-8 text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/10">
-                                {actionLoading === `${entry.id}-complete` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
-                              </Button>
-                              <Button onClick={() => handleNoShow(entry.id)} disabled={!!actionLoading} variant="ghost" size="icon"
-                                aria-label={t('markNoShow') || 'No Show'} title={t('markNoShow') || 'No Show'}
-                                className="h-8 w-8 text-amber-400 hover:text-amber-300 hover:bg-amber-500/10">
-                                {actionLoading === `${entry.id}-noshow` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <UserX className="h-3.5 w-3.5" />}
-                              </Button>
-                              <Button onClick={() => handleCancel(entry.id)} disabled={!!actionLoading} variant="ghost" size="icon"
-                                aria-label={t('cancelReservation') || 'Cancel'} title={t('cancelReservation') || 'Cancel'}
-                                className="h-8 w-8 text-rose-400 hover:text-rose-300 hover:bg-rose-500/10">
-                                {actionLoading === `${entry.id}-cancel` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <XCircle className="h-3.5 w-3.5" />}
-                              </Button>
+                              {(entry.status === 'CALLED' || entry.status === 'SERVING') && (
+                                <>
+                                  <Button onClick={() => handleRecall(entry.id)} disabled={!!actionLoading} variant="ghost" size="icon"
+                                    aria-label={lang === 'ar' ? 'إعادة النداء' : lang === 'fr' ? 'Rappeler' : 'Recall'}
+                                    title={lang === 'ar' ? 'إعادة النداء' : lang === 'fr' ? 'Rappeler' : 'Recall'}
+                                    className="h-8 w-8 text-sky-400 hover:text-sky-300 hover:bg-sky-500/10">
+                                    {actionLoading === `${entry.id}-recall` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Volume2 className="h-3.5 w-3.5" />}
+                                  </Button>
+                                  <Button onClick={() => handleComplete(entry.id)} disabled={!!actionLoading} variant="ghost" size="icon"
+                                    aria-label={t('completeService') || 'Complete'} title={t('completeService') || 'Complete'}
+                                    className="h-8 w-8 text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/10">
+                                    {actionLoading === `${entry.id}-complete` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                                  </Button>
+                                  <AlertDialog>
+                                    <AlertDialogTrigger asChild>
+                                      <Button disabled={!!actionLoading} variant="ghost" size="icon"
+                                        aria-label={t('markNoShow') || 'No Show'} title={t('markNoShow') || 'No Show'}
+                                        className="h-8 w-8 text-amber-400 hover:text-amber-300 hover:bg-amber-500/10">
+                                        {actionLoading === `${entry.id}-noshow` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <UserX className="h-3.5 w-3.5" />}
+                                      </Button>
+                                    </AlertDialogTrigger>
+                                    <AlertDialogContent className="sm:max-w-md">
+                                      <AlertDialogHeader>
+                                        <AlertDialogTitle>{t('markNoShow') || 'No Show'}</AlertDialogTitle>
+                                        <AlertDialogDescription>
+                                          {lang === 'ar'
+                                            ? `هل أنت متأكد من تسجيل التذكرة ${entry.queueNumber} كغائب؟`
+                                            : lang === 'fr'
+                                            ? `Marquer le ticket ${entry.queueNumber} comme absent ?`
+                                            : `Mark ticket ${entry.queueNumber} as no-show?`}
+                                        </AlertDialogDescription>
+                                      </AlertDialogHeader>
+                                      <AlertDialogFooter>
+                                        <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
+                                        <AlertDialogAction className="bg-amber-600 hover:bg-amber-700 text-white" onClick={() => handleNoShow(entry.id)}>
+                                          {t('markNoShow') || 'No Show'}
+                                        </AlertDialogAction>
+                                      </AlertDialogFooter>
+                                    </AlertDialogContent>
+                                  </AlertDialog>
+                                </>
+                              )}
+                              <AlertDialog>
+                                <AlertDialogTrigger asChild>
+                                  <Button disabled={!!actionLoading} variant="ghost" size="icon"
+                                    aria-label={t('cancelReservation') || 'Cancel'} title={t('cancelReservation') || 'Cancel'}
+                                    className="h-8 w-8 text-rose-400 hover:text-rose-300 hover:bg-rose-500/10">
+                                    {actionLoading === `${entry.id}-cancel` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <XCircle className="h-3.5 w-3.5" />}
+                                  </Button>
+                                </AlertDialogTrigger>
+                                <AlertDialogContent className="sm:max-w-md">
+                                  <AlertDialogHeader>
+                                    <AlertDialogTitle>{t('cancelReservation') || 'Cancel'}</AlertDialogTitle>
+                                    <AlertDialogDescription>
+                                      {lang === 'ar'
+                                        ? `هل أنت متأكد من إلغاء التذكرة ${entry.queueNumber}؟`
+                                        : lang === 'fr'
+                                        ? `Annuler définitivement le ticket ${entry.queueNumber} ?`
+                                        : `Are you sure you want to cancel ticket ${entry.queueNumber}?`}
+                                    </AlertDialogDescription>
+                                  </AlertDialogHeader>
+                                  <AlertDialogFooter>
+                                    <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
+                                    <AlertDialogAction className="bg-red-600 hover:bg-red-700 text-white" onClick={() => handleCancel(entry.id)}>
+                                      {t('cancelReservation') || 'Cancel'}
+                                    </AlertDialogAction>
+                                  </AlertDialogFooter>
+                                </AlertDialogContent>
+                              </AlertDialog>
                               {entry.isWalkIn && entry.importToken && (
                                 <Button onClick={() => openWalkInQrDialog(entry)} variant="ghost" size="icon"
                                   aria-label={t('showQR') || 'Show QR'}

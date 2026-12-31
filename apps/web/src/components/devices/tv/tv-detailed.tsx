@@ -809,21 +809,21 @@ export function DeviceTvBoardDetailed({
 
   const getAgencyName = () => {
     if (!status) return '';
-    if (currentLang === 'ar' && status.agency.nameAr) return status.agency.nameAr;
-    if (currentLang === 'fr' && status.agency.nameFr) return status.agency.nameFr;
+    if (lang === 'ar' && status.agency.nameAr) return status.agency.nameAr;
+    if (lang === 'fr' && status.agency.nameFr) return status.agency.nameFr;
     return status.agency.name;
   };
 
   const getServiceName = (stat: ServiceStat) => {
-    if (currentLang === 'ar' && stat.serviceNameAr) return stat.serviceNameAr;
-    if (currentLang === 'fr' && stat.serviceNameFr) return stat.serviceNameFr;
+    if (lang === 'ar' && stat.serviceNameAr) return stat.serviceNameAr;
+    if (lang === 'fr' && stat.serviceNameFr) return stat.serviceNameFr;
     return stat.serviceName;
   };
 
   const formatTime = (date: Date) => {
     try {
       return date.toLocaleTimeString(
-        currentLang === 'ar' ? 'ar-DZ' : currentLang === 'fr' ? 'fr-DZ' : 'en-US',
+        lang === 'ar' ? 'ar-DZ' : lang === 'fr' ? 'fr-DZ' : 'en-US',
         { hour: '2-digit', minute: '2-digit', second: '2-digit' }
       );
     } catch {
@@ -834,7 +834,7 @@ export function DeviceTvBoardDetailed({
   const formatDate = (date: Date) => {
     try {
       return date.toLocaleDateString(
-        currentLang === 'ar' ? 'ar-DZ' : currentLang === 'fr' ? 'fr-DZ' : 'en-US',
+        lang === 'ar' ? 'ar-DZ' : lang === 'fr' ? 'fr-DZ' : 'en-US',
         { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }
       );
     } catch {
@@ -1154,17 +1154,17 @@ export function DeviceTvBoardDetailed({
                               <motion.div
                                 initial={{ opacity: 0, y: -10 }}
                                 animate={{ opacity: 1, y: 0 }}
-                                className="inline-flex items-center gap-1.5 mb-4 px-3 py-1 rounded-full bg-gradient-to-r from-emerald-500/30 to-teal-500/30 border border-emerald-400/30 backdrop-blur-sm"
+                                className="inline-flex items-center gap-2 mb-4 px-5 py-2 rounded-full bg-emerald-600 text-white shadow-md"
                               >
-                                <div className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-                                <span className="text-sm font-bold text-emerald-300">{item.counterName}</span>
+                                <div className="h-2.5 w-2.5 rounded-full bg-white animate-pulse" />
+                                <span className="text-2xl md:text-3xl font-extrabold">{item.counterName}</span>
                               </motion.div>
                             )}
                             <motion.div
                               animate={isNew ? { scale: [1, 1.05, 1] } : {}}
                               transition={{ duration: 0.5, repeat: isNew ? 3 : 0 , ease: 'easeInOut' }}
                             >
-                              <p className="font-black tabular-nums whitespace-nowrap text-transparent bg-clip-text bg-gradient-to-r from-emerald-300 via-teal-300 to-cyan-300 leading-none"
+                              <p dir="ltr" className="font-black font-ticket tabular-nums whitespace-nowrap text-white leading-none"
                                 style={{ fontSize: getFontSizeClass() }}
                               >
                                 {item.ticketNumber}
@@ -1227,19 +1227,19 @@ export function DeviceTvBoardDetailed({
                         <motion.div
                           initial={{ opacity: 0, y: -10 }}
                           animate={{ opacity: 1, y: 0 }}
-                          className="inline-flex items-center gap-1.5 mb-4 px-3 py-1 rounded-full bg-gradient-to-r from-emerald-500/30 to-teal-500/30 border border-emerald-400/30 backdrop-blur-sm"
+                          className="inline-flex items-center gap-2 mb-4 px-5 py-2 rounded-full bg-emerald-600 text-white shadow-md"
                         >
-                          <div className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-                          <span className="text-sm font-bold text-emerald-300">{item.counterName}</span>
+                          <div className="h-2.5 w-2.5 rounded-full bg-white animate-pulse" />
+                          <span className="text-2xl md:text-3xl font-extrabold">{item.counterName}</span>
                         </motion.div>
                       )}
 
-                      {/* HUGE ticket number with gradient text and glow */}
+                      {/* HUGE ticket number — crisp white high contrast for 5–10m */}
                       <motion.div
                         animate={isNew ? { scale: [1, 1.05, 1] } : {}}
                         transition={{ duration: 0.5, repeat: isNew ? 3 : 0 , ease: 'easeInOut' }}
                       >
-                        <p className="font-black tabular-nums whitespace-nowrap text-transparent bg-clip-text bg-gradient-to-r from-emerald-300 via-teal-300 to-cyan-300 leading-none"
+                        <p dir="ltr" className="font-black font-ticket tabular-nums whitespace-nowrap text-white leading-none"
                           style={{ fontSize: getFontSizeClass() }}
                         >
                           {item.ticketNumber}

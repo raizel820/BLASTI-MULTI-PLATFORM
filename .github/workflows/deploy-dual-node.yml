@@ -50,6 +50,7 @@ jobs:
           BLASTI_API_URL: ${{ secrets.BLASTI_API_URL }}
           BLASTI_DEPLOY_TOKEN: ${{ secrets.BLASTI_DEPLOY_TOKEN }}
           COMMIT_SHA: ${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
           DEPLOY_ORACLE: ${{ inputs.deploy_oracle }}
           DEPLOY_NATIONAL: ${{ inputs.deploy_national }}
           PUSH_MIRROR: ${{ inputs.push_public_mirror }}
@@ -60,13 +61,18 @@ jobs:
           fi
           api="${BLASTI_API_URL%/}"
           payload=$(node -e '
+            const isPush = process.env.EVENT_NAME === "push";
+            // On push events, workflow_dispatch inputs are empty strings ("").
+            // Default to true unless explicitly set to "false" so auto-push
+            // never sends { deployOracle: false, deployNational: false, pushMirror: false }.
+            const flag = (v) => (v === "false" ? false : true);
             console.log(JSON.stringify({
               source: "github-actions",
               commit: process.env.COMMIT_SHA,
-              reason: "manual dual-node deploy dispatch",
-              deployOracle: process.env.DEPLOY_ORACLE === "true",
-              deployNational: process.env.DEPLOY_NATIONAL === "true",
-              pushMirror: process.env.PUSH_MIRROR === "true",
+              reason: isPush ? "auto push to master" : "manual dual-node deploy dispatch",
+              deployOracle: isPush ? true : flag(process.env.DEPLOY_ORACLE),
+              deployNational: isPush ? true : flag(process.env.DEPLOY_NATIONAL),
+              pushMirror: isPush ? true : flag(process.env.PUSH_MIRROR),
             }));
           ')
           code="$(curl -sS -m 60 -o /tmp/deploy-trigger.json -w '%{http_code}' \

@@ -33,6 +33,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import apiPkg from '../../package.json'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -394,7 +395,7 @@ export function recordServerError(
         uid: opts?.uid ?? 'server',
         role: opts?.role ?? 'SERVER',
         platform: 'api',
-        appVersion: process.env.BLASTI_VERSION || '0.8.25',
+        appVersion: process.env.BLASTI_VERSION || apiPkg.version || '0.8.30',
         device: 'national-node',
         date: now.slice(0, 10),
         trigger: opts?.trigger ?? 'server-error',

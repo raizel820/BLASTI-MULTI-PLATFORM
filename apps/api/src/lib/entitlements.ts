@@ -197,12 +197,13 @@ export async function signEntitlementForAgency(agencyId: string): Promise<Signed
     effectiveStatus = 'FREE'
     planName = 'FREE'
   } else if (agency.subscriptionPlanId) {
-    plan = await db.subscriptionPlan.findUnique({ where: { id: agency.subscriptionPlanId }, select: BENEFITS_SELECT })
-    if (plan) {
-      const named = await db.subscriptionPlan.findUnique({ where: { id: agency.subscriptionPlanId }, select: { name: true, displayName: true } })
-      if (named) {
-        planName = named.name
-      }
+    const row = await db.subscriptionPlan.findUnique({
+      where: { id: agency.subscriptionPlanId },
+      select: { ...BENEFITS_SELECT, name: true, displayName: true },
+    })
+    if (row) {
+      plan = row
+      planName = row.name
     }
   }
   if (!plan) {

@@ -63,8 +63,6 @@ const DISMISS_KEY = 'blasti_pdp_reonboard_dismissed_epoch';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function PdpReOnboardingGate() {
-  // Disabled: National Node operates locally without anonymous PDP mode.
-  return null;
   const { t } = useLanguage();
   const user = useAppStore((s) => s.user);
   const isAuthenticated = useAppStore((s) => s.isAuthenticated);

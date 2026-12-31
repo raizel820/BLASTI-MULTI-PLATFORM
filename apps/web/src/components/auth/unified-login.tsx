@@ -402,6 +402,7 @@ export function UnifiedLoginForm() {
       await apiClient.post('/api/auth/forgot-password', { username: forgotUsername.trim() })
       setForgotSent(true)
       toast.success(t('forgotPasswordSuccess'))
+      setAuthView('reset-password')
     } catch (err: unknown) {
       // 0.6.66 — network-class failures get the localized needs-internet
       // message instead of the raw English ApiClientError text.
@@ -635,9 +636,11 @@ export function UnifiedLoginForm() {
         {t('backToLogin')}
       </button>
       <p className="text-sm text-muted-foreground">{t('forgotPasswordDesc')}</p>
-      <div className="rounded-xl border border-amber-200/70 bg-amber-50/70 dark:border-amber-900/50 dark:bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-700 dark:text-amber-300">
-        {t('devTokenHint')}
-      </div>
+      {process.env.NODE_ENV === 'development' && (
+        <div className="rounded-xl border border-amber-200/70 bg-amber-50/70 dark:border-amber-900/50 dark:bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-700 dark:text-amber-300">
+          {t('devTokenHint')}
+        </div>
+      )}
       <div className="space-y-2">
         <Label htmlFor="unified-forgot-username" className="text-sm font-medium">{t('username')}</Label>
         <Input
@@ -665,6 +668,13 @@ export function UnifiedLoginForm() {
           {t('forgotPasswordSuccess')}
         </div>
       )}
+      <button
+        type="button"
+        onClick={() => setAuthView('reset-password')}
+        className="w-full text-center text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:underline min-h-[36px]"
+      >
+        {t('resetTokenLabel')}
+      </button>
     </form>
   )
 

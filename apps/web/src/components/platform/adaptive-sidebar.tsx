@@ -35,6 +35,14 @@ import {
   CollapsibleTrigger,
 } from '@/components/ui/collapsible';
 import {
+  CommandDialog,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from '@/components/ui/command';
+import {
   LayoutDashboard,
   Settings,
   Settings2,
@@ -86,6 +94,7 @@ import {
   BookOpen,
   QrCode,
   ImageIcon,
+  Search,
   Sparkles,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -115,31 +124,58 @@ interface SidebarNavItem {
 
 // ─── Mobile Bottom Action Bar ─────────────────────────────────────────────────
 
-function MobileBottomActionBar({ onMenuOpen, onLogout, t }: { onMenuOpen: () => void; onLogout: () => void; t: (key: TranslationKeys, params?: Record<string, string>) => string }) {
+function MobileBottomActionBar({
+  onMenuOpen,
+  onHome,
+  onSecondary,
+  secondaryLabel,
+  secondaryIcon: SecondaryIcon,
+  t,
+}: {
+  onMenuOpen: () => void;
+  onHome: () => void;
+  onSecondary: () => void;
+  secondaryLabel: string;
+  secondaryIcon: React.ComponentType<{ className?: string }>;
+  t: (key: TranslationKeys, params?: Record<string, string>) => string;
+}) {
   const { capabilities } = usePlatform();
 
   return (
-    <nav className="fixed bottom-0 inset-x-0 z-50 bg-white/90 dark:bg-gray-950/90 backdrop-blur-xl border-t border-border safe-area-bottom">
+    <nav className="fixed bottom-0 inset-x-0 z-50 bg-background/95 backdrop-blur-xl border-t border-border safe-area-bottom">
       <div className="flex items-center justify-around h-14 max-w-lg mx-auto px-2">
         <button
+          type="button"
+          onClick={() => {
+            onHome();
+            if (capabilities.canUseVibration) triggerHaptic();
+          }}
+          className="flex flex-col items-center justify-center gap-0.5 flex-1 h-full text-muted-foreground hover:text-foreground transition-colors"
+        >
+          <LayoutDashboard className="h-5 w-5" />
+          <span className="text-[11px] font-medium">{t('dashboard')}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            onSecondary();
+            if (capabilities.canUseVibration) triggerHaptic();
+          }}
+          className="flex flex-col items-center justify-center gap-0.5 flex-1 h-full text-muted-foreground hover:text-foreground transition-colors"
+        >
+          <SecondaryIcon className="h-5 w-5" />
+          <span className="text-[11px] font-medium">{secondaryLabel}</span>
+        </button>
+        <button
+          type="button"
           onClick={() => {
             onMenuOpen();
             if (capabilities.canUseVibration) triggerHaptic();
           }}
-          className="flex flex-col items-center justify-center gap-0.5 flex-1 h-full"
+          className="flex flex-col items-center justify-center gap-0.5 flex-1 h-full text-muted-foreground hover:text-foreground transition-colors"
         >
-          <Menu className="h-5 w-5 text-muted-foreground" />
-          <span className="text-[10px] font-medium text-muted-foreground">{t('more')}</span>
-        </button>
-        <button
-          onClick={() => {
-            onLogout();
-            if (capabilities.canUseVibration) triggerHaptic();
-          }}
-          className="flex flex-col items-center justify-center gap-0.5 flex-1 h-full"
-        >
-          <LogOut className="h-5 w-5 text-red-500" />
-          <span className="text-[10px] font-medium text-red-500">{t('logout')}</span>
+          <Menu className="h-5 w-5" />
+          <span className="text-[11px] font-medium">{t('more')}</span>
         </button>
       </div>
     </nav>
@@ -326,13 +362,8 @@ export function AdaptiveAgencySidebar({ open, onClose }: { open: boolean; onClos
 
   const sidebar = (
     <div className="flex flex-col h-full">
-      {/* Gradient Header */}
-      <div className="relative px-4 py-4 border-b border-border overflow-hidden">
-        {/* Decorative gradient background */}
-        <div className="absolute inset-0 bg-gradient-to-br from-emerald-50 via-teal-50 to-cyan-50 dark:from-emerald-950/40 dark:via-teal-950/30 dark:to-cyan-950/20" />
-        <div className="absolute top-0 end-0 h-20 w-20 rounded-full bg-emerald-200/30 dark:bg-emerald-800/20 -translate-y-6 translate-x-6" />
-        <div className="absolute bottom-0 start-0 h-16 w-16 rounded-full bg-teal-200/30 dark:bg-teal-800/20 translate-y-4 -translate-x-4" />
-
+      {/* Clean Header */}
+      <div className="relative px-4 py-4 border-b border-border overflow-hidden bg-gradient-to-br from-emerald-50/80 via-teal-50/40 to-transparent dark:from-emerald-950/30 dark:via-teal-950/20 dark:to-transparent">
         <div className="relative flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="h-11 w-11 rounded-xl overflow-hidden shadow-lg shadow-emerald-500/10 ring-1 ring-emerald-200/50 dark:ring-emerald-800/30">
@@ -510,8 +541,11 @@ export function AdaptiveAgencySidebar({ open, onClose }: { open: boolean; onClos
 
         {/* Bottom action bar for mobile */}
         <MobileBottomActionBar
-          onMenuOpen={onClose} // toggleSidebar will handle opening
-          onLogout={logout}
+          onMenuOpen={() => useAppStore.getState().toggleSidebar()}
+          onHome={() => { setView('agency-dashboard'); onClose(); }}
+          onSecondary={() => { setView('agency-devices'); onClose(); }}
+          secondaryLabel={t('devicesConnection')}
+          secondaryIcon={Monitor}
           t={t}
         />
         <AgencyHistorySheet open={historyOpen} onOpenChange={setHistoryOpen} />
@@ -658,8 +692,21 @@ export function AdaptiveAdminSidebar({ open, onClose }: { open: boolean; onClose
   const user = useAppStore((s) => s.user);
   // Avatar with retry + native-fetch fallback (mobile placeholder fix).
   const { src: avatarSrc, handleError: onAvatarError } = useAvatarSrc(user?.avatarUrl);
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
   const { platform, capabilities } = usePlatform();
+  const [cmdOpen, setCmdOpen] = useState(false);
+
+  // Cmd+K / Ctrl+K quick-jump palette for all Admin Console views
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   // 0.6.51 — body scroll-lock + Escape-to-close while any drawer is open.
   useDrawerChrome(open, onClose);
@@ -769,10 +816,8 @@ export function AdaptiveAdminSidebar({ open, onClose }: { open: boolean; onClose
 
   const sidebar = (
     <div className="flex flex-col h-full">
-      {/* Gradient Header */}
-      <div className="relative px-4 py-4 border-b border-border overflow-hidden">
-        <div className="absolute inset-0 bg-gradient-to-br from-amber-50 via-orange-50 to-amber-50 dark:from-amber-950/30 dark:via-orange-950/20 dark:to-amber-950/30" />
-        <div className="absolute top-0 end-0 h-20 w-20 rounded-full bg-amber-200/30 dark:bg-amber-800/20 -translate-y-6 translate-x-6" />
+      {/* Clean Admin Header */}
+      <div className="relative px-4 py-4 border-b border-border overflow-hidden bg-gradient-to-br from-amber-50/80 via-orange-50/40 to-transparent dark:from-amber-950/30 dark:via-orange-950/20 dark:to-transparent">
         <div className="relative flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="h-11 w-11 rounded-xl overflow-hidden shadow-lg shadow-amber-500/10 ring-1 ring-amber-200/50 dark:ring-amber-800/30">
@@ -787,6 +832,19 @@ export function AdaptiveAdminSidebar({ open, onClose }: { open: boolean; onClose
             <X className="h-4 w-4" />
           </Button>
         </div>
+        <button
+          type="button"
+          onClick={() => setCmdOpen(true)}
+          className="relative mt-3 flex w-full items-center gap-2 rounded-lg border border-border/70 bg-background/80 px-2.5 py-1.5 text-xs text-muted-foreground hover:text-foreground hover:border-border transition-colors"
+        >
+          <Search className="h-3.5 w-3.5 shrink-0" />
+          <span className="flex-1 text-start truncate">
+            {lang === 'ar' ? 'انتقال سريع...' : lang === 'fr' ? 'Aller à...' : 'Quick jump...'}
+          </span>
+          <kbd dir="ltr" className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+            Ctrl+K
+          </kbd>
+        </button>
       </div>
       <nav className="flex-1 px-3 py-3 space-y-1 overflow-y-auto">
         {navItems.map((item) => {
@@ -880,10 +938,73 @@ export function AdaptiveAdminSidebar({ open, onClose }: { open: boolean; onClose
     </div>
   );
 
+  const commandPalette = (
+    <CommandDialog
+      open={cmdOpen}
+      onOpenChange={setCmdOpen}
+      title={lang === 'ar' ? 'انتقال سريع بين صفحات المشرف' : lang === 'fr' ? 'Navigation rapide admin' : 'Admin Quick Jump'}
+      description={lang === 'ar' ? 'ابحث عن أي صفحة أو إعداد للانتقال إليه فوراً' : lang === 'fr' ? 'Recherchez une page ou un paramètre' : 'Search any admin page or setting'}
+    >
+      <CommandInput
+        placeholder={lang === 'ar' ? 'ابحث عن صفحة (المستخدمون، السجلات، الفواتير...)' : lang === 'fr' ? 'Rechercher une page...' : 'Search admin pages...'}
+      />
+      <CommandList>
+        <CommandEmpty>
+          {lang === 'ar' ? 'لا توجد نتائج مطابقة' : lang === 'fr' ? 'Aucun résultat' : 'No matching pages'}
+        </CommandEmpty>
+        <CommandGroup heading={lang === 'ar' ? 'الصفحات الرئيسية' : lang === 'fr' ? 'Pages principales' : 'Pages'}>
+          {navItems
+            .filter((item) => !item.children)
+            .map((item) => {
+              const Icon = item.icon;
+              return (
+                <CommandItem
+                  key={item.view}
+                  value={item.label}
+                  onSelect={() => {
+                    setView(item.view as Parameters<typeof setView>[0]);
+                    setCmdOpen(false);
+                    onClose();
+                  }}
+                >
+                  <Icon className="h-4 w-4 me-2 text-muted-foreground" />
+                  <span>{item.label}</span>
+                </CommandItem>
+              );
+            })}
+        </CommandGroup>
+        {navItems
+          .filter((item) => item.children && item.children.length > 0)
+          .map((group) => (
+            <CommandGroup key={group.view} heading={group.label}>
+              {group.children!.map((child) => {
+                const ChildIcon = child.icon;
+                return (
+                  <CommandItem
+                    key={child.view}
+                    value={`${group.label} ${child.label}`}
+                    onSelect={() => {
+                      setView(child.view as Parameters<typeof setView>[0]);
+                      setCmdOpen(false);
+                      onClose();
+                    }}
+                  >
+                    <ChildIcon className="h-4 w-4 me-2 text-muted-foreground" />
+                    <span>{child.label}</span>
+                  </CommandItem>
+                );
+              })}
+            </CommandGroup>
+          ))}
+      </CommandList>
+    </CommandDialog>
+  );
+
   // ── Mobile (Capacitor): Hamburger menu with slide-out drawer ──
   if (platform.isMobile) {
     return (
       <>
+        {commandPalette}
         <Sheet open={open} onOpenChange={(isOpen) => { if (!isOpen) onClose(); }}>
           <SheetContent
             side={isRTL(user?.language ?? 'ar') ? 'right' : 'left'}
@@ -900,7 +1021,10 @@ export function AdaptiveAdminSidebar({ open, onClose }: { open: boolean; onClose
         </Sheet>
         <MobileBottomActionBar
           onMenuOpen={() => useAppStore.getState().toggleSidebar()}
-          onLogout={logout}
+          onHome={() => { setView('admin-dashboard'); onClose(); }}
+          onSecondary={() => { setView('admin-users'); onClose(); }}
+          secondaryLabel={t('userManagement')}
+          secondaryIcon={Users}
           t={t}
         />
       </>
@@ -910,6 +1034,7 @@ export function AdaptiveAdminSidebar({ open, onClose }: { open: boolean; onClose
   // ── Desktop (Electron) & Web: Full persistent sidebar ──
   return (
     <>
+      {commandPalette}
       <AnimatePresence>
         {open && (
           <>

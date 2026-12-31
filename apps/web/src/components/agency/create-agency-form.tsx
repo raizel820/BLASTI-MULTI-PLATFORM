@@ -53,6 +53,7 @@ import {
 import { ALGERIA_WILAYAS, findWilayaByCode, findWilayaCentroid } from '@/lib/algeria-locations';
 // r21-5 — map-follows-inputs: the wilaya→centroid jump is debounced.
 import { useDebounce } from '@/hooks/use-debounce';
+import { buildAgencyQrUrl, renderQrPng, downloadQrPng } from '@/lib/qr';
 // Task 51-b — agency location map picker (provider abstraction, spec §27-30).
 import { MapLocationPicker } from '@/components/shared/map/map-location-picker';
 import { GpsAddressButton, type GpsFillOutcome } from '@/components/shared/map/gps-address-button';
@@ -354,6 +355,17 @@ export function CreateAgencyForm({ onAgencyCreated }: CreateAgencyFormProps) {
   const [created, setCreated] = useState(false);
   const [createdAgencyName, setCreatedAgencyName] = useState('');
   const [createdAgencyCode, setCreatedAgencyCode] = useState('');
+  const [createdQrDataUrl, setCreatedQrDataUrl] = useState<string>('');
+  const setView = useAppStore((s) => s.setView);
+
+  useEffect(() => {
+    if (!created || !createdAgencyCode) return;
+    let active = true;
+    void renderQrPng(buildAgencyQrUrl(createdAgencyCode), { width: 220 })
+      .then((url) => { if (active) setCreatedQrDataUrl(url); })
+      .catch(() => { if (active) setCreatedQrDataUrl(''); });
+    return () => { active = false; };
+  }, [created, createdAgencyCode]);
   // Task 5-b: Law 18-07 consent — the parent holds the AND of the consent
   // block's two checkboxes; the server rejects create bodies without it.
   const [agreeTerms, setAgreeTerms] = useState(false);
@@ -1085,26 +1097,30 @@ export function CreateAgencyForm({ onAgencyCreated }: CreateAgencyFormProps) {
               </span>
             </div>
 
-            {/* QR Code Placeholder */}
-            <div className="mt-2 flex flex-col items-center gap-1.5">
-              <div className="w-24 h-24 rounded-xl bg-white dark:bg-gray-950 border border-gray-200 dark:border-gray-700 flex items-center justify-center shadow-sm">
-                <div className="grid grid-cols-5 grid-rows-5 gap-0.5 w-16 h-16">
-                  {Array.from({ length: 25 }, (_, i) => (
-                    <div
-                      key={i}
-                      className={`rounded-sm ${
-                        Math.random() > 0.4
-                          ? 'bg-gray-800 dark:bg-gray-200'
-                          : 'bg-transparent'
-                      }`}
-                    />
-                  ))}
-                </div>
+            {/* Real Scannable Agency QR Code */}
+            <div className="mt-2 flex flex-col items-center gap-2">
+              <div className="w-32 h-32 rounded-xl bg-white border border-border flex items-center justify-center shadow-sm p-2">
+                {createdQrDataUrl ? (
+                  <img src={createdQrDataUrl} alt={createdAgencyCode} className="w-full h-full object-contain" />
+                ) : (
+                  <Loader2 className="h-6 w-6 animate-spin text-emerald-600" />
+                )}
               </div>
-              <span className="text-[10px] text-muted-foreground flex items-center gap-1">
-                <QrCode className="h-3 w-3" />
-                {t('qrCodeAgency' as any)}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-muted-foreground flex items-center gap-1">
+                  <QrCode className="h-3.5 w-3.5" />
+                  {t('qrCodeAgency' as any)}
+                </span>
+                {createdQrDataUrl && (
+                  <button
+                    type="button"
+                    onClick={() => void downloadQrPng(buildAgencyQrUrl(createdAgencyCode), `blasti-${createdAgencyCode}.png`)}
+                    className="text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:underline"
+                  >
+                    PNG
+                  </button>
+                )}
+              </div>
             </div>
           </motion.div>
 
@@ -1112,10 +1128,10 @@ export function CreateAgencyForm({ onAgencyCreated }: CreateAgencyFormProps) {
             {t('agencyCreatedNextSteps' as any)}
           </p>
           <Button
-            onClick={() => window.location.reload()}
-            className="bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white gap-2 shadow-lg shadow-emerald-500/20 rounded-xl h-11 px-6"
+            onClick={() => setView('agency-dashboard')}
+            className="bg-emerald-600 hover:bg-emerald-700 text-white gap-2 rounded-xl h-11 px-6"
           >
-            <Sparkles className="h-4 w-4" />
+            <CheckCircle2 className="h-4 w-4" />
             {t('goToDashboard' as any)}
           </Button>
         </motion.div>

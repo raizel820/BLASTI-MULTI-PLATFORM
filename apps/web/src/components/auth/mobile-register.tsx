@@ -425,11 +425,16 @@ export function MobileRegisterForm() {
 
   const validateStep2 = useCallback((): boolean => {
     const errors: Record<string, string> = {};
-    // 0.7.12 PDP — no real name is collected under the mode.
-    if (!pdpSignupActive && !fullName.trim()) errors.fullName = t('fieldRequired' as any);
+    // 0.7.12 PDP — no real name or phone is collected under the mode.
+    if (!pdpSignupActive) {
+      if (!fullName.trim()) errors.fullName = t('fieldRequired' as any);
+      const canonicalPhone = canonicalDZPhone(phoneNumber);
+      if (!phoneNumber.trim()) errors.phoneNumber = t('fieldRequired' as any);
+      else if (!canonicalPhone || !isValidDZPhone(phoneNumber)) errors.phoneNumber = t('phoneInvalid' as any);
+    }
     setFieldErrors(errors);
     return Object.keys(errors).length === 0;
-  }, [fullName, pdpSignupActive, t]);
+  }, [fullName, phoneNumber, pdpSignupActive, t]);
 
   const goToNext = () => {
     if (step === 1 && !validateStep1()) return;
@@ -484,6 +489,11 @@ export function MobileRegisterForm() {
     }
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors);
+      if (errors.username || errors.email || errors.password || errors.confirmPassword) {
+        setStep(1);
+      } else if (errors.fullName || errors.phoneNumber) {
+        setStep(2);
+      }
       toast.error(t('pleaseFixErrors' as any));
       return;
     }

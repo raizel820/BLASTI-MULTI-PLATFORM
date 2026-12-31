@@ -960,31 +960,31 @@ export function CustomerQueue() {
               {/* Ticket number + time remaining + position */}
               <div className="flex items-center gap-5 mb-2">
                 <div className="min-w-[72px]">
-                  <p className="text-3xl font-black tracking-tight text-foreground leading-none">{res.queueNumber}</p>
-                  <p className="text-[10px] text-muted-foreground mt-1">{t('yourQueueNumber')}</p>
+                  <p dir="ltr" className="text-3xl font-black tracking-tight text-foreground leading-none font-ticket">{res.queueNumber}</p>
+                  <p className="text-xs text-muted-foreground mt-1">{t('yourQueueNumber')}</p>
                 </div>
                 {!isCalled && (
                   <div className="min-w-[72px]">
-                    <p className="text-sm font-semibold text-foreground leading-none mt-0.5">{getTimeRemaining(res)}</p>
-                    <p className="text-[10px] text-muted-foreground mt-1.5 flex items-center gap-1">
+                    <p className="text-sm font-semibold text-foreground leading-none mt-0.5 font-ticket">{getTimeRemaining(res)}</p>
+                    <p className="text-xs text-muted-foreground mt-1.5 flex items-center gap-1">
                       <Clock className="h-3 w-3" />
                       {t('timeRemaining')}
                     </p>
                   </div>
                 )}
                 <div className="min-w-[72px]">
-                  <p className="text-sm font-semibold text-foreground leading-none mt-0.5 flex items-center gap-1">
+                  <p dir="ltr" className="text-sm font-semibold text-foreground leading-none mt-0.5 flex items-center gap-1 font-ticket">
                     <Users className="h-3.5 w-3.5 text-muted-foreground" />
                     #{res.position}
                   </p>
-                  <p className="text-[10px] text-muted-foreground mt-1.5">{res.peopleAhead} {t('peopleAhead')}</p>
+                  <p className="text-xs text-muted-foreground mt-1.5">{res.peopleAhead} {t('peopleAhead')}</p>
                 </div>
               </div>
 
               {/* Basic info line: now serving / reserved date / preferred time */}
               {(res.currentServingNumber && res.currentServingNumber !== '0') && (
                 <p className="text-xs text-muted-foreground">
-                  {t('currentServing')}: <span className="font-semibold text-foreground">{res.currentServingNumber}</span>
+                  {t('currentServing')}: <span dir="ltr" className="font-semibold text-foreground font-ticket">{res.currentServingNumber}</span>
                 </p>
               )}
               {res.reservedDate && (

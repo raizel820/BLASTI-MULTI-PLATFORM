@@ -198,6 +198,17 @@ export function AgencySettings() {
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const originalSettingsRef = useRef<AgencySettingsData | null>(null);
 
+  // Warn before closing/reloading the tab with unsaved agency settings edits.
+  useEffect(() => {
+    if (!hasUnsavedChanges) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [hasUnsavedChanges]);
+
   // Staff state
   const [staffList, setStaffList] = useState<Array<{ id: string; role: string; joinedAt: string; isActive: boolean; permissions?: string | Record<string, boolean> | null; user: { username: string; fullName: string; role: string; isActive: boolean } }>>([]);
   const [staffLoading, setStaffLoading] = useState(false);
@@ -1190,14 +1201,39 @@ export function AgencySettings() {
                                     >
                                       <Edit3 className="h-3.5 w-3.5" />
                                     </Button>
-                                    <Button
-                                      size="sm"
-                                      variant="ghost"
-                                      className="h-8 w-8 p-0 text-red-500 hover:text-red-600"
-                                      onClick={() => handleDeleteService(svc.id)}
-                                    >
-                                      <Trash2 className="h-3.5 w-3.5" />
-                                    </Button>
+                                    <AlertDialog>
+                                      <AlertDialogTrigger asChild>
+                                        <Button
+                                          size="sm"
+                                          variant="ghost"
+                                          className="h-8 w-8 p-0 text-red-500 hover:text-red-600"
+                                          aria-label={t('delete')}
+                                        >
+                                          <Trash2 className="h-3.5 w-3.5" />
+                                        </Button>
+                                      </AlertDialogTrigger>
+                                      <AlertDialogContent className="sm:max-w-md">
+                                        <AlertDialogHeader>
+                                          <AlertDialogTitle>{t('delete')}</AlertDialogTitle>
+                                          <AlertDialogDescription>
+                                            {lang === 'ar'
+                                              ? `هل أنت متأكد من حذف الخدمة «${svc.nameAr || svc.name}»؟`
+                                              : lang === 'fr'
+                                              ? `Voulez-vous vraiment supprimer le service « ${svc.nameFr || svc.name} » ?`
+                                              : `Are you sure you want to delete the service "${svc.name}"?`}
+                                          </AlertDialogDescription>
+                                        </AlertDialogHeader>
+                                        <AlertDialogFooter>
+                                          <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
+                                          <AlertDialogAction
+                                            className="bg-red-600 hover:bg-red-700 text-white"
+                                            onClick={() => handleDeleteService(svc.id)}
+                                          >
+                                            {t('delete')}
+                                          </AlertDialogAction>
+                                        </AlertDialogFooter>
+                                      </AlertDialogContent>
+                                    </AlertDialog>
                                   </div>
                                 </div>
                               ))}

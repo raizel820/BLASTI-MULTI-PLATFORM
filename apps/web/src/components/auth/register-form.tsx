@@ -528,14 +528,22 @@ export function RegisterForm() {
   const validateStep2 = useCallback((): boolean => {
     const errors: Record<string, string> = {};
 
-    // 0.7.00 PDP — no real name is collected under the mode.
-    if (!pdpSignupActive && !fullName.trim()) {
-      errors.fullName = t('fieldRequired' as any);
+    // 0.7.00 PDP — no real name or phone is collected under the mode.
+    if (!pdpSignupActive) {
+      if (!fullName.trim()) {
+        errors.fullName = t('fieldRequired' as any);
+      }
+      const canonicalPhone = canonicalDZPhone(phoneNumber);
+      if (!phoneNumber.trim()) {
+        errors.phoneNumber = t('fieldRequired' as any);
+      } else if (!canonicalPhone || !isValidDZPhone(phoneNumber)) {
+        errors.phoneNumber = t('phoneInvalid' as any);
+      }
     }
 
     setFieldErrors(errors);
     return Object.keys(errors).length === 0;
-  }, [fullName, pdpSignupActive, t]);
+  }, [fullName, phoneNumber, pdpSignupActive, t]);
 
   // Clear field error when user types
   const clearFieldError = useCallback((field: string) => {
@@ -611,6 +619,11 @@ export function RegisterForm() {
 
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors);
+      if (errors.username || errors.email || errors.password || errors.confirmPassword) {
+        setStep(1);
+      } else if (errors.fullName || errors.phoneNumber) {
+        setStep(2);
+      }
       toast.error(t('pleaseFixErrors' as any));
       return;
     }
@@ -998,16 +1011,9 @@ export function RegisterForm() {
 
             {/* ── Form card column ── */}
             <div className="relative mx-auto w-full max-w-md lg:max-w-none">
-              <div className={`relative transition-transform duration-300 ${isFocused ? 'scale-[1.01]' : ''}`}>
-                {/* Animated gradient border - matching login form style */}
-                <div className="absolute -inset-[2px] rounded-2xl overflow-hidden">
-                  <motion.div
-                    animate={{ rotate: 360 }}
-                    transition={{ duration: 8, repeat: Infinity, ease: 'linear' }}
-                    className="absolute inset-0 bg-[conic-gradient(from_0deg,transparent,theme(colors.emerald.400),theme(colors.teal.400),theme(colors.cyan.400),transparent)] opacity-60"
-                  />
-                  <div className="absolute inset-[2px] rounded-2xl bg-white dark:bg-gray-900" />
-                </div>
+              <div className="relative">
+                {/* Clean neutral card frame (removed spinning conic neon border) */}
+                <div className="absolute inset-0 rounded-2xl border border-border/80 bg-card shadow-sm pointer-events-none" />
                 {/* Gradient glow behind card */}
                 <div
                   className={`absolute -inset-1 rounded-2xl bg-gradient-to-br from-emerald-400/20 to-teal-400/20 dark:from-emerald-500/10 dark:to-teal-500/10 blur-xl transition-opacity duration-700 ${isFocused ? 'opacity-100' : 'opacity-0'}`}

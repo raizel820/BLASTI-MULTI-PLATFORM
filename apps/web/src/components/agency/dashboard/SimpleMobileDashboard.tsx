@@ -594,6 +594,29 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
     }
   }, [agencyId, actionLoading, stats, fetchData, playSound, t, bypassesClaim, myControlledCounter, fetchMyCounter]);
 
+  const handleRecall = useCallback(async () => {
+    if (!currentlyServing || actionLoading) return;
+    setActionLoading('recall');
+    try {
+      const res = await apiFetch(`/api/agency/queue/${encodeURIComponent(currentlyServing.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'recall' }),
+      });
+      if (res.ok) {
+        try { logQueue('ticket_recalled', 'Ticket recalled from mobile', { agencyId, ticketId: currentlyServing.id, status: 'CALLED' }); } catch { /* never block */ }
+        toast.success(lang === 'ar' ? 'تمت إعادة النداء' : lang === 'fr' ? 'Ticket rappelé' : 'Ticket recalled');
+        playSound();
+      } else {
+        toast.error(t('error') || 'Failed to recall');
+      }
+    } catch {
+      toast.error(t('error') || 'Failed to recall');
+    } finally {
+      setActionLoading(null);
+    }
+  }, [currentlyServing, actionLoading, agencyId, lang, playSound, t]);
+
   const markCompleted = useCallback(async () => {
     if (!currentlyServing || actionLoading) return;
     setActionLoading('complete');
@@ -824,7 +847,7 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
           overflow-hidden — the blur-3xl scale-150 glow bled past px-4 and
           caused a slight horizontal wiggle on narrow phones. */}
       <div className="flex-1 flex flex-col items-center justify-center px-4 overflow-hidden">
-        <p className="text-emerald-400/60 text-xs font-semibold uppercase tracking-widest mb-2">
+        <p className="text-emerald-700 dark:text-emerald-400 text-xs font-semibold uppercase tracking-widest mb-2">
           {t('currentlyServing') || 'Currently Serving'}
         </p>
 
@@ -886,13 +909,13 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
                 for nameless joins (kiosk/online — see device-kiosk.tsx notes).
                 It used to render raw on every locale; treat it as absent so
                 the localized walk-in label (دخول مباشر / Walk-in) shows. */}
-            <p className="text-white/80 text-sm font-semibold">
+            <p className="text-foreground text-sm font-semibold">
               {currentlyServing.customerName && currentlyServing.customerName !== 'Anonymous'
                 ? currentlyServing.customerName
                 : (t('walkIn') || 'Walk-in')}
             </p>
             {currentlyServing.serviceName && (
-              <p className="text-emerald-400/60 text-xs mt-0.5">
+              <p className="text-emerald-700 dark:text-emerald-400 text-xs mt-0.5">
                 {currentlyServing.serviceName}
               </p>
             )}
@@ -963,14 +986,14 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
         {/* r21-8 — controlled-counter chip + specialty badges, or the CTA */}
         {myControlledCounter ? (
           <div className="flex flex-wrap items-center justify-center gap-1.5">
-            <span className="text-[10px] font-semibold text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 rounded-full px-2 py-0.5">
+            <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 rounded-full px-2 py-0.5">
               {lang === 'ar' ? (myControlledCounter.nameAr || myControlledCounter.name) : lang === 'fr' ? (myControlledCounter.nameFr || myControlledCounter.name) : myControlledCounter.name}
               {' '}#{myControlledCounter.number}
             </span>
             {myControlledCounter.boundServices.map((s) => (
               <span
                 key={s.serviceId}
-                className="text-[9px] text-gray-300 bg-white/5 border border-white/10 rounded-full px-1.5 py-0.5"
+                className="text-[11px] text-foreground bg-muted border border-border rounded-full px-2 py-0.5"
               >
                 {lang === 'ar' ? (s.nameAr || s.name) : lang === 'fr' ? (s.nameFr || s.name) : s.name}
               </span>
@@ -980,7 +1003,7 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
           <button
             onClick={handleClaimInline}
             disabled={!claimableCounterId || claimLoading}
-            className="w-full flex items-center justify-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-300 active:scale-[0.99] transition-transform disabled:opacity-60"
+            className="w-full flex items-center justify-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-800 dark:text-amber-300 active:scale-[0.99] transition-transform disabled:opacity-60"
           >
             {claimLoading ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1028,6 +1051,25 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
             exit={{ opacity: 0, y: -10 }}
             className="space-y-3"
           >
+            {/* Recall Customer */}
+            <motion.button
+              onClick={handleRecall}
+              disabled={!!actionLoading}
+              whileTap={{ scale: 0.96 }}
+              className="w-full min-h-[48px] rounded-2xl font-semibold text-sm
+                bg-sky-600/10 dark:bg-sky-600/20 text-sky-800 dark:text-sky-300
+                border border-sky-500/30 flex items-center justify-center gap-2 transition-colors"
+            >
+              {actionLoading === 'recall' ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <>
+                  <Volume2 className="h-4 w-4" />
+                  <span>{lang === 'ar' ? 'إعادة النداء' : lang === 'fr' ? 'Rappeler' : 'Recall'}</span>
+                </>
+              )}
+            </motion.button>
+
             {/* Mark Completed */}
             <motion.button
               onClick={markCompleted}
@@ -1070,9 +1112,9 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
           className="
             w-full min-h-[48px] rounded-2xl font-semibold text-sm
             flex items-center justify-center gap-2
-            bg-gradient-to-r from-emerald-600/20 via-teal-500/20 to-cyan-500/20
-            text-emerald-300 border border-emerald-500/30
-            active:from-emerald-600/30 active:via-teal-500/30 active:to-cyan-500/30
+            bg-emerald-600/10 dark:bg-emerald-600/20
+            text-emerald-800 dark:text-emerald-300 border border-emerald-500/30
+            active:bg-emerald-600/20 dark:active:bg-emerald-600/30
             transition-all duration-150
           "
         >

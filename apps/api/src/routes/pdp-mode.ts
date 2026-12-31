@@ -81,6 +81,7 @@ type ReOnboardingRow = {
   email: string | null
   phoneNumber: string | null
   pdpConsentAt: Date | null
+  createdAt?: Date | null
 }
 
 /**
@@ -101,7 +102,7 @@ async function computeReOnboardingState(row: ReOnboardingRow): Promise<{
   verificationMode: VerificationMode
   requireVerify: { email: boolean; phone: boolean }
 }> {
-  const pending = await isPdpReOnboardingPending(row.pdpConsentAt)
+  const pending = await isPdpReOnboardingPending(row.pdpConsentAt, row.createdAt)
   const mode = await getVerificationMode(row.role)
   const anonymous = !row.email && !row.phoneNumber
 
@@ -143,7 +144,7 @@ app.get('/re-onboarding', async (c) => {
     const user = await requireAuth(c)
     const row = await db.user.findUnique({
       where: { id: user.id },
-      select: { ...USER_PROJECTION, pdpConsentAt: true },
+      select: { ...USER_PROJECTION, pdpConsentAt: true, createdAt: true },
     })
     if (!row) return c.json({ success: false, error: 'User not found' }, 404)
 
@@ -193,7 +194,7 @@ app.post('/consent', async (c) => {
     const user = await requireAuth(c)
     const row = await db.user.findUnique({
       where: { id: user.id },
-      select: { id: true, role: true, pdpConsentAt: true },
+      select: { id: true, role: true, pdpConsentAt: true, createdAt: true },
     })
     if (!row) return c.json({ success: false, error: 'User not found' }, 404)
 
@@ -203,7 +204,7 @@ app.post('/consent', async (c) => {
       return c.json({ success: true, alreadyConsented: true, exempt: true, pending: false })
     }
 
-    const pending = await isPdpReOnboardingPending(row.pdpConsentAt)
+    const pending = await isPdpReOnboardingPending(row.pdpConsentAt, row.createdAt)
     if (!pending) {
       return c.json({ success: true, alreadyConsented: true, pending: false })
     }
@@ -227,7 +228,7 @@ app.post('/complete-profile', async (c) => {
     const user = await requireAuth(c)
     const row = await db.user.findUnique({
       where: { id: user.id },
-      select: { id: true, role: true, username: true, fullName: true, email: true, phoneNumber: true, language: true, pdpConsentAt: true },
+      select: { id: true, role: true, username: true, fullName: true, email: true, phoneNumber: true, language: true, pdpConsentAt: true, createdAt: true },
     })
     if (!row) return c.json({ success: false, error: 'User not found' }, 404)
 
@@ -243,7 +244,7 @@ app.post('/complete-profile', async (c) => {
     }
 
     // Consent FIRST (the client posts /consent before this endpoint).
-    if (await isPdpReOnboardingPending(row.pdpConsentAt)) {
+    if (await isPdpReOnboardingPending(row.pdpConsentAt, row.createdAt)) {
       return c.json({ success: false, error: 'Consent to the normal-mode terms is required first', code: 'CONSENT_REQUIRED' }, 409)
     }
 

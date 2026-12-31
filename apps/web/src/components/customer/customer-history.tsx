@@ -103,6 +103,11 @@ const statusChipConfig: Record<string, { chip: string; icon: typeof CheckCircle2
 export function CustomerHistory() {
   const user = useAppStore((s) => s.user);
   const setView = useAppStore((s) => s.setView);
+  const isViewActive = useAppStore((s) => s.currentView === 'customer-history');
+  const isViewActiveRef = useRef(isViewActive);
+  useEffect(() => {
+    isViewActiveRef.current = isViewActive;
+  }, [isViewActive]);
   const { t, lang } = useLanguage();
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -225,11 +230,15 @@ export function CustomerHistory() {
         if (res.ok) {
           const data = await res.json();
           setServiceStats(data);
-          // Start live timer if currently serving
+          // Start live timer if currently serving (paused automatically when view is Keep-Alive hidden)
           if (data.currentServing?.calledAt) {
             const calledTime = new Date(data.currentServing.calledAt).getTime();
-            const update = () => setLiveDurationSec(Math.floor((Date.now() - calledTime) / 1000));
-            update();
+            const update = () => {
+              if (!isViewActiveRef.current) return;
+              if (typeof document !== 'undefined' && document.hidden) return;
+              setLiveDurationSec(Math.floor((Date.now() - calledTime) / 1000));
+            };
+            setLiveDurationSec(Math.floor((Date.now() - calledTime) / 1000));
             if (liveTimerRef.current) clearInterval(liveTimerRef.current);
             liveTimerRef.current = setInterval(update, 1000);
           } else {

@@ -227,7 +227,7 @@ export function aggregateReservations(
     const dKey = utcDateKey(algiersDate)
     dailyTotals.set(dKey, (dailyTotals.get(dKey) ?? 0) + 1)
 
-    const bKey = bucketKeyOf(r.joinedAt, granularity)
+    const bKey = bucketKeyOf(algiersDate, granularity)
     const bucket = buckets.get(bKey)
     if (bucket) {
       bucket.total++

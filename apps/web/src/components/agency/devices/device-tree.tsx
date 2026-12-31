@@ -337,7 +337,7 @@ export function DeviceTreeCard({
         <div className="rounded-xl border bg-muted/30 p-3 overflow-x-auto">
           {/* Branch root */}
           <div className="flex items-center gap-1.5 text-sm font-semibold">
-            <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
+            <ChevronRight className="h-3.5 w-3.5 text-muted-foreground rtl:rotate-180" />
             {getLocalizedString('الفرع (الشبكة المحلية)', 'Succursale (LAN)', 'Branch (LAN)', lang)}
           </div>
 
@@ -408,7 +408,7 @@ export function DeviceTreeCard({
                   {/* Joined devices */}
                   {(node.joinedDevices || []).slice(0, 12).map((jd) => (
                     <div key={jd.deviceId} className="mt-1 ms-3 flex items-center gap-2 text-[11px] text-muted-foreground">
-                      <ChevronRight className="h-3 w-3" />
+                      <ChevronRight className="h-3 w-3 rtl:rotate-180" />
                       {jd.platform === 'android' || jd.platform === 'ios' ? <Smartphone className="h-3 w-3" /> : <Monitor className="h-3 w-3" />}
                       <span className="truncate max-w-[200px]">{jd.name || jd.deviceId.slice(0, 12)}</span>
                       {jd.username && <span className="text-[10px] truncate max-w-[120px]">({jd.username})</span>}

@@ -12,6 +12,10 @@ import { Separator } from '@/components/ui/separator';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
 } from '@/components/ui/dialog';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
+} from '@/components/ui/alert-dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { StaffPermissionsEditor, parsePermissions } from '@/components/shared/staff-permissions-editor';
 import { toast } from 'sonner';
@@ -353,14 +357,39 @@ export function StaffSettingsSection({
                     </Button>
                   )}
                   {!isOwner && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-7 w-7 p-0 text-red-500 hover:text-red-600"
-                      onClick={() => handleRemoveStaff(staff.id)}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
+                    <AlertDialog>
+                      <AlertDialogTrigger asChild>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 w-7 p-0 text-red-500 hover:text-red-600"
+                          aria-label={t('delete')}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </AlertDialogTrigger>
+                      <AlertDialogContent className="sm:max-w-md">
+                        <AlertDialogHeader>
+                          <AlertDialogTitle>{t('delete')}</AlertDialogTitle>
+                          <AlertDialogDescription>
+                            {lang === 'ar'
+                              ? `هل أنت متأكد من إزالة الموظف «${staff.user.fullName}» من الوكالة؟`
+                              : lang === 'fr'
+                              ? `Voulez-vous vraiment retirer « ${staff.user.fullName} » de l'agence ?`
+                              : `Are you sure you want to remove "${staff.user.fullName}" from this agency?`}
+                          </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                          <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
+                          <AlertDialogAction
+                            className="bg-red-600 hover:bg-red-700 text-white"
+                            onClick={() => handleRemoveStaff(staff.id)}
+                          >
+                            {t('delete')}
+                          </AlertDialogAction>
+                        </AlertDialogFooter>
+                      </AlertDialogContent>
+                    </AlertDialog>
                   )}
                 </div>
               </motion.div>

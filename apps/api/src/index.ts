@@ -375,8 +375,8 @@ app.use('*', cors({
   // breaking login and every other browser-surface API call. Same rule as
   // above: any new x-blasti-* client header MUST be added HERE in the same
   // change that introduces it.
-  allowHeaders: ['Content-Type', 'Authorization', 'Cookie', 'x-internal-secret', 'X-Idempotency-Key', 'x-blasti-network', 'x-blasti-device', 'x-blasti-client', 'x-blasti-attest', 'x-blasti-fingerprint', 'x-blasti-android-id'],
-  exposeHeaders: ['Set-Cookie', 'X-Idempotency-Replayed'],
+  allowHeaders: ['Content-Type', 'Authorization', 'Cookie', 'x-internal-secret', 'X-Idempotency-Key', 'x-request-id', 'x-blasti-network', 'x-blasti-device', 'x-blasti-client', 'x-blasti-attest', 'x-blasti-fingerprint', 'x-blasti-android-id'],
+  exposeHeaders: ['Set-Cookie', 'X-Idempotency-Replayed', 'x-request-id'],
   credentials: true,
   maxAge: 86400,
 }))
@@ -388,7 +388,9 @@ app.use('*', cors({
 // reached directly over HTTPS (Caddy terminates TLS in front of the web app).
 app.use('*', async (c, next) => {
   // Correlation / Request ID for end-to-end tracing across API, logs, and UI.
-  const reqId = c.req.header('x-request-id') || randomUUID().slice(0, 12)
+  // Strictly sanitize client-supplied header to prevent log/header injection or memory bloat.
+  const rawReqId = c.req.header('x-request-id')?.trim()
+  const reqId = rawReqId && /^[A-Za-z0-9._-]{1,64}$/.test(rawReqId) ? rawReqId : randomUUID().slice(0, 12)
   c.header('x-request-id', reqId)
   await next()
   c.header('X-Content-Type-Options', 'nosniff')

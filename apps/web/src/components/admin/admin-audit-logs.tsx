@@ -4,6 +4,7 @@ import { apiFetch } from '@/lib/api-fetch';
 import { apiClient } from '@/lib/api-client';;
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { useAppStore } from '@/store/use-app-store';
 import { useLanguage } from '@/hooks/use-language';
 import { translateAuditAction, translateEntityType } from '@/lib/enum-i18n';
 import { Card, CardContent } from '@/components/ui/card';
@@ -90,6 +91,7 @@ function getActionDotColor(action: string): string {
 
 export function AdminAuditLogs() {
   const { t, lang } = useLanguage();
+  const isViewActive = useAppStore((s) => s.currentView === 'admin-audit');
   const [logs, setLogs] = useState<AuditEntry[]>([]);
   const [filters, setFilters] = useState<AuditFilters>({ actions: [], entityTypes: [], users: [] });
   const [loading, setLoading] = useState(true);
@@ -176,15 +178,17 @@ export function AdminAuditLogs() {
     fetchLogs();
   }, [fetchLogs]);
 
-  // Auto-refresh polling
+  // Auto-refresh polling (paused while Keep-Alive view or browser tab is hidden)
   useEffect(() => {
+    if (!isViewActive) return;
     pollIntervalRef.current = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       fetchLogs(true);
     }, 30000);
     return () => {
       if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
     };
-  }, [fetchLogs]);
+  }, [isViewActive, fetchLogs]);
 
   // Reset page when filters change
   useEffect(() => {

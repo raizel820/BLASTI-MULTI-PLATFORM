@@ -1007,46 +1007,29 @@ export function AgencyProfile() {
                   preserved. */}
               {profile?.queuePaused === true ? (
                 <Badge className="bg-amber-400/20 text-white border-amber-400/30 text-xs px-2.5 py-1">
-                  <motion.span
-                    animate={{ scale: [1, 1.2, 1] }}
-                    transition={{ duration: 2, repeat: Infinity, ease: 'easeInOut' }}
-                    className="inline-flex items-center gap-1"
-                  >
+                  <span className="inline-flex items-center gap-1">
                     <Radio className="h-3 w-3" />
                     {t('queuePaused')}
-                  </motion.span>
+                  </span>
                 </Badge>
               ) : profile?.isQueueOpen === false ? (
                 <Badge className="bg-red-400/20 text-white border-red-400/30 text-xs px-2.5 py-1">
-                  <motion.span
-                    animate={{ scale: [1, 1.2, 1] }}
-                    transition={{ duration: 2, repeat: Infinity, ease: 'easeInOut' }}
-                    className="inline-flex items-center gap-1"
-                  >
+                  <span className="inline-flex items-center gap-1">
                     <Radio className="h-3 w-3" />
                     {t('queueClosed')}
-                  </motion.span>
+                  </span>
                 </Badge>
               ) : (
                 <Badge className="bg-white/20 text-white border-white/30 text-xs px-2.5 py-1">
-                  <motion.span
-                    animate={{ scale: [1, 1.2, 1] }}
-                    transition={{ duration: 2, repeat: Infinity, ease: 'easeInOut' }}
-                    className="inline-flex items-center gap-1"
-                  >
+                  <span className="inline-flex items-center gap-1">
                     <Radio className="h-3 w-3" />
                     {t('queueActive') || 'Queue Active'}
-                  </motion.span>
+                  </span>
                 </Badge>
               )}
             </div>
             <div className="absolute -bottom-12 start-5">
-              {/* Animated agency logo/icon with floating animation */}
-              <motion.div
-                animate={{ y: [0, -4, 0] }}
-                transition={{ duration: 3, repeat: Infinity, ease: 'easeInOut' }}
-                className="h-24 w-24 rounded-2xl bg-white dark:bg-gray-800 shadow-lg flex items-center justify-center border-4 border-white dark:border-gray-800"
-              >
+              <div className="h-24 w-24 rounded-2xl bg-white dark:bg-gray-800 shadow-lg flex items-center justify-center border-4 border-white dark:border-gray-800">
                 {profile?.logoUrl ? (
                   <img
                     src={getProxiedUrl(profile.logoUrl)}
@@ -1056,7 +1039,7 @@ export function AgencyProfile() {
                 ) : (
                   <Building2 className="h-8 w-8 text-emerald-600" />
                 )}
-              </motion.div>
+              </div>
             </div>
             {editMode && (
               <>

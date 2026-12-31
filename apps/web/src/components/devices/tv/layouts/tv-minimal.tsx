@@ -76,8 +76,8 @@ export function TvMinimal({ status, loading, currentTime, dataIsFresh, fetchFail
         ) : counters.length === 0 ? (
           <div className="grid h-full place-items-center text-center">
             <div className="space-y-2">
-              <p className="text-3xl md:text-4xl font-bold text-gray-300">{t('tvxNoCounterServing')}</p>
-              <p className="text-lg text-gray-300">{t('tvxIdleHint')}</p>
+              <p className="text-3xl md:text-4xl font-bold text-gray-700">{t('tvxNoCounterServing')}</p>
+              <p className="text-lg text-gray-500">{t('tvxIdleHint')}</p>
             </div>
           </div>
         ) : (

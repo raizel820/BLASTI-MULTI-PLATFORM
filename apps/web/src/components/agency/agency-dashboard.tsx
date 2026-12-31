@@ -28,6 +28,17 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@/components/ui/alert-dialog';
+import {
   Users,
   Clock,
   CheckCircle2,
@@ -172,24 +183,6 @@ function AnimatedCounter({ value, duration = 800 }: { value: number; duration?: 
   return <>{display}</>;
 }
 
-// ─── Mini Sparkline ─────────────────────────────
-function MiniSparkline({ data, color = 'bg-emerald-400' }: { data: number[]; color?: string }) {
-  const max = Math.max(...data, 1);
-  return (
-    <div className="flex items-end gap-0.5 h-8">
-      {data.map((val, i) => (
-        <motion.div
-          key={i}
-          initial={{ height: 0 }}
-          animate={{ height: `${(val / max) * 100}%` }}
-          transition={{ duration: 0.4, delay: i * 0.05 }}
-          className={`flex-1 rounded-sm ${color} min-h-[2px]`}
-        />
-      ))}
-    </div>
-  );
-}
-
 // ─── Circular Progress ──────────────────────────
 function CircularProgress({ value, size = 80, strokeWidth = 6 }: { value: number; size?: number; strokeWidth?: number }) {
   const radius = (size - strokeWidth) / 2;
@@ -252,6 +245,7 @@ function SectionHeader({ icon: Icon, title, count, action }: { icon: any; title:
 export function AgencyDashboard() {
   const user = useAppStore((s) => s.user);
   const setView = useAppStore((s) => s.setView);
+  const isViewActive = useAppStore((s) => s.currentView === 'agency-dashboard');
   const { t, lang } = useLanguage();
 
   // Task 5-b — per-category terminology scope for the OWNER side. The agency
@@ -579,6 +573,38 @@ export function AgencyDashboard() {
     void fetchMyControlledCounter();
   }, [fetchMyControlledCounter]);
 
+  // Counter control lease heartbeat (60s + visibilitychange): prevents desktop
+  // receptionists from silently losing their counter claim after ~3 minutes.
+  useEffect(() => {
+    if (!myControlledCounterId || !agencyId) return;
+    let stopped = false;
+    const beat = async () => {
+      try {
+        const res = await apiFetch(`/api/agency/counters/${encodeURIComponent(myControlledCounterId)}/heartbeat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ agencyId }),
+        });
+        if (res.status === 403 && !stopped) {
+          setMyControlledCounterId(null);
+          void fetchMyControlledCounter();
+          toast.error(t('counterControlLost'));
+        }
+      } catch { /* transient — next beat retries */ }
+    };
+    void beat();
+    const id = setInterval(beat, 60_000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && !stopped) void beat();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      stopped = true;
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [myControlledCounterId, agencyId, fetchMyControlledCounter, t]);
+
   const handleCallNext = async () => {
     if (guardSubscription()) return;
     setActionLoading('call');
@@ -634,6 +660,7 @@ export function AgencyDashboard() {
   // Ignored while typing inside inputs/textareas/selects or when a modal is open.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (useAppStore.getState().currentView !== 'agency-dashboard') return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
@@ -652,6 +679,12 @@ export function AgencyDashboard() {
       } else if (e.key === 'p' || e.key === 'P') {
         e.preventDefault();
         void handleTogglePause();
+      } else if (e.key === 'r' || e.key === 'R') {
+        const calledEntry = waitingList.find((item) => item.status === 'CALLED');
+        if (calledEntry) {
+          e.preventDefault();
+          void handleAction(calledEntry.id, 'recall');
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -693,12 +726,24 @@ export function AgencyDashboard() {
     }
   };
 
-  const handleAction = async (entryId: string, action: 'complete' | 'no_show' | 'cancel') => {
+  const handleAction = async (entryId: string, action: 'complete' | 'no_show' | 'cancel' | 'recall') => {
     setActionLoading(`${entryId}-${action}`);
     // Queue event slugs mirror the PATCH action.
-    const slug = action === 'complete' ? 'ticket_completed' : action === 'no_show' ? 'ticket_no_show' : 'ticket_cancelled';
-    const actionStatus = action === 'complete' ? 'COMPLETED' : action === 'no_show' ? 'NO_SHOW' : 'CANCELLED';
-    const actionLabel = action === 'complete' ? 'Mark-complete' : action === 'no_show' ? 'Mark no-show' : 'Cancel';
+    const slug =
+      action === 'complete' ? 'ticket_completed'
+        : action === 'no_show' ? 'ticket_no_show'
+        : action === 'recall' ? 'ticket_recalled'
+        : 'ticket_cancelled';
+    const actionStatus =
+      action === 'complete' ? 'COMPLETED'
+        : action === 'no_show' ? 'NO_SHOW'
+        : action === 'recall' ? 'CALLED'
+        : 'CANCELLED';
+    const actionLabel =
+      action === 'complete' ? 'Mark-complete'
+        : action === 'no_show' ? 'Mark no-show'
+        : action === 'recall' ? 'Recall'
+        : 'Cancel';
     try {
       const res = await apiFetch(`/api/agency/queue/${entryId}`, {
         method: 'PATCH',
@@ -788,8 +833,16 @@ export function AgencyDashboard() {
     setSelectedIds(new Set());
   };
 
-  // Adaptive polling: starts at 10s, backs off to 30s on 429 rate limits
+  // Adaptive polling: starts at 10s, backs off to 30s on 429 rate limits.
+  // Pauses automatically when Keep-Alive view is hidden in the background.
   useEffect(() => {
+    if (!isViewActive) {
+      if (pollIntervalRef.current) {
+        clearInterval(pollIntervalRef.current);
+        pollIntervalRef.current = null;
+      }
+      return;
+    }
     fetchData();
     fetchAgencyCode();
 
@@ -818,7 +871,7 @@ export function AgencyDashboard() {
       if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [fetchData, fetchAgencyCode, agencyId]);
+  }, [isViewActive, fetchData, fetchAgencyCode, agencyId]);
 
   // Watch for 429 responses and back off polling
   useEffect(() => {
@@ -1148,10 +1201,6 @@ export function AgencyDashboard() {
   }
 
   // Generate sparkline data from actual stats
-  const sparkData1 = stats?.todayReservations ? [Math.round(stats.todayReservations * 0.4), Math.round(stats.todayReservations * 0.6), Math.round(stats.todayReservations * 0.5), stats.todayReservations, Math.round(stats.todayReservations * 0.8), stats.todayReservations, Math.round(stats.todayReservations * 0.7)] : [0, 1, 0, 2, 1, 3, 1];
-  const sparkData2 = stats?.currentlyWaiting ? [Math.round(stats.currentlyWaiting * 0.5), Math.round(stats.currentlyWaiting * 0.3), stats.currentlyWaiting, Math.round(stats.currentlyWaiting * 0.8), Math.round(stats.currentlyWaiting * 0.6), stats.currentlyWaiting, Math.round(stats.currentlyWaiting * 0.4)] : [0, 1, 2, 1, 0, 1, 0];
-  const sparkData3 = stats?.servedToday ? [Math.round(stats.servedToday * 0.3), Math.round(stats.servedToday * 0.5), stats.servedToday, Math.round(stats.servedToday * 0.7), Math.round(stats.servedToday * 0.9), stats.servedToday, Math.round(stats.servedToday * 0.8)] : [0, 0, 1, 0, 2, 1, 0];
-  const sparkData4 = stats?.avgWaitTime ? [Math.round(stats.avgWaitTime * 0.7), Math.round(stats.avgWaitTime * 0.6), stats.avgWaitTime, Math.round(stats.avgWaitTime * 0.8), stats.avgWaitTime, Math.round(stats.avgWaitTime * 0.9), Math.round(stats.avgWaitTime * 0.7)] : [5, 4, 8, 6, 10, 8, 6];
 
   // Queue status level for the Now Serving card
   const avgWait = stats?.avgWaitTime ?? 0;
@@ -1167,8 +1216,6 @@ export function AgencyDashboard() {
     // see below) overlays the last section on <lg screens; the page needs its
     // own bottom clearance. Desktop keeps the original spacing.
     <div className="p-4 lg:p-6 pb-28 lg:pb-6 space-y-6 max-w-7xl mx-auto relative" ref={sectionRef}>
-      {/* Gradient top border */}
-      <div className="absolute top-0 start-0 end-0 h-[3px] bg-gradient-to-r from-emerald-500 via-teal-400 to-emerald-500 rounded-full" />
 
       {/* Offline Mode Banner */}
       <OfflineIndicator
@@ -1376,28 +1423,11 @@ export function AgencyDashboard() {
                   </div>
                 </div>
 
-                {/* Live clock */}
-                <div className="flex items-center justify-center sm:justify-start gap-3 mt-3">
-                  <div className="text-end">
-                    <p className="text-2xl sm:text-3xl font-black text-white tabular-nums" dir="ltr">
-                      {new Date().toLocaleTimeString(lang === 'ar' ? 'ar-DZ' : lang === 'fr' ? 'fr-DZ' : 'en-US', { hour: '2-digit', minute: '2-digit' })}
-                      <span className="clock-tick text-emerald-200">:</span>
-                      {new Date().toLocaleTimeString(lang === 'ar' ? 'ar-DZ' : lang === 'fr' ? 'fr-DZ' : 'en-US', { second: '2-digit' }).split(':').pop()}
-                    </p>
-                  </div>
-                  <div className="flex flex-col items-start gap-0.5">
-                    <div className="flex items-center gap-1.5 text-[10px] text-emerald-200/70">
-                      <motion.span
-                        animate={{ opacity: [0.4, 1, 0.4] }}
-                        transition={{ duration: 3, repeat: Infinity, ease: 'easeInOut' }}
-                        className="h-1.5 w-1.5 rounded-full bg-emerald-300"
-                      />
-                      {t('autoRefreshActive')}
-                    </div>
-                    <div className="text-[9px] text-emerald-200/50">
-                      {t('lastRefreshed')}: {lastUpdatedStr}
-                    </div>
-                  </div>
+                {/* Refresh status */}
+                <div className="flex items-center justify-center sm:justify-start gap-2 mt-3 text-xs text-emerald-100/80">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-300" />
+                  <span>{t('autoRefreshActive')}</span>
+                  <span className="text-emerald-200/70">· {t('lastRefreshed')}: {lastUpdatedStr}</span>
                 </div>
               </div>
 
@@ -1580,7 +1610,6 @@ export function AgencyDashboard() {
                       <AnimatedCounter value={stats?.todayReservations ?? 0} />
                     </p>
                   </div>
-                  <MiniSparkline data={sparkData1} color="bg-emerald-400" />
                 </div>
               </div>
             </div>
@@ -1607,7 +1636,6 @@ export function AgencyDashboard() {
                       <AnimatedCounter value={stats?.currentlyWaiting ?? 0} />
                     </p>
                   </div>
-                  <MiniSparkline data={sparkData2} color="bg-teal-400" />
                 </div>
               </div>
             </div>
@@ -1634,7 +1662,6 @@ export function AgencyDashboard() {
                       <AnimatedCounter value={stats?.servedToday ?? 0} />
                     </p>
                   </div>
-                  <MiniSparkline data={sparkData3} color="bg-cyan-400" />
                 </div>
               </div>
             </div>
@@ -1662,7 +1689,6 @@ export function AgencyDashboard() {
                       <span className="text-sm font-semibold ms-0.5 bg-gradient-to-r from-amber-500 to-amber-600 bg-clip-text text-transparent">%</span>
                     </p>
                   </div>
-                  <MiniSparkline data={sparkData4} color="bg-amber-400" />
                 </div>
               </div>
             </div>
@@ -1833,39 +1859,102 @@ export function AgencyDashboard() {
                             aria-label={t('selectTickets')}
                           />
                         )}
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-8 w-8 p-0 text-emerald-600 border-emerald-200 dark:border-emerald-800 hover:bg-emerald-50 dark:hover:bg-emerald-900/20"
-                          onClick={() => handleAction(entry.id, 'complete')}
-                          title={t('markCompleted')}
-                          aria-label={t('markCompleted')}
-                          disabled={!!actionLoading}
-                        >
-                          <UserCheck className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-8 w-8 p-0 text-amber-600 border-amber-200 dark:border-amber-800 hover:bg-amber-50 dark:hover:bg-amber-900/20"
-                          onClick={() => handleAction(entry.id, 'no_show')}
-                          title={t('markNoShow')}
-                          aria-label={t('markNoShow')}
-                          disabled={!!actionLoading}
-                        >
-                          <UserX className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-8 w-8 p-0 text-red-600 border-red-200 dark:border-red-800 hover:bg-red-50 dark:hover:bg-red-900/20"
-                          onClick={() => handleAction(entry.id, 'cancel')}
-                          title={t('cancelRes')}
-                          aria-label={t('markCancelled')}
-                          disabled={!!actionLoading}
-                        >
-                          <XCircle className="h-3.5 w-3.5" />
-                        </Button>
+                        {(entry.status === 'CALLED' || entry.status === 'SERVING') && (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-9 px-2.5 text-sky-700 dark:text-sky-400 border-sky-200 dark:border-sky-800 hover:bg-sky-50 dark:hover:bg-sky-900/20"
+                              onClick={() => handleAction(entry.id, 'recall')}
+                              title={lang === 'ar' ? 'إعادة النداء (R)' : lang === 'fr' ? 'Rappeler (R)' : 'Recall (R)'}
+                              aria-label={lang === 'ar' ? 'إعادة النداء' : lang === 'fr' ? 'Rappeler' : 'Recall'}
+                              disabled={!!actionLoading}
+                            >
+                              <Volume2 className="h-4 w-4" />
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-9 px-2.5 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800 hover:bg-emerald-50 dark:hover:bg-emerald-900/20"
+                              onClick={() => handleAction(entry.id, 'complete')}
+                              title={`${t('markCompleted')} (Enter)`}
+                              aria-label={t('markCompleted')}
+                              disabled={!!actionLoading}
+                            >
+                              <UserCheck className="h-4 w-4" />
+                            </Button>
+                            <AlertDialog>
+                              <AlertDialogTrigger asChild>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-9 w-9 p-0 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-800 hover:bg-amber-50 dark:hover:bg-amber-900/20"
+                                  title={t('markNoShow')}
+                                  aria-label={t('markNoShow')}
+                                  disabled={!!actionLoading}
+                                >
+                                  <UserX className="h-4 w-4" />
+                                </Button>
+                              </AlertDialogTrigger>
+                              <AlertDialogContent className="sm:max-w-md">
+                                <AlertDialogHeader>
+                                  <AlertDialogTitle>{t('markNoShow')}</AlertDialogTitle>
+                                  <AlertDialogDescription>
+                                    {lang === 'ar'
+                                      ? `هل أنت متأكد من تسجيل التذكرة ${entry.queueNumber} كغائب؟`
+                                      : lang === 'fr'
+                                      ? `Marquer le ticket ${entry.queueNumber} comme absent ?`
+                                      : `Mark ticket ${entry.queueNumber} as no-show?`}
+                                  </AlertDialogDescription>
+                                </AlertDialogHeader>
+                                <AlertDialogFooter>
+                                  <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
+                                  <AlertDialogAction
+                                    className="bg-amber-600 hover:bg-amber-700 text-white"
+                                    onClick={() => handleAction(entry.id, 'no_show')}
+                                  >
+                                    {t('markNoShow')}
+                                  </AlertDialogAction>
+                                </AlertDialogFooter>
+                              </AlertDialogContent>
+                            </AlertDialog>
+                          </>
+                        )}
+                        <AlertDialog>
+                          <AlertDialogTrigger asChild>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-9 w-9 p-0 text-red-600 border-red-200 dark:border-red-800 hover:bg-red-50 dark:hover:bg-red-900/20"
+                              title={t('cancelRes')}
+                              aria-label={t('markCancelled')}
+                              disabled={!!actionLoading}
+                            >
+                              <XCircle className="h-4 w-4" />
+                            </Button>
+                          </AlertDialogTrigger>
+                          <AlertDialogContent className="sm:max-w-md">
+                            <AlertDialogHeader>
+                              <AlertDialogTitle>{t('cancelRes')}</AlertDialogTitle>
+                              <AlertDialogDescription>
+                                {lang === 'ar'
+                                  ? `هل أنت متأكد من إلغاء التذكرة ${entry.queueNumber}؟`
+                                  : lang === 'fr'
+                                  ? `Annuler définitivement le ticket ${entry.queueNumber} ?`
+                                  : `Are you sure you want to cancel ticket ${entry.queueNumber}?`}
+                              </AlertDialogDescription>
+                            </AlertDialogHeader>
+                            <AlertDialogFooter>
+                              <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
+                              <AlertDialogAction
+                                className="bg-red-600 hover:bg-red-700 text-white"
+                                onClick={() => handleAction(entry.id, 'cancel')}
+                              >
+                                {t('cancelRes')}
+                              </AlertDialogAction>
+                            </AlertDialogFooter>
+                          </AlertDialogContent>
+                        </AlertDialog>
                       </div>
                     </div>
                   </motion.div>

@@ -185,6 +185,7 @@ export function DeviceKiosk() {
   const [error, setError] = useState<string | null>(null);
   const [showConfetti, setShowConfetti] = useState(false);
   const [printError, setPrintError] = useState<string | null>(null);
+  const [isPrinting, setIsPrinting] = useState(false);
   // 0.6.114 — kiosk-side default-printer sheet (visible on the setup screens
   // once the kiosk is paired — the operator surface, never on customer steps).
   const [printerSettingsOpen, setPrinterSettingsOpen] = useState(false);
@@ -1199,6 +1200,17 @@ export function DeviceKiosk() {
   }, [handleReset]);
 
   const handlePrint = async () => {
+    if (!ticket || isPrinting) return;
+    setIsPrinting(true);
+    setPrintError(null);
+    try {
+      await handlePrintInner();
+    } finally {
+      setIsPrinting(false);
+    }
+  };
+
+  const handlePrintInner = async () => {
     if (!ticket) return;
     if (typeof window !== 'undefined' && (window as any).electronAPI?.printSilent) {
       try {
@@ -2158,9 +2170,9 @@ export function DeviceKiosk() {
           </p>
         </motion.div>
 
-        <div className="flex gap-1 items-center">
-          {/* STRICT LOGS (0.6.30) — manual upload even on the kiosk surface.
-              The device token authenticates the batch (no user session). */}
+        <div className="flex gap-1.5 items-center">
+          {/* Operator log upload hidden from public customer steps */}
+          {step !== 'services' && step !== 'ticket' && (
           <button
             onClick={() => {
               void flushLogsNow({ manual: true }).then((res) => {
@@ -2170,15 +2182,16 @@ export function DeviceKiosk() {
             }}
             title={t('uploadLogsNow') || 'Upload logs now'}
             aria-label={t('uploadLogsNow') || 'Upload logs now'}
-            className="min-h-[32px] min-w-[32px] rounded-lg bg-white/20 text-white hover:bg-white/30 flex items-center justify-center transition-all"
+            className="min-h-[44px] min-w-[44px] rounded-xl bg-white/15 text-white hover:bg-white/25 flex items-center justify-center transition-all"
           >
-            <FileUp className="h-3.5 w-3.5" />
+            <FileUp className="h-4 w-4" />
           </button>
+          )}
           {languages.map((l) => (
             <button
               key={l.code}
               onClick={() => setLang(l.code)}
-              className={`min-h-[32px] min-w-[32px] px-2 rounded-lg text-xs font-semibold transition-all ${
+              className={`min-h-[48px] min-w-[48px] px-3.5 rounded-xl text-sm font-semibold transition-all ${
                 lang === l.code ? 'bg-white text-emerald-700 shadow' : 'bg-white/20 text-white hover:bg-white/30'
               }`}
             >
@@ -2432,6 +2445,7 @@ export function DeviceKiosk() {
               ticketQrUrl={ticketQrUrl}
               showQrDetail={showQrDetail}
               printError={printError}
+              isPrinting={isPrinting}
               inactivitySeconds={inactivitySeconds}
               onPrint={handlePrint}
               onReset={handleReset}

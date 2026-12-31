@@ -146,7 +146,10 @@ async function listStorageDirs(): Promise<string[]> {
   let dirs: string[] = []
   try {
     const entries = await fs.promises.readdir(STORAGE_ROOT, { withFileTypes: true })
-    dirs = entries.filter((e) => e.isDirectory()).map((e) => e.name).sort()
+    dirs = entries
+      .filter((e) => e.isDirectory() && isValidBucketSegment(e.name))
+      .map((e) => e.name)
+      .sort()
   } catch {
     dirs = []
   }
@@ -222,29 +225,37 @@ async function walkBucket(
       errors++
       return
     }
-    for (const f of entries.filter((e) => e.isFile())) {
-      try {
-        const st = await fs.promises.stat(path.join(dir, f.name))
-        const yyyy = segs[0] ?? ''
-        const mm =
-          segs.length >= 2 && YEAR_RE.test(segs[0]) && MONTH_RE.test(segs[1]) ? segs[1] : ''
-        files.push({
-          rel: [bucket, ...segs, f.name].join('/'),
-          bucket,
-          yyyy,
-          mm,
-          name: f.name,
-          size: st.size,
-          mtimeMs: st.mtimeMs,
-        })
-      } catch {
-        errors++
-      }
+    const fileEntries = entries.filter((e) => e.isFile() && !isSensitiveSegment(e.name))
+    const statted = await Promise.all(
+      fileEntries.map(async (f) => {
+        try {
+          const st = await fs.promises.stat(path.join(dir, f.name))
+          const yyyy = segs[0] ?? ''
+          const mm =
+            segs.length >= 2 && YEAR_RE.test(segs[0]) && MONTH_RE.test(segs[1]) ? segs[1] : ''
+          return {
+            rel: [bucket, ...segs, f.name].join('/'),
+            bucket,
+            yyyy,
+            mm,
+            name: f.name,
+            size: st.size,
+            mtimeMs: st.mtimeMs,
+          } satisfies WalkedFile
+        } catch {
+          errors++
+          return null
+        }
+      }),
+    )
+    for (const item of statted) {
+      if (item) files.push(item)
     }
     if (depth >= MAX_PATH_DEPTH) return
-    for (const d of entries.filter((e) => e.isDirectory())) {
-      await walk(path.join(dir, d.name), [...segs, d.name], depth + 1)
-    }
+    const subDirs = entries.filter((e) => e.isDirectory() && isValidFolderSegment(e.name))
+    await Promise.all(
+      subDirs.map((d) => walk(path.join(dir, d.name), [...segs, d.name], depth + 1)),
+    )
   }
   await walk(bucketDir, [], 1)
   return { files, errors }
@@ -256,11 +267,13 @@ async function walkBucket(
  * arbitrary admin-created folder trees alike.
  */
 async function walkStorage(): Promise<{ files: WalkedFile[]; errors: number }> {
+  const dirs = await listStorageDirs()
+  const results = await Promise.all(
+    dirs.map((bucket) => walkBucket(bucket, path.join(STORAGE_ROOT, bucket))),
+  )
   const files: WalkedFile[] = []
   let errors = 0
-  const dirs = await listStorageDirs()
-  for (const bucket of dirs) {
-    const res = await walkBucket(bucket, path.join(STORAGE_ROOT, bucket))
+  for (const res of results) {
     files.push(...res.files)
     errors += res.errors
   }
@@ -457,18 +470,26 @@ async function aggregateDir(dir: string): Promise<{ files: number; bytes: number
     } catch {
       return
     }
-    for (const e of entries) {
-      if (e.isFile()) {
+    const fileEntries = entries.filter((e) => e.isFile() && !isSensitiveSegment(e.name))
+    const dirEntries = entries.filter((e) => e.isDirectory() && isValidFolderSegment(e.name))
+    agg.folders += dirEntries.length
+    const sizes = await Promise.all(
+      fileEntries.map(async (e) => {
         try {
           const st = await fs.promises.stat(path.join(d, e.name))
-          agg.files++
-          agg.bytes += st.size
-        } catch { /* raced */ }
-      } else if (e.isDirectory()) {
-        agg.folders++
-        await visit(path.join(d, e.name), depth + 1)
+          return st.size
+        } catch {
+          return null
+        }
+      }),
+    )
+    for (const sz of sizes) {
+      if (sz !== null) {
+        agg.files++
+        agg.bytes += sz
       }
     }
+    await Promise.all(dirEntries.map((e) => visit(path.join(d, e.name), depth + 1)))
   }
   await visit(dir, 0)
   return agg
@@ -680,13 +701,14 @@ app.post('/folder', async (c) => {
 
 const MAX_UPLOAD_BYTES = 512 * 1024 * 1024
 
-/** Client filename → safe MANAGER_FILENAME_RE name (never empty, no '..'). */
+/** Client filename → safe MANAGER_FILENAME_RE name (never empty, no '..', non-sensitive). */
 function sanitizeUploadName(raw: string): string {
   let name = (raw || '').split(/[\\/]/).pop() || ''
   name = name.replace(/[^A-Za-z0-9._ -]/g, '_').replace(/\.\.+/g, '_')
   if (!/^[A-Za-z0-9]/.test(name)) name = `file${name}`
   if (name.length > 120) name = name.slice(0, 120)
   if (!MANAGER_FILENAME_RE.test(name)) name = `file-${Date.now()}`
+  if (isSensitiveSegment(name)) name = `${name}.blocked`
   return name
 }
 
@@ -1293,7 +1315,7 @@ app.get('/download', async (c) => {
 
     let fileStat: fs.Stats
     try {
-      fileStat = fs.statSync(abs)
+      fileStat = await fs.promises.stat(abs)
       if (!fileStat.isFile()) throw new Error('not a file')
     } catch {
       return c.json({ success: false, error: 'File not found on disk' }, 404)
@@ -1405,7 +1427,7 @@ app.post('/download-batch', async (c) => {
       if (seen.has(abs)) continue
       let st: fs.Stats
       try {
-        st = fs.statSync(abs)
+        st = await fs.promises.stat(abs)
         if (!st.isFile()) throw new Error('not a file')
       } catch {
         return c.json({ success: false, error: `File not found on disk: ${p}` }, 404)
@@ -1556,8 +1578,8 @@ app.post('/rename', async (c) => {
     if (!newName || /[\\/]/.test(newName) || newName === '.' || newName === '..' || newName.includes('..')) {
       return c.json({ success: false, error: 'Invalid new name' }, 400)
     }
-    if (!MANAGER_FILENAME_RE.test(newName)) {
-      return c.json({ success: false, error: 'Invalid new name (use letters, digits, ., _, -, spaces; max 120 chars)' }, 400)
+    if (!MANAGER_FILENAME_RE.test(newName) || isSensitiveSegment(newName)) {
+      return c.json({ success: false, error: 'Invalid or restricted new name (use letters, digits, ., _, -, spaces; max 120 chars)' }, 400)
     }
 
     const abs = resolveManagerPath(storagePath)

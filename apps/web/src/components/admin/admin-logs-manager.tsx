@@ -81,6 +81,8 @@ import { AdminMonitoringLogsSection } from '@/components/admin/admin-monitoring-
 import { AdminLogsExportDialog, type LogsExportScope } from '@/components/admin/admin-logs-export-dialog';
 import { LOG_TRIGGERS } from '@/lib/remote-logger';
 import { Label } from '@/components/ui/label';
+import { useAppStore } from '@/store/use-app-store';
+import { APP_VERSION } from '@/lib/version';
 import { type TranslationKeys } from '@/i18n';
 
 // ─── Types (mirror apps/api/src/lib/logs-analyzer.ts payloads) ───────────────
@@ -128,12 +130,17 @@ interface AnalysisSummary {
   updatedAt: string;
 }
 
-const BUG_STATUS_META: Record<BugStatus, { label: string; cls: string }> = {
-  open: { label: 'Open', cls: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-900' },
-  investigating: { label: 'Investigating', cls: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900' },
-  resolved: { label: 'Resolved', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900' },
-  ignored: { label: 'Ignored', cls: 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-900 dark:text-slate-400 dark:border-slate-700' },
+const BUG_STATUS_META: Record<BugStatus, { label: { ar: string; fr: string; en: string }; cls: string }> = {
+  open: { label: { ar: 'مفتوح', fr: 'Ouvert', en: 'Open' }, cls: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-900' },
+  investigating: { label: { ar: 'قيد التحقيق', fr: 'En cours', en: 'Investigating' }, cls: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900' },
+  resolved: { label: { ar: 'تم الحل', fr: 'Résolu', en: 'Resolved' }, cls: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900' },
+  ignored: { label: { ar: 'متجاهَل', fr: 'Ignoré', en: 'Ignored' }, cls: 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-900 dark:text-slate-400 dark:border-slate-700' },
 };
+
+function bugStatusLabel(st: BugStatus, lang: string): string {
+  const m = BUG_STATUS_META[st] ?? BUG_STATUS_META.open;
+  return lang === 'ar' ? m.label.ar : lang === 'fr' ? m.label.fr : m.label.en;
+}
 
 function formatAiBugBrief(e: ErrorRec): string {
   const samples = e.samples.slice(-5).map((s) => `- [${s.ts}] ${s.message}${s.data ? `\n  \`data:\` ${JSON.stringify(s.data).slice(0, 300)}` : ''}`).join('\n');
@@ -370,7 +377,8 @@ interface Filters {
 const EMPTY_FILTERS: Filters = { q: '', uid: '', platform: '', role: '', appVersion: '', device: '', severity: '', trigger: '', status: '', sortBy: 'severity', minCount: '', from: '', to: '' };
 
 export function AdminLogsManager() {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
+  const isViewActive = useAppStore((s) => s.currentView === 'admin-logs-manager');
   // parametrized t() — several 0.7.24 cleanup strings embed {days}/{files}/…
   const tr = (k: TranslationKeys, params?: Record<string, string | number>) => {
     let s: string = t(k) as string;
@@ -610,9 +618,9 @@ export function AdminLogsManager() {
     if (tab === 'daily' && dailyFiles === null) fetchDaily();
   }, [tab, dailyFiles, fetchDaily]);
 
-  // Realtime feel: light auto-refresh while the manager is open (60s).
+  // Realtime feel: light auto-refresh while the manager is open & active (60s).
   useEffect(() => {
-    if (!autoRefresh) return;
+    if (!autoRefresh || !isViewActive) return;
     const id = setInterval(() => {
       if (document.visibilityState !== 'visible') return;
       fetchSummary();
@@ -620,7 +628,7 @@ export function AdminLogsManager() {
       if (tab === 'daily') fetchDaily();
     }, 60_000);
     return () => clearInterval(id);
-  }, [autoRefresh, tab, fetchSummary, fetchErrors, fetchDaily]);
+  }, [autoRefresh, isViewActive, tab, fetchSummary, fetchErrors, fetchDaily]);
 
   const openDetail = async (fp: string) => {
     setDetailLoading(true);
@@ -676,33 +684,47 @@ export function AdminLogsManager() {
   };
 
   const [triageNote, setTriageNote] = useState('');
-  const [triageSaving, setTriageSaving] = useState(false);
+  const [triageSavingFp, setTriageSavingFp] = useState<string | null>(null);
 
-  const saveErrorTriage = async (fp: string, status?: BugStatus) => {
-    setTriageSaving(true);
+  const saveErrorTriage = async (
+    fp: string,
+    status?: BugStatus,
+    opts?: { fromDetail?: boolean },
+  ) => {
+    const fromDetail = opts?.fromDetail ?? false;
+    setTriageSavingFp(fp);
     try {
+      const payload: { status?: BugStatus; note?: string; resolvedVersion?: string } = {};
+      if (status) payload.status = status;
+      if (status === 'resolved') payload.resolvedVersion = APP_VERSION;
+      // Only send `triageNote` when editing inside the Detail modal for this exact fingerprint!
+      if (fromDetail && detail?.fp === fp) {
+        payload.note = triageNote;
+      }
       const res = await apiFetch(`/api/logs/analysis/errors/${encodeURIComponent(fp)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...(status ? { status } : {}),
-          note: triageNote,
-        }),
+        body: JSON.stringify(payload),
       });
       const body = await res.json().catch(() => null);
       if (res.ok && body?.error) {
         const updated = body.error as ErrorRec;
-        setDetail(updated);
+        // Only update/keep Detail modal open if it is ALREADY showing this fingerprint!
+        setDetail((prev) => (prev && prev.fp === fp ? updated : prev));
         setErrors((prev) => (prev ? prev.map((x) => (x.fp === fp ? updated : x)) : prev));
         if (body.summary) setSummary(body.summary as AnalysisSummary);
-        toast.success(status ? `Status → ${status}` : 'Note saved');
+        toast.success(
+          status
+            ? (lang === 'ar' ? `تم التحديث إلى ${bugStatusLabel(status, lang)}` : lang === 'fr' ? `Statut → ${bugStatusLabel(status, lang)}` : `Status → ${bugStatusLabel(status, lang)}`)
+            : (lang === 'ar' ? 'تم حفظ الملاحظة' : lang === 'fr' ? 'Note enregistrée' : 'Note saved'),
+        );
       } else {
         toast.error(t('error'));
       }
     } catch {
       toast.error(t('error'));
     } finally {
-      setTriageSaving(false);
+      setTriageSavingFp((prev) => (prev === fp ? null : prev));
     }
   };
 
@@ -1007,24 +1029,24 @@ export function AdminLogsManager() {
                   </SelectContent>
                 </Select>
                 <Select value={filters.status || 'all'} onValueChange={(v) => setFilters((f) => ({ ...f, status: v === 'all' ? '' : v }))}>
-                  <SelectTrigger className="w-36 h-9"><SelectValue placeholder="Status" /></SelectTrigger>
+                  <SelectTrigger className="w-40 h-9"><SelectValue placeholder={lang === 'ar' ? 'الحالة' : lang === 'fr' ? 'Statut' : 'Status'} /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">Status: All</SelectItem>
-                    <SelectItem value="open">Open ({summary?.byStatus?.open ?? 0})</SelectItem>
-                    <SelectItem value="investigating">Investigating ({summary?.byStatus?.investigating ?? 0})</SelectItem>
-                    <SelectItem value="resolved">Resolved ({summary?.byStatus?.resolved ?? 0})</SelectItem>
-                    <SelectItem value="ignored">Ignored ({summary?.byStatus?.ignored ?? 0})</SelectItem>
-                    <SelectItem value="regressed">Regressed ({summary?.regressedCount ?? 0})</SelectItem>
+                    <SelectItem value="all">{lang === 'ar' ? 'الحالة: الكل' : lang === 'fr' ? 'Statut : Tous' : 'Status: All'}</SelectItem>
+                    <SelectItem value="open">{bugStatusLabel('open', lang)} ({summary?.byStatus?.open ?? 0})</SelectItem>
+                    <SelectItem value="investigating">{bugStatusLabel('investigating', lang)} ({summary?.byStatus?.investigating ?? 0})</SelectItem>
+                    <SelectItem value="resolved">{bugStatusLabel('resolved', lang)} ({summary?.byStatus?.resolved ?? 0})</SelectItem>
+                    <SelectItem value="ignored">{bugStatusLabel('ignored', lang)} ({summary?.byStatus?.ignored ?? 0})</SelectItem>
+                    <SelectItem value="regressed">{lang === 'ar' ? 'عائد للظهور' : lang === 'fr' ? 'Régressé' : 'Regressed'} ({summary?.regressedCount ?? 0})</SelectItem>
                   </SelectContent>
                 </Select>
                 <Select value={filters.sortBy || 'severity'} onValueChange={(v) => setFilters((f) => ({ ...f, sortBy: v }))}>
-                  <SelectTrigger className="w-36 h-9"><SelectValue placeholder="Sort" /></SelectTrigger>
+                  <SelectTrigger className="w-40 h-9"><SelectValue placeholder={lang === 'ar' ? 'الترتيب' : lang === 'fr' ? 'Tri' : 'Sort'} /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="severity">Sort: Severity</SelectItem>
-                    <SelectItem value="count">Sort: Count</SelectItem>
-                    <SelectItem value="uids">Sort: Users</SelectItem>
-                    <SelectItem value="lastSeen">Sort: Newest</SelectItem>
-                    <SelectItem value="firstSeen">Sort: First Seen</SelectItem>
+                    <SelectItem value="severity">{lang === 'ar' ? 'الترتيب: الخطورة' : lang === 'fr' ? 'Tri : Sévérité' : 'Sort: Severity'}</SelectItem>
+                    <SelectItem value="count">{lang === 'ar' ? 'الترتيب: التكرار' : lang === 'fr' ? 'Tri : Occurrences' : 'Sort: Count'}</SelectItem>
+                    <SelectItem value="uids">{lang === 'ar' ? 'الترتيب: المستخدمون' : lang === 'fr' ? 'Tri : Utilisateurs' : 'Sort: Users'}</SelectItem>
+                    <SelectItem value="lastSeen">{lang === 'ar' ? 'الترتيب: الأحدث' : lang === 'fr' ? 'Tri : Plus récent' : 'Sort: Newest'}</SelectItem>
+                    <SelectItem value="firstSeen">{lang === 'ar' ? 'الترتيب: الأقدم' : lang === 'fr' ? 'Tri : Première vue' : 'Sort: First Seen'}</SelectItem>
                   </SelectContent>
                 </Select>
                 <Input type="date" value={filters.from} onChange={(e) => setFilters((f) => ({ ...f, from: e.target.value }))} className="w-36 h-9" dir="ltr" title={t('logsManagerFilterFrom')} />
@@ -1147,10 +1169,12 @@ export function AdminLogsManager() {
                                     {(() => {
                                       const st = (e.status ?? 'open') as BugStatus;
                                       const meta = BUG_STATUS_META[st] ?? BUG_STATUS_META.open;
-                                      return <Badge variant="outline" className={`text-[9px] px-1.5 py-0 ${meta.cls}`}>{meta.label}</Badge>;
+                                      return <Badge variant="outline" className={`text-[10px] px-1.5 py-0 ${meta.cls}`}>{bugStatusLabel(st, lang)}</Badge>;
                                     })()}
                                     {e.regressed && (
-                                      <Badge variant="outline" className="text-[9px] px-1.5 py-0 bg-red-50 text-red-700 border-red-300 dark:bg-red-950/50 dark:text-red-300">REGRESSED</Badge>
+                                      <Badge variant="outline" className="text-[10px] px-1.5 py-0 bg-red-50 text-red-700 border-red-300 dark:bg-red-950/50 dark:text-red-300">
+                                        {lang === 'ar' ? 'عائد' : lang === 'fr' ? 'RÉGRESSÉ' : 'REGRESSED'}
+                                      </Badge>
                                     )}
                                   </div>
                                   <span className="text-xs line-clamp-2" dir="ltr">{e.message}</span>
@@ -1167,9 +1191,9 @@ export function AdminLogsManager() {
                                       size="sm"
                                       variant="ghost"
                                       className="h-7 w-7 p-0 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
-                                      title="Mark Resolved"
-                                      disabled={triageSaving}
-                                      onClick={() => void saveErrorTriage(e.fp, 'resolved')}
+                                      title={lang === 'ar' ? 'تحديد كمحلول' : lang === 'fr' ? 'Marquer comme résolu' : 'Mark Resolved'}
+                                      disabled={triageSavingFp === e.fp}
+                                      onClick={() => void saveErrorTriage(e.fp, 'resolved', { fromDetail: false })}
                                     >
                                       <Check className="h-3.5 w-3.5" />
                                     </Button>
@@ -1179,9 +1203,9 @@ export function AdminLogsManager() {
                                       size="sm"
                                       variant="ghost"
                                       className="h-7 w-7 p-0 text-muted-foreground hover:bg-muted"
-                                      title="Ignore"
-                                      disabled={triageSaving}
-                                      onClick={() => void saveErrorTriage(e.fp, 'ignored')}
+                                      title={lang === 'ar' ? 'تجاهل' : lang === 'fr' ? 'Ignorer' : 'Ignore'}
+                                      disabled={triageSavingFp === e.fp}
+                                      onClick={() => void saveErrorTriage(e.fp, 'ignored', { fromDetail: false })}
                                     >
                                       <X className="h-3.5 w-3.5" />
                                     </Button>
@@ -1333,7 +1357,7 @@ export function AdminLogsManager() {
               </div>
               <div className="rounded-lg border p-3 space-y-2 bg-muted/20">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="text-[11px] font-semibold">Bug Triage</span>
+                  <span className="text-xs font-semibold">{lang === 'ar' ? 'تصنيف الخطأ' : lang === 'fr' ? 'Triage du bug' : 'Bug Triage'}</span>
                   <div className="flex items-center gap-1.5 flex-wrap">
                     {(['open', 'investigating', 'resolved', 'ignored'] as BugStatus[]).map((st) => {
                       const active = (detail.status ?? 'open') === st;
@@ -1342,11 +1366,11 @@ export function AdminLogsManager() {
                           key={st}
                           size="sm"
                           variant={active ? 'default' : 'outline'}
-                          className="h-7 px-2 text-[10px]"
-                          disabled={triageSaving}
-                          onClick={() => void saveErrorTriage(detail.fp, st)}
+                          className="h-7 px-2 text-xs"
+                          disabled={triageSavingFp === detail.fp}
+                          onClick={() => void saveErrorTriage(detail.fp, st, { fromDetail: true })}
                         >
-                          {BUG_STATUS_META[st].label}
+                          {bugStatusLabel(st, lang)}
                         </Button>
                       );
                     })}
@@ -1356,24 +1380,24 @@ export function AdminLogsManager() {
                   <Input
                     value={triageNote}
                     onChange={(e) => setTriageNote(e.target.value)}
-                    placeholder="Developer note (root cause, PR, version fixed…)"
+                    placeholder={lang === 'ar' ? 'ملاحظة المطور (السبب الجذري، رقم الإصدار...)' : lang === 'fr' ? 'Note développeur (cause racine, version corrigée...)' : 'Developer note (root cause, PR, version fixed…)'}
                     className="h-8 text-xs"
                   />
                   <Button
                     size="sm"
                     variant="outline"
                     className="h-8 text-xs shrink-0"
-                    disabled={triageSaving}
-                    onClick={() => void saveErrorTriage(detail.fp)}
+                    disabled={triageSavingFp === detail.fp}
+                    onClick={() => void saveErrorTriage(detail.fp, undefined, { fromDetail: true })}
                   >
-                    {triageSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Save'}
+                    {triageSavingFp === detail.fp ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : t('save')}
                   </Button>
                 </div>
               </div>
               <div className="flex justify-end gap-2 flex-wrap">
                 <Button variant="default" size="sm" onClick={() => void doCopy(formatAiBugBrief(detail))}>
                   {copied ? <Check className="h-3.5 w-3.5 me-1" /> : <Copy className="h-3.5 w-3.5 me-1" />}
-                  Copy AI Fix Brief
+                  {lang === 'ar' ? 'نسخ ملخص الإصلاح للذكاء الاصطناعي' : lang === 'fr' ? 'Copier le résumé IA' : 'Copy AI Fix Brief'}
                 </Button>
                 <Button variant="outline" size="sm" onClick={() => void doCopy(detail.fp)}>
                   {copied ? <Check className="h-3.5 w-3.5 me-1" /> : <Copy className="h-3.5 w-3.5 me-1" />}

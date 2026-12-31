@@ -294,9 +294,8 @@ export function DeviceTvBoard({ agencyId, onBack, currentLang }: DeviceTvBoardPr
   const rtl = lang === 'ar';
 
   // ── Render ───────────────────────────────────────────────────────────────
-  if (urlLayout === 'QUEUE_BOARD' || (layoutResolved && !urlLayout && !configLayout)) {
-    // Explicit board URL override, or resolution finished with no simple
-    // layout configured → the historic rich board.
+  // Default to the clean, high-contrast TV_CLASSIC layout unless QUEUE_BOARD is explicitly requested.
+  if (urlLayout === 'QUEUE_BOARD') {
     return <DeviceTvBoardDetailed agencyId={agencyId} onBack={onBack} currentLang={currentLang} />;
   }
 

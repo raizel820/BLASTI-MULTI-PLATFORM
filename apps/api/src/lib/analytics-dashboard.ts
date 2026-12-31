@@ -154,24 +154,29 @@ function parseCustomBounds(fromRaw: string, toRaw: string): { start: Date; end: 
   return { start, end }
 }
 
-/** Ordered zero-fill bucket keys for a resolved range at its granularity. */
+// Algeria operates on fixed UTC+1 (Africa/Algiers, no DST).
+const ALGIERS_OFFSET_MS = 60 * 60 * 1000
+
+/** Ordered zero-fill bucket keys in Algeria local time (UTC+1) for a resolved range. */
 function buildBucketKeys(start: Date, end: Date, granularity: AnalyticsGranularity): string[] {
   const keys: string[] = []
+  const startLocal = new Date(start.getTime() + ALGIERS_OFFSET_MS)
+  const endLocal = new Date(end.getTime() + ALGIERS_OFFSET_MS)
   if (granularity === 'hourly') {
-    const cursor = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate(), start.getUTCHours()))
-    while (cursor.getTime() <= end.getTime()) {
+    const cursor = new Date(Date.UTC(startLocal.getUTCFullYear(), startLocal.getUTCMonth(), startLocal.getUTCDate(), startLocal.getUTCHours()))
+    while (cursor.getTime() <= endLocal.getTime()) {
       keys.push(utcHourKey(cursor))
       cursor.setUTCHours(cursor.getUTCHours() + 1)
     }
   } else if (granularity === 'daily') {
-    const cursor = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate()))
-    while (cursor.getTime() <= end.getTime()) {
+    const cursor = new Date(Date.UTC(startLocal.getUTCFullYear(), startLocal.getUTCMonth(), startLocal.getUTCDate()))
+    while (cursor.getTime() <= endLocal.getTime()) {
       keys.push(utcDateKey(cursor))
       cursor.setUTCDate(cursor.getUTCDate() + 1)
     }
   } else {
-    const cursor = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), 1))
-    while (cursor.getTime() <= end.getTime()) {
+    const cursor = new Date(Date.UTC(startLocal.getUTCFullYear(), startLocal.getUTCMonth(), 1))
+    while (cursor.getTime() <= endLocal.getTime()) {
       keys.push(utcMonthKey(cursor))
       cursor.setUTCMonth(cursor.getUTCMonth() + 1)
     }

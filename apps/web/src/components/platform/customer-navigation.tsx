@@ -607,5 +607,8 @@ export function CustomerNavigation() {
 // Also export a hook that tells the layout whether customer nav is at the top or bottom
 export function useCustomerNavPosition() {
   const { platform } = usePlatform();
-  return platform.isElectron ? 'top' as const : 'bottom' as const;
+  if (platform.isElectron) return 'top' as const;
+  if (platform.isCapacitor) return 'bottom' as const;
+  if (typeof window !== 'undefined' && window.innerWidth >= 768) return 'top' as const;
+  return 'bottom' as const;
 }

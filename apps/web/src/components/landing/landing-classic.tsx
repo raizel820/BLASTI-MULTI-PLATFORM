@@ -496,7 +496,7 @@ export function LandingClassic() {
 
   return (
     <div ref={containerRef} className="min-h-screen flex flex-col relative overflow-hidden">
-      <MotionConfig reducedMotion={compact ? 'always' : 'never'}>
+      <MotionConfig reducedMotion={compact ? 'always' : 'user'}>
       {/* Animated gradient mesh background */}
       <div className="absolute inset-0 -z-10">
         {/* Full-surface background-position keyframes repaint the ENTIRE screen
@@ -885,7 +885,8 @@ export function LandingClassic() {
         </motion.div>
       </section>
 
-      {/* ─── Statistics Banner ──────────────────────── */}
+      {/* ─── Statistics Banner (only shown once real DB stats exist) ─── */}
+      {((landingStats?.totalReservations ?? 0) >= 50 || (landingStats?.totalAgencies ?? 0) >= 5) && (
       <motion.section
         id="stats"
         ref={statsRef}
@@ -966,6 +967,7 @@ export function LandingClassic() {
           </div>
         </div>
       </motion.section>
+      )}
 
       {/* ─── How It Works ──────────────────────────── */}
       <section id="how-it-works" className="w-full px-4 py-20 md:py-24 relative z-10">
@@ -1268,97 +1270,6 @@ export function LandingClassic() {
         </div>
       </section>
 
-      {/* ─── Floating Testimonials Carousel ─────────── */}
-      <section className="w-full py-16 relative z-10">
-        <div className="max-w-4xl mx-auto px-4">
-          <motion.h3
-            initial={{ opacity: 0, y: 15 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true }}
-            className="text-lg md:text-xl font-semibold text-center mb-8 text-foreground"
-          >
-            {t('landingCarouselTitle')}
-          </motion.h3>
-          <div className="relative">
-            {/* Gradient fade overlays */}
-            <div className="absolute start-0 top-0 bottom-8 w-16 bg-gradient-to-e from-[var(--color-bg)] to-transparent z-10 pointer-events-none rtl:bg-gradient-to-l" />
-            <div className="absolute end-0 top-0 bottom-8 w-16 bg-gradient-to-s from-[var(--color-bg)] to-transparent z-10 pointer-events-none rtl:bg-gradient-to-r" />
-            {/* Carousel track — on phones the CSS turns this marquee into a
-                swipeable snap row (see globals.css landing-carousel-viewport) */}
-            <div className="landing-carousel-viewport overflow-hidden">
-              <div
-                className="landing-carousel-track flex gap-4 w-max"
-                style={{
-                  animationName: 'carousel-scroll',
-                  animationDuration: '25s',
-                  animationTimingFunction: 'linear',
-                  animationIterationCount: 'infinite',
-                }}
-              >
-                {[...testimonials, ...testimonials, ...testimonials, ...testimonials].map((testimonial, idx) => (
-                  <div
-                    key={`carousel-${idx}`}
-                    className="w-80 flex-shrink-0"
-                  >
-                    <div className="rounded-2xl p-5 glass-feature-card">
-                      <div className="flex items-center gap-3 mb-3">
-                        <div className="p-[2px] rounded-full bg-gradient-to-br from-emerald-400 via-teal-400 to-emerald-500 flex-shrink-0">
-                          <div className="h-10 w-10 rounded-full bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center text-white text-sm font-bold ring-2 ring-white/30 dark:ring-gray-900/30">
-                            {t(testimonial.nameKey).charAt(0)}
-                          </div>
-                        </div>
-                        <div>
-                          <p className="text-sm font-semibold text-foreground">{t(testimonial.nameKey)}</p>
-                          <p className="text-xs text-muted-foreground">{t(testimonial.roleKey)}</p>
-                        </div>
-                        <div className="ms-auto flex gap-0.5">
-                          {[...Array(5)].map((_, i) => (
-                            <Star key={i} className="h-3 w-3 text-amber-400 fill-amber-400" />
-                          ))}
-                        </div>
-                      </div>
-                      <Quote className="h-5 w-5 text-emerald-300 dark:text-emerald-700 mb-1.5" />
-                      <p className="text-sm text-muted-foreground leading-relaxed">
-                        &ldquo;{t(testimonial.textKey)}&rdquo;
-                      </p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-            {/* Dots indicator */}
-            <div className="flex justify-center gap-2 mt-6" role="tablist" aria-label={t('carouselDot')}>
-              {testimonials.map((_, i) => (
-                <div
-                  key={`dot-${i}`}
-                  className="landing-carousel-dot h-2 w-2 rounded-full bg-emerald-400 dark:bg-emerald-600"
-                  style={{
-                    animation: `carousel-dot-pulse 3s ease-in-out ${i * 0.8}s infinite`,
-                  }}
-                  role="tab"
-                  aria-label={t('carouselDot')}
-                />
-              ))}
-            </div>
-          </div>
-          {/* CSS animations for carousel - RTL aware */}
-          <style>{`
-            @keyframes carousel-scroll {
-              0% { transform: translateX(0); }
-              100% { transform: translateX(-33.333%); }
-            }
-            @keyframes carousel-scroll-rtl {
-              0% { transform: translateX(0); }
-              100% { transform: translateX(33.333%); }
-            }
-            @keyframes carousel-dot-pulse {
-              0%, 100% { opacity: 0.3; transform: scale(1); }
-              50% { opacity: 1; transform: scale(1.3); }
-            }
-          `}</style>
-        </div>
-      </section>
-
       {/* ─── Trusted By Section ──────────────────────── */}
       <section id="trusted" ref={trustedRef} className="w-full px-4 py-16 relative z-10">
         <div className="max-w-3xl mx-auto">
@@ -1561,48 +1472,29 @@ export function LandingClassic() {
               <p className="text-sm text-muted-foreground text-center max-w-md">
                 {t('appTagline')}
               </p>
-              {/* Social icons */}
-              <div className="flex items-center gap-3">
-                {[
-                  { icon: Globe, label: 'Website' },
-                  { icon: Share2, label: 'Share' },
-                  { icon: Heart, label: 'Community' },
-                  { icon: Shield, label: 'Security' },
-                ].map((social, i) => (
-                  <motion.button
-                    key={i}
-                    whileHover={{ scale: 1.15, y: -2 }}
-                    whileTap={{ scale: 0.95 }}
-                    className="h-9 w-9 rounded-xl bg-emerald-100 dark:bg-emerald-900/40 flex items-center justify-center text-emerald-600 dark:text-emerald-400 hover:bg-emerald-200 dark:hover:bg-emerald-800/50 transition-colors"
-                    aria-label={social.label}
-                  >
-                    <social.icon className="h-4 w-4" />
-                  </motion.button>
-                ))}
-              </div>
             </div>
 
             {/* Footer middle: Links */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-6 mb-8 text-center">
               <div>
                 <h4 className="text-xs font-semibold text-foreground mb-3 uppercase tracking-wider">{t('home')}</h4>
-                <div className="space-y-2">
-                  <p onClick={() => scrollToSection('hero')} className="text-xs text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer transition-colors">{t('getStarted')}</p>
-                  <p onClick={() => scrollToSection('how-it-works')} className="text-xs text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer transition-colors">{t('howItWorks')}</p>
+                <div className="space-y-2 flex flex-col items-center">
+                  <button type="button" onClick={() => scrollToSection('hero')} className="text-xs text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">{t('getStarted')}</button>
+                  <button type="button" onClick={() => scrollToSection('how-it-works')} className="text-xs text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">{t('howItWorks')}</button>
                 </div>
               </div>
               <div>
                 <h4 className="text-xs font-semibold text-foreground mb-3 uppercase tracking-wider">{t('agencies')}</h4>
-                <div className="space-y-2">
-                  <p className="text-xs text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer transition-colors">{t('trustedClinic')}</p>
-                  <p className="text-xs text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer transition-colors">{t('trustedLaw')}</p>
+                <div className="space-y-2 flex flex-col items-center">
+                  <button type="button" onClick={() => scrollToSection('trusted')} className="text-xs text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">{t('trustedClinic')}</button>
+                  <button type="button" onClick={() => scrollToSection('trusted')} className="text-xs text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">{t('trustedLaw')}</button>
                 </div>
               </div>
               <div className="col-span-2 md:col-span-1">
                 <h4 className="text-xs font-semibold text-foreground mb-3 uppercase tracking-wider">{t('settings')}</h4>
-                <div className="space-y-2">
-                  <p className="text-xs text-muted-foreground">{t('appearance')}</p>
-                  <p className="text-xs text-muted-foreground">{t('language')}</p>
+                <div className="space-y-2 flex flex-col items-center">
+                  <button type="button" onClick={() => scrollToSection('hero')} className="text-xs text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">{t('appearance')}</button>
+                  <button type="button" onClick={() => scrollToSection('hero')} className="text-xs text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">{t('language')}</button>
                 </div>
               </div>
               {/* Legal column — clean links to the dedicated public legal pages */}
@@ -1630,13 +1522,10 @@ export function LandingClassic() {
 
             {/* Footer bottom */}
             <div className="flex flex-col items-center gap-2">
-              <p className="text-sm text-muted-foreground">
-                {t('poweredBy')} Z.ai Technology
-              </p>
-              <p className="text-xs text-muted-foreground/60">
+              <p className="text-xs text-muted-foreground/70">
                 BLASTI © {new Date().getFullYear()} · {t('rightsReserved')}
               </p>
-              <p className="text-[10px] text-muted-foreground/40 mt-1">{t('version').replace('{v}', APP_VERSION)}</p>
+              <p className="text-xs text-muted-foreground/50 mt-0.5">{t('version').replace('{v}', APP_VERSION)}</p>
             </div>
           </div>
         </footer>

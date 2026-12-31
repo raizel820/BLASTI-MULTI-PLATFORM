@@ -144,7 +144,7 @@ export function TicketConfirmation({
                   >
                     <Printer className="h-4 w-4" />
                   </motion.div>
-                  <span className="font-medium">{t('ticketPrinted' as any) || 'Ticket printed'}</span>
+                  <span className="font-medium">{t('walkInCustomerAdded' as any) || 'Added to queue'}</span>
                   <motion.div
                     initial={{ width: 0 }}
                     animate={{ width: '100%' }}
@@ -162,7 +162,7 @@ export function TicketConfirmation({
                 className="flex items-center justify-center gap-2 text-sm text-emerald-600 dark:text-emerald-400 mb-4"
               >
                 <CheckCircle2 className="h-4 w-4" />
-                <span className="font-medium">{t('ticketPrinted' as any) || 'Ticket printed'}</span>
+                <span className="font-medium">{t('walkInCustomerAdded' as any) || 'Added to queue'}</span>
               </motion.div>
             )}
 
@@ -182,7 +182,7 @@ export function TicketConfirmation({
               initial={{ scaleX: 1 }}
               animate={{ scaleX: 0 }}
               transition={{ duration: 6, ease: 'linear' }}
-              className="absolute bottom-0 left-0 right-0 h-1 bg-emerald-500 origin-left rtl:origin-right rtl:origin-right rtl:origin-right rtl:origin-right rtl:origin-right rtl:origin-right rtl:origin-right"
+              className="absolute bottom-0 inset-x-0 h-1 bg-emerald-500 origin-left rtl:origin-right"
             />
           </motion.div>
         </motion.div>

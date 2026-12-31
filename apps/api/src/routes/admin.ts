@@ -4330,7 +4330,10 @@ app.get('/users', async (c) => {
     const rawLimit = parseInt(c.req.query('limit') || '20')
     const limit = Math.min(Math.max(rawLimit, 1), 100)
 
-    const where: Record<string, unknown> = {}
+    // Hide Law 18-07 erased/anonymized shells (`deleted.deleted-*`) retained only for 10-year tax invoices
+    const where: Record<string, unknown> = {
+      NOT: { username: { startsWith: 'deleted.deleted-' } },
+    }
 
     if (search) {
       where.OR = [
@@ -4529,35 +4532,46 @@ app.delete('/users', async (c) => {
       )
     }
 
-    // Get agencyId before deleting (for agency cleanup)
-    const agency = await db.agency.findFirst({ where: { ownerId: userId } })
+    // Get ALL owned agencies before deleting (not just findFirst)
+    const ownedAgencies = await db.agency.findMany({ where: { ownerId: userId }, select: { id: true } })
+    const ownedAgencyIds = ownedAgencies.map((a) => a.id)
 
-    // Use transaction for atomic deletion.
+    // Statutory 10-year tax invoice retention (Executive Decree 05-468): if this
+    // user or their agencies already have issued legal invoices, preserve the
+    // user shell via anonymization (releasing email/phone/username for re-signup)
+    // and keep Invoice rows intact with `agencyId: null` instead of wiping the ledger!
+    const retainedInvoicesCount = await db.invoice.count({
+      where: {
+        OR: [
+          { userId },
+          ...(ownedAgencyIds.length ? [{ agencyId: { in: ownedAgencyIds } }] : []),
+        ],
+      },
+    })
+
+    // Use transaction for atomic deletion / invoice-preserving anonymization.
     // Uses dbRaw to bypass the ghost-delete extension (deleteMany crashes
     // inside $transaction in Prisma 6.x).
     await dbRaw.$transaction(async (tx) => {
-      // Delete agency-related records first (complete cascade)
-      if (agency) {
-        await tx.review.deleteMany({ where: { agencyId: agency.id } })
-        await tx.favorite.deleteMany({ where: { agencyId: agency.id } })
-        await tx.hardwareOrderItem.deleteMany({ where: { order: { agencyId: agency.id } } })
-        await tx.hardwareOrder.deleteMany({ where: { agencyId: agency.id } })
-        await tx.enterpriseContractRequest.deleteMany({ where: { agencyId: agency.id } })
-        await tx.agencyDevice.deleteMany({ where: { agencyId: agency.id } })
-        await tx.agencyStaff.deleteMany({ where: { agencyId: agency.id } })
-        await tx.queueSettings.deleteMany({ where: { agencyId: agency.id } })
-        await tx.reservation.deleteMany({ where: { agencyId: agency.id } })
-        await tx.service.deleteMany({ where: { agencyId: agency.id } })
-        await tx.announcement.deleteMany({ where: { agencyId: agency.id } })
-        await tx.transaction.deleteMany({ where: { agencyId: agency.id } })
-        // 0.6.72 — Invoice.agencyId carries NO onDelete rule: an agency with
-        // a settled subscription invoice blocked tx.agency.delete with P2003
-        // → the WHOLE delete tx rolled back → the account silently survived
-        // (field incident: "email already registered" after an admin delete).
-        // Invoices are point-in-time snapshots — they go with the account.
-        await tx.invoice.deleteMany({ where: { agencyId: agency.id } })
-        await tx.branch.deleteMany({ where: { agencyId: agency.id } })
-        await tx.agency.delete({ where: { id: agency.id } })
+      // Delete agency-related records first (complete cascade across ALL owned agencies)
+      for (const ag of ownedAgencies) {
+        await tx.review.deleteMany({ where: { agencyId: ag.id } })
+        await tx.favorite.deleteMany({ where: { agencyId: ag.id } })
+        await tx.hardwareOrderItem.deleteMany({ where: { order: { agencyId: ag.id } } })
+        await tx.hardwareOrder.deleteMany({ where: { agencyId: ag.id } })
+        await tx.enterpriseContractRequest.deleteMany({ where: { agencyId: ag.id } })
+        await tx.agencyDevice.deleteMany({ where: { agencyId: ag.id } })
+        await tx.agencyStaff.deleteMany({ where: { agencyId: ag.id } })
+        await tx.queueSettings.deleteMany({ where: { agencyId: ag.id } })
+        await tx.reservation.deleteMany({ where: { agencyId: ag.id } })
+        await tx.service.deleteMany({ where: { agencyId: ag.id } })
+        await tx.announcement.deleteMany({ where: { agencyId: ag.id } })
+        await tx.transaction.deleteMany({ where: { agencyId: ag.id } })
+        // Detach optional agencyId FK on statutory invoices so the Invoice snapshot
+        // survives in the 10-year immutable tax ledger while the Agency row deletes cleanly.
+        await tx.invoice.updateMany({ where: { agencyId: ag.id }, data: { agencyId: null } })
+        await tx.branch.deleteMany({ where: { agencyId: ag.id } })
+        await tx.agency.delete({ where: { id: ag.id } })
       }
 
       // Delete user's reservations (as customer)
@@ -4588,14 +4602,7 @@ app.delete('/users', async (c) => {
       })
 
       // 0.6.72 — free the identity channels held by any staged-signup row
-      // for this user. PendingRegistration.email/username/phoneNumber are
-      // UNIQUE columns; the verify flow deletes its pending row best-effort
-      // (a swallowed error there leaks the row), and a leaked row OUTLIVED
-      // the account here — it kept answering 'Email already registered' on
-      // re-registration after the admin delete (field incident). Purge at
-      // ANY row age: the register-side sweep only reclaims rows after the
-      // dead window (PENDING_REGISTRATION_TTL_HOURS), which does not help a
-      // user that no longer exists.
+      // for this user.
       if (targetUser.username || targetUser.email || targetUser.phoneNumber) {
         await tx.pendingRegistration.deleteMany({
           where: {
@@ -4608,14 +4615,40 @@ app.delete('/users', async (c) => {
         })
       }
 
-      // 0.6.72 — Invoice.userId is REQUIRED with no onDelete rule: a
-      // customer SMS-pack invoice (agencyId null) blocked tx.user.delete
-      // with P2003 → 500 → the account survived → 'Email already
-      // registered' on re-registration. Snapshots go with the account.
-      await tx.invoice.deleteMany({ where: { userId } })
-
-      // Finally delete the user
-      await tx.user.delete({ where: { id: userId } })
+      if (retainedInvoicesCount > 0) {
+        // Keep statutory Invoice rows intact (Invoice.userId is non-null in current DB)
+        // and scrub/anonymize the user row identically to Law 18-07 erasure so email,
+        // phone, and username are immediately freed for re-registration.
+        const anonMarker = `deleted-${userId.slice(-8)}-${Date.now().toString(36)}`
+        await tx.user.update({
+          where: { id: userId },
+          data: {
+            isActive: false,
+            fullName: 'Deleted user',
+            fullNameAr: null,
+            fullNameFr: null,
+            email: null,
+            phoneNumber: null,
+            avatarUrl: null,
+            avatarStorageProvider: null,
+            avatarStorageKey: null,
+            passwordHash: null,
+            fcmToken: null,
+            activeSessionId: null,
+            emailVerified: false,
+            phoneVerified: false,
+            wilaya: null,
+            commune: null,
+            notificationPreferences: '{"queue_called":false,"turn_approaching":false,"completed":false}',
+            smsNotificationsEnabled: false,
+            isAppOnline: false,
+            username: `deleted.${anonMarker}`,
+          },
+        })
+      } else {
+        // Zero statutory invoices → safe to physically delete the User row.
+        await tx.user.delete({ where: { id: userId } })
+      }
     })
 
     // Fire-and-forget audit log so DELETE /users returns immediately after tx commit.
