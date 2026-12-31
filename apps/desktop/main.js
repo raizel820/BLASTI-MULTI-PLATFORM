@@ -2891,10 +2891,10 @@ async function verifyDownloadedInstaller(filePath, expectedHash, expectedSize) {
 // resets the partial file, parts carry one inline retry, and the delta
 // chain handler (updates:install-delta) downloads all hops CONCURRENTLY.
 const UPDATE_PARALLEL_MIN_BYTES = 8 * 1024 * 1024;
-const UPDATE_PARTS = 3;
+const UPDATE_PARTS = 4;
 const UPDATE_MIN_PART_BYTES = 1024 * 1024;
 const DELTA_PARALLEL_MIN_BYTES = 256 * 1024;
-const DELTA_MAX_PARTS = 6;
+const DELTA_MAX_PARTS = 4;
 const DELTA_MIN_PART_BYTES = 128 * 1024;
 /** Parallelism profile for delta hop patches (see speed-round note above). */
 const DELTA_DOWNLOAD_OPTS = { parallelMinBytes: DELTA_PARALLEL_MIN_BYTES, maxParts: DELTA_MAX_PARTS, minPartBytes: DELTA_MIN_PART_BYTES };

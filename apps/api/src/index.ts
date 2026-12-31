@@ -1669,6 +1669,13 @@ io.on('connection', (socket) => {
   // before any await on connect, while still waiting up to 3s for handshake
   // auth when a client emits join:* right after 'connect'.
   const awaitAuthUser = async (): Promise<SessionToken | null> => {
+    const inFlightUpgrade = (socket as any)._authUpgradePromise as Promise<SessionToken | null> | undefined
+    if (inFlightUpgrade) {
+      await Promise.race([
+        inFlightUpgrade,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000)),
+      ])
+    }
     let liveAuth = (socket as any)._authUser as SessionToken | null
     if (!liveAuth && !(socket as any)._authUpgraded) {
       const ready = (socket as any)._authReady as Promise<SessionToken | null> | undefined
@@ -1887,17 +1894,32 @@ io.on('connection', (socket) => {
       ack?.({ ok: false, error: 'missing token' })
       return
     }
-    try {
-      const session = await verifySessionToken(token)
-      ;(socket as any)._authUpgraded = true
-      ;(socket as any)._authUser = session
-      ;(socket as any)._isAuthenticated = true
-      // 0.7.25 — auth upgrade refines the connection-monitor kind mid-session
-      updateSocketKind(socket.id, classifySocketKind({ isDevice: false, authRole: session.role, hasAgencyRoom: false }))
+    // Deduplicate identical mid-session auth upgrades on the same socket.
+    if ((socket as any)._authUpgraded && (socket as any)._authToken === token && (socket as any)._authUser) {
       ack?.({ ok: true })
-      console.log(`[AUTH] Socket ${socket.id} authenticated via 'auth' upgrade (user: ${session.username}, role: ${session.role})`)
-    } catch {
-      ack?.({ ok: false, error: 'invalid or expired token' })
+      return
+    }
+    const upgradeTask = (async (): Promise<SessionToken | null> => {
+      try {
+        const session = await verifySessionToken(token)
+        ;(socket as any)._authUpgraded = true
+        ;(socket as any)._authToken = token
+        ;(socket as any)._authUser = session
+        ;(socket as any)._isAuthenticated = true
+        // 0.7.25 — auth upgrade refines the connection-monitor kind mid-session
+        updateSocketKind(socket.id, classifySocketKind({ isDevice: false, authRole: session.role, hasAgencyRoom: false }))
+        ack?.({ ok: true })
+        console.log(`[AUTH] Socket ${socket.id} authenticated via 'auth' upgrade (user: ${session.username}, role: ${session.role})`)
+        return session
+      } catch {
+        ack?.({ ok: false, error: 'invalid or expired token' })
+        return null
+      }
+    })()
+    ;(socket as any)._authUpgradePromise = upgradeTask
+    await upgradeTask
+    if ((socket as any)._authUpgradePromise === upgradeTask) {
+      ;(socket as any)._authUpgradePromise = undefined
     }
   })
 

@@ -152,24 +152,38 @@ function governedFileResponse(
     return binaryFileResponse(filePath, start, end, status, outHeaders)
   }
 
-  // Chunk sizing: 4 MB in quiet mode (≈39 chunks for a 155 MB installer —
-  // JS cost is noise), 1 MB while governed (the share re-evaluates per
-  // chunk, so load changes react within ~1 s of real transfer).
-  const chunkBytes = mode === 'governed' ? 1024 * 1024 : 4 * 1024 * 1024
-  const pacing = admission.pacing ?? (async () => 0)
   const sessionKey = admission.sessionKey
   const streamId = admission.streamId
+  const sliceLen = Math.max(0, end - start + 1)
+
+  // Fast zero-copy path in quiet mode: hand the slice directly to Bun.file().slice()
+  // (sendfile/mmap, zero JS chunk loop, zero per-chunk open/close/4MB alloc).
+  // Account the slice bytes and release the engine slot immediately so quiet
+  // downloads run at full wire speed.
+  if (mode === 'quiet') {
+    engine.account(sliceLen)
+    try { engine.endStream(sessionKey, streamId) } catch { /* never blocks */ }
+    return binaryFileResponse(filePath, start, end, status, outHeaders)
+  }
+
+  // Governed mode: open the file handle ONCE per stream (not per chunk!) and
+  // reuse a single 1 MB buffer to eliminate open/close syscall & GC churn.
+  const chunkBytes = 1024 * 1024
+  const pacing = admission.pacing ?? (async () => 0)
   let finished = false
+  let fh: fs.promises.FileHandle | null = null
   const finish = () => {
     if (finished) return
     finished = true
+    const handleToClose = fh
+    fh = null
+    if (handleToClose) {
+      void handleToClose.close().catch(() => { /* ignore */ })
+    }
     try { engine.endStream(sessionKey, streamId) } catch { /* never blocks */ }
   }
 
   let cursor = start
-  // pull-based stream: reads exactly ONE chunk per consumer pull (default
-  // HWM=1) — disk never reads ahead of the client's TCP window, memory per
-  // stream stays at ~2 chunks regardless of installer size.
   const body = new ReadableStream<Uint8Array>({
     async pull(controller: ReadableStreamDefaultController<Uint8Array>) {
       try {
@@ -178,21 +192,19 @@ function governedFileResponse(
           controller.close()
           return
         }
+        if (!fh) {
+          fh = await fs.promises.open(filePath, 'r')
+        }
         const want = Math.min(chunkBytes, end - cursor + 1)
-        const { bytesRead, buffer } = await readSlice(filePath, cursor, want)
+        const buf = Buffer.allocUnsafe(want)
+        const { bytesRead } = await fh.read(buf, 0, want, cursor)
         if (bytesRead <= 0) {
-          // Disk file shorter than statSync promised (concurrent replace) —
-          // stop cleanly; the client verifier (sha256/size) decides next.
           finish()
           controller.close()
           return
         }
-        const chunk = buffer.subarray(0, bytesRead)
+        const chunk = buf.subarray(0, bytesRead)
         cursor += bytesRead
-        // Pacing first (governed mode), then account. In quiet mode pacing
-        // resolves immediately — full line speed, zero sleep. The share is
-        // re-read on EVERY chunk, so a new download joining mid-transfer
-        // throttles the incumbents within one chunk.
         await pacing(bytesRead)
         engine.account(bytesRead)
         controller.enqueue(chunk as unknown as Uint8Array)
@@ -209,20 +221,22 @@ function governedFileResponse(
   return new Response(body, { status, headers: outHeaders })
 }
 
-/**
- * One positioned read of `want` bytes at `pos`. Reuses one buffer per call
- * (allocUnsafe) — the ReadableStream hands a subarray view downstream, so a
- * fresh buffer per read is unnecessary and would churn the GC on long
- * downloads.
- */
-async function readSlice(filePath: string, pos: number, want: number): Promise<{ bytesRead: number; buffer: Buffer }> {
-  const fh = await fs.promises.open(filePath, 'r')
+const deltaMandatoryCache = new Map<string, { val: boolean; exp: number }>()
+async function isDeltaTargetMandatory(appVersionId: string): Promise<boolean> {
+  const now = Date.now()
+  const hit = deltaMandatoryCache.get(appVersionId)
+  if (hit && hit.exp > now) return hit.val
   try {
-    const buf = Buffer.allocUnsafe(want)
-    const { bytesRead } = await fh.read(buf, 0, want, pos)
-    return { bytesRead, buffer: buf }
-  } finally {
-    await fh.close()
+    const target = await db.appVersion.findUnique({
+      where: { id: appVersionId },
+      select: { isMandatory: true },
+    })
+    const val = !!target?.isMandatory
+    if (deltaMandatoryCache.size > 200) deltaMandatoryCache.clear()
+    deltaMandatoryCache.set(appVersionId, { val, exp: now + 60_000 })
+    return val
+  } catch {
+    return false
   }
 }
 
@@ -1285,7 +1299,7 @@ app.get('/delta/:id/download', async (c) => {
     if (!filePath) return c.json({ success: false, error: 'Delta file not found' }, 404)
     let fileStat: fs.Stats
     try {
-      fileStat = fs.statSync(filePath)
+      fileStat = await fs.promises.stat(filePath)
       if (!fileStat.isFile()) throw new Error('not a file')
     } catch {
       return c.json({ success: false, error: 'Delta file missing on disk' }, 404)
@@ -1343,33 +1357,7 @@ app.get('/delta/:id/download', async (c) => {
     const headers: Record<string, string> = { ...baseHeaders, 'Content-Length': String(end - start + 1) }
     if (status === 206) headers['Content-Range'] = `bytes ${start}-${end}/${fileSize}`
 
-    void db.appVersionDelta.update({ where: { id: deltaRow.id }, data: {} }).catch(() => { /* stats optional */ })
-
-    // Speed round (0.6.65) — 512KB read chunks instead of Node's 64KB default:
-    // delta patches are fetched in SEVERAL parallel Range streams by the
-    // desktop updater; bigger disk-read buffers cut syscalls per byte on the
-    // 2-core ARM VPS and fill the client's TCP window with fewer event-loop
-    // trips, which is exactly what short-lived patch downloads need.
-    // 0.7.20 — DOWNLOAD ENGINE: the hop now streams through the fair-share
-    // governor (delta sessions carry weight 1.5 — small, time-critical,
-    // never starved behind a 155 MB installer, and never starving one).
-    // 0.7.21 — MANDATORY DELTAS WEIGH 2.0: the governor's top weight was
-    // reserved for mandatory INSTALLERS only, but a mandatory update delivered
-    // as a delta chain deserves the same priority — its download blocks the
-    // whole app exactly the same. The patch row stores only its target
-    // version, so the flag is resolved with one indexed single-row read and
-    // the download NEVER waits on it (best-effort, failure ⇒ weight 1.5).
-    const deltaMandatory = await (async () => {
-      try {
-        const target = await db.appVersion.findUnique({
-          where: { id: deltaRow.appVersionId },
-          select: { isMandatory: true },
-        })
-        return !!target?.isMandatory
-      } catch {
-        return false
-      }
-    })()
+    const deltaMandatory = await isDeltaTargetMandatory(deltaRow.appVersionId)
     return governedFileResponse(c, filePath, start, end, status, headers, {
       kind: 'delta',
       platform: String(deltaRow.platform || ''),
@@ -1446,7 +1434,10 @@ app.get('/download-status', async (c) => {
       activeStreams: snap.active.streams,
       // The landing hint: true when a NEW download will share the pipe.
       serverPressure: snap.engine === 'governed' && snap.active.sessions >= 1,
+      linkMbps: snap.config.linkMbps,
       totalMbps: snap.config.totalMbps,
+      liveTxMbps: snap.telemetry.liveTxMbps,
+      availableDownloadMbps: snap.telemetry.availableDownloadMbps,
       bytesToday: snap.bytesToday,
     },
     200,
@@ -1557,7 +1548,7 @@ app.get('/:id/download', async (c) => {
 
     let fileStat: fs.Stats
     try {
-      fileStat = fs.statSync(filePath)
+      fileStat = await fs.promises.stat(filePath)
       if (!fileStat.isFile()) throw new Error('not a file')
     } catch {
       return c.json({ success: false, error: 'File not found on disk' }, 404)
@@ -1622,13 +1613,14 @@ app.get('/:id/download', async (c) => {
       headers['Content-Range'] = `bytes ${start}-${end}/${fileSize}`
     }
 
-    // Fire-and-forget analytics — the download MUST NOT wait on a DB write
-    // before its first byte (the old handler awaited this increment).
-    void db.appVersion
-      .update({ where: { id: appVersion.id }, data: { downloadCount: { increment: 1 } } })
-      .catch(() => {
-        // counter loss is acceptable; the download is not
-      })
+    // Fire-and-forget analytics — count once per download (skip mid-file Range parts).
+    if (!rangeHeader || start === 0) {
+      void db.appVersion
+        .update({ where: { id: appVersion.id }, data: { downloadCount: { increment: 1 } } })
+        .catch(() => {
+          // counter loss is acceptable; the download is not
+        })
+    }
 
     // Speed round (0.6.65) — same 512KB read-chunk bump as the delta route.
     // Speed round 2 (0.6.78) — zero-copy Bun file slice (see helper).

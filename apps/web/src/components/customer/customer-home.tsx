@@ -201,6 +201,33 @@ export function CustomerHome() {
   const [resumeNonce, setResumeNonce] = useState(0);
   useResumeRefresh(() => setResumeNonce((n) => n + 1));
 
+  // Realtime live updates for customer home (agency open/close, queue length,
+  // reservation updates): refresh silently when visible, or mark dirty for
+  // instant background refresh when returning from another Keep-Alive tab.
+  const homeDirtyRef = useRef(false);
+  const currentView = useAppStore((s) => s.currentView);
+  useEffect(() => {
+    const onDataChanged = (e: Event) => {
+      const detail = (e as CustomEvent<{ event?: string }>).detail;
+      const evt = detail?.event || '';
+      if (evt.startsWith('queue:') || evt.startsWith('agency:') || evt.startsWith('reservation:') || evt === 'sync:data-applied') {
+        if (useAppStore.getState().currentView === 'customer-home') {
+          setResumeNonce((n) => n + 1);
+        } else {
+          homeDirtyRef.current = true;
+        }
+      }
+    };
+    window.addEventListener('blasti:data-changed', onDataChanged);
+    return () => window.removeEventListener('blasti:data-changed', onDataChanged);
+  }, []);
+  useEffect(() => {
+    if (currentView === 'customer-home' && homeDirtyRef.current) {
+      homeDirtyRef.current = false;
+      setResumeNonce((n) => n + 1);
+    }
+  }, [currentView]);
+
   useEffect(() => {
     fetchAgencies();
     // Load recent searches from localStorage

@@ -17,26 +17,27 @@ import { apiClient } from './api-client';
 
 /** Event name → cache path prefixes to mark stale + revalidate. */
 const EVENT_PREFIXES: Record<string, string[]> = {
-  // Queue lifecycle (agency + customer surfaces)
-  'queue:created': ['/api/agency', '/api/queue', '/api/customer', '/api/stats'],
-  'queue:updated': ['/api/agency', '/api/queue', '/api/customer', '/api/stats'],
-  'queue:called': ['/api/agency', '/api/queue', '/api/customer', '/api/stats'],
-  'queue:completed': ['/api/agency', '/api/queue', '/api/customer', '/api/stats'],
-  'queue:no-show': ['/api/agency', '/api/queue', '/api/customer', '/api/stats'],
-  'queue:cancelled': ['/api/agency', '/api/queue', '/api/customer', '/api/stats'],
-  'queue:joined': ['/api/agency', '/api/queue', '/api/customer', '/api/stats'],
-  'queue:walk-in': ['/api/agency', '/api/queue', '/api/customer', '/api/stats'],
-  'queue:paused': ['/api/agency', '/api/queue', '/api/stats'],
-  'queue:resumed': ['/api/agency', '/api/queue', '/api/stats'],
-  'queue:position-changed': ['/api/agency', '/api/queue', '/api/customer'],
-  'queue:settings-updated': ['/api/agency', '/api/queue', '/api/admin'],
+  // Queue lifecycle (narrowed so queue ticks don't wipe unrelated agency
+  // settings/profile/employees/branches caches on every call-next).
+  'queue:created': ['/api/agency/queue', '/api/agency/stats', '/api/queue', '/api/customer/reservations', '/api/stats'],
+  'queue:updated': ['/api/agency/queue', '/api/agency/stats', '/api/queue', '/api/customer/reservations', '/api/stats'],
+  'queue:called': ['/api/agency/queue', '/api/agency/stats', '/api/queue', '/api/customer/reservations', '/api/stats'],
+  'queue:completed': ['/api/agency/queue', '/api/agency/stats', '/api/queue', '/api/customer/reservations', '/api/stats'],
+  'queue:no-show': ['/api/agency/queue', '/api/agency/stats', '/api/queue', '/api/customer/reservations', '/api/stats'],
+  'queue:cancelled': ['/api/agency/queue', '/api/agency/stats', '/api/queue', '/api/customer/reservations', '/api/stats'],
+  'queue:joined': ['/api/agency/queue', '/api/agency/stats', '/api/queue', '/api/customer/reservations', '/api/stats'],
+  'queue:walk-in': ['/api/agency/queue', '/api/agency/stats', '/api/queue', '/api/customer/reservations', '/api/stats'],
+  'queue:paused': ['/api/agency/queue', '/api/agency/stats', '/api/queue', '/api/stats'],
+  'queue:resumed': ['/api/agency/queue', '/api/agency/stats', '/api/queue', '/api/stats'],
+  'queue:position-changed': ['/api/agency/queue', '/api/queue', '/api/customer/reservations'],
+  'queue:settings-updated': ['/api/agency/settings', '/api/agency/queue', '/api/queue', '/api/admin'],
   // Agency / staff metadata
   'agency:updated': ['/api/agencies', '/api/agency', '/api/stats'],
-  'staff:updated': ['/api/agency', '/api/stats'],
+  'staff:updated': ['/api/agency/staff', '/api/agency/employees', '/api/agency/counters', '/api/stats'],
   // Reservations (customer journeys + agency lists)
-  'reservation:created': ['/api/reservations', '/api/customer', '/api/agency', '/api/stats'],
-  'reservation:updated': ['/api/reservations', '/api/customer', '/api/agency', '/api/stats'],
-  'reservation:cancelled': ['/api/reservations', '/api/customer', '/api/agency', '/api/stats'],
+  'reservation:created': ['/api/reservations', '/api/customer/reservations', '/api/agency/queue', '/api/agency/stats', '/api/stats'],
+  'reservation:updated': ['/api/reservations', '/api/customer/reservations', '/api/agency/queue', '/api/agency/stats', '/api/stats'],
+  'reservation:cancelled': ['/api/reservations', '/api/customer/reservations', '/api/agency/queue', '/api/agency/stats', '/api/stats'],
   // Notifications
   'notification:new': ['/api/notifications', '/api/admin/notifications'],
   'notification:turn-approaching': ['/api/notifications'],
@@ -64,15 +65,12 @@ export function handleSyncDataApplied(): void {
 export function handleRealtimeCacheEvent(event: string): void {
   const prefixes = EVENT_PREFIXES[event];
   if (!prefixes || prefixes.length === 0) return;
-  // 0.8.10 — invalidate SYNCHRONOUSLY before page listeners refetch, eliminating
-  // the race where a fast realtime handler read pre-invalidation bytes.
-  const hard = event.startsWith('queue:')
-    || event.startsWith('reservation:')
-    || event.startsWith('notification:')
-    || event.startsWith('agency:')
-    || event.startsWith('staff:')
-    || (IN_APP_PAYMENTS_ENABLED && event.startsWith('payment:'));
-  apiClient.invalidatePrefixes(prefixes, { hard });
+  // Soft-invalidate (Stale-While-Revalidate): keeps previous response
+  // paintable in 0 ms on back-navigation while marking entries stale (ts=0)
+  // and kicking throttled background revalidation (If-None-Match → 304).
+  // Realtime-critical paths (/api/agency/queue, /api/agency/stats, etc.) are
+  // already in ApiClient.isUncacheablePath() so they ALWAYS hit the network.
+  apiClient.invalidatePrefixes(prefixes, { hard: false });
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('blasti:data-changed', { detail: { event, prefixes } }));
   }

@@ -13089,7 +13089,10 @@ function createApp() {
       if (!agencyId) {
         return c.json({ success: false, error: 'No agency associated with this account' }, 403)
       }
-      const token = c.req.header('Authorization')?.replace('Bearer ', '') || c.req.header('X-Local-Token')
+      const headerToken = c.req.header('Authorization')?.replace('Bearer ', '') || c.req.header('X-Local-Token')
+      // Prefer the authoritative cloud-validated sessionToken held by local-api
+      // over the request header (PostLoginSyncGate retry sends the local token).
+      const token = sessionToken || headerToken
       const cloudUrl = process.env.BLASTI_CLOUD_URL || 'http://localhost:3003'
 
       const result = await runInitialSync({
@@ -14174,7 +14177,7 @@ function createApp() {
     const STATIC_UI_ROOT = pathMod.resolve(__dirname, '..', 'out')
     // 0.6.127 — LRU for immutable /_next/static chunks (content-hashed →
     // never change). Caps at 24 entries × ≤2MB each.
-    const STATIC_UI_CACHE_MAX = 24
+    const STATIC_UI_CACHE_MAX = 256
     const staticUiCache = new Map()
     const STATIC_MIME = {
       html: 'text/html; charset=utf-8',
@@ -14215,6 +14218,7 @@ function createApp() {
       pathname = pathname.split('?')[0].split('#')[0]
       if (pathname.includes('\0')) return null
       const rel = pathname.replace(/^\/+/, '')
+      if (staticPathCache.has(rel)) return staticPathCache.get(rel)
       const candidates = rel === ''
         ? ['index.html']
         : [rel, rel.replace(/\/$/, '') + '/index.html', rel.replace(/\/$/, '') + '.html']
@@ -14223,11 +14227,15 @@ function createApp() {
         const abs = pathMod.resolve(STATIC_UI_ROOT, candidate)
         if (abs !== STATIC_UI_ROOT && !abs.startsWith(STATIC_UI_ROOT + pathMod.sep)) continue
         try {
-          if (fsMod.statSync(abs).isFile()) return abs
+          if (fsMod.statSync(abs).isFile()) {
+            if (staticPathCache.size < 512) staticPathCache.set(rel, abs)
+            return abs
+          }
         } catch { /* try the next candidate */ }
       }
       return null
     }
+    const staticPathCache = new Map()
     app.get('*', async (c) => {
       const file = resolveStaticUiFile(c.req.url)
       if (!file) {
@@ -14241,7 +14249,7 @@ function createApp() {
         ? 'no-cache'
         : isImmutableStatic
           ? 'public, max-age=31536000, immutable'
-          : 'no-cache'
+          : 'public, max-age=300'
       // 0.6.127 perf — this handler serves EVERY lazy view chunk / HTML /
       // RSC payload the SPA fetches during page navigation, and it used to
       // do a SYNCHRONOUS fs.readFileSync inside the Electron main process —

@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist, createJSONStorage } from 'zustand/middleware';
 import type { Language } from '@/i18n';
 import { isRTL } from '@/i18n';
 import { apiFetch } from '@/lib/api-fetch';
@@ -17,6 +17,59 @@ import { detectPlatform } from '@/lib/platform';
  * BEFORE any effect runs, so no interleaving of rehydration/hash handling can
  * ever flash the landing page inside the mobile app.
  */
+// 0.8.30 PERF: Debounced localStorage adapter so setView() clicks never block
+// the main UI frame on synchronous JSON.stringify + localStorage.setItem.
+// Flushes immediately on pagehide/beforeunload and on removeItem (logout).
+const debouncedPersistStorage = createJSONStorage(() => {
+  let pendingKey: string | null = null;
+  let pendingValue: string | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let flushWired = false;
+  const flushNow = () => {
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (pendingKey !== null && pendingValue !== null) {
+      try { window.localStorage.setItem(pendingKey, pendingValue); } catch { /* quota */ }
+      pendingKey = null;
+      pendingValue = null;
+    }
+  };
+  const wireFlush = () => {
+    if (flushWired || typeof window === 'undefined') return;
+    flushWired = true;
+    window.addEventListener('pagehide', flushNow);
+    window.addEventListener('beforeunload', flushNow);
+  };
+  return {
+    getItem: (name: string) => {
+      if (typeof window === 'undefined') return null;
+      if (pendingKey === name && pendingValue !== null) return pendingValue;
+      try { return window.localStorage.getItem(name); } catch { return null; }
+    },
+    setItem: (name: string, value: string) => {
+      if (typeof window === 'undefined') return;
+      wireFlush();
+      pendingKey = name;
+      pendingValue = value;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(flushNow, 500);
+    },
+    removeItem: (name: string) => {
+      if (typeof window === 'undefined') return;
+      if (pendingKey === name) {
+        if (timer) { clearTimeout(timer); timer = null; }
+        pendingKey = null;
+        pendingValue = null;
+      }
+      try { window.localStorage.removeItem(name); } catch { /* ignore */ }
+    },
+  };
+});
+
+// Bounded multi-step back-navigation stack (max 12 views) so goBack() steps
+// cleanly through visited pages instead of dropping history after 1 step.
+const MAX_VIEW_HISTORY = 12;
+const _viewHistory: ViewName[] = [];
+
 function initialViewForShell(): ViewName {
   if (typeof window === 'undefined') return 'landing';
   try {
@@ -966,6 +1019,7 @@ export const useAppStore = create<AppState>()(
 
       setUser: (user) => {
         const newView = user ? getDefaultViewForRole(user.role) : 'landing';
+        _viewHistory.length = 0;
         set({
           user,
           isAuthenticated: !!user,
@@ -989,11 +1043,19 @@ export const useAppStore = create<AppState>()(
         // landing page (see forbidLandingInNative). Centralized here so no
         // caller can bypass the ban.
         const view = forbidLandingInNative(rawView);
-        set((state) => ({
-          currentView: view,
-          previousView: state.currentView,
-          sidebarOpen: false,
-        }));
+        set((state) => {
+          if (state.currentView && state.currentView !== view) {
+            if (_viewHistory[_viewHistory.length - 1] !== state.currentView) {
+              _viewHistory.push(state.currentView);
+              if (_viewHistory.length > MAX_VIEW_HISTORY) _viewHistory.shift();
+            }
+          }
+          return {
+            currentView: view,
+            previousView: state.currentView !== view ? state.currentView : state.previousView,
+            sidebarOpen: false,
+          };
+        });
         // 0.6.77 — announce the swap so MOUNTED overlays self-close
         // (notification panel, sidebar dialogs). setView can fire without a
         // user gesture (back button, deep link, authority gate) and swaps the
@@ -1009,14 +1071,16 @@ export const useAppStore = create<AppState>()(
 
       goBack: () => {
         set((state) => {
+          const popped = _viewHistory.pop() ?? state.previousView ?? state.currentView;
           // 0.6.145 — a stale previousView must not resurrect the banned
           // landing page inside native shells.
-          const newView = forbidLandingInNative(state.previousView || state.currentView);
+          const newView = forbidLandingInNative(popped);
+          const nextPrev = _viewHistory.length > 0 ? _viewHistory[_viewHistory.length - 1] : null;
           // Sync hash
           updateHashForView(newView);
           return {
             currentView: newView,
-            previousView: null,
+            previousView: nextPrev,
             sidebarOpen: false,
           };
         });
@@ -1140,6 +1204,7 @@ export const useAppStore = create<AppState>()(
     }),
     {
       name: 'blasti-app',
+      storage: debouncedPersistStorage,
       // Bumped version to 3 to trigger clean rehydrate with fixed partialize
       version: 3,
       partialize: (state) => ({

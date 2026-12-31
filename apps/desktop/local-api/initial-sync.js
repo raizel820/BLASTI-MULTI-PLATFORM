@@ -462,9 +462,13 @@ async function _upsertRecord(tx, modelName, rawRecord) {
     // can defer them durably; every other error is RETHROWN (schema
     // mismatch / validation / malformed data must fail the stage, never
     // masquerade as "deferred").
-    if (_isFkOrderingError(e) || _isTransientDbError(e)) {
-      console.warn(`[InitialSync] Upsert failed (recoverable) for ${modelName}/${rawRecord.id}: ${e.message.substring(0, 160)}`)
-      return false
+    if (_isFkOrderingError(e)) {
+      console.warn(`[InitialSync] Upsert deferred (FK ordering) for ${modelName}/${rawRecord.id}: ${e.message.substring(0, 160)}`)
+      return 'fk'
+    }
+    if (_isTransientDbError(e)) {
+      console.warn(`[InitialSync] Upsert failed (transient) for ${modelName}/${rawRecord.id}: ${e.message.substring(0, 160)}`)
+      return 'transient'
     }
     // Task 48 layer 1: stale-unique row rescue — the cloud re-seeded, this
     // row's email/username/code already exists locally under an OLD id.
@@ -656,36 +660,45 @@ function _isFkOrderingError(err) {
  * Batch upsert. Returns { upserted, deferred } — deferred records failed
  * with FK-ordering errors and are retried after all stages complete.
  */
+const UPSERT_TX_CHUNK_SIZE = 100
+
 async function _upsertBatch(db, modelName, records, deferredOut, ctx) {
   ctx = ctx || {}
   if (!records || records.length === 0) return { upserted: 0, deferred: 0 }
 
   let upserted = 0
   let deferred = 0
-  await db.$transaction(async (tx) => {
-    for (const rawRecord of records) {
-      let success = false
-      // Part J: transient SQLite contention retries in place (up to 3x).
-      for (let attempt = 0; attempt < 3 && !success; attempt++) {
-        success = await _upsertRecord(tx, modelName, rawRecord)
-        if (!success && attempt < 2) {
-          await new Promise((r) => setTimeout(r, 150 * (attempt + 1)))
+  for (let offset = 0; offset < records.length; offset += UPSERT_TX_CHUNK_SIZE) {
+    const slice = records.slice(offset, offset + UPSERT_TX_CHUNK_SIZE)
+    await db.$transaction(async (tx) => {
+      for (const rawRecord of slice) {
+        let outcome = false
+        // Part J: retry ONLY transient SQLite contention in place (up to 3x).
+        // Deterministic FK-ordering errors ('fk') defer immediately without
+        // sleeping inside the interactive transaction (previously 376 FK rows
+        // × 450 ms sleep blew past the 30s Prisma transaction timeout).
+        for (let attempt = 0; attempt < 3; attempt++) {
+          outcome = await _upsertRecord(tx, modelName, rawRecord)
+          if (outcome === true || outcome === 'fk' || outcome === false) break
+          if (attempt < 2) {
+            await new Promise((r) => setTimeout(r, 150 * (attempt + 1)))
+          }
+        }
+        if (outcome === true) {
+          upserted++
+        } else if (ctx.agencyId) {
+          // Part K: durable deferral INSIDE the same transaction — a crash can
+          // never lose a dependency-blocked record. Nothing stays in memory.
+          await _persistDeferredRecord(tx, ctx, modelName, rawRecord)
+          deferred++
+          if (deferredOut) deferredOut.push({ modelName, rawRecord })
+        } else if (deferredOut && deferredOut.length < MAX_DEFERRED_RECORDS) {
+          deferredOut.push({ modelName, rawRecord })
+          deferred++
         }
       }
-      if (success) {
-        upserted++
-      } else if (ctx.agencyId) {
-        // Part K: durable deferral INSIDE the same transaction — a crash can
-        // never lose a dependency-blocked record. Nothing stays in memory.
-        await _persistDeferredRecord(tx, ctx, modelName, rawRecord)
-        deferred++
-        if (deferredOut) deferredOut.push({ modelName, rawRecord })
-      } else if (deferredOut && deferredOut.length < MAX_DEFERRED_RECORDS) {
-        deferredOut.push({ modelName, rawRecord })
-        deferred++
-      }
-    }
-  }, { maxWait: 5000, timeout: 30000 })
+    }, { maxWait: 10000, timeout: 60000 })
+  }
 
   return { upserted, deferred }
 }

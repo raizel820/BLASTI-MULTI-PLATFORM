@@ -1336,9 +1336,38 @@ function ensureWorkspaceInitialized(trigger) {
         console.warn('[SyncService] Post-init cycle error:', err.message);
       });
     } else {
+      var errText = (result && result.error) || 'unknown';
       console.warn('[SyncService] Init coordinator: auto initial sync FAILED — will re-attempt on the next trigger:',
-        (result && result.error) || 'unknown');
-      emit({ type: 'workspace-init-failed', agencyId: agencyId, error: (result && result.error) || 'unknown' });
+        errText);
+      emit({ type: 'workspace-init-failed', agencyId: agencyId, error: errText });
+      // Forward sanitized failure summary to cloud Logs Manager (best-effort, zero secrets).
+      if (_config && _config.cloudBaseUrl && _authToken && typeof fetch === 'function') {
+        try {
+          var appVer = '0.8.30';
+          try { appVer = require('../package.json').version || appVer; } catch { /* ignore */ }
+          fetch(_config.cloudBaseUrl.replace(/\/$/, '') + '/api/logs', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer ' + _authToken,
+              'x-blasti-client': 'desktop',
+            },
+            body: JSON.stringify({
+              platform: 'desktop',
+              appVersion: appVer,
+              trigger: 'workspace-init',
+              entries: [{
+                ts: new Date().toISOString(),
+                level: 'error',
+                tag: 'desktop-sync',
+                message: 'Desktop workspace initialization failed (' + trigger + '): ' + String(errText).slice(0, 400),
+                data: { agencyId: agencyId, trigger: trigger, stage: (result && result.failedStage) || null },
+              }],
+            }),
+            signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined,
+          }).catch(function () { /* never block */ });
+        } catch { /* ignore */ }
+      }
     }
     return result;
   })().catch(function (e) {
@@ -2673,6 +2702,13 @@ function _setupSocket() {
             var relayArgs = Array.prototype.slice.call(arguments);
             var relayEvent = relayArgs.shift();
             localApiModule.relayCloudRealtime(relayEvent, relayArgs);
+            // 0.8.30 — Close the Cloud→Desktop SQLite race: when a live
+            // queue/reservation event arrives from the cloud, kick an immediate
+            // leading pull (0ms) instead of waiting 150-250ms for sync:changes,
+            // so local SQLite converges before/right beside the UI refresh.
+            if (typeof relayEvent === 'string' && (relayEvent.indexOf('queue:') === 0 || relayEvent.indexOf('reservation:') === 0)) {
+              _scheduleSocketPull(0, { leading: true });
+            }
           } catch (relayErr) { /* relay is best-effort — never break the engine */ }
         });
       }
@@ -3582,6 +3618,20 @@ async function getStatus() {
 }
 
 function setAuth(token, userContext) {
+  var incomingUserId = userContext && userContext.id;
+  var incomingAgency = userContext && userContext.agencyId;
+  // Deduplicate rapid identical setAuth calls (e.g. login + import-session +
+  // renderer adopt within 2ms) so we don't tear down & recreate the cloud
+  // Socket.IO connection 3x on boot.
+  if (
+    token &&
+    _authToken === token &&
+    (_userContext && _userContext.id) === incomingUserId &&
+    (_config && _config.agencyId) === incomingAgency &&
+    _socket
+  ) {
+    return;
+  }
   _authToken = token;
   _userContext = userContext;
   // Task 33-C: a session being set is treated as authorized UNLESS the

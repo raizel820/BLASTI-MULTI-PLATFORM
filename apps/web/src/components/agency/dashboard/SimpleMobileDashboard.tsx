@@ -4,6 +4,7 @@ import { fetchWithRetry } from '@/lib/fetch-with-retry';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence, type Variants } from 'framer-motion';
 import { useAppStore } from '@/store/use-app-store';
+import { apiClient } from '@/lib/api-client';
 import { useLanguage } from '@/hooks/use-language'
 import { type TranslationKeys } from '@/i18n';;
 import { useRealtime } from '@/hooks/use-realtime';
@@ -87,10 +88,11 @@ export function SimpleMobileDashboard({ agencyId, onNavigateToSettings }: Simple
   const { t, lang } = useLanguage();
   const realtime = useRealtime();
 
-  // ─── State ───────────────────────────────────────────────────────────
-  const [stats, setStats] = useState<QueueStats | null>(null);
+  // ─── State (0 ms instant paint from ApiClient lastPaintCache) ─────────
+  const initialStats = (apiClient.peekCache('/api/agency/stats')?.data as QueueStats | undefined) ?? null;
+  const [stats, setStats] = useState<QueueStats | null>(initialStats);
   const [currentlyServing, setCurrentlyServing] = useState<CurrentlyServing | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialStats);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [isPulsing, setIsPulsing] = useState(false);

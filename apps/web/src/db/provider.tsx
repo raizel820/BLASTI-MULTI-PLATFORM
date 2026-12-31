@@ -31,36 +31,29 @@ export function DatabaseProvider({ children }: { children: ReactNode }) {
   const [isReady, setIsReady] = useState(false);
 
   useEffect(() => {
-    // Dynamically import the database module ONLY on the client.
-    // This prevents Turbopack from trying to bundle WatermelonDB's
-    // browser-only LokiJS adapter for the server.
+    // 0.8.30 PERF (ADR-009): Only Capacitor Mobile uses WatermelonDB/LokiJS.
+    //  • Plain Web never reads from WatermelonDB (all views use ApiClient cache).
+    //  • Electron Desktop ALREADY runs a native SQLite database + sync-service.js
+    //    inside local-api (:3080). Running a second LokiJS/IndexedDB database and
+    //    sync loop on the Electron renderer UI thread froze navigation during
+    //    LokiJS JSON serialization.
+    const isCapacitorNative =
+      typeof window !== 'undefined' && !!(window as any).Capacitor?.isNativePlatform?.();
+    if (!isCapacitorNative) {
+      setIsReady(true);
+      return;
+    }
+
     let mounted = true;
+    let stopPeriodicSync: (() => void) | null = null;
 
     import('@/db/client-database').then(({ initDatabase }) => {
       if (!mounted) return;
-      // CRITICAL FIX: Use initDatabase() (async) instead of getDatabase() (sync).
-      // getDatabase() was returning null because initDatabase() hadn't completed yet,
-      // which meant: database stayed null, isReady stayed false, sync engine never started,
-      // and no data was ever synced to WatermelonDB — causing the offline mode to fail.
       initDatabase().then((db) => {
         if (!mounted) return;
         setDatabase(db);
         setIsReady(true);
-
-        // 0.6.127 — PERF: plain web (no Electron/Capacitor shell) never
-        // renders from WatermelonDB — every view paints from the ApiClient
-        // GET-cache + realtime events. The old unconditional 2-minute pull
-        // loop burned CPU/battery/bandwidth on every browser session for
-        // data nothing reads. Electron and Capacitor keep it (offline-first
-        // surfaces that actually consume the local DB).
-        const isElectron = typeof window !== 'undefined' && !!(window as any).electronAPI;
-        const isCapacitorNative = typeof window !== 'undefined' && !!(window as any).Capacitor?.isNativePlatform?.();
-        if (isElectron || isCapacitorNative) {
-          // Start periodic sync (every 5 minutes)
-          // Also syncs on initial load and when coming back online
-          const cleanup = syncEngine.startPeriodicSync(db);
-          return cleanup;
-        }
+        stopPeriodicSync = syncEngine.startPeriodicSync(db);
       }).catch((err) => {
         console.error('[DatabaseProvider] Failed to initialize WatermelonDB:', err);
       });
@@ -70,6 +63,10 @@ export function DatabaseProvider({ children }: { children: ReactNode }) {
 
     return () => {
       mounted = false;
+      if (stopPeriodicSync) {
+        try { stopPeriodicSync(); } catch { /* ignore */ }
+        stopPeriodicSync = null;
+      }
     };
   }, []);
 

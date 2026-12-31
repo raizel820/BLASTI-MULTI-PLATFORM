@@ -42,6 +42,7 @@ import { handleRealtimeCacheEvent } from '@/lib/realtime-cache-invalidation'
 // in the Logs Manager "Devices" tab for web AND mobile (this hook runs in the
 // Capacitor WebView too).
 import { logDevice } from '@/lib/remote-logger'
+import { onResume } from '@/lib/resume-refresh'
 import { getCurrentLanguage } from '@/hooks/use-language'
 
 // ─── Trilingual turn-alert copy (lock-screen / local notification text) ────
@@ -197,8 +198,8 @@ function resolveSocketOptions(): Parameters<typeof io>[1] {
   // it against its join registry and resolves the follower's agency scope,
   // so join:agency works for offline follower counters. The `auth` upgrade
   // on every connect (below) re-evaluates this mid-session as well.
-  const lanToken = getLanAuthorityLanToken()
-  const authToken = lanToken
+  const getLatestAuthToken = () =>
+    getLanAuthorityLanToken()
     || (isElectronPlatform()
       ? useAppStore.getState().sessionToken || process.env.NEXT_PUBLIC_REALTIME_TOKEN || ''
       : process.env.NEXT_PUBLIC_REALTIME_TOKEN || useAppStore.getState().sessionToken || '')
@@ -207,13 +208,10 @@ function resolveSocketOptions(): Parameters<typeof io>[1] {
     path: '/socket.io',
     transports: ['websocket', 'polling'],
     reconnection: true,
-    // On native platforms with NO resolved server URL, cap reconnection so we
-    // don't spam "WebSocket connection failed" against a dead emulator alias.
-    // Task 70: once the cloud resolver HAS adopted a reachable URL (LAN or
-    // VPS), retry forever like the web/Electron branches — capping at 5 made
-    // a phone that regained connectivity (elevator, tunnel, Wi-Fi↔cellular)
-    // stay realtime-dead until the component remounted.
-    reconnectionAttempts: isNative && !getNativeCloudUrl() ? 5 : Infinity,
+    // Always keep reconnecting — capping at 5 on native cold boot before
+    // native-cloud-resolver settled left mobile realtime permanently dead
+    // until app restart.
+    reconnectionAttempts: Infinity,
     // Sync-speed 0.6.48 — snappier reconnect on ALL platforms: the old
     // native backoff (3s start / 30s ceiling) left screens stale for up to
     // half a minute after the socket silently died (OS-suspended WebView,
@@ -222,9 +220,9 @@ function resolveSocketOptions(): Parameters<typeof io>[1] {
     reconnectionDelay: isNative ? 800 : 500,
     reconnectionDelayMax: 15000,
     timeout: 10000,
-    auth: {
-      token: authToken,
-    },
+    // Dynamic auth callback so every reconnect sends the FRESH session/LAN
+    // token rather than a stale pre-login or replaced-session token.
+    auth: (cb) => cb({ token: getLatestAuthToken() }),
   }
 
   // Direct connection (native, explicit URL, or loopback web): no gateway needed
@@ -251,6 +249,100 @@ function resolveSocketOptions(): Parameters<typeof io>[1] {
 
 let globalSocket: Socket | null = null
 let connectionCount = 0
+
+// Single-flight singleton auth upgrade coordinator: prevents 5 mounted hooks
+// from emitting 5 duplicate 'auth' events per connect AND guarantees room
+// joins wait for the server's 'auth' ack instead of racing as 'anon'.
+let _lastAuthedSocketId: string | null = null
+let _lastAuthedToken: string | null = null
+let _inFlightAuthKey: string | null = null
+let _inFlightAuthPromise: Promise<boolean> | null = null
+let _resumeProbeWired = false
+
+/**
+ * 0.8.30 — Eliminate the 45-second zombie-socket window on Mobile/Desktop wake:
+ * when the app resumes from background or the OS regains network (`online`),
+ * probe the singleton socket with a 2s timeout. If it's disconnected, reconnect
+ * immediately; if it claims `connected` but doesn't ack within 2s (half-open
+ * TCP after OS sleep), force a clean disconnect → connect immediately instead
+ * of waiting 25s pingInterval + 20s pingTimeout.
+ */
+function wireSocketResumeProbe(): void {
+  if (_resumeProbeWired || typeof window === 'undefined') return
+  _resumeProbeWired = true
+  const probeSocket = () => {
+    const s = globalSocket
+    if (!s) return
+    if (!s.connected) {
+      try { s.connect() } catch { /* ignore */ }
+      return
+    }
+    const token = getLanAuthorityLanToken()
+      || useAppStore.getState().sessionToken
+      || REALTIME_TOKEN
+    if (!token) return
+    let acked = false
+    const timer = setTimeout(() => {
+      if (acked || globalSocket !== s) return
+      // Half-open zombie TCP detected — force immediate reconnect
+      _lastAuthedSocketId = null
+      _lastAuthedToken = null
+      try {
+        s.disconnect()
+        s.connect()
+      } catch { /* ignore */ }
+    }, 2000)
+    try {
+      s.emit('auth', { token }, () => {
+        acked = true
+        clearTimeout(timer)
+      })
+    } catch {
+      clearTimeout(timer)
+    }
+  }
+  onResume(probeSocket)
+  window.addEventListener('online', probeSocket)
+}
+
+function ensureSocketAuthed(socket: Socket, token: string): Promise<boolean> {
+  if (!token || !socket) return Promise.resolve(false)
+  const sid = socket.id || 'pending'
+  if (_lastAuthedSocketId === sid && _lastAuthedToken === token && socket.connected) {
+    return Promise.resolve(true)
+  }
+  const key = `${sid}:${token}`
+  if (_inFlightAuthKey === key && _inFlightAuthPromise) {
+    return _inFlightAuthPromise
+  }
+  _inFlightAuthKey = key
+  _inFlightAuthPromise = new Promise<boolean>((resolve) => {
+    let settled = false
+    const done = (ok: boolean) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (ok) {
+        _lastAuthedSocketId = socket.id || sid
+        _lastAuthedToken = token
+      }
+      if (_inFlightAuthKey === key) {
+        _inFlightAuthKey = null
+        _inFlightAuthPromise = null
+      }
+      resolve(ok)
+    }
+    const timer = setTimeout(() => done(false), 3000)
+    try {
+      socket.emit('auth', { token }, (res?: { ok?: boolean }) => {
+        done(res ? !!res.ok : true)
+      })
+    } catch {
+      done(false)
+    }
+  })
+  return _inFlightAuthPromise
+}
 
 // LAN Socket.IO fallback (connects to desktop's local server when cloud is unreachable)
 let lanSocket: Socket | null = null
@@ -429,6 +521,7 @@ export function useRealtime(options?: UseRealtimeOptions) {
       }
 
       const onConnect = () => {
+        wireSocketResumeProbe()
         setConnectionStatus('connected')
         // 0.6.91 — device event stream: cloud realtime (re)connected. The
         // server ALSO logs the authoritative join/leave — this covers the
@@ -453,10 +546,25 @@ export function useRealtime(options?: UseRealtimeOptions) {
         const currentToken = getLanAuthorityLanToken()
           || useAppStore.getState().sessionToken
           || REALTIME_TOKEN
-        if (currentToken) socket.emit('auth', { token: currentToken })
-        // Re-join all rooms that were previously joined
-        for (const room of joinedRoomsRef.current) {
-          socket.emit('join:room', room)
+        const rejoinRooms = () => {
+          for (const room of joinedRoomsRef.current) {
+            if (room.startsWith('agency:')) {
+              socket.emit('join:agency', room.replace('agency:', ''))
+            } else if (room.startsWith('customer:')) {
+              socket.emit('join:customer', room.replace('customer:', ''))
+            } else if (room.startsWith('kiosk:')) {
+              socket.emit('join:kiosk', room.replace('kiosk:', ''))
+            } else if (room === 'admin:global') {
+              socket.emit('join:admin')
+            } else {
+              socket.emit('join:room', room)
+            }
+          }
+        }
+        if (currentToken) {
+          void ensureSocketAuthed(socket, currentToken).then(rejoinRooms)
+        } else {
+          rejoinRooms()
         }
         // Devices must re-run the FULL join:device handshake after a reconnect
         // (it re-joins agency/kiosk rooms server-side and flips status ONLINE)
@@ -587,8 +695,8 @@ export function useRealtime(options?: UseRealtimeOptions) {
     const authToken = getLanAuthorityLanToken() || sessionToken || REALTIME_TOKEN
     const socket = socketRef.current
     if (!authToken || !socket) return
-    socket.emit('auth', { token: authToken })
-    if (socket.connected) {
+    void ensureSocketAuthed(socket, authToken).then(() => {
+      if (!socket.connected) return
       for (const room of joinedRoomsRef.current) {
         if (room.startsWith('agency:')) {
           socket.emit('join:agency', room.replace('agency:', ''))
@@ -602,7 +710,7 @@ export function useRealtime(options?: UseRealtimeOptions) {
           socket.emit('join:room', room)
         }
       }
-    }
+    })
   }, [sessionToken])
 
   // ─── Room Management ─────────────────────────────────────────────────
@@ -924,16 +1032,21 @@ export function useAgencyRealtime(agencyId: string | null) {
       const currentToken = getLanAuthorityLanToken()
         || useAppStore.getState().sessionToken
         || REALTIME_TOKEN
-      if (currentToken) socket.emit('auth', { token: currentToken })
-      // Re-join all tracked rooms
-      for (const room of joinedRoomsRef.current) {
-        if (room.startsWith('agency:')) {
-          socket.emit('join:agency', room.replace('agency:', ''))
-        } else if (room === 'admin:global') {
-          socket.emit('join:admin')
-        } else {
-          socket.emit('join:room', room)
+      const rejoinAgencyRooms = () => {
+        for (const room of joinedRoomsRef.current) {
+          if (room.startsWith('agency:')) {
+            socket.emit('join:agency', room.replace('agency:', ''))
+          } else if (room === 'admin:global') {
+            socket.emit('join:admin')
+          } else {
+            socket.emit('join:room', room)
+          }
         }
+      }
+      if (currentToken) {
+        void ensureSocketAuthed(socket, currentToken).then(rejoinAgencyRooms)
+      } else {
+        rejoinAgencyRooms()
       }
     }
 

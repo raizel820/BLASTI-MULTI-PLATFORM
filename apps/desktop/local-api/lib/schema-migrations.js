@@ -60,7 +60,8 @@ const path = require('path')
 // v12 = payment-settings transfer details (r21-6).
 // v13 = counter control (claim/heartbeat lease + control requests — r21-8).
 // v14 = per-device new-user onboarding state (0.6.129).
-const LOCAL_SCHEMA_VERSION = 16
+// v17 = SubscriptionPlan.agencyChat + AgencyDevice.isDefaultDisplay (0.8.30).
+const LOCAL_SCHEMA_VERSION = 17
 
 /**
  * Incremental upgrade steps BETWEEN versions. Each step:
@@ -315,6 +316,19 @@ const MIGRATION_STEPS = [
     statements: [
       'DELETE FROM "ServiceDurationStats" WHERE rowid NOT IN (SELECT MIN(rowid) FROM "ServiceDurationStats" GROUP BY "agencyId", "serviceId", COALESCE("staffId", \x27\x27))',
       'CREATE UNIQUE INDEX IF NOT EXISTS "ServiceDurationStats_unique_key" ON "ServiceDurationStats"("agencyId", "serviceId", COALESCE("staffId", \x27\x27))',
+    ],
+  },
+  {
+    // 0.8.30 — Desktop schema parity fix: SubscriptionPlan.agencyChat and
+    // AgencyDevice.isDefaultDisplay exist in apps/desktop/prisma/schema.prisma
+    // (generated client queries them on every upsert), but were missing from
+    // schema-init-sql.js, causing stage=subscriptionPlans to fail and cascade
+    // 635+ FK violations + 30s transaction timeout during initial sync.
+    version: 17,
+    name: 'SubscriptionPlan.agencyChat + AgencyDevice.isDefaultDisplay parity (0.8.30)',
+    statements: [
+      'ALTER TABLE "SubscriptionPlan" ADD COLUMN "agencyChat" BOOLEAN NOT NULL DEFAULT false',
+      'ALTER TABLE "AgencyDevice" ADD COLUMN "isDefaultDisplay" BOOLEAN NOT NULL DEFAULT false',
     ],
   },
 ]

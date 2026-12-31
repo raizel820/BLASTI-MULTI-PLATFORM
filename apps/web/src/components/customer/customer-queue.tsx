@@ -26,6 +26,7 @@
  */
 
 import { apiFetch } from '@/lib/api-fetch';
+import { apiClient } from '@/lib/api-client';
 import { apiErrorText } from '@/lib/api-error-i18n';
 // 0.6.16 — revalidate the active ticket when the app resumes to the foreground
 // (close-and-reopen resumes the WebView without a remount; the socket may
@@ -140,7 +141,7 @@ export function CustomerQueue() {
   const queueAgencyCategory = reservations.find((r) => r.agencyCategory)?.agencyCategory ?? null;
   useCategoryTermScope(queueAgencyCategory);
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !apiClient.peekCache('/api/reservations/active'));
   const [cancelling, setCancelling] = useState<string | null>(null);
   const [showTurnAlert, setShowTurnAlert] = useState(false);
   const [soundMuted, setSoundMuted] = useState(false);

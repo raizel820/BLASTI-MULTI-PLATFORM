@@ -59,6 +59,7 @@
  */
 
 import crypto from 'node:crypto'
+import fs from 'node:fs'
 
 export type DownloadKind = 'installer' | 'delta'
 
@@ -73,10 +74,18 @@ export interface DownloadClass {
 }
 
 interface GovConfig {
-  /** TOTAL budget in Mbps. 0 = auto (cores-derived). */
+  /** Physical/VPS link speed in Mbps (default 1000 for 1 Gbps National Node). */
+  linkMbps: number
+  /** TOTAL budget in Mbps (explicit override or dynamic from linkMbps). */
   totalMbps: number
-  /** sessions below this → quiet mode (no pacing at all). */
+  /** Legacy session-count fallback threshold (only used when NIC sampler is unavailable). */
   steadySessions: number
+  /** Trigger governed mode when live server TX >= this % of linkMbps (default 75). */
+  pressureHighPct: number
+  /** Release back to quiet mode when live server TX < this % for 5s (default 60). */
+  pressureLowPct: number
+  /** Event-loop lag ceiling (ms) above which governed pacing engages (default 80). */
+  lagThresholdMs: number
   /** per-session floor/cap in Mbps while governed. */
   floorMbps: number
   capMbps: number
@@ -88,6 +97,7 @@ interface GovConfig {
 }
 
 const MB = 1024 * 1024
+const MBPS_TO_BPS = 125_000 // 1 Mbps = 125,000 bytes/sec
 
 function loadConfig(): GovConfig {
   const num = (v: string | undefined, d: number) => {
@@ -96,20 +106,47 @@ function loadConfig(): GovConfig {
     const n = Number(raw)
     return Number.isFinite(n) && n >= 0 ? n : d
   }
-  const cores = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 0
-  // Auto budget: a small (2-core) VPS delivers ~200-260 Mbps of disk+nic
-  // reality; bigger boxes scale up conservatively. 0 with BLASTI_DL_TOTAL_MBPS
-  // set means "explicit" — the env always wins over the derived value.
-  const autoMbps = cores >= 8 ? 600 : cores >= 4 ? 400 : 220
+  const linkMbps = num(process.env.BLASTI_DL_LINK_MBPS, 1000) || 1000
+  const explicitBudget = num(process.env.BLASTI_DL_TOTAL_MBPS, 0)
   return {
-    totalMbps: num(process.env.BLASTI_DL_TOTAL_MBPS, 0) > 0 ? num(process.env.BLASTI_DL_TOTAL_MBPS, 0) : autoMbps,
-    steadySessions: num(process.env.BLASTI_DL_STEADY_SESSIONS, 3),
-    floorMbps: num(process.env.BLASTI_DL_FLOOR_MBPS, 1.5),
+    linkMbps,
+    totalMbps: explicitBudget > 0 ? explicitBudget : Math.round(linkMbps * 0.92),
+    steadySessions: num(process.env.BLASTI_DL_STEADY_SESSIONS, 8),
+    pressureHighPct: num(process.env.BLASTI_DL_PRESSURE_HIGH_PCT, 75),
+    pressureLowPct: num(process.env.BLASTI_DL_PRESSURE_LOW_PCT, 60),
+    lagThresholdMs: num(process.env.BLASTI_DL_LAG_MS, 80),
+    floorMbps: num(process.env.BLASTI_DL_FLOOR_MBPS, 2),
     capMbps: num(process.env.BLASTI_DL_CAP_MBPS, 0), // 0 = unlimited per session cap
     maxSessions: num(process.env.BLASTI_DL_MAX_SESSIONS, 128),
     maxStreams: num(process.env.BLASTI_DL_MAX_STREAMS, 256),
     forcedGovern: String(process.env.BLASTI_DL_GOVERN || '').trim() === '1',
     engineOff: String(process.env.BLASTI_DL_ENGINE || '').trim() === '0',
+  }
+}
+
+/** Read total non-loopback TX bytes from Linux /proc/net/dev (zero-overhead). */
+function readLinuxNicTxBytes(): number | null {
+  if (process.platform !== 'linux') return null
+  try {
+    const raw = fs.readFileSync('/proc/net/dev', 'utf8')
+    let total = 0
+    let found = false
+    for (const line of raw.split('\n')) {
+      const idx = line.indexOf(':')
+      if (idx < 0) continue
+      const iface = line.slice(0, idx).trim()
+      if (!iface || iface === 'lo' || iface.startsWith('docker') || iface.startsWith('br-') || iface.startsWith('veth')) continue
+      const cols = line.slice(idx + 1).trim().split(/\s+/)
+      // Column 8 (0-indexed) in /proc/net/dev after ':' is TX bytes
+      const tx = Number(cols[8])
+      if (Number.isFinite(tx) && tx >= 0) {
+        total += tx
+        found = true
+      }
+    }
+    return found ? total : null
+  } catch {
+    return null
   }
 }
 
@@ -134,6 +171,10 @@ interface DownloadSession {
   mandatory: boolean
   totalBytes: number
   bytesOut: number
+  /** rolling 2s consumed bytes for work-conserving water-filling redistribution */
+  recentBytes: number
+  recentWindowAt: number
+  actualBps: number
   streams: Map<string, DownloadStream>
   /** smooth mm rate used by the last take() — metrics only. */
   rateBps: number
@@ -151,6 +192,19 @@ class DownloadEngine {
   sessions = new Map<string, DownloadSession>()
   /** janitor */
   private janitor: ReturnType<typeof setInterval> | null = null
+  /** 1s live NIC TX & event-loop lag sampler */
+  private sampler: ReturnType<typeof setInterval> | null = null
+  private lastNicTxBytes: number | null = null
+  private lastNicSampleAt = 0
+  private lastLagTickAt = 0
+  private dlBytesSinceSample = 0
+  private liveTxMbps = 0
+  private downloadTxMbps = 0
+  private otherTrafficMbps = 0
+  private eventLoopLagMs = 0
+  private pressureActive = false
+  private lowPressureSince = 0
+  private nicTelemetryAvailable = false
   /** live counters */
   private bytesToday = 0
   private bytesTodayDay = new Date().toISOString().slice(0, 10)
@@ -162,6 +216,75 @@ class DownloadEngine {
   constructor() {
     this.cfg = loadConfig()
     this.startJanitor()
+    this.startTelemetrySampler()
+  }
+
+  private startTelemetrySampler() {
+    if (this.sampler) return
+    const initialTx = readLinuxNicTxBytes()
+    if (initialTx !== null) {
+      this.nicTelemetryAvailable = true
+      this.lastNicTxBytes = initialTx
+      this.lastNicSampleAt = Date.now()
+    }
+    this.lastLagTickAt = Date.now()
+    this.sampler = setInterval(() => {
+      try {
+        const now = Date.now()
+        // Measure event-loop lag (1000ms expected interval)
+        const lag = Math.max(0, (now - this.lastLagTickAt) - 1000)
+        this.lastLagTickAt = now
+        this.eventLoopLagMs = this.eventLoopLagMs === 0 ? lag : (this.eventLoopLagMs * 0.6 + lag * 0.4)
+
+        const elapsedSec = Math.max(0.25, (now - (this.lastNicSampleAt || now - 1000)) / 1000)
+        const dlMbps = (this.dlBytesSinceSample / elapsedSec) / MBPS_TO_BPS
+        this.dlBytesSinceSample = 0
+        this.downloadTxMbps = this.downloadTxMbps * 0.5 + dlMbps * 0.5
+
+        const txNow = readLinuxNicTxBytes()
+        if (txNow !== null && this.lastNicTxBytes !== null && txNow >= this.lastNicTxBytes) {
+          this.nicTelemetryAvailable = true
+          const totalMbps = ((txNow - this.lastNicTxBytes) / elapsedSec) / MBPS_TO_BPS
+          this.liveTxMbps = this.liveTxMbps * 0.5 + totalMbps * 0.5
+          this.otherTrafficMbps = Math.max(0, this.liveTxMbps - this.downloadTxMbps)
+        } else if (txNow === null) {
+          // Non-Linux fallback: approximate from download bytes
+          this.liveTxMbps = this.downloadTxMbps
+          this.otherTrafficMbps = 0
+        }
+        if (txNow !== null) {
+          this.lastNicTxBytes = txNow
+          this.lastNicSampleAt = now
+        }
+
+        // Hysteresis pressure state: engage >= 75% link OR lag >= 80ms; release < 60% for 5s
+        const highMbps = (this.cfg.linkMbps * this.cfg.pressureHighPct) / 100
+        const lowMbps = (this.cfg.linkMbps * this.cfg.pressureLowPct) / 100
+        if (this.liveTxMbps >= highMbps || this.eventLoopLagMs >= this.cfg.lagThresholdMs) {
+          this.pressureActive = true
+          this.lowPressureSince = 0
+        } else if (this.pressureActive) {
+          if (this.liveTxMbps < lowMbps && this.eventLoopLagMs < this.cfg.lagThresholdMs * 0.6) {
+            if (!this.lowPressureSince) this.lowPressureSince = now
+            else if (now - this.lowPressureSince >= 5000) {
+              this.pressureActive = false
+              this.lowPressureSince = 0
+            }
+          } else {
+            this.lowPressureSince = 0
+          }
+        }
+      } catch { /* sampler must never throw */ }
+    }, 1000)
+    const anySampler = this.sampler as unknown as { unref?: () => void }
+    if (typeof anySampler.unref === 'function') anySampler.unref()
+  }
+
+  /** Available download budget (Mbps) right now, reserving headroom for API/Socket.IO. */
+  availableDownloadMbps(): number {
+    const usableLink = Math.min(this.cfg.totalMbps, this.cfg.linkMbps * 0.92)
+    const afterOther = usableLink - this.otherTrafficMbps
+    return Math.max(this.cfg.floorMbps * Math.max(1, this.sessions.size), afterOther)
   }
 
   private startJanitor() {
@@ -252,6 +375,9 @@ class DownloadEngine {
         mandatory: c.mandatory,
         totalBytes: c.totalBytes,
         bytesOut: 0,
+        recentBytes: 0,
+        recentWindowAt: now,
+        actualBps: 0,
         streams: new Map(),
         rateBps: 0,
       }
@@ -284,18 +410,53 @@ class DownloadEngine {
     return n
   }
 
-  /** Fair-share split for every session, recomputed on demand. */
-  private shares(): Map<string, number> {
+  /**
+   * Work-conserving weighted water-filling fair-share split.
+   * Slow sessions that cannot consume their full weighted share are clamped
+   * slightly above their measured consumption, and their unused surplus is
+   * redistributed proportionally to high-speed sessions so 0 Mbps is wasted.
+   */
+  shares(): Map<string, number> {
     const out = new Map<string, number>()
-    const budgetBps = this.cfg.totalMbps * (125 * 1000) // Mbps → bytes/s
-    let wsum = 0
-    for (const s of this.sessions.values()) wsum += s.weight
-    for (const s of this.sessions.values()) {
-      let share = wsum > 0 ? (budgetBps * s.weight) / wsum : budgetBps
-      const floorBps = this.cfg.floorMbps * MB
-      share = Math.max(share, floorBps)
-      if (this.cfg.capMbps > 0) share = Math.min(share, this.cfg.capMbps * MB)
-      out.set(s.key, share)
+    const budgetBps = this.availableDownloadMbps() * MBPS_TO_BPS
+    const floorBps = this.cfg.floorMbps * MBPS_TO_BPS
+    const capBps = this.cfg.capMbps > 0 ? this.cfg.capMbps * MBPS_TO_BPS : Infinity
+    const now = Date.now()
+
+    const active = [...this.sessions.values()]
+    if (active.length === 0) return out
+
+    // Compute remaining budget & unconstrained set iteratively (max 3 passes).
+    const remaining = new Set<DownloadSession>(active)
+    let remBudget = budgetBps
+
+    for (let pass = 0; pass < 3 && remaining.size > 0; pass++) {
+      let wsum = 0
+      for (const s of remaining) wsum += s.weight
+      let redistributed = false
+      for (const s of [...remaining]) {
+        const rawShare = wsum > 0 ? (remBudget * s.weight) / wsum : remBudget
+        // After 2s warmup, if a session's measured consumption is below 85%
+        // of its weighted share, it's client-limited — give it 1.25× headroom
+        // and return the unused surplus to faster sessions.
+        const warmedUp = (now - s.firstSeen) >= 2000 && s.actualBps > 0
+        const demandCap = warmedUp && s.actualBps < rawShare * 0.85
+          ? Math.max(floorBps, Math.min(capBps, s.actualBps * 1.25))
+          : capBps
+        if (rawShare > demandCap) {
+          out.set(s.key, demandCap)
+          remBudget = Math.max(0, remBudget - demandCap)
+          remaining.delete(s)
+          redistributed = true
+        }
+      }
+      if (!redistributed) {
+        for (const s of remaining) {
+          const share = Math.max(floorBps, Math.min(capBps, wsum > 0 ? (remBudget * s.weight) / wsum : remBudget))
+          out.set(s.key, share)
+        }
+        break
+      }
     }
     return out
   }
@@ -317,13 +478,23 @@ class DownloadEngine {
       return 0
     }
     const shares = this.shares()
-    const sessionShare = shares.get(s.key) ?? this.cfg.floorMbps * MB
+    const sessionShare = shares.get(s.key) ?? this.cfg.floorMbps * MBPS_TO_BPS
     const perStream = Math.max(sessionShare / Math.max(1, s.streams.size), 256 * 1024)
     s.rateBps = perStream
+    const now = Date.now()
     const st = s.streams.get(streamId)
     if (st) {
       st.bytesOut += bytes
+      st.lastByteAt = now
       s.bytesOut += bytes
+      s.recentBytes += bytes
+      const dt = (now - s.recentWindowAt) / 1000
+      if (dt >= 1.5) {
+        const instantBps = s.recentBytes / dt
+        s.actualBps = s.actualBps === 0 ? instantBps : (s.actualBps * 0.4 + instantBps * 0.6)
+        s.recentBytes = 0
+        s.recentWindowAt = now
+      }
     }
     // Token-bucket pacing: sleep the exact delay the chunk costs at the
     // CURRENT share, re-reading the share every ≤250 ms slice — a download
@@ -340,11 +511,18 @@ class DownloadEngine {
     return waited
   }
 
-  /** Governed mode decides pacing for every response byte. */
+  /**
+   * Governed mode engages ONLY on actual link saturation (liveTxMbps >= 75%
+   * of linkMbps) or event-loop lag pressure — never purely because 5 slow
+   * users happen to download at once on a 1 Gbps line.
+   */
   isGoverned(): boolean {
     if (this.cfg.engineOff) return false
     if (this.cfg.forcedGovern) return true
-    return this.sessions.size >= this.cfg.steadySessions
+    if (this.nicTelemetryAvailable) {
+      return this.pressureActive && this.sessions.size >= 2
+    }
+    return this.pressureActive || this.sessions.size >= this.cfg.steadySessions
   }
 
   /** mode label for headers + the landing page hint. */
@@ -355,6 +533,7 @@ class DownloadEngine {
 
   /** Fire-and-forget byte accounting (called per streamed chunk). */
   account(bytes: number) {
+    this.dlBytesSinceSample += bytes
     this.bumpHourly(bytes)
   }
 
@@ -367,18 +546,30 @@ class DownloadEngine {
       mandatory: s.mandatory,
       streams: s.streams.size,
       bytesOut: s.bytesOut,
-      rateMbps: Number((s.rateBps / MB).toFixed(2)),
+      actualMbps: Number((s.actualBps / MBPS_TO_BPS).toFixed(2)),
+      rateMbps: Number((s.rateBps / MBPS_TO_BPS).toFixed(2)),
       ageSec: Math.round((Date.now() - s.firstSeen) / 1000),
     }))
     return {
       engine: this.mode(),
       config: {
+        linkMbps: this.cfg.linkMbps,
         totalMbps: this.cfg.totalMbps,
         steadySessions: this.cfg.steadySessions,
+        pressureHighPct: this.cfg.pressureHighPct,
+        pressureLowPct: this.cfg.pressureLowPct,
         floorMbps: this.cfg.floorMbps,
         capMbps: this.cfg.capMbps || null,
         maxSessions: this.cfg.maxSessions,
         maxStreams: this.cfg.maxStreams,
+      },
+      telemetry: {
+        nicAvailable: this.nicTelemetryAvailable,
+        liveTxMbps: Number(this.liveTxMbps.toFixed(1)),
+        downloadTxMbps: Number(this.downloadTxMbps.toFixed(1)),
+        otherTrafficMbps: Number(this.otherTrafficMbps.toFixed(1)),
+        availableDownloadMbps: Number(this.availableDownloadMbps().toFixed(1)),
+        eventLoopLagMs: Number(this.eventLoopLagMs.toFixed(1)),
       },
       active: { sessions: this.sessions.size, streams: this.countStreams() },
       bytesToday: this.bytesToday,

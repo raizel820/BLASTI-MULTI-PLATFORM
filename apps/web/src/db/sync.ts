@@ -114,7 +114,7 @@ const LAN_UNSUPPORTED_COOLDOWN_MS = 5 * 60 * 1000; // Retry LAN sync 5 min after
 //     block cloud pulls for this window instead of 400ing every cycle.
 //     Both clear on the next successful login (resumeAfterAuth).
 const LAN_AUTH_MISMATCH_COOLDOWN_MS = 5 * 60 * 1000;
-const CLOUD_AGENCY_SCOPE_COOLDOWN_MS = 10 * 60 * 1000;
+const CLOUD_AGENCY_SCOPE_COOLDOWN_MS = 60 * 1000;
 // Task 41 — hard budget for the inline LAN discovery on the sync path.
 // quickDiscover() includes a 254-IP subnet scan (1.5 s timeout per IP,
 // batches of 10 → up to ~40 s) which stalled EVERY sync cycle on devices
@@ -363,6 +363,24 @@ class SyncEngine {
         this._setLanServer(localApiUrl, '127.0.0.1', 3080);
         return localApiUrl;
       }
+    }
+
+    // Strategy 0b: Never run a 9-subnet / 254-IP LAN sweep automatically from a
+    // public HTTPS web browser (e.g. https://blastidz.online). Browsers block
+    // mixed-content HTTP LAN probes and exhaust the HTTP connection pool for
+    // 6-7s per sweep, degrading page navigation. Only native shells (Electron /
+    // Capacitor) or loopback/private-LAN web origins should auto-discover LAN.
+    const isCapacitor = !!(window as any).Capacitor;
+    const host = typeof window !== 'undefined' ? window.location.hostname : '';
+    const isLocalOrLanHost =
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+      host.endsWith('.local');
+    if (!isElectron && !isCapacitor && !isLocalOrLanHost) {
+      return null;
     }
 
     // Strategy 1: Check cached LAN server from discovery module

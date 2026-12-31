@@ -230,6 +230,9 @@ function warmRoleViews(role: string): void {
       () => import('@/components/customer/customer-search'),
       () => import('@/components/customer/customer-history'),
       () => import('@/components/customer/customer-profile'),
+      () => import('@/components/customer/customer-favorites'),
+      () => import('@/components/customer/customer-notifications'),
+      () => import('@/components/customer/customer-settings'),
     ];
   } else if (role === 'AGENCY_OWNER' || role === 'AGENCY_STAFF') {
     roleViews = [
@@ -238,6 +241,10 @@ function warmRoleViews(role: string): void {
       () => import('@/components/agency/agency-employees'),
       () => import('@/components/agency/analytics/analytics-dashboard'),
       () => import('@/components/agency/agency-devices'),
+      () => import('@/components/agency/agency-profile'),
+      () => import('@/components/agency/agency-reviews'),
+      () => import('@/components/agency/agency-subscription'),
+      () => import('@/components/agency/agency-branches-profile'),
     ];
   } else if (role === 'SUPER_ADMIN') {
     // Only warm the highest-traffic admin views; warming all 40+ chunks at
@@ -248,6 +255,8 @@ function warmRoleViews(role: string): void {
       () => import('@/components/admin/admin-billing-manager'),
       () => import('@/components/admin/admin-analytics'),
       () => import('@/components/admin/admin-settings'),
+      () => import('@/components/admin/admin-logs-manager'),
+      () => import('@/components/admin/admin-storage-manager'),
     ];
   }
   warmViews([...roleViews, ...shared]);
@@ -298,7 +307,8 @@ function ViewSpinner() {
 // Keep-Alive LRU cache for frequent tab-switched views so leaving a page and
 // returning quickly renders in 0 ms with preserved DOM, state, and scroll.
 // Excludes auth, landing, fullscreen/kiosk, and parameterized detail views.
-const KEEP_ALIVE_MAX = 4;
+const KEEP_ALIVE_MAX_DESKTOP = 8;
+const KEEP_ALIVE_MAX_MOBILE = 5;
 const KEEP_ALIVE_VIEWS = new Set<string>([
   'customer-home',
   'customer-history',
@@ -601,16 +611,17 @@ const ViewRouter = memo(function ViewRouter() {
 
   useEffect(() => {
     if (!userId || !KEEP_ALIVE_VIEWS.has(currentView)) return;
+    const maxViews = platform?.isMobile ? KEEP_ALIVE_MAX_MOBILE : KEEP_ALIVE_MAX_DESKTOP;
     setCachedViews((prev) => {
       if (prev.length > 0 && prev[prev.length - 1] === currentView) return prev;
       const next = prev.filter((v) => v !== currentView);
       next.push(currentView);
-      if (next.length > KEEP_ALIVE_MAX) {
-        return next.slice(next.length - KEEP_ALIVE_MAX);
+      if (next.length > maxViews) {
+        return next.slice(next.length - maxViews);
       }
       return next;
     });
-  }, [currentView, userId]);
+  }, [currentView, userId, platform?.isMobile]);
 
   const isKeepAliveActive = Boolean(userId && KEEP_ALIVE_VIEWS.has(currentView));
   const viewsToRender = isKeepAliveActive
@@ -619,24 +630,28 @@ const ViewRouter = memo(function ViewRouter() {
 
   return (
     <ErrorBoundary>
-      <Suspense fallback={<ViewSpinner />}>
-        {isKeepAliveActive ? (
-          viewsToRender.map((v) => {
-            const active = v === currentView;
-            return (
-              <div
-                key={`${userId}:${v}`}
-                style={active ? undefined : { display: 'none' }}
-                aria-hidden={!active}
-              >
+      {isKeepAliveActive ? (
+        viewsToRender.map((v) => {
+          const active = v === currentView;
+          return (
+            <div
+              key={`${userId}:${v}`}
+              style={active ? undefined : { display: 'none' }}
+              aria-hidden={!active}
+            >
+              {/* Per-view Suspense boundary so loading a new lazy chunk NEVER
+                  suspends or hides already-mounted Keep-Alive views. */}
+              <Suspense fallback={<ViewSpinner />}>
                 {renderViewContent(v, platform)}
-              </div>
-            );
-          })
-        ) : (
-          renderViewContent(currentView, platform)
-        )}
-      </Suspense>
+              </Suspense>
+            </div>
+          );
+        })
+      ) : (
+        <Suspense fallback={<ViewSpinner />}>
+          {renderViewContent(currentView, platform)}
+        </Suspense>
+      )}
     </ErrorBoundary>
   );
 });

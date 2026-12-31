@@ -955,6 +955,8 @@ function markApiUnreachable(): void {
 function isOnlineOnlyPath(path: string, includeAuth: boolean = true): boolean {
   if (!path.startsWith('/api/')) return false;
   if (path.startsWith('/api/admin/')) return true;
+  if (path.startsWith('/api/user/onboarding/')) return true;
+  if (path.startsWith('/api/pdp-mode/')) return true;
   if (path.includes('/register')) return true;
   if (path.includes('/password')) return true;
   if (path.includes('/sync/')) return true;
@@ -1107,7 +1109,8 @@ export class ApiClient {
   // never leak the previous account's data). Keys include the auth-token
   // suffix, so two sessions never read each other's entries.
 
-  private static getCache = new Map<string, { data: unknown; etag: string | null; ts: number; path: string }>();
+  private static getCache = new Map<string, { data: unknown; etag: string | null; ts: number; path: string; params?: Record<string, string | number | boolean | undefined> }>();
+  private static revalidateTrailingTimers = new Map<string, ReturnType<typeof setTimeout>>();
   // 0.8.10 — Separate instant-paint snapshot for uncacheable live paths
   // (/api/agency/queue, /api/agency/stats, /api/agency-devices, /queue-status).
   // Normal GETs STILL always hit the network for realtime accuracy, while
@@ -1132,7 +1135,7 @@ export class ApiClient {
   // localStorage (5MB budget) and wiped on logout.
   private static readonly GET_CACHE_MAX_ENTRIES = 160;
   private static readonly GET_CACHE_MAX_BYTES = 512 * 1024;
-  private static readonly REVALIDATE_THROTTLE_MS = 5_000;
+  private static readonly REVALIDATE_THROTTLE_MS = 400;
   /** Fresh window (ms) — class-local twin of the exported DEFAULT_GET_CACHE_TTL. */
   private static readonly DEFAULT_TTL = 30_000;
 
@@ -1218,7 +1221,7 @@ export class ApiClient {
       } catch {
         // quota / private mode — cache stays memory-only
       }
-    }, 800);
+    }, 3000);
   }
 
   /** Wipe everything (logout / account switch). Memory + persisted. */
@@ -1298,6 +1301,13 @@ export class ApiClient {
         }
       }
     }
+    // Also notify listeners for uncacheable live paths stored in lastPaintCache
+    // (/api/agency/queue, /api/agency/stats, /api/agency-devices, /queue-status).
+    for (const [key, entry] of ApiClient.lastPaintCache.entries()) {
+      if (prefixes.some((p) => entry.path === p || entry.path.startsWith(p))) {
+        if (!affected.includes(key)) affected.push(key);
+      }
+    }
     if (affected.length > 0) {
       if (opts?.hard) ApiClient.persistGetCache();
       ApiClient.notifyCacheListeners(affected);
@@ -1345,25 +1355,52 @@ export class ApiClient {
   private static async revalidateEntry(key: string, path: string): Promise<void> {
     const now = Date.now();
     const last = ApiClient.getCacheLastRevalidate.get(key) ?? 0;
-    if (now - last < ApiClient.REVALIDATE_THROTTLE_MS) return;
+    const wait = ApiClient.REVALIDATE_THROTTLE_MS - (now - last);
+    if (wait > 0) {
+      // Never silently drop a realtime revalidation: arm one trailing timer.
+      if (!ApiClient.revalidateTrailingTimers.has(key)) {
+        const t = setTimeout(() => {
+          ApiClient.revalidateTrailingTimers.delete(key);
+          void ApiClient.revalidateEntry(key, path);
+        }, wait + 20);
+        ApiClient.revalidateTrailingTimers.set(key, t);
+      }
+      return;
+    }
     if (ApiClient.getCacheRevalidating.has(key)) return;
     ApiClient.getCacheRevalidating.add(key);
     ApiClient.getCacheLastRevalidate.set(key, now);
     try {
       const entry = ApiClient.getCache.get(key);
       if (!entry) return;
-      const requestBaseUrl = getLanAuthorityOverride()?.baseUrl
-        ?? (isCapacitorRuntime() && getNativeCloudUrl()
-          ? getNativeCloudUrl() as string
-          : apiClientRef.config.baseUrl);
-      const url = buildUrl(requestBaseUrl, path, undefined);
-      const headers: Record<string, string> = { ...buildAuthHeaders() };
+      // Respect online-only cloud routing on Electron (previously sent cloud
+      // paths to 127.0.0.1:3080 where they silently 404'd).
+      const onlineOnlyOnElectron = isElectronRuntime() && isOnlineOnlyPath(path, false);
+      const requestBaseUrl = onlineOnlyOnElectron
+        ? getCloudBaseUrl()
+        : (getLanAuthorityOverride()?.baseUrl
+          ?? (isCapacitorRuntime() && getNativeCloudUrl()
+            ? getNativeCloudUrl() as string
+            : apiClientRef.config.baseUrl));
+      const url = buildUrl(requestBaseUrl, path, entry.params);
+      const attest = await getBlastiAttestHeader().catch(() => null);
+      const headers: Record<string, string> = {
+        ...buildAuthHeaders(),
+        ...(attest ? { 'x-blasti-attest': attest } : {}),
+        ...blastiNetworkHeaders(),
+      };
       if (entry.etag) headers['If-None-Match'] = entry.etag;
+      const isCrossOrigin = url.startsWith('http://') || url.startsWith('https://');
+      const credentialsMode: RequestCredentials = isServerSide()
+        ? 'same-origin'
+        : isNativeRuntime() && isCrossOrigin
+          ? 'omit'
+          : 'include';
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 12_000);
       let res: Response;
       try {
-        res = await fetch(url, { method: 'GET', headers, credentials: 'include', signal: controller.signal });
+        res = await fetch(url, { method: 'GET', headers, credentials: credentialsMode, signal: controller.signal });
       } finally {
         clearTimeout(timer);
       }
@@ -1375,7 +1412,7 @@ export class ApiClient {
       if (res.ok) {
         const parsed = await apiClientRef.parseResponse<unknown>(res);
         const etag = res.headers.get('ETag');
-        ApiClient.getCache.set(key, { data: parsed.data, etag, ts: Date.now(), path });
+        ApiClient.getCache.set(key, { data: parsed.data, etag, ts: Date.now(), path, params: entry.params });
         ApiClient.persistGetCache();
         ApiClient.notifyCacheListeners([key]);
       }
@@ -1530,6 +1567,7 @@ export class ApiClient {
               etag: res.headers.get('ETag'),
               ts: Date.now(),
               path,
+              params: options?.params,
             });
             // In-memory trim (persist re-caps too).
             if (ApiClient.getCache.size > ApiClient.GET_CACHE_MAX_ENTRIES + 40) {
@@ -1837,7 +1875,8 @@ export class ApiClient {
           // (REST contract rule 4).
           handleNotMasterBody(errorBody);
           const elapsed = (performance.now() - attemptStart).toFixed(0);
-          console.log(`[ApiClient:CLOUD] ${method} ${path} → 4xx (${response.status}, ${elapsed}ms), no retry`);
+          const logTag = (url.startsWith('http://127.0.0.1:3080') || url.startsWith('http://localhost:3080')) ? 'ApiClient:LOCAL' : 'ApiClient:CLOUD';
+          console.log(`[${logTag}] ${method} ${path} → 4xx (${response.status}, ${elapsed}ms), no retry`);
           diag('req-4xx', { method, path, status: response.status, ms: elapsed, body: errorBody });
           throw new ApiClientError(
             this.buildErrorMessage(response.status, errorBody),

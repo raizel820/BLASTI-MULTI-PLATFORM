@@ -648,12 +648,13 @@ export function scheduleBootDeltaSelfHeal(): void {
         const preds = await db.appVersion.findMany({
           where: { platform, id: { not: target.id } },
           orderBy: { createdAt: 'desc' },
-          take: 1,
+          take: 10,
         })
-        if (preds.length === 0) continue // first release — nothing to diff against
-        const chain = await computeDeltaChain(platform, preds[0].version, target.id)
+        const olderPred = preds.find((p) => compareVersionStrings(p.version, target.version) < 0)
+        if (!olderPred) continue // first release (or only newer unpublished uploads exist)
+        const chain = await computeDeltaChain(platform, olderPred.version, target.id)
         if (chain.chain) continue // chain alive AND verifiable — nothing to heal
-        console.log(`[app-version-deltas] boot self-heal: platform ${platform} chain v${preds[0].version} → v${target.version} unusable (${chain.reason}) — rebuilding hops for v${target.version}`)
+        console.log(`[app-version-deltas] boot self-heal: platform ${platform} chain v${olderPred.version} → v${target.version} unusable (${chain.reason}) — rebuilding hops for v${target.version}`)
         const results = await generateDeltasForVersion(target.id, { limit: 3 })
         const ok = results.filter((r) => r.ok).length
         const refused = results.filter((r) => !r.ok)
