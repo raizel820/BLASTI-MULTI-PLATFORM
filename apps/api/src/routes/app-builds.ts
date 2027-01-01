@@ -654,7 +654,7 @@ async function runBuildJob(job: BuildJob): Promise<void> {
 
     try {
       await auditLog.userAction({
-        userId: '',
+        userId: null,
         action: 'SETTINGS_UPDATE',
         entityType: 'QUEUE_SETTINGS',
         entityId: 'app-builds',
@@ -675,7 +675,7 @@ async function runBuildJob(job: BuildJob): Promise<void> {
     pushLog(job, `[failed] ${job.error}`)
     try {
       await auditLog.userAction({
-        userId: '',
+        userId: null,
         action: 'SETTINGS_UPDATE',
         entityType: 'QUEUE_SETTINGS',
         entityId: 'app-builds',
@@ -910,7 +910,7 @@ app.post('/ci-artifacts', async (c: Context) => {
 
     try {
       await auditLog.userAction({
-        userId: '',
+        userId: null,
         action: 'SETTINGS_UPDATE',
         entityType: 'QUEUE_SETTINGS',
         entityId: 'release-signing',
@@ -1128,7 +1128,7 @@ app.post('/verify-installer-signature', async (c: Context) => {
 
     try {
       await auditLog.userAction({
-        userId: '',
+        userId: null,
         action: 'SETTINGS_UPDATE',
         entityType: 'QUEUE_SETTINGS',
         entityId: 'release-signing',

@@ -302,6 +302,10 @@ export async function generateDeltaBetween(
       fs.mkdirSync(path.dirname(filePath), { recursive: true })
       fs.writeFileSync(filePath, patch)
 
+      const prevRow = await db.appVersionDelta.findUnique({
+        where: { platform_fromVersion_toVersion: { platform, fromVersion: prev.version, toVersion: cur.version } },
+        select: { fileStorageKey: true },
+      })
       const row = await db.appVersionDelta.upsert({
         where: { platform_fromVersion_toVersion: { platform, fromVersion: prev.version, toVersion: cur.version } },
         create: {
@@ -321,12 +325,15 @@ export async function generateDeltaBetween(
         },
         update: {
           appVersionId: cur.id,
+          fileName: path.basename(key),
           fileSize: patch.length,
+          fileHash: (await import('node:crypto')).createHash('sha256').update(patch).digest('hex'),
           fileStorageKey: key,
           fromArtifactHash: asarDelta.header.fromSha256,
           toArtifactHash: asarDelta.header.toSha256,
         },
       })
+      cleanupSupersededDeltaFile(prevRow?.fileStorageKey, key)
       return { ok: true, deltaId: row.id, size: patch.length, ...(overridden ? { overridden: true } : {}) }
     }
 
@@ -351,6 +358,10 @@ export async function generateDeltaBetween(
       fs.mkdirSync(path.dirname(filePath), { recursive: true })
       fs.writeFileSync(filePath, delta.delta)
 
+      const prevRow = await db.appVersionDelta.findUnique({
+        where: { platform_fromVersion_toVersion: { platform, fromVersion: prev.version, toVersion: cur.version } },
+        select: { fileStorageKey: true },
+      })
       const row = await db.appVersionDelta.upsert({
         where: { platform_fromVersion_toVersion: { platform, fromVersion: prev.version, toVersion: cur.version } },
         create: {
@@ -370,12 +381,15 @@ export async function generateDeltaBetween(
         },
         update: {
           appVersionId: cur.id,
+          fileName: path.basename(key),
           fileSize: delta.delta.length,
+          fileHash: (await import('node:crypto')).createHash('sha256').update(delta.delta).digest('hex'),
           fileStorageKey: key,
           fromArtifactHash: delta.header.fromSha256,
           toArtifactHash: delta.header.toSha256,
         },
       })
+      cleanupSupersededDeltaFile(prevRow?.fileStorageKey, key)
       return { ok: true, deltaId: row.id, size: delta.delta.length }
     }
 
@@ -402,63 +416,111 @@ export async function generateDeltaBetween(
  * the synchronous HTTP request short on the 2-core VPS; the admin repair UI
  * and the default use all 10).
  */
+function cleanupSupersededDeltaFile(oldKey: string | null | undefined, newKey: string): void {
+  if (!oldKey || oldKey === newKey) return
+  try {
+    const root = path.resolve(DELTA_DIR)
+    const oldPath = path.resolve(root, oldKey)
+    if (oldPath.startsWith(root + path.sep) && fs.existsSync(oldPath)) {
+      fs.unlinkSync(oldPath)
+    }
+  } catch { /* best-effort orphan cleanup */ }
+}
+
+const inFlightVersionGenerations = new Map<
+  string,
+  Promise<Array<{ from: string; to: string; size: number; ok: boolean; overridden?: boolean; reason?: string }>>
+>()
+
 export async function generateDeltasForVersion(
   curId: string,
-  opts?: { limit?: number; allowFingerprintRisk?: boolean },
+  opts?: { limit?: number; allowFingerprintRisk?: boolean; force?: boolean },
 ): Promise<Array<{ from: string; to: string; size: number; ok: boolean; overridden?: boolean; reason?: string }>> {
-  const cur = await db.appVersion.findUnique({ where: { id: curId } })
-  if (!cur) return []
-  // Predecessor lookup IGNORES isPublished on purpose: the activate
-  // transaction unpublishes every sibling BEFORE delta generation runs, so a
-  // "published only" filter would never find the immediately-previous
-  // release — the most valuable hop. What matters for a delta base is the
-  // REFERENCE ARTIFACTS (asar/outref/apk), not the publication flag.
-  const takeLimit = Math.max(1, Math.min(10, opts?.limit ?? 10))
-  const predecessors = await db.appVersion.findMany({
-    where: { platform: cur.platform, id: { not: cur.id } },
-    orderBy: { createdAt: 'desc' },
-    take: takeLimit,
-  })
-  const results: Array<{ from: string; to: string; size: number; ok: boolean; overridden?: boolean; reason?: string }> = []
-  for (const prev of predecessors) {
-    // Only build hops that move FORWARD in semver terms.
-    if (compareVersionStrings(prev.version, cur.version) >= 0) continue
-    const r = await generateDeltaBetween(prev as VersionRowLike, cur as VersionRowLike, {
-      allowFingerprintRisk: opts?.allowFingerprintRisk,
+  // Single-flight guard shared across lazy-delta, boot self-heal, activate,
+  // CI self-heal, and admin repair so concurrent callers never race or leave
+  // duplicate timestamped .patch files on disk.
+  const active = inFlightVersionGenerations.get(curId)
+  if (active && !opts?.force && !opts?.allowFingerprintRisk) {
+    return active
+  }
+  const job = (async () => {
+    const cur = await db.appVersion.findUnique({ where: { id: curId } })
+    if (!cur) return []
+    // Predecessor lookup IGNORES isPublished on purpose: the activate
+    // transaction unpublishes every sibling BEFORE delta generation runs, so a
+    // "published only" filter would never find the immediately-previous
+    // release — the most valuable hop. What matters for a delta base is the
+    // REFERENCE ARTIFACTS (asar/outref/apk), not the publication flag.
+    const takeLimit = Math.max(1, Math.min(10, opts?.limit ?? 10))
+    const predecessors = await db.appVersion.findMany({
+      where: { platform: cur.platform, id: { not: cur.id } },
+      orderBy: { createdAt: 'desc' },
+      take: takeLimit,
     })
-    if (r.ok) {
-      results.push({ from: prev.version, to: cur.version, size: r.size, ok: true, ...(r.overridden ? { overridden: true } : {}) })
-    } else {
-      results.push({ from: prev.version, to: cur.version, size: 0, ok: false, reason: r.reason })
+    const results: Array<{ from: string; to: string; size: number; ok: boolean; overridden?: boolean; reason?: string }> = []
+    for (const prev of predecessors) {
+      // Only build hops that move FORWARD in semver terms.
+      if (compareVersionStrings(prev.version, cur.version) >= 0) continue
+      // Skip rebuilding an already-present disk-verified hop unless forced.
+      if (!opts?.force && !opts?.allowFingerprintRisk) {
+        const existing = await db.appVersionDelta.findUnique({
+          where: { platform_fromVersion_toVersion: { platform: cur.platform, fromVersion: prev.version, toVersion: cur.version } },
+          select: { fileStorageKey: true, fileSize: true, fromArtifactHash: true, toArtifactHash: true },
+        })
+        const expectedFrom = DESKTOP_PLATFORMS.has(cur.platform) ? (prev.asarSha256 || '') : (prev.fileHash || '')
+        const expectedTo = DESKTOP_PLATFORMS.has(cur.platform) ? (cur.asarSha256 || '') : (cur.fileHash || '')
+        const hashesMatch = (!expectedFrom || existing?.fromArtifactHash === expectedFrom)
+          && (!expectedTo || existing?.toArtifactHash === expectedTo)
+        if (existing?.fileStorageKey && hashesMatch && resolveStored(existing.fileStorageKey)) {
+          results.push({ from: prev.version, to: cur.version, size: existing.fileSize ?? 0, ok: true })
+          continue
+        }
+      }
+      const r = await generateDeltaBetween(prev as VersionRowLike, cur as VersionRowLike, {
+        allowFingerprintRisk: opts?.allowFingerprintRisk,
+      })
+      if (r.ok) {
+        results.push({ from: prev.version, to: cur.version, size: r.size, ok: true, ...(r.overridden ? { overridden: true } : {}) })
+      } else {
+        results.push({ from: prev.version, to: cur.version, size: 0, ok: false, reason: r.reason })
+      }
+    }
+
+    // 0.6.58 — persist the outcome for the admin audit trail (best-effort:
+    // audit failures must never break generation or the calling request).
+    // userId stays NULL: AuditLog.userId is a nullable FK to User and no
+    // 'system' user row exists — a fabricated id would violate the FK and the
+    // entry would silently never persist.
+    try {
+      await db.auditLog.create({
+        data: {
+          userId: null,
+          action: 'APP_VERSION_DELTA_GENERATION',
+          entityType: 'APP_VERSION',
+          entityId: curId,
+          details: JSON.stringify({
+            platform: cur.platform,
+            version: cur.version,
+            generated: results.filter((r) => r.ok).length,
+            refusals: results.filter((r) => !r.ok).length,
+            overridden: results.filter((r) => r.ok && r.overridden).length,
+            allowFingerprintRisk: opts?.allowFingerprintRisk === true,
+            results,
+          }),
+        },
+      })
+    } catch { /* audit is best-effort */ }
+
+    return results
+  })()
+  inFlightVersionGenerations.set(curId, job)
+  try {
+    return await job
+  } finally {
+    if (inFlightVersionGenerations.get(curId) === job) {
+      inFlightVersionGenerations.delete(curId)
     }
   }
-
-  // 0.6.58 — persist the outcome for the admin audit trail (best-effort:
-  // audit failures must never break generation or the calling request).
-  // userId stays NULL: AuditLog.userId is a nullable FK to User and no
-  // 'system' user row exists — a fabricated id would violate the FK and the
-  // entry would silently never persist.
-  try {
-    await db.auditLog.create({
-      data: {
-        userId: null,
-        action: 'APP_VERSION_DELTA_GENERATION',
-        entityType: 'APP_VERSION',
-        entityId: curId,
-        details: JSON.stringify({
-          platform: cur.platform,
-          version: cur.version,
-          generated: results.filter((r) => r.ok).length,
-          refusals: results.filter((r) => !r.ok).length,
-          overridden: results.filter((r) => r.ok && r.overridden).length,
-          allowFingerprintRisk: opts?.allowFingerprintRisk === true,
-          results,
-        }),
-      },
-    })
-  } catch { /* audit is best-effort */ }
-
-  return results
 }
 
 export function compareVersionStrings(a: string, b: string): number {

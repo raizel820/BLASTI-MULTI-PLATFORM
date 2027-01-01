@@ -49,6 +49,7 @@ const MIRROR_DIR = path.resolve(process.env.BLASTI_PUBLIC_MIRROR_DIR || '/var/li
 const SNAPSHOT_FILE = path.join(MIRROR_DIR, 'snapshot.json')
 const EXPORTS_DIR = path.resolve(process.env.BLASTI_EXPORTS_DIR || '/var/lib/blasti/exports')
 const DEPLOY_STATUS_FILE = path.join(EXPORTS_DIR, 'deploy-status.json')
+const EXPORT_META_FILE = path.join(EXPORTS_DIR, 'web-static.tar.gz.meta.json')
 const DEPLOY_LOG_FILE = '/var/log/blasti-oracle-deploy.log'
 const DEPLOY_UNIT = 'blasti-oracle-web-build'
 
@@ -60,8 +61,19 @@ let lastDeployMeta: {
   exitCode: number | null
   source: string | null
   commit: string | null
+  requestedCommit: string | null
+  version: string | null
   appDir: string | null
-} = { startedAt: null, finishedAt: null, exitCode: null, source: null, commit: null, appDir: null }
+} = {
+  startedAt: null,
+  finishedAt: null,
+  exitCode: null,
+  source: null,
+  commit: null,
+  requestedCommit: null,
+  version: null,
+  appDir: null,
+}
 
 const FORBIDDEN_PII_KEYS = new Set([
   'userid', 'ownerid', 'email', 'phonenumber', 'phone', 'passwordhash',
@@ -153,11 +165,25 @@ function readCurrentExportSha(): string | null {
   }
 }
 
+function readExportMeta(): { commit: string | null; version: string | null; builtAt: string | null } {
+  try {
+    const j = JSON.parse(fs.readFileSync(EXPORT_META_FILE, 'utf8')) as Record<string, unknown>
+    return {
+      commit: typeof j.commit === 'string' && j.commit ? j.commit : null,
+      version: typeof j.version === 'string' && j.version ? j.version : null,
+      builtAt: typeof j.builtAt === 'string' && j.builtAt ? j.builtAt : null,
+    }
+  } catch {
+    return { commit: null, version: null, builtAt: null }
+  }
+}
+
 function readDeployStatus() {
   let fileStatus: Record<string, unknown> = {}
   try {
     fileStatus = JSON.parse(fs.readFileSync(DEPLOY_STATUS_FILE, 'utf8'))
   } catch { /* no status file yet */ }
+  const exportMeta = readExportMeta()
   const active = deployRunning || isDeployUnitActive() || Boolean(fileStatus.running === true && isDeployUnitActive())
   return {
     running: active,
@@ -165,7 +191,10 @@ function readDeployStatus() {
     finishedAt: (fileStatus.finishedAt as string | null) ?? lastDeployMeta.finishedAt,
     exitCode: (typeof fileStatus.exitCode === 'number' ? fileStatus.exitCode : lastDeployMeta.exitCode),
     source: (fileStatus.source as string | null) ?? lastDeployMeta.source,
-    commit: (fileStatus.commit as string | null) ?? lastDeployMeta.commit,
+    commit: (fileStatus.commit as string | null) ?? exportMeta.commit ?? lastDeployMeta.commit,
+    requestedCommit: (fileStatus.requestedCommit as string | null) ?? lastDeployMeta.requestedCommit,
+    version: (fileStatus.version as string | null) ?? exportMeta.version ?? lastDeployMeta.version,
+    exportBuiltAt: exportMeta.builtAt,
     appDir: (fileStatus.appDir as string | null) ?? lastDeployMeta.appDir ?? resolveOracleAppDir(),
     sha256: readCurrentExportSha(),
     logFile: DEPLOY_LOG_FILE,
@@ -322,31 +351,59 @@ Bun.serve({
 
       const startedAt = new Date().toISOString()
       lastDeployTriggerAt = Date.now()
-      lastDeployMeta = { startedAt, finishedAt: null, exitCode: null, source, commit, appDir }
+      lastDeployMeta = {
+        startedAt,
+        finishedAt: null,
+        exitCode: null,
+        source,
+        commit: null,
+        requestedCommit: commit,
+        version: null,
+        appDir,
+      }
       await fs.promises.mkdir(EXPORTS_DIR, { recursive: true })
       await fs.promises.writeFile(
         DEPLOY_STATUS_FILE,
-        JSON.stringify({ running: true, startedAt, finishedAt: null, exitCode: null, source, commit, appDir }, null, 2) + '\n',
+        JSON.stringify({ running: true, startedAt, finishedAt: null, exitCode: null, source, commit: null, requestedCommit: commit, version: null, appDir }, null, 2) + '\n',
         'utf8',
       )
 
+      const commitArg = commit ? ` --commit "${commit}"` : ''
       const runner = [
         `set -uo pipefail`,
         `exec >>"${DEPLOY_LOG_FILE}" 2>&1`,
-        `echo "=== [${startedAt}] Oracle build-web started (source=${source} commit=${commit || 'HEAD'} dir=${appDir}) ==="`,
+        `echo "=== [${startedAt}] Oracle build-web started (source=${source} requestedCommit=${commit || 'HEAD'} dir=${appDir}) ==="`,
         `export PATH="/root/.bun/bin:/usr/local/bin:/usr/bin:/bin:$PATH"`,
         `rc=0`,
-        `bash "${scriptPath}" build-web --dir "${appDir}" || rc=$?`,
+        `bash "${scriptPath}" build-web --dir "${appDir}"${commitArg} || rc=$?`,
         `fin="$(date -u +%Y-%m-%dT%H:%M:%SZ)"`,
         `sha="$(awk '{print $1}' "${EXPORTS_DIR}/web-static.tar.gz.sha256" 2>/dev/null || true)"`,
-        `printf '{"running":false,"startedAt":"%s","finishedAt":"%s","exitCode":%d,"source":"%s","commit":%s,"appDir":"%s","sha256":%s}\n' "${startedAt}" "$fin" "$rc" "${source}" '${commit ? `"${commit}"` : 'null'}' "${appDir}" "$( [ -n "$sha" ] && printf '"%s"' "$sha" || printf 'null' )" > "${DEPLOY_STATUS_FILE}.tmp"`,
-        `mv "${DEPLOY_STATUS_FILE}.tmp" "${DEPLOY_STATUS_FILE}"`,
+        `ST_STARTED="${startedAt}" ST_FIN="$fin" ST_RC="$rc" ST_SRC="${source}" ST_REQ="${commit || ''}" ST_DIR="${appDir}" ST_SHA="$sha" ST_META="${EXPORT_META_FILE}" ST_OUT="${DEPLOY_STATUS_FILE}" node -e '`,
+        `  const fs = require("fs");`,
+        `  let meta = {};`,
+        `  try { meta = JSON.parse(fs.readFileSync(process.env.ST_META, "utf8")); } catch {}`,
+        `  const rc = Number.parseInt(process.env.ST_RC || "1", 10);`,
+        `  const status = {`,
+        `    running: false,`,
+        `    startedAt: process.env.ST_STARTED,`,
+        `    finishedAt: process.env.ST_FIN,`,
+        `    exitCode: Number.isFinite(rc) ? rc : 1,`,
+        `    source: process.env.ST_SRC,`,
+        `    requestedCommit: process.env.ST_REQ || null,`,
+        `    commit: typeof meta.commit === "string" && meta.commit ? meta.commit : null,`,
+        `    version: typeof meta.version === "string" && meta.version ? meta.version : null,`,
+        `    appDir: process.env.ST_DIR,`,
+        `    sha256: process.env.ST_SHA || null,`,
+        `  };`,
+        `  fs.writeFileSync(process.env.ST_OUT + ".tmp", JSON.stringify(status, null, 2) + "\\n", "utf8");`,
+        `  fs.renameSync(process.env.ST_OUT + ".tmp", process.env.ST_OUT);`,
+        `'`,
         `echo "=== [$fin] Oracle build-web finished rc=$rc ==="`,
         `exit "$rc"`,
       ].join('\n')
 
       // MUST run in a separate transient systemd unit so `next build` is NOT capped by
-      // blasti-oracle-mirror.service's MemoryMax=160M cgroup limit.
+      // blasti-oracle-mirror.service's memory limit.
       const sr = spawnSync('systemd-run', [
         '--collect',
         `--unit=${DEPLOY_UNIT}`,

@@ -668,7 +668,7 @@ app.put('/update-messages', async (c) => {
     await saveUpdateMessageTemplates(templates)
     try {
       await auditLog.userAction({
-        userId: '',
+        userId: null,
         action: 'SETTINGS_UPDATE',
         entityType: 'QUEUE_SETTINGS',
         entityId: 'update-messages',

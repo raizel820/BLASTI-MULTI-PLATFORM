@@ -45,6 +45,7 @@ API_ORIGIN="https://blastidz.online"
 REPO="$REPO_DEFAULT"
 BRANCH="$BRANCH_DEFAULT"
 DIR="$DIR_DEFAULT"
+TARGET_COMMIT=""
 MODE="${1:-install}"
 shift 2>/dev/null || true
 
@@ -55,6 +56,7 @@ while [ $# -gt 0 ]; do
     --repo)       REPO="${2:?}"; shift 2 ;;
     --branch)     BRANCH="${2:?}"; shift 2 ;;
     --dir)        DIR="${2:?}"; shift 2 ;;
+    --commit)     TARGET_COMMIT="${2:?}"; shift 2 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
@@ -91,19 +93,68 @@ ENVEOF
 build_web_export() {
   log "building static web export (NEXT_PUBLIC_API_URL=$API_ORIGIN) ..."
   if [ -d "$DIR/.git" ]; then
-    git -C "$DIR" fetch origin "$BRANCH" && git -C "$DIR" reset --hard "origin/$BRANCH"
-  elif [ -d "$DIR/apps/web" ]; then
-    warn "$DIR is not a git checkout — building from the existing source tree in $DIR"
-  else
+    git -C "$DIR" fetch origin "$BRANCH"
+    if [ -n "$TARGET_COMMIT" ]; then
+      if ! git -C "$DIR" cat-file -e "${TARGET_COMMIT}^{commit}" 2>/dev/null; then
+        git -C "$DIR" fetch origin "$TARGET_COMMIT" || die "requested commit $TARGET_COMMIT not reachable on origin"
+      fi
+      git -C "$DIR" reset --hard "$TARGET_COMMIT"
+    else
+      git -C "$DIR" reset --hard "origin/$BRANCH"
+    fi
+  elif [ "${ALLOW_NON_GIT_BUILD:-0}" = "1" ] && [ -d "$DIR/apps/web" ]; then
+    warn "$DIR is not a git checkout — proceeding ONLY because ALLOW_NON_GIT_BUILD=1"
+  elif [ ! -d "$DIR/apps/web" ]; then
     git clone --depth 1 --branch "$BRANCH" "$REPO" "$DIR"
+    if [ -n "$TARGET_COMMIT" ]; then
+      git -C "$DIR" fetch origin "$TARGET_COMMIT" || true
+      git -C "$DIR" reset --hard "$TARGET_COMMIT"
+    fi
+  else
+    die "$DIR is not a git checkout — refusing to build stale source tree (convert $DIR to a git clone of $REPO or pass ALLOW_NON_GIT_BUILD=1 for local testing)"
   fi
+
+  local built_commit="" built_version="" built_at
+  built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  if [ -d "$DIR/.git" ]; then
+    built_commit="$(git -C "$DIR" rev-parse HEAD)"
+    if [ -n "$TARGET_COMMIT" ]; then
+      case "$built_commit" in
+        "$TARGET_COMMIT"*) ;;
+        *) die "built commit ($built_commit) does not match requested --commit ($TARGET_COMMIT)" ;;
+      esac
+    fi
+  fi
+  built_version="$(node -e "
+    const fs = require('fs');
+    const p = process.argv[1];
+    try {
+      const m = fs.readFileSync(p + '/apps/web/src/lib/version.ts', 'utf8').match(/APP_VERSION\\s*=\\s*['\"]([^'\"]+)['\"]/);
+      if (m) { console.log(m[1]); process.exit(0); }
+    } catch {}
+    try {
+      console.log(JSON.parse(fs.readFileSync(p + '/apps/web/package.json', 'utf8')).version || '');
+    } catch { console.log(''); }
+  " "$DIR")"
+  log "source verified: commit=${built_commit:-non-git} version=${built_version:-unknown}"
+
   ( cd "$DIR" && bun install --frozen-lockfile )
   ( cd "$DIR" && BLASTI_EDITION=direct NEXT_PUBLIC_API_URL="$API_ORIGIN" NEXT_TELEMETRY_DISABLED=1 bun run build:export )
+
   mkdir -p "$EXPORTS_DIR"
+  node -e "
+    const fs = require('fs');
+    const [outFile, metaFile, commit, version, builtAt, branch] = process.argv.slice(1);
+    const meta = JSON.stringify({ commit: commit || null, version: version || null, builtAt, branch, edition: 'direct' }, null, 2) + '\n';
+    fs.writeFileSync(outFile, meta, 'utf8');
+    fs.writeFileSync(metaFile, meta, 'utf8');
+  " "$DIR/apps/web/out/blasti-build-info.json" "$EXPORTS_DIR/web-static.tar.gz.meta.json.tmp" "$built_commit" "$built_version" "$built_at" "$BRANCH"
+  mv "$EXPORTS_DIR/web-static.tar.gz.meta.json.tmp" "$EXPORTS_DIR/web-static.tar.gz.meta.json"
+
   tar -czf "$EXPORTS_DIR/web-static.tar.gz.tmp" -C "$DIR/apps/web/out" .
   mv "$EXPORTS_DIR/web-static.tar.gz.tmp" "$EXPORTS_DIR/web-static.tar.gz"
   ( cd "$EXPORTS_DIR" && sha256sum web-static.tar.gz > web-static.tar.gz.sha256 )
-  ok "static web export ready at $EXPORTS_DIR/web-static.tar.gz (with .sha256)"
+  ok "static web export ready at $EXPORTS_DIR/web-static.tar.gz (commit=${built_commit:-non-git} version=${built_version:-unknown})"
 }
 
 render_oracle_caddy() {
@@ -174,7 +225,7 @@ RestartSec=3
 NoNewPrivileges=true
 PrivateTmp=true
 # Note: ProtectSystem=full omitted so machine-token package update/uninstall API can run apt-get.
-MemoryMax=160M
+MemoryMax=1G
 
 [Install]
 WantedBy=multi-user.target

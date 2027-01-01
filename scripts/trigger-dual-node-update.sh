@@ -78,11 +78,27 @@ if [ "$ORACLE_TRIGGERED" = "1" ] && [ -n "$DEPLOY_TOKEN" ]; then
   while [ "$(date +%s)" -lt "$deadline" ]; do
     st="$(curl -fsS -m 15 -H "x-deploy-token: ${DEPLOY_TOKEN}" "${ORACLE_URL}/api/dual-node/deploy-status" 2>/dev/null || echo '')"
     if [ -n "$st" ]; then
-      running="$(printf '%s' "$st" | node -e "try{const j=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(j.running===true?'true':'false')}catch{console.log('unknown')}" 2>/dev/null || echo unknown)"
-      rc="$(printf '%s' "$st" | node -e "try{const j=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(j.exitCode==null?'null':j.exitCode)}catch{console.log('null')}" 2>/dev/null || echo null)"
+      parsed="$(printf '%s' "$st" | node -e "try{const j=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log([j.running===true?'true':'false',j.exitCode==null?'null':String(j.exitCode),String(j.commit||''),String(j.version||'')].join('\t'))}catch{console.log('unknown\tnull\t\t')}" 2>/dev/null || echo $'unknown\tnull\t\t')"
+      IFS=$'\t' read -r running rc built_commit built_version <<< "$parsed"
       if [ "$running" = "false" ]; then
-        log "Oracle build finished (exitCode=${rc})"
-        [ "$rc" = "0" ] || [ "$rc" = "null" ] && oracle_ok=1
+        log "Oracle build finished (exitCode=${rc} commit=${built_commit:-none} version=${built_version:-unknown})"
+        if [ "$rc" = "0" ]; then
+          if [ -n "$COMMIT" ] && [ -n "$built_commit" ]; then
+            case "$built_commit" in
+              "$COMMIT"*) oracle_ok=1 ;;
+              *)
+                case "$COMMIT" in
+                  "$built_commit"*) oracle_ok=1 ;;
+                  *) warn "Oracle built stale/mismatched commit=${built_commit} (expected=${COMMIT}) — refusing web-static swap" ;;
+                esac
+                ;;
+            esac
+          elif [ -n "$COMMIT" ] && [ -z "$built_commit" ]; then
+            warn "Oracle did not report a built commit (expected=${COMMIT}) — refusing web-static swap"
+          else
+            oracle_ok=1
+          fi
+        fi
         break
       fi
     fi
@@ -91,16 +107,33 @@ if [ "$ORACLE_TRIGGERED" = "1" ] && [ -n "$DEPLOY_TOKEN" ]; then
 
   if [ "$oracle_ok" = "1" ] && [ -f "$DEPLOY_LOCAL" ]; then
     log "pulling SHA-256 verified static web export from Oracle ..."
-    bash "$DEPLOY_LOCAL" update-web --oracle-url "$ORACLE_URL" || warn "update-web failed"
+    update_web_args=(--oracle-url "$ORACLE_URL")
+    [ -n "$COMMIT" ] && update_web_args+=(--expected-commit "$COMMIT")
+    local_ver="$(node -e "try{console.log(JSON.parse(require('fs').readFileSync('/opt/blasti/package.json','utf8')).version||'')}catch{console.log('')}" 2>/dev/null || true)"
+    [ -n "$local_ver" ] && update_web_args+=(--expected-version "$local_ver")
+    bash "$DEPLOY_LOCAL" update-web "${update_web_args[@]}" || warn "update-web failed"
   elif [ "$oracle_ok" != "1" ]; then
-    warn "Oracle web build did not complete successfully within timeout — keeping existing web-static"
+    warn "Oracle web build did not complete with a matching verified commit — keeping existing web-static"
   fi
 fi
 
 # Step 4: One-way Channel 9.4 public mirror push (National -> Oracle)
-if [ "$DO_MIRROR" = "1" ] && [ -f "$DEPLOY_LOCAL" ]; then
-  log "triggering Channel 9.4 public mirror push ..."
-  bash "$DEPLOY_LOCAL" push-check || warn "push-check exited non-zero"
+if [ "$DO_MIRROR" = "1" ]; then
+  if [ -n "$DEPLOY_TOKEN" ]; then
+    log "pushing Channel 9.4 zero-PII public mirror snapshot (National -> Oracle) ..."
+    push_code="$(curl -sS -m 30 -o /tmp/blasti-mirror-push.json -w '%{http_code}' \
+      -X POST "http://127.0.0.1:3003/api/dual-node/push" \
+      -H "x-deploy-token: ${DEPLOY_TOKEN}" 2>/dev/null || echo '000')"
+    log "mirror push HTTP=${push_code}"
+    if [ "$push_code" != "200" ]; then
+      warn "mirror push failed (HTTP ${push_code}): $(head -c 200 /tmp/blasti-mirror-push.json 2>/dev/null || true)"
+    fi
+    rm -f /tmp/blasti-mirror-push.json
+  fi
+  if [ -f "$DEPLOY_LOCAL" ]; then
+    log "verifying Channel 9.4 posture ..."
+    bash "$DEPLOY_LOCAL" push-check || warn "push-check exited non-zero"
+  fi
 fi
 
 log "dual-node update complete"

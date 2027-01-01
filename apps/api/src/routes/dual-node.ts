@@ -74,6 +74,12 @@ function verifyMachineToken(received: string | undefined): boolean {
   return timingSafeMatch(received.trim(), expected)
 }
 
+function verifyDeployToken(received: string | undefined): boolean {
+  const expected = (process.env.BLASTI_DEPLOY_TOKEN || process.env.DEPLOY_TOKEN || '').trim()
+  if (!expected || !received) return false
+  return timingSafeMatch(received.trim(), expected)
+}
+
 /** Recursively scans a JSON payload for any forbidden personal-data key. */
 function findForbiddenKey(value: unknown, trail = ''): string | null {
   if (!value || typeof value !== 'object') return null
@@ -208,7 +214,10 @@ app.get('/status', (c) => {
 // ─── POST /api/dual-node/push — National Node pushes snapshot → Oracle ──────
 app.post('/push', async (c) => {
   try {
-    await requireAdmin(c)
+    // Allow internal deploy-token automation (trigger-dual-node-update.sh) alongside admin UI
+    if (!verifyDeployToken(c.req.header('x-deploy-token'))) {
+      await requireAdmin(c)
+    }
     if ((process.env.BLASTI_ROLE || 'single') === 'oracle') {
       return c.json({ success: false, error: 'Oracle node is read-only — push must originate from national node' }, 403)
     }

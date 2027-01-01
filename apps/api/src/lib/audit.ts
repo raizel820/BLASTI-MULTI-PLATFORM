@@ -36,7 +36,7 @@ export type EntityType =
   | 'TRANSACTION' | 'ANNOUNCEMENT' | 'FAQ' | 'STAFF'
 
 interface AuditLogEntry {
-  userId: string
+  userId: string | null
   action: AuditAction | string
   entityType: EntityType | string
   entityId: string
@@ -59,7 +59,9 @@ export const auditLog = {
       const pdpOn = await isPdpModeEnabled().catch(() => false)
       await db.auditLog.create({
         data: {
-          userId: entry.userId,
+          // AuditLog.userId is a nullable FK to User — normalize empty strings
+          // from system/CI hooks to null so PostgreSQL never throws P2003.
+          userId: entry.userId && entry.userId.trim() ? entry.userId.trim() : null,
           action: entry.action,
           entityType: entry.entityType,
           entityId: entry.entityId,

@@ -684,7 +684,7 @@ async function runSignJob(job: SignJob): Promise<void> {
     job.status = 'success'
     pushLog(job, `[done] signed + registered — inbox file removed`)
     await auditLog.userAction({
-      userId: '',
+      userId: null,
       action: 'SETTINGS_UPDATE',
       entityType: 'QUEUE_SETTINGS',
       entityId: 'release-signing',
@@ -713,7 +713,7 @@ async function runSignJob(job: SignJob): Promise<void> {
     pushLog(job, `[failed] ${job.error}`)
     pushLog(job, '[failed] the UNSIGNED artifact stays in the signing inbox — fix the cause and run "Process inbox" (or re-run the CI upload) to retry.')
     await auditLog.userAction({
-      userId: '',
+      userId: null,
       action: 'SETTINGS_UPDATE',
       entityType: 'QUEUE_SETTINGS',
       entityId: 'release-signing',

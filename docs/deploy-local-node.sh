@@ -62,16 +62,19 @@ die()  { printf '\033[1;31m[FAIL  ]\033[0m %s\n' "$*" >&2; exit 1; }
 
 DOMAIN="" REPO="$REPO_DEFAULT" BRANCH="$BRANCH_DEFAULT" DIR="$DIR_DEFAULT"
 ORACLE_URL="$ORACLE_URL_DEFAULT"
+EXPECTED_COMMIT="" EXPECTED_VERSION=""
 
 usage() { sed -n '2,55p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --domain)     DOMAIN="${2:?}" ; shift 2 ;;
-    --oracle-url) ORACLE_URL="${2:?}"; shift 2 ;;
-    --repo)       REPO="${2:?}"; shift 2 ;;
-    --branch)     BRANCH="${2:?}"; shift 2 ;;
-    --dir)        DIR="${2:?}"; shift 2 ;;
+    --domain)           DOMAIN="${2:?}" ; shift 2 ;;
+    --oracle-url)       ORACLE_URL="${2:?}"; shift 2 ;;
+    --repo)             REPO="${2:?}"; shift 2 ;;
+    --branch)           BRANCH="${2:?}"; shift 2 ;;
+    --dir)              DIR="${2:?}"; shift 2 ;;
+    --expected-commit)  EXPECTED_COMMIT="${2:?}"; shift 2 ;;
+    --expected-version) EXPECTED_VERSION="${2:?}"; shift 2 ;;
     install|update|update-web|secrets-doctor|push-check|doctor|status|firewall) MODE="$1"; shift ;;
     logs) shift; LOGSVC="${1:-api}"; MODE="logs"; shift 2>/dev/null || true ;;
     -h|--help) usage; exit 0 ;;
@@ -475,13 +478,40 @@ mode_update_web() {
     die "sha256 integrity check FAILED for web-static.tar.gz (expected=${expected_sha:-empty} actual=${actual_sha:-empty}) — aborting update"
   fi
   ok "sha256 verified ($actual_sha)"
+  rm -rf "$WEB_STATIC.next"
   mkdir -p "$WEB_STATIC.next"
   tar -xzf "$tmp" -C "$WEB_STATIC.next"
+  # Fail-closed version/commit verification before swapping live
+  local actual_ver actual_commit
+  actual_ver="$(node -e "const fs=require('fs'),d=process.argv[1];for(const f of ['/blasti-build-info.json','/blasti-edition.json']){try{const v=JSON.parse(fs.readFileSync(d+f,'utf8')).version;if(v){console.log(v);process.exit(0)}}catch{}}console.log('')" "$WEB_STATIC.next" 2>/dev/null || true)"
+  actual_commit="$(node -e "const fs=require('fs');try{console.log(JSON.parse(fs.readFileSync(process.argv[1]+'/blasti-build-info.json','utf8')).commit||'')}catch{console.log('')}" "$WEB_STATIC.next" 2>/dev/null || true)"
+  if [ -n "$EXPECTED_VERSION" ] && [ "$actual_ver" != "$EXPECTED_VERSION" ]; then
+    rm -rf "$WEB_STATIC.next" "$tmp" "$tmp.sha256"
+    die "web export version mismatch (expected=$EXPECTED_VERSION actual=${actual_ver:-missing}) — aborting swap"
+  fi
+  if [ -n "$EXPECTED_COMMIT" ]; then
+    if [ -z "$actual_commit" ]; then
+      rm -rf "$WEB_STATIC.next" "$tmp" "$tmp.sha256"
+      die "web export missing blasti-build-info.json commit (expected=$EXPECTED_COMMIT) — aborting swap"
+    fi
+    case "$actual_commit" in
+      "$EXPECTED_COMMIT"*) ;;
+      *)
+        case "$EXPECTED_COMMIT" in
+          "$actual_commit"*) ;;
+          *)
+            rm -rf "$WEB_STATIC.next" "$tmp" "$tmp.sha256"
+            die "web export commit mismatch (expected=$EXPECTED_COMMIT actual=$actual_commit) — aborting swap"
+            ;;
+        esac
+        ;;
+    esac
+  fi
   rm -rf "$WEB_STATIC.old" && [ -d "$WEB_STATIC" ] && mv "$WEB_STATIC" "$WEB_STATIC.old"
   mv "$WEB_STATIC.next" "$WEB_STATIC"
   rm -rf "$WEB_STATIC.old" "$tmp" "$tmp.sha256"
   systemctl reload caddy
-  ok "web export live at $WEB_STATIC (served by Caddy — zero build on this node)"
+  ok "web export live at $WEB_STATIC (version=${actual_ver:-unknown} commit=${actual_commit:-n/a} — zero build on this node)"
 }
 
 # ─────────────────────────────────────────────────────────────────────
@@ -531,14 +561,15 @@ mode_secrets_doctor() {
 # ─────────────────────────────────────────────────────────────────────
 mode_push_check() {
   log "verifying the one-way channel (9.4) ..."
-  curl -sf -m 10 "$ORACLE_URL/api/system-status" >/dev/null 2>&1 && ok "outbound to Oracle ($ORACLE_URL) reachable" \
+  curl -sf -m 10 "$ORACLE_URL/api/dual-node/status" >/dev/null 2>&1 && ok "outbound to Oracle ($ORACLE_URL) reachable" \
     || warn "Oracle unreachable from here — check egress (push channel blocked?)"
-  local bind
+  local bind exposed
   bind=$(grep -E "^#?listen_addresses" /etc/postgresql/*/main/postgresql.conf | head -1 | cut -d= -f2 | tr -d "' ")
   [ "$bind" = "localhost" ] || die "PostgreSQL listens on '$bind' — MUST be localhost (rule 2)"
   ok "PostgreSQL binds $bind only"
-  ss -ltn | grep -qE ':5432 .*0\.0\.0\.0' && die "5432 listening on 0.0.0.0 — BLOCK THIS NOW" \
-    || ok "5432 not exposed on any external interface"
+  exposed="$(ss -ltnH | awk '$4 ~ /:5432$/ && $4 !~ /^(127\.0\.0\.1|\[::1\]):5432$/ { print $4 }')"
+  [ -z "$exposed" ] || die "5432 listening on non-loopback address ($exposed) — BLOCK THIS NOW"
+  ok "5432 not exposed on any external interface"
   ok "channel 9.4 verified: outbound-only push, no Oracle → DB route exists"
 }
 
