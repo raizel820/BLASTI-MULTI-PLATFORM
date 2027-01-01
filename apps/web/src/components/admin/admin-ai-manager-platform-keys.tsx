@@ -159,13 +159,25 @@ interface MapsSecretStatus {
   lastUpdatedAt: string | null;
 }
 
+interface ChargilyKeyMeta {
+  prefix: string;
+  kind: 'secret' | 'public' | 'masked' | 'empty' | 'invalid';
+  mode: 'sandbox' | 'live' | null;
+  length: number;
+  decryptOk: boolean;
+}
+
 interface ChargilyState {
   apiKey: string;
   secretKey: string;
   mode: 'sandbox' | 'live';
+  savedMode: 'sandbox' | 'live';
   enabled: boolean;
+  savedEnabled: boolean;
   apiKeySaved: boolean;
   secretKeySaved: boolean;
+  apiKeyMeta: ChargilyKeyMeta | null;
+  secretKeyMeta: ChargilyKeyMeta | null;
 }
 
 const MSG_CHANNELS: MsgChannel[] = ['SMS', 'EMAIL', 'WHATSAPP'];
@@ -194,12 +206,12 @@ function unwrap<T>(body: unknown): T | null {
 }
 
 function errText(body: unknown, fallback: string, lang?: 'ar' | 'fr' | 'en'): string {
-  const b = body as { error?: string } | null;
-  const raw = (b && typeof b.error === 'string' && b.error) || '';
+  const b = body as { error?: string; details?: string; message?: string } | null;
+  const raw = (b && typeof b.error === 'string' && b.error) || (b && typeof b.message === 'string' && b.message) || '';
   if (!raw) return fallback;
-  // i18n audit: raw English server errors are translated for fr/en users
-  // (already-Arabic raw passes through untouched inside apiErrorText).
-  return lang ? apiErrorText(raw, lang) : raw;
+  const base = lang ? apiErrorText(raw, lang) : raw;
+  const details = b && typeof b.details === 'string' && b.details && b.details !== raw ? ` — ${b.details.slice(0, 180)}` : '';
+  return `${base}${details}`;
 }
 
 function timeAgo(iso: string | null, lang: string): string {
@@ -320,23 +332,32 @@ export function PlatformKeysTab({ onRegistryChanged }: { onRegistryChanged?: () 
   const loadChargily = useCallback(async () => {
     setChargilyLoading(true);
     try {
-      const res = await apiFetch('/api/settings/category/payment');
-      const body = res.ok ? await res.json().catch(() => null) : null;
-      const list = unwrap<Array<{ key: string; value?: string; encrypted?: boolean }>>(body);
+      // Bypass GET cache so post-save reload always reads live DB state & keyMeta.
+      const res = await apiFetch('/api/settings/category/payment', { cacheTtl: 0 });
+      const body = await res.json().catch(() => null);
+      const list = unwrap<Array<{ key: string; value?: string; encrypted?: boolean; keyMeta?: ChargilyKeyMeta }>>(body);
       const rows = Array.isArray(list) ? list : [];
       const byKey: Record<string, string> = {};
       const encrypted: Record<string, boolean> = {};
+      const meta: Record<string, ChargilyKeyMeta | null> = {};
       for (const row of rows) {
         byKey[row.key] = row.encrypted ? '' : (row.value || '');
         encrypted[row.key] = Boolean(row.encrypted);
+        if (row.keyMeta) meta[row.key] = row.keyMeta;
       }
+      const mode: 'sandbox' | 'live' = byKey.chargily_mode === 'live' ? 'live' : 'sandbox';
+      const enabled = byKey.chargily_enabled !== 'false';
       setChargily({
         apiKey: '',
         secretKey: '',
-        mode: byKey.chargily_mode === 'live' ? 'live' : 'sandbox',
-        enabled: byKey.chargily_enabled !== 'false',
+        mode,
+        savedMode: mode,
+        enabled,
+        savedEnabled: enabled,
         apiKeySaved: Boolean(encrypted.chargily_api_key || (byKey.chargily_api_key || '').trim()),
         secretKeySaved: Boolean(encrypted.chargily_secret_key || (byKey.chargily_secret_key || '').trim()),
+        apiKeyMeta: meta.chargily_api_key ?? null,
+        secretKeyMeta: meta.chargily_secret_key ?? null,
       });
     } catch {
       setChargily(null);
@@ -358,7 +379,7 @@ export function PlatformKeysTab({ onRegistryChanged }: { onRegistryChanged?: () 
     setImportingId(row.id);
     try {
       const res = await apiFetch(`/api/admin/ai-manager/legacy-keys/${row.id}/import`, { method: 'POST' });
-      const body = res.ok ? await res.json().catch(() => null) : null;
+      const body = await res.json().catch(() => null);
       if (res.ok && (body as { success?: boolean })?.success !== false) {
         const data = unwrap<{ autoBound?: boolean }>(body);
         toast.success(t('aiManagerPlatformImported') + (data?.autoBound ? ` — ${t('aiManagerPlatformAutoBound')}` : ''));
@@ -428,7 +449,7 @@ export function PlatformKeysTab({ onRegistryChanged }: { onRegistryChanged?: () 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
-      const respBody = res.ok ? await res.json().catch(() => null) : null;
+      const respBody = await res.json().catch(() => null);
       if (res.ok && (respBody as { success?: boolean })?.success !== false) {
         const saved = unwrap<ChannelConfig>(respBody);
         if (saved) {
@@ -466,7 +487,7 @@ export function PlatformKeysTab({ onRegistryChanged }: { onRegistryChanged?: () 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mode: 'connection' }),
       });
-      const body = res.ok ? await res.json().catch(() => null) : null;
+      const body = await res.json().catch(() => null);
       const ok = Boolean((body as { success?: boolean })?.success);
       if (ok) toast.success(t('aiManagerPlatformTestOk'));
       else toast.error(`${t('aiManagerPlatformTestFail')}: ${errText(body, '', lang)}`.trim());
@@ -496,7 +517,7 @@ export function PlatformKeysTab({ onRegistryChanged }: { onRegistryChanged?: () 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
-      const respBody = res.ok ? await res.json().catch(() => null) : null;
+      const respBody = await res.json().catch(() => null);
       if (res.ok && (respBody as { success?: boolean })?.success !== false) {
         toast.success(remove ? t('aiManagerPlatformRemoved') : t('aiManagerPlatformKeySaved'));
         setMapsInputs((prev) => ({ ...prev, [secret.key]: '' }));
@@ -515,11 +536,36 @@ export function PlatformKeysTab({ onRegistryChanged }: { onRegistryChanged?: () 
 
   const saveChargily = async () => {
     if (!chargily) return;
+    const apiKey = chargily.apiKey.trim();
+    const secretKey = chargily.secretKey.trim();
+    if (apiKey && isMaskedValue(apiKey)) {
+      toast.error(t('aiManagerPlatformNeedFullKey'));
+      return;
+    }
+    if (secretKey && isMaskedValue(secretKey)) {
+      toast.error(t('aiManagerPlatformNeedFullKey'));
+      return;
+    }
+    if (secretKey && secretKey.includes('pk_')) {
+      toast.error(lang === 'ar'
+        ? 'لا يمكن وضع المفتاح العام (pk_…) في خانة المفتاح السري — أدخل test_sk_… أو live_sk_…'
+        : lang === 'fr'
+          ? 'Impossible de placer la clé publique (pk_…) dans le champ clé secrète — utilisez test_sk_… ou live_sk_…'
+          : 'Public key (pk_…) cannot go in the Secret Key slot — enter test_sk_… or live_sk_…');
+      return;
+    }
+    const pendingKeyMode = secretKey.startsWith('test_sk_') ? 'sandbox' : secretKey.startsWith('live_sk_') ? 'live' : chargily.secretKeyMeta?.mode ?? null;
+    if (pendingKeyMode && pendingKeyMode !== chargily.mode) {
+      toast.error(lang === 'ar'
+        ? `تعارض في الوضع: المفتاح السري يخص بيئة ${pendingKeyMode} بينما الوضع المحدد هو ${chargily.mode}. غيّر الوضع أو المفتاح قبل الحفظ.`
+        : lang === 'fr'
+          ? `Conflit de mode : la clé secrète appartient à ${pendingKeyMode} alors que le mode est ${chargily.mode}.`
+          : `Mode mismatch: the secret key belongs to ${pendingKeyMode} while mode is ${chargily.mode}.`);
+      return;
+    }
     setChargilySaving(true);
     try {
       const settings: Array<Record<string, unknown>> = [];
-      const apiKey = chargily.apiKey.trim();
-      const secretKey = chargily.secretKey.trim();
       if (apiKey) {
         settings.push({ key: 'chargily_api_key', value: apiKey, encrypted: true, category: 'payment', description: 'Chargily API key for payment processing', valueType: 'string' });
       }
@@ -533,7 +579,7 @@ export function PlatformKeysTab({ onRegistryChanged }: { onRegistryChanged?: () 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ settings }),
       });
-      const respBody = res.ok ? await res.json().catch(() => null) : null;
+      const respBody = await res.json().catch(() => null);
       if (res.ok && (respBody as { success?: boolean })?.success !== false) {
         toast.success(t('aiManagerPlatformSaved'));
         await loadChargily();
@@ -548,14 +594,30 @@ export function PlatformKeysTab({ onRegistryChanged }: { onRegistryChanged?: () 
   };
 
   const runPaymentTest = async (kind: 'connection' | 'checkout') => {
+    if (chargily && (chargily.apiKey.trim() || chargily.secretKey.trim() || chargily.mode !== chargily.savedMode || chargily.enabled !== chargily.savedEnabled)) {
+      toast.warning(lang === 'ar'
+        ? 'لديك تغييرات غير محفوظة — الاختبار يفحص القيم المحفوظة حالياً. احفظ أولاً إذا عدّلت المفتاح أو الوضع.'
+        : lang === 'fr'
+          ? 'Modifications non enregistrées — le test vérifie les valeurs déjà enregistrées.'
+          : 'Unsaved changes — the test checks the currently saved values. Save first if you changed keys or mode.');
+    }
     const busySetter = kind === 'connection' ? setTestingConnection : setTestingCheckout;
     busySetter(true);
     try {
-      const res = await apiFetch(kind === 'connection' ? '/api/payment/test' : '/api/payment/test-checkout');
-      const body = res.ok ? await res.json().catch(() => null) : null;
-      const ok = Boolean((body as { success?: boolean })?.success);
-      if (ok) toast.success(kind === 'connection' ? t('aiManagerPlatformTestOk') : t('aiManagerPlatformCheckoutOk'));
-      else toast.error(errText(body, t('aiManagerPlatformTestFail'), lang));
+      const res = await apiFetch(kind === 'connection' ? '/api/payment/test' : '/api/payment/test-checkout', { cacheTtl: 0 });
+      const body = await res.json().catch(() => null);
+      const data = unwrap<{ mode?: string; dzdBalance?: number | null; checkoutId?: string }>(body);
+      const ok = res.ok && Boolean((body as { success?: boolean })?.success !== false && (data || (body as { success?: boolean })?.success === true));
+      if (ok) {
+        if (kind === 'connection') {
+          const extra = data?.mode ? ` (${data.mode}${typeof data.dzdBalance === 'number' ? ` · ${data.dzdBalance.toLocaleString()} DZD` : ''})` : '';
+          toast.success(`${t('aiManagerPlatformTestOk')}${extra}`);
+        } else {
+          toast.success(`${t('aiManagerPlatformCheckoutOk')}${data?.mode ? ` (${data.mode})` : ''}`);
+        }
+      } else {
+        toast.error(errText(body, t('aiManagerPlatformTestFail'), lang));
+      }
     } catch {
       toast.error(t('aiManagerPlatformTestFail'));
     } finally {
@@ -920,18 +982,28 @@ export function PlatformKeysTab({ onRegistryChanged }: { onRegistryChanged?: () 
                 {(['apiKey', 'secretKey'] as const).map((slot) => {
                   const fieldKey = slot === 'apiKey' ? 'aiManagerPlatformApiKey' : 'aiManagerPlatformSecretKey';
                   const saved = slot === 'apiKey' ? chargily.apiKeySaved : chargily.secretKeySaved;
+                  const keyMeta = slot === 'apiKey' ? chargily.apiKeyMeta : chargily.secretKeyMeta;
                   const visible = showChargily[slot];
+                  const slotMismatch = Boolean(keyMeta?.mode && keyMeta.mode !== chargily.savedMode);
+                  const badSlot = Boolean(keyMeta && (keyMeta.decryptOk === false || (slot === 'secretKey' && keyMeta.kind === 'public')));
                   return (
                     <div key={slot}>
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
                         <Label className="text-xs font-medium" htmlFor={`chargily-${slot}`}>{t(fieldKey as TranslationKeys)}</Label>
-                        {saved ? (
-                          <Badge variant="outline" className="gap-1 text-[10px] text-emerald-700 dark:text-emerald-400">
-                            <CheckCircle2 className="h-2.5 w-2.5" />{t('aiManagerPlatformKeyExists')}
-                          </Badge>
-                        ) : (
-                          <Badge variant="outline" className="text-[10px] text-muted-foreground">{t('aiManagerPlatformNoKey')}</Badge>
-                        )}
+                        <div className="flex items-center gap-1">
+                          {keyMeta && keyMeta.prefix && (
+                            <Badge variant="outline" dir="ltr" className={`font-mono text-[10px] ${badSlot || slotMismatch ? 'border-red-300 text-red-700 dark:border-red-800 dark:text-red-400' : 'text-muted-foreground'}`}>
+                              {keyMeta.decryptOk === false ? 'DECRYPT ERR' : `${keyMeta.prefix}…${keyMeta.mode ? ` · ${keyMeta.mode}` : ''}`}
+                            </Badge>
+                          )}
+                          {saved ? (
+                            <Badge variant="outline" className="gap-1 text-[10px] text-emerald-700 dark:text-emerald-400">
+                              <CheckCircle2 className="h-2.5 w-2.5" />{t('aiManagerPlatformKeyExists')}
+                            </Badge>
+                          ) : (
+                            <Badge variant="outline" className="text-[10px] text-muted-foreground">{t('aiManagerPlatformNoKey')}</Badge>
+                          )}
+                        </div>
                       </div>
                       <div className="relative mt-1">
                         <Input
@@ -977,6 +1049,24 @@ export function PlatformKeysTab({ onRegistryChanged }: { onRegistryChanged?: () 
                   <Switch checked={chargily.enabled} onCheckedChange={(checked) => setChargily({ ...chargily, enabled: checked })} aria-label={t('aiManagerPlatformEnabled')} />
                 </div>
               </div>
+
+              {((chargily.secretKeyMeta?.mode && chargily.secretKeyMeta.mode !== chargily.savedMode)
+                || chargily.secretKeyMeta?.decryptOk === false
+                || chargily.secretKeyMeta?.kind === 'public'
+                || chargily.apiKeyMeta?.decryptOk === false) && (
+                <div className="flex items-start gap-2 rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50/80 dark:bg-red-950/30 p-3 text-xs text-red-800 dark:text-red-300">
+                  <XCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <p>
+                    {chargily.secretKeyMeta?.decryptOk === false || chargily.apiKeyMeta?.decryptOk === false
+                      ? (lang === 'ar' ? 'تعذّر فك تشفير أحد مفاتيح Chargily المحفوظة — أعد إدخال المفتاح وحفظه.' : 'Failed to decrypt a stored Chargily key — re-enter and save it.')
+                      : chargily.secretKeyMeta?.kind === 'public'
+                        ? (lang === 'ar' ? 'خانة المفتاح السري تحتوي على مفتاح عام (pk_…) — استبدله بالمفتاح السري (test_sk_… أو live_sk_…).' : 'The Secret Key slot contains a public key (pk_…) — replace it with your SECRET key.')
+                        : (lang === 'ar'
+                          ? `تعارض في الوضع المحفوظ: المفتاح السري (${chargily.secretKeyMeta?.prefix}…) يخص ${chargily.secretKeyMeta?.mode} بينما الوضع المحفوظ هو ${chargily.savedMode}.`
+                          : `Saved mode mismatch: secret key (${chargily.secretKeyMeta?.prefix}…) is for ${chargily.secretKeyMeta?.mode} while saved mode is ${chargily.savedMode}.`)}
+                  </p>
+                </div>
+              )}
 
               <div className="flex flex-wrap items-center gap-2">
                 <Button size="sm" onClick={() => void saveChargily()} disabled={chargilySaving} className="gap-1.5">

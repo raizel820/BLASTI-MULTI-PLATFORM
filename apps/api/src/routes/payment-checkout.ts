@@ -30,6 +30,7 @@ import {
   isChargilyConfigured,
   isChargilyLiveMode,
   expireCheckout,
+  getChargilyKeyDiagnostics,
 } from '../lib/chargily-service'
 import { fulfillCheckoutPaid, fulfillCheckoutFailed, normalizeChargilyStatus } from '../lib/chargily-fulfill'
 import { validateBody } from '../lib/validations'
@@ -775,27 +776,33 @@ app.post('/create-checkout', async (c) => {
       emitOuterCheckoutFailed(authErr.status as number, 'auth-rejected')
       return c.json({ success: false, error: authErr.error }, authErr.status as 400)
     }
+    if (error instanceof Error && error.message.startsWith('Chargily mode mismatch')) {
+      console.error('[payment-checkout] Chargily mode mismatch:', error.message)
+      emitOuterCheckoutFailed(503, 'mode-mismatch')
+      return c.json(
+        {
+          success: false,
+          error: 'Online payment is temporarily unavailable. Please try again later or use manual payment.',
+          code: 'gateway_unavailable',
+        },
+        503,
+      )
+    }
     if (error instanceof Error && error.message.startsWith('Chargily API error')) {
       console.error('[payment-checkout] Chargily API rejected the checkout:', error.message)
       const statusMatch = error.message.match(/Chargily API error: (\d+)/)
       const gatewayStatus = statusMatch?.[1] ?? ''
       emitOuterCheckoutFailed(502, 'gateway-rejected', gatewayStatus ? { gatewayStatus } : undefined)
-      // Status-aware message: 401/403 = key problem, 422 = payload problem,
-      // 5xx = gateway outage. `details` carries the RAW gateway answer so
-      // the exact reason is always visible (admin UI + client toasts).
-      let hint =
-        'The payment gateway rejected the request. Check the Chargily API keys in Platform Settings.'
-      if (gatewayStatus === '401' || gatewayStatus === '403') {
-        hint =
-          'The payment gateway rejected the API keys. Verify the SECRET key and the mode (sandbox vs live) in Platform Settings.'
-      } else if (gatewayStatus === '422') {
-        hint =
-          'The payment gateway rejected the payment details (validation error). See the technical details, or run “Test checkout” in Platform Settings → Payment Engine.'
+      // Do NOT leak internal admin/key instructions to end-user payers; keep full
+      // diagnostics in server logs, tx-log, and SUPER_ADMIN /test endpoints.
+      let hint = 'Online payment could not be initialized. Please try again later or use manual payment.'
+      if (gatewayStatus === '422') {
+        hint = 'The payment details could not be accepted by the gateway. Please review your details or contact support.'
       } else if (gatewayStatus.startsWith('5')) {
         hint = 'The payment gateway is temporarily unavailable. Please try again shortly.'
       }
       return c.json(
-        { success: false, error: hint, gatewayStatus: gatewayStatus || undefined, details: error.message },
+        { success: false, error: hint, gatewayStatus: gatewayStatus || undefined },
         502,
       )
     }
@@ -1128,7 +1135,11 @@ app.get('/test', async (c) => {
       )
     }
 
-    const [balance, live] = await Promise.all([getBalance(), isChargilyLiveMode()])
+    const [balance, live, diagnostics] = await Promise.all([
+      getBalance(),
+      isChargilyLiveMode(),
+      getChargilyKeyDiagnostics(),
+    ])
     const dzd = balance.wallets?.find((w) => w.currency === 'dzd')
 
     return c.json({
@@ -1138,6 +1149,7 @@ app.get('/test', async (c) => {
         livemode: balance.livemode,
         wallets: balance.wallets,
         dzdBalance: dzd?.balance ?? null,
+        diagnostics,
       },
     })
   } catch (error: unknown) {
@@ -1145,6 +1157,10 @@ app.get('/test', async (c) => {
     if (err?.status === 401 || err?.status === 403) {
       const authErr = authErrorResponse(error)
       return c.json({ success: false, error: authErr.error }, authErr.status as 400)
+    }
+    const diagnostics = await getChargilyKeyDiagnostics().catch(() => undefined)
+    if (error instanceof Error && error.message.startsWith('Chargily mode mismatch')) {
+      return c.json({ success: false, error: error.message, code: 'mode_mismatch', diagnostics }, 400)
     }
     if (error instanceof Error && error.message.startsWith('Chargily API error')) {
       // Surface WHY Chargily rejected the call: 401/403 = wrong key (the
@@ -1157,15 +1173,15 @@ app.get('/test', async (c) => {
         hint =
           'Chargily rejected the keys (HTTP ' +
           status +
-          '). Use the SECRET key (test_sk_… / sk_…) — the PUBLIC key (test_pk_…) is never valid server-side — and make sure the mode matches the keys (test_… = sandbox).'
+          '). Use the SECRET key (test_sk_… / live_sk_…) — the PUBLIC key (test_pk_…) is never valid server-side — and make sure the mode matches the keys (test_… = sandbox).'
       }
       return c.json(
-        { success: false, error: hint, details: error.message },
+        { success: false, error: hint, details: error.message, diagnostics },
         400,
       )
     }
     if (error instanceof Error && error.message.includes('not configured')) {
-      return c.json({ success: false, error: error.message, code: 'not_configured' }, 400)
+      return c.json({ success: false, error: error.message, code: 'not_configured', diagnostics }, 400)
     }
     console.error('[payment-test] Error testing Chargily connection:', error)
     return c.json({ success: false, error: 'Connection test failed' }, 500)
@@ -1224,15 +1240,18 @@ app.get('/test-checkout', async (c) => {
       console.warn('[payment-test-checkout] Failed to expire the probe checkout:', err)
     }
 
+    const diagnostics = await getChargilyKeyDiagnostics().catch(() => undefined)
     return c.json({
       success: true,
       data: {
         mode: live ? 'live' : 'sandbox',
         checkoutId: checkout.id,
-        amountSent: Math.round(probeAmount * 100),
+        // Pay v2 sends major units (DZD), not centimes.
+        amountSent: probeAmount,
         amountEchoed: checkout.amount,
         currency: checkout.currency,
         expired,
+        diagnostics,
       },
     })
   } catch (error: unknown) {
@@ -1243,6 +1262,10 @@ app.get('/test-checkout', async (c) => {
     }
     if (err?.message === 'chargily_not_configured') {
       return c.json({ success: false, error: 'Chargily is not configured', code: 'not_configured' }, 503)
+    }
+    const diagnostics = await getChargilyKeyDiagnostics().catch(() => undefined)
+    if (error instanceof Error && error.message.startsWith('Chargily mode mismatch')) {
+      return c.json({ success: false, error: error.message, code: 'mode_mismatch', diagnostics }, 400)
     }
     if (error instanceof Error && error.message.startsWith('Chargily API error')) {
       console.error('[payment-test-checkout] Chargily rejected the probe checkout:', error.message)
@@ -1255,7 +1278,7 @@ app.get('/test-checkout', async (c) => {
           'Chargily rejected the keys (HTTP ' + gatewayStatus + '). Verify the SECRET key and the mode (sandbox vs live).'
       }
       return c.json(
-        { success: false, error: hint, gatewayStatus: gatewayStatus || undefined, details: error.message },
+        { success: false, error: hint, gatewayStatus: gatewayStatus || undefined, details: error.message, diagnostics },
         400,
       )
     }

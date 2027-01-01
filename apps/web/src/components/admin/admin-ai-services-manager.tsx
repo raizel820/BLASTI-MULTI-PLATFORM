@@ -479,7 +479,7 @@ export function AdminAiServicesManager() {
     }
   };
 
-  const patchKey = async (id: string, data: Record<string, unknown>) => {
+  const patchKey = async (id: string, data: Record<string, unknown>): Promise<boolean> => {
     setBusyKeyId(id);
     try {
       const res = await apiFetch(`/api/admin/ai-manager/keys/${id}`, {
@@ -493,8 +493,10 @@ export function AdminAiServicesManager() {
       // the Services tab data in sync after any key mutation.
       await loadKeys();
       await loadServices();
+      return true;
     } catch (error) {
       toast.error(`${t('aiManagerActionFailed')}: ${apiErrorText((error as Error).message, lang)}`);
+      return false;
     } finally {
       setBusyKeyId(null);
     }
@@ -679,7 +681,7 @@ export function AdminAiServicesManager() {
           {/* Providers strip */}
           <div>
             <p className="mb-2 text-xs font-medium text-muted-foreground">{t('aiManagerProvidersRow')}</p>
-            <div className="grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-5">
+            <div className="grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-3 xl:grid-cols-6">
               {overview
                 ? overview.providers.map((p) => (
                     <Card key={p.id} className="p-3">
@@ -1256,15 +1258,17 @@ export function AdminAiServicesManager() {
                 if (!editKey) return;
                 setEditSaving(true);
                 try {
-                  await patchKey(editKey.id, {
+                  const ok = await patchKey(editKey.id, {
                     label: editLabel,
                     ...(editApiKey.trim() ? { apiKey: editApiKey.trim() } : {}),
                     // 0.6.156 — extra credentials are re-validated + re-encrypted.
                     extra: editExtra,
                     baseUrl: editBaseUrl.trim() || null,
                   });
-                  toast.success(t('aiManagerKeyUpdated'));
-                  setEditKey(null);
+                  if (ok) {
+                    toast.success(t('aiManagerKeyUpdated'));
+                    setEditKey(null);
+                  }
                 } finally {
                   setEditSaving(false);
                 }

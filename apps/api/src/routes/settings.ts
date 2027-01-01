@@ -26,6 +26,8 @@ import {
   bulkSetConfig,
   invalidateCache,
 } from '../lib/config-manager'
+import { classifyChargilyKey } from '../lib/chargily-service'
+import { decrypt } from '../lib/encryption'
 
 const app = new Hono()
 
@@ -36,6 +38,34 @@ const app = new Hono()
 function maskValue(value: string, encrypted: boolean): string {
   if (!encrypted) return value
   return '••••••••'
+}
+
+/** Safe non-secret key metadata for Chargily slots (prefix/kind/mode/length only). */
+function chargilyKeyMetaOf(setting: { key: string; value: string; encrypted: boolean }) {
+  if (setting.key !== 'chargily_api_key' && setting.key !== 'chargily_secret_key') return undefined
+  try {
+    const plain = setting.encrypted ? decrypt(setting.value) : setting.value
+    return { ...classifyChargilyKey(plain), decryptOk: true }
+  } catch {
+    return { prefix: 'decrypt_error', kind: 'invalid' as const, mode: null, length: 0, decryptOk: false }
+  }
+}
+
+function validateChargilySettingEntry(key: string, value: string): string | null {
+  const trimmed = value.trim()
+  if (key === 'chargily_mode' && trimmed !== 'sandbox' && trimmed !== 'live') {
+    return 'chargily_mode must be "sandbox" or "live"'
+  }
+  if (key === 'chargily_api_key' || key === 'chargily_secret_key') {
+    const meta = classifyChargilyKey(trimmed)
+    if (meta.kind === 'empty') return `${key} cannot be empty`
+    if (meta.kind === 'masked') return `${key} cannot be a masked placeholder (••••••••)`
+    if (meta.kind === 'invalid') return `${key} format is invalid (check for whitespace or wrong key)`
+    if (key === 'chargily_secret_key' && meta.kind === 'public') {
+      return 'Public key (pk_…) cannot be saved in chargily_secret_key — use the SECRET key (test_sk_… / live_sk_…)'
+    }
+  }
+  return null
 }
 
 // ─── GET / — List all settings (encrypted values masked) ──────────────
@@ -80,10 +110,14 @@ app.get('/category/:category', async (c) => {
     const filtered = settings.filter(s => s.category === category)
     return c.json({
       success: true,
-      data: filtered.map(s => ({
-        ...s,
-        value: maskValue(s.value, s.encrypted),
-      })),
+      data: filtered.map(s => {
+        const keyMeta = chargilyKeyMetaOf(s)
+        return {
+          ...s,
+          value: maskValue(s.value, s.encrypted),
+          ...(keyMeta ? { keyMeta } : {}),
+        }
+      }),
     })
   } catch (error) {
     const err = authErrorResponse(error)
@@ -128,7 +162,13 @@ app.put('/:key', async (c) => {
       return c.json({ success: false, error: 'Value is required' }, 400)
     }
 
-    await setConfig(key, String(value), {
+    const strVal = String(value)
+    const chargilyErr = validateChargilySettingEntry(key, strVal)
+    if (chargilyErr) {
+      return c.json({ success: false, error: chargilyErr }, 400)
+    }
+
+    await setConfig(key, key.startsWith('chargily_') ? strVal.trim() : strVal, {
       encrypted: encrypted === true,
       category: category || 'general',
       description: description || '',
@@ -187,11 +227,30 @@ app.post('/bulk', async (c) => {
           error: `Each setting must have 'key' and 'value' fields. Invalid entry: ${JSON.stringify(entry)}`,
         }, 400)
       }
+      const chargilyErr = validateChargilySettingEntry(String(entry.key), String(entry.value))
+      if (chargilyErr) {
+        return c.json({ success: false, error: chargilyErr }, 400)
+      }
+    }
+
+    // Cross-field mode check when saving Chargily keys + mode together
+    const modeEntry = body.settings.find((e: any) => e.key === 'chargily_mode')
+    const secretEntry = body.settings.find((e: any) => e.key === 'chargily_secret_key')
+    const effectiveMode = modeEntry ? String(modeEntry.value).trim() : await getConfig('chargily_mode').catch(() => null)
+    const effectiveSecret = secretEntry ? String(secretEntry.value).trim() : await getConfig('chargily_secret_key').catch(() => null)
+    if (effectiveMode && effectiveSecret) {
+      const sm = classifyChargilyKey(effectiveSecret)
+      if (sm.kind === 'secret' && sm.mode && sm.mode !== effectiveMode) {
+        return c.json({
+          success: false,
+          error: `Chargily mode mismatch: mode is "${effectiveMode}" but secret key (${sm.prefix}…) belongs to "${sm.mode}". Switch mode to "${sm.mode}" or paste a ${effectiveMode === 'live' ? 'live_sk_…' : 'test_sk_…'} key.`,
+        }, 400)
+      }
     }
 
     await bulkSetConfig(body.settings.map((entry: any) => ({
       key: entry.key,
-      value: String(entry.value),
+      value: String(entry.key).startsWith('chargily_') ? String(entry.value).trim() : String(entry.value),
       encrypted: entry.encrypted === true,
       category: entry.category,
       description: entry.description,

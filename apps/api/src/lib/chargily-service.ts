@@ -59,9 +59,42 @@ async function getBaseUrl(): Promise<string> {
  * names, we simply use whichever stored value is a real SECRET key — the
  * integration then works no matter which field the admin pasted it into.
  */
-function isPublicKey(key: string | null | undefined): boolean {
-  // Base62 key bodies never contain '_', so 'pk_' can only be the key-type marker.
-  return !!key && key.includes('pk_')
+/**
+ * Classify a Chargily key WITHOUT ever exposing its secret characters.
+ * Pay v2 key prefixes: `test_pk_`, `test_sk_`, `live_pk_`, `live_sk_` (plus legacy `pk_` / `sk_`).
+ */
+export interface ChargilyKeyMeta {
+  prefix: string
+  kind: 'secret' | 'public' | 'masked' | 'empty' | 'invalid'
+  mode: 'sandbox' | 'live' | null
+  length: number
+}
+
+export function classifyChargilyKey(key: string | null | undefined): ChargilyKeyMeta {
+  if (!key || !key.trim()) {
+    return { prefix: '', kind: 'empty', mode: null, length: 0 }
+  }
+  const trimmed = key.trim()
+  if (trimmed.includes('••••') || trimmed.includes('***')) {
+    return { prefix: 'masked', kind: 'masked', mode: null, length: trimmed.length }
+  }
+  if (/\s/.test(trimmed)) {
+    return { prefix: 'whitespace', kind: 'invalid', mode: null, length: trimmed.length }
+  }
+  if (trimmed.startsWith('test_sk_')) return { prefix: 'test_sk_', kind: 'secret', mode: 'sandbox', length: trimmed.length }
+  if (trimmed.startsWith('live_sk_')) return { prefix: 'live_sk_', kind: 'secret', mode: 'live', length: trimmed.length }
+  if (trimmed.startsWith('test_pk_')) return { prefix: 'test_pk_', kind: 'public', mode: 'sandbox', length: trimmed.length }
+  if (trimmed.startsWith('live_pk_')) return { prefix: 'live_pk_', kind: 'public', mode: 'live', length: trimmed.length }
+  if (trimmed.startsWith('sk_')) return { prefix: 'sk_', kind: 'secret', mode: null, length: trimmed.length }
+  if (trimmed.startsWith('pk_')) return { prefix: 'pk_', kind: 'public', mode: null, length: trimmed.length }
+  // Legacy fallback: base62 bodies never contain '_'
+  if (trimmed.includes('pk_')) return { prefix: 'pk_', kind: 'public', mode: null, length: trimmed.length }
+  if (trimmed.includes('sk_')) return { prefix: 'sk_', kind: 'secret', mode: null, length: trimmed.length }
+  return { prefix: 'other', kind: 'invalid', mode: null, length: trimmed.length }
+}
+
+function isUsableSecretValue(key: string | null | undefined): key is string {
+  return classifyChargilyKey(key).kind === 'secret'
 }
 
 /**
@@ -154,25 +187,101 @@ export async function ensureCustomerId(
   }
 }
 
-/** The usable SECRET key from either settings field (null when none). */
-async function getUsableSecretKey(): Promise<string | null> {
-  const [apiKey, secretKey] = await Promise.all([
-    getConfig('chargily_api_key'),
-    getConfig('chargily_secret_key'),
+/**
+ * Resolve the usable SECRET key from settings — prefers `chargily_secret_key`
+ * first (and prefers a key whose prefix mode matches `chargily_mode`), falling
+ * back to `chargily_api_key` only if `chargily_secret_key` has no valid secret.
+ */
+async function resolveChargilyCredentials(): Promise<{
+  mode: 'sandbox' | 'live'
+  baseUrl: string
+  apiKey: string | null
+  activeSlot: 'chargily_secret_key' | 'chargily_api_key' | null
+  keyMeta: ChargilyKeyMeta
+  modeMismatch: boolean
+}> {
+  const [rawApiKey, rawSecretKey, rawMode] = await Promise.all([
+    getConfig('chargily_api_key').catch(() => null),
+    getConfig('chargily_secret_key').catch(() => null),
+    getConfig('chargily_mode').catch(() => null),
   ])
-  if (apiKey && !isPublicKey(apiKey)) return apiKey
-  if (secretKey && !isPublicKey(secretKey)) return secretKey
-  return null
+  const mode: 'sandbox' | 'live' = rawMode === 'live' ? 'live' : 'sandbox'
+  const baseUrl = mode === 'live' ? CHARGILY_BASE_URL : CHARGILY_TEST_URL
+  const secretMeta = classifyChargilyKey(rawSecretKey)
+  const apiMeta = classifyChargilyKey(rawApiKey)
+
+  let chosen: { key: string; slot: 'chargily_secret_key' | 'chargily_api_key'; meta: ChargilyKeyMeta } | null = null
+  // Prefer secret key matching configured mode, then api_key matching mode,
+  // then secret_key regardless of mode, then api_key regardless of mode.
+  if (isUsableSecretValue(rawSecretKey) && (!secretMeta.mode || secretMeta.mode === mode)) {
+    chosen = { key: rawSecretKey.trim(), slot: 'chargily_secret_key', meta: secretMeta }
+  } else if (isUsableSecretValue(rawApiKey) && (!apiMeta.mode || apiMeta.mode === mode)) {
+    chosen = { key: rawApiKey.trim(), slot: 'chargily_api_key', meta: apiMeta }
+  } else if (isUsableSecretValue(rawSecretKey)) {
+    chosen = { key: rawSecretKey.trim(), slot: 'chargily_secret_key', meta: secretMeta }
+  } else if (isUsableSecretValue(rawApiKey)) {
+    chosen = { key: rawApiKey.trim(), slot: 'chargily_api_key', meta: apiMeta }
+  }
+
+  const modeMismatch = Boolean(chosen?.meta.mode && chosen.meta.mode !== mode)
+  return {
+    mode,
+    baseUrl,
+    apiKey: chosen?.key ?? null,
+    activeSlot: chosen?.slot ?? null,
+    keyMeta: chosen?.meta ?? { prefix: '', kind: 'empty', mode: null, length: 0 },
+    modeMismatch,
+  }
+}
+
+async function getUsableSecretKey(): Promise<string | null> {
+  return (await resolveChargilyCredentials()).apiKey
 }
 
 async function getApiKey(): Promise<string> {
-  const key = await getUsableSecretKey()
-  if (!key) {
+  const creds = await resolveChargilyCredentials()
+  if (!creds.apiKey) {
     throw new Error(
-      'Chargily keys not configured correctly — the SECRET key (test_sk_… in sandbox / sk_… in live) is required; the public key (test_pk_…) is never valid server-side',
+      'Chargily keys not configured correctly — the SECRET key (test_sk_… in sandbox / live_sk_… or sk_… in live) is required; the public key (test_pk_…) is never valid server-side',
     )
   }
-  return key
+  if (creds.modeMismatch) {
+    throw new Error(
+      `Chargily mode mismatch: mode is "${creds.mode}" but the stored secret key (${creds.keyMeta.prefix}…) belongs to "${creds.keyMeta.mode}". Switch mode to "${creds.keyMeta.mode}" or enter a ${creds.mode === 'live' ? 'live_sk_…' : 'test_sk_…'} key.`,
+    )
+  }
+  return creds.apiKey
+}
+
+/** Safe non-secret diagnostics for Admin Platform Keys / payment test endpoints. */
+export async function getChargilyKeyDiagnostics(): Promise<{
+  enabled: boolean
+  configured: boolean
+  mode: 'sandbox' | 'live'
+  activeSlot: 'chargily_secret_key' | 'chargily_api_key' | null
+  modeMismatch: boolean
+  apiKey: ChargilyKeyMeta & { decryptOk: boolean }
+  secretKey: ChargilyKeyMeta & { decryptOk: boolean }
+}> {
+  let apiDecryptOk = true
+  let secretDecryptOk = true
+  const [enabled, rawMode, rawApiKey, rawSecretKey] = await Promise.all([
+    isChargilyEnabledFlag(),
+    getConfig('chargily_mode').catch(() => null),
+    getConfig('chargily_api_key').catch(() => { apiDecryptOk = false; return null }),
+    getConfig('chargily_secret_key').catch(() => { secretDecryptOk = false; return null }),
+  ])
+  const creds = await resolveChargilyCredentials()
+  const mode: 'sandbox' | 'live' = rawMode === 'live' ? 'live' : 'sandbox'
+  return {
+    enabled,
+    configured: enabled && Boolean(creds.apiKey),
+    mode,
+    activeSlot: creds.activeSlot,
+    modeMismatch: creds.modeMismatch,
+    apiKey: { ...classifyChargilyKey(rawApiKey), decryptOk: apiDecryptOk },
+    secretKey: { ...classifyChargilyKey(rawSecretKey), decryptOk: secretDecryptOk },
+  }
 }
 
 /**

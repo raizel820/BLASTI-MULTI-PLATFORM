@@ -1624,10 +1624,15 @@ export class ApiClient {
     const isAuthConfirm = isAuthConfirmPath(path);
     const isAgencyWrite = method.toUpperCase() !== 'GET' && /^\/api\/agencies(\/|$)/.test(path);
     const isOnboardingWrite = isAuthConfirm || isAgencyWrite;
+    // Never auto-retry non-idempotent payment mutations (prevents creating
+    // duplicate checkout sessions / FAILED transaction rows on HTTP 502).
+    const isPaymentMutation = method.toUpperCase() !== 'GET' && /^\/api\/payment(\/|$)/.test(path);
     const maxRetries = options?.retries
-      ?? (isOnboardingWrite
-        ? 2
-        : (isElectronRuntime() ? 0 : (method === 'GET' ? 1 : this.config.retries)));
+      ?? (isPaymentMutation
+        ? 0
+        : (isOnboardingWrite
+          ? 2
+          : (isElectronRuntime() ? 0 : (method === 'GET' ? 1 : this.config.retries))));
     // In Electron, use a shorter-than-default timeout so cloud failures are
     // detected quickly and LAN failover kicks in. Connection-stability round:
     // 12s (was 5s) — the renderer request is proxied through the local API
