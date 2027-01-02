@@ -1,6 +1,6 @@
 {
   "name": "@blasti/desktop",
-  "version": "0.8.35",
+  "version": "0.8.40",
   "private": true,
   "description": "BLASTI Desktop — Multi-agency queue management system",
   "main": "main.js",

@@ -12,7 +12,7 @@ import type { LegalDocDefault } from './defaults-customer-agreement'
 export const privacyPolicyDefault: LegalDocDefault = {
   docType: 'PRIVACY_POLICY',
   title: 'Blasti Privacy Policy — Anonymous Guest Mode (Zero-PII)',
-  content: `Version: {{DOCUMENT_VERSION}} | Last Updated: {{LAST_UPDATED_DATE}} | Platform Release: 0.8.20 | Operator: {{OPERATOR_LEGAL_NAME}} ({{OPERATOR_LEGAL_STATUS}}) — Card/RC: {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — Bank account (RIB): {{OPERATOR_RIB}} — NIF: {{OPERATOR_NIF}} — Address: {{OPERATOR_ADDRESS}} — Email: {{OPERATOR_EMAIL}} — Phone: {{OPERATOR_PHONE}} — DPO: {{DPO_NAME}} ({{DPO_EMAIL}})
+  content: `Version: {{DOCUMENT_VERSION}} | Last Updated: {{LAST_UPDATED_DATE}} | Platform Release: 0.8.40 | Operator: {{OPERATOR_LEGAL_NAME}} ({{OPERATOR_LEGAL_STATUS}}) — Card/RC: {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — Bank account (RIB): {{OPERATOR_RIB}} — NIF: {{OPERATOR_NIF}} — Address: {{OPERATOR_ADDRESS}} — Email: {{OPERATOR_EMAIL}} — Phone: {{OPERATOR_PHONE}} — DPO: {{DPO_NAME}} ({{DPO_EMAIL}})
 
 1. Scope & Privacy by Design: This Policy governs Blasti (blastidz.online) in Anonymous Guest Mode (Zero-PII), across Web, Android (Google Play edition and Direct APK), Electron Desktop, and connected Kiosk/TV screens, designed under Algerian Law No. 18-07 as amended by Law No. 25-11, Law No. 18-05, and Presidential Decree No. 20-05. No customer or staff personal data are collected or stored on operational servers.
 

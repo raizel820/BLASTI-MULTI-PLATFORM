@@ -1257,7 +1257,7 @@ export function AgencySettings() {
                               type="number"
                               min={1}
                               max={500}
-                              value={settings?.maxReservations ?? 50}
+                              value={settings?.maxReservations ?? (planCapacityCap && planCapacityCap > 0 ? planCapacityCap : 50)}
                               onChange={(e) => {
                                 // Task 37: clamp against the subscription plan's
                                 // capacity cap (-1 = unlimited, null = unknown).
@@ -1290,7 +1290,7 @@ export function AgencySettings() {
                                 )}
                               </p>
                             )}
-                            {capacityWarning && planCapacityCap !== -1 && (
+                            {capacityWarning && planCapacityCap !== -1 && (settings?.maxReservations ?? 0) > (planCapacityCap ?? Infinity) && (
                               <p className="text-[11px] text-amber-600 dark:text-amber-400 flex items-center gap-1">
                                 <AlertTriangle className="h-3 w-3" />
                                 {t('capacityExceedsPlan', { n: String(planCapacityCap ?? 0) })}

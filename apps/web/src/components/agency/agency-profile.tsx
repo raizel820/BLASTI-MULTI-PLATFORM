@@ -1255,7 +1255,13 @@ export function AgencyProfile() {
               </div>
             ) : (
               <div className="space-y-3">
-                <h2 className="text-xl font-bold text-foreground">{profile?.name}</h2>
+                <h2 className="text-xl font-bold text-foreground">
+                  {lang === 'ar'
+                    ? (profile?.nameAr || profile?.name)
+                    : lang === 'fr'
+                      ? (profile?.nameFr || profile?.name)
+                      : (profile?.name || profile?.nameAr)}
+                </h2>
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400">
                     {getCategoryLabel(profile?.category ?? '')}

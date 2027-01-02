@@ -1018,16 +1018,33 @@ export const useAppStore = create<AppState>()(
       },
 
       setUser: (user) => {
-        const newView = user ? getDefaultViewForRole(user.role) : 'landing';
-        _viewHistory.length = 0;
-        set({
-          user,
-          isAuthenticated: !!user,
-          currentView: newView,
-          previousView: null,
-        });
-        // Sync hash after state update
-        updateHashForView(newView);
+        const state = get();
+        const prevUserId = state.user?.id ?? null;
+        if (prevUserId && user?.id && prevUserId !== user.id) {
+          try { ApiClient.wipeGetCache(); } catch { /* ignore */ }
+        }
+        const isSameUserProfileUpdate =
+          Boolean(prevUserId && user?.id && prevUserId === user.id) &&
+          state.currentView !== 'landing' &&
+          state.currentView !== 'login' &&
+          state.currentView !== 'register';
+        if (isSameUserProfileUpdate) {
+          set({
+            user,
+            isAuthenticated: true,
+          });
+        } else {
+          const newView = user ? getDefaultViewForRole(user.role) : 'landing';
+          _viewHistory.length = 0;
+          set({
+            user,
+            isAuthenticated: !!user,
+            currentView: newView,
+            previousView: null,
+          });
+          // Sync hash after state update
+          updateHashForView(newView);
+        }
         // logs-1 — rebind the remote account logger to this identity and
         // flush the boundary (entries buffered while logged out/under the
         // previous account land with the fresh UID label on the VPS).
@@ -1194,10 +1211,12 @@ export const useAppStore = create<AppState>()(
           if (typeof window !== 'undefined') {
             localStorage.removeItem('blasti-app');
             localStorage.removeItem('blasti-lang');
-            // Clear the JWT session cookie by calling the backend logout endpoint
-            apiFetch('/api/auth/logout', { method: 'POST' })
-              .catch(() => { /* silent — best effort */ })
-              .finally(() => { window.location.href = '/'; });
+            // Clear the JWT session cookie by calling the backend logout endpoint,
+            // capped at 800ms so slow/stalled sockets can never freeze logout for 10s+.
+            Promise.race([
+              apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined),
+              new Promise((resolve) => setTimeout(resolve, 800)),
+            ]).finally(() => { window.location.href = '/'; });
           }
         }, 100);
       },

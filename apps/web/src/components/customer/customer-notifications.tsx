@@ -18,6 +18,7 @@ import { fetchWithRetry } from '@/lib/fetch-with-retry';
  */
 
 import { apiFetch } from "@/lib/api-fetch";
+import { ApiClient } from '@/lib/api-client';
 // Task 84 — IndexedDB stale-while-revalidate: notifications render instantly
 // from the last-known list on initial load and refresh silently.
 import { cacheGet, cacheSet, cacheKeyFor } from '@/lib/local-cache';
@@ -247,8 +248,13 @@ export function CustomerNotifications() {
   const isViewActive = useAppStore((s) => s.currentView === 'customer-notifications');
   const { t, lang } = useLanguage();
   const realtime = useRealtime();
-  const [notifications, setNotifications] = useState<Notification[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialNotifs = (() => {
+    const peek = ApiClient.peekCache('/api/notifications');
+    const list = (peek?.data as { notifications?: Notification[] } | null)?.notifications;
+    return Array.isArray(list) ? list : null;
+  })();
+  const [notifications, setNotifications] = useState<Notification[]>(() => initialNotifs ?? []);
+  const [loading, setLoading] = useState(() => initialNotifs === null);
   const [fetchError, setFetchError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [actionLoading, setActionLoading] = useState<string | null>(null);

@@ -669,4 +669,87 @@ app.post('/push-token', async (c) => {
   }
 })
 
+/**
+ * GET /api/user/bootstrap
+ * Unified role-scoped startup payload (replaces 6–10 sequential boot GETs
+ * with a single parallel DB round-trip to cut cold-start latency).
+ */
+app.get('/bootstrap', async (c) => {
+  try {
+    const authUser = await requireAuth(c)
+    const [dbUser, unreadNotifications] = await Promise.all([
+      db.user.findUnique({
+        where: { id: authUser.id },
+        select: {
+          id: true,
+          username: true,
+          fullName: true,
+          email: true,
+          phoneNumber: true,
+          role: true,
+          language: true,
+          avatarUrl: true,
+          wilaya: true,
+          commune: true,
+          uid: true,
+        },
+      }),
+      db.notification.count({ where: { userId: authUser.id, isRead: false } }),
+    ])
+    if (!dbUser) {
+      return c.json({ success: false, error: 'User not found' }, 404)
+    }
+
+    if (dbUser.role === 'CUSTOMER') {
+      const activeReservationsCount = await db.reservation.count({
+        where: { userId: dbUser.id, status: { in: ['WAITING', 'CALLED', 'SERVING'] } },
+      })
+      return c.json({
+        success: true,
+        data: { user: dbUser, unreadNotifications, activeReservationsCount },
+      })
+    }
+
+    if (dbUser.role === 'AGENCY_OWNER' || dbUser.role === 'AGENCY_STAFF') {
+      const agency = authUser.agencyId
+        ? await db.agency.findUnique({
+            where: { id: authUser.agencyId },
+            select: {
+              id: true,
+              name: true,
+              nameAr: true,
+              nameFr: true,
+              customCode: true,
+              subscriptionStatus: true,
+              subscriptionExpiresAt: true,
+              isQueueOpen: true,
+              queueSettings: { take: 1, select: { isPaused: true } },
+            },
+          })
+        : null
+      const activeCounters = agency
+        ? await db.counter.count({
+            where: {
+              isActive: true,
+              OR: [{ staffId: { not: null } }, { controlledByUserId: { not: null } }],
+              branch: { agencyId: agency.id, isActive: true },
+            },
+          })
+        : 0
+      return c.json({
+        success: true,
+        data: { user: dbUser, unreadNotifications, agency, activeCounters },
+      })
+    }
+
+    return c.json({
+      success: true,
+      data: { user: dbUser, unreadNotifications },
+    })
+  } catch (error: unknown) {
+    const err = authErrorResponse(error)
+    return c.json({ success: err.success, error: err.error }, err.status as any)
+  }
+})
+
 export const userRoutes = app

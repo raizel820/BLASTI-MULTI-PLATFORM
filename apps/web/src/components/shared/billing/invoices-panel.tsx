@@ -280,7 +280,7 @@ export function InvoicesPanel({ title = '', subtitle = '', adminMode = false, pa
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="ALL">—</SelectItem>
+            <SelectItem value="ALL">{lang === 'ar' ? 'كل الحالات' : lang === 'fr' ? 'Tous les statuts' : 'All statuses'}</SelectItem>
             <SelectItem value="ISSUED">{t('billingStatusIssued')}</SelectItem>
             <SelectItem value="CANCELLED">{t('billingStatusCancelled')}</SelectItem>
           </SelectContent>
@@ -390,6 +390,14 @@ export function InvoicesPanel({ title = '', subtitle = '', adminMode = false, pa
                         {inv.verificationCount}
                         {adminMode && <History className="h-3 w-3 opacity-60" aria-hidden="true" />}
                       </button>
+                    ) : 'integritySeal' in inv && (inv as { integritySeal?: string }).integritySeal ? (
+                      <span
+                        className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-400"
+                        title={`HMAC: ${String((inv as { integritySeal?: string }).integritySeal)}`}
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                        {lang === 'ar' ? 'موثّقة' : lang === 'fr' ? 'Scellée' : 'Sealed'}
+                      </span>
                     ) : (
                       <span className="text-xs text-muted-foreground">—</span>
                     )}

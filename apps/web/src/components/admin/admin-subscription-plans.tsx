@@ -401,21 +401,45 @@ function LimitField({
   /** 0.6.157 — optional muted hint line under the input row. */
   hint?: string;
 }) {
+  const isUnlimited = value === -1;
+  const isBlocked = value === 0;
   return (
     <div className="space-y-1.5">
-      <Label className="text-xs text-muted-foreground">{label}</Label>
+      <div className="flex items-center justify-between gap-2">
+        <Label className="text-xs text-muted-foreground">{label}</Label>
+        {isUnlimited && (
+          <Badge variant="outline" className="border-emerald-300 bg-emerald-50 px-1.5 py-0 text-[10px] font-bold text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">
+            ∞ {unlimitedLabel}
+          </Badge>
+        )}
+        {isBlocked && (
+          <Badge variant="outline" className="border-rose-300 bg-rose-50 px-1.5 py-0 text-[10px] font-bold text-rose-700 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300">
+            {blockedLabel}
+          </Badge>
+        )}
+      </div>
       <div className="flex items-center gap-1.5">
         <Input
           type="number"
-          value={value}
-          onChange={(e) => onChange(normalizeLimit(Number(e.target.value)))}
-          className="h-11 min-h-[44px] flex-1 rounded-xl"
+          min={0}
+          dir="ltr"
+          value={isUnlimited ? '' : value}
+          placeholder={isUnlimited ? unlimitedLabel : '0'}
+          onChange={(e) => {
+            const raw = e.target.value.trim();
+            if (raw === '') {
+              onChange(-1);
+              return;
+            }
+            onChange(normalizeLimit(Number(raw)));
+          }}
+          className="h-11 min-h-[44px] flex-1 rounded-xl tabular-nums"
           inputMode="numeric"
           aria-label={label}
         />
         <Button
           type="button"
-          variant={value === -1 ? 'default' : 'outline'}
+          variant={isUnlimited ? 'default' : 'outline'}
           className="h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 rounded-xl p-0"
           onClick={() => onChange(-1)}
           title={unlimitedLabel}
@@ -425,9 +449,9 @@ function LimitField({
         </Button>
         <Button
           type="button"
-          variant={value === 0 ? 'default' : 'outline'}
+          variant={isBlocked ? 'default' : 'outline'}
           className={`h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 rounded-xl p-0 ${
-            value === 0 ? 'bg-rose-600 hover:bg-rose-700 text-white' : 'border-rose-200 text-rose-600 hover:bg-rose-50 dark:border-rose-800 dark:hover:bg-rose-900/20'
+            isBlocked ? 'bg-rose-600 hover:bg-rose-700 text-white' : 'border-rose-200 text-rose-600 hover:bg-rose-50 dark:border-rose-800 dark:hover:bg-rose-900/20'
           }`}
           onClick={() => onChange(0)}
           title={blockedLabel}

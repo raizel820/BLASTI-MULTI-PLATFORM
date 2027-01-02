@@ -34,10 +34,10 @@ function limitsFor(plan: SubscriptionPlan, t: T): LimitRow[] {
     { label: t('maxServices'), value: plan.maxServices },
     { label: t('maxActiveReservations'), value: plan.maxActiveReservations },
   ];
-  if (typeof plan.monthlyTicketsCap === 'number' && plan.monthlyTicketsCap > 0) {
+  if (typeof plan.monthlyTicketsCap === 'number' && plan.monthlyTicketsCap !== 0) {
     rows.push({ label: t('planBenefitMonthlyTickets'), value: plan.monthlyTicketsCap });
   }
-  if (typeof plan.maxSmsPerMonth === 'number' && plan.maxSmsPerMonth > 0) {
+  if (typeof plan.maxSmsPerMonth === 'number' && plan.maxSmsPerMonth !== 0) {
     rows.push({ label: t('maxSmsPerMonth'), value: plan.maxSmsPerMonth });
   }
   // 0 = blocked → still show (a real constraint); null/undefined → skip.

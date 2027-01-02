@@ -86,12 +86,14 @@ export interface CurrentPlanHeroProps {
   /** 0.6.171 — false on the play edition: renew/upgrade CTAs are hidden
    *  (plans are read-only there; payments run in the other distributions). */
   paymentsEnabled?: boolean;
+  /** False when the agency is already on the highest self-serve plan. */
+  canUpgrade?: boolean;
   onRenew: () => void;
   onUpgrade: () => void;
   onCancel: () => void;
 }
 
-export function CurrentPlanHero({ sub, t, isFree, cycleDays = 30, paymentsEnabled = true, onRenew, onUpgrade, onCancel }: CurrentPlanHeroProps) {
+export function CurrentPlanHero({ sub, t, isFree, cycleDays = 30, paymentsEnabled = true, canUpgrade = true, onRenew, onUpgrade, onCancel }: CurrentPlanHeroProps) {
   const expired = sub.isExpired || sub.status === 'EXPIRED';
   const expiringSoon = sub.isExpiringSoon;
   const days = typeof sub.daysRemaining === 'number' ? Math.max(0, sub.daysRemaining) : 0;
@@ -176,7 +178,7 @@ export function CurrentPlanHero({ sub, t, isFree, cycleDays = 30, paymentsEnable
               {t('renewNow')}
             </Button>
           )}
-          {paymentsEnabled && (
+          {paymentsEnabled && canUpgrade && (
             <Button
               onClick={onUpgrade}
               className="h-11 min-w-[120px] rounded-xl bg-emerald-500/30 px-4 text-sm font-extrabold text-white ring-1 ring-white/30 backdrop-blur hover:bg-emerald-500/45"

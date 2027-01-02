@@ -626,11 +626,12 @@ export async function computeAnalyticsDashboard(
         bucket.waitCount++
       }
     }
-    dailyTotals.set(utcDateKey(r.joinedAt), (dailyTotals.get(utcDateKey(r.joinedAt)) || 0) + 1)
+    const algiersJoinedAt = new Date(r.joinedAt.getTime() + 3600_000)
+    dailyTotals.set(utcDateKey(algiersJoinedAt), (dailyTotals.get(utcDateKey(algiersJoinedAt)) || 0) + 1)
 
-    // Hourly / weekday / matrix (UTC; 0 = Sunday)
-    const hour = r.joinedAt.getUTCHours()
-    const weekday = r.joinedAt.getUTCDay()
+    // Hourly / weekday / matrix in Algeria local time (UTC+1; 0 = Sunday)
+    const hour = algiersJoinedAt.getUTCHours()
+    const weekday = algiersJoinedAt.getUTCDay()
     hourlyCounts[hour]++
     weekdayCounts[weekday]++
     const whKey = `${weekday}-${hour}`
@@ -648,11 +649,13 @@ export async function computeAnalyticsDashboard(
     }
     serviceAggs.set(r.serviceId, svc)
 
-    // Branches (via counterId → Counter.branchId; '' = no counter) — skipped in
-    // GLOBAL mode (no counter/branch context is fetched there).
+    // Branches (via counterId → Counter.branchId; fallback to the sole agency
+    // branch when a ticket was cancelled before counter assignment so single-
+    // branch agencies never display an unnamed "—" row).
     if (!isGlobal) {
       const counterInfo = r.counterId ? counterInfos.get(r.counterId) : undefined
-      const branchKey = counterInfo ? counterInfo.branchId : ''
+      const fallbackBranchId = branchNames.size === 1 ? (Array.from(branchNames.keys())[0] ?? '') : ''
+      const branchKey = counterInfo ? counterInfo.branchId : fallbackBranchId
       const br = branchAggs.get(branchKey) || { count: 0, completed: 0, noShow: 0, waitSumMs: 0, waitCount: 0 }
       br.count++
       if (r.status === 'COMPLETED') br.completed++

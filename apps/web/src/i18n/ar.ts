@@ -2048,7 +2048,7 @@ const ar = {
   offlineDuplicate: 'تمت مزامنة هذا الحجز مسبقاً',
 
   // ─── Agency Dashboard Enhanced ──────────────
-  activeCounters: 'شبابك نشطة',
+  activeCounters: 'شبابيك نشطة',
   counterManagement: 'إدارة الشبابيك',
   counterNumber: 'شباك رقم',
   currentTicket: 'التذكرة الحالية',
@@ -2776,7 +2776,7 @@ const ar = {
 
   // ─── counter-management.tsx ────────────────────────────────────
   noTicketBeingServed: "لا توجد تذكرة قيد الخدمة",
-  totalCounters: "إجمالي الأرصفة",
+  totalCounters: "إجمالي الشبابيك",
 
   // ─── SimpleMobileDashboard.tsx ────────────────────────────────
   slideNoShow: "حضور غائب",

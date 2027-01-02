@@ -25,7 +25,7 @@ interface RatingDialogProps {
   agencyId: string;
   userId: string;
   reservationId?: string;
-  onSubmitted?: () => void;
+  onSubmitted?: (rating?: number) => void;
 }
 
 export function RatingDialog({
@@ -64,7 +64,7 @@ export function RatingDialog({
       if (res.ok) {
         setSubmitted(true);
         toast.success(t('ratingSubmitted'));
-        onSubmitted?.();
+        onSubmitted?.(rating);
         // Auto close after showing success animation
         setTimeout(() => {
           setSubmitted(false);
@@ -173,8 +173,14 @@ export function RatingDialog({
                         onClick={() => setRating(star)}
                         onMouseEnter={() => setHoveredStar(star)}
                         onMouseLeave={() => setHoveredStar(0)}
-                        className="focus:outline-none"
-                        aria-label={`${star} star${star > 1 ? 's' : ''}`}
+                        className="focus:outline-none p-1.5 min-h-[48px] min-w-[48px] flex items-center justify-center rounded-xl"
+                        aria-label={
+                          lang === 'ar'
+                            ? `${star} ${star === 1 ? 'نجمة' : 'نجوم'}`
+                            : lang === 'fr'
+                              ? `${star} étoile${star > 1 ? 's' : ''}`
+                              : `${star} star${star > 1 ? 's' : ''}`
+                        }
                       >
                         <Star
                           className={`h-10 w-10 transition-colors duration-150 ${

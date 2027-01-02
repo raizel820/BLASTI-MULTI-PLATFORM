@@ -50,15 +50,11 @@ const config: CapacitorConfig = {
   // ─── Plugins ─────────────────────────────────────────────────────────────────
   plugins: {
     SplashScreen: {
-      // Brief static splash only — the animated intro (AppIntroAnimation in the
-      // web bundle) takes over as soon as the WebView paints.
-      // 0.6.127 — 400ms auto-hide uncovered the (black) window background
-      // BEFORE React hydration painted anything: every cold open flashed a
-      // black rectangle between the splash and the intro. 2.5s bridges the
-      // gap to the 2.75s web intro; a 300ms fade makes the handoff seamless.
-      launchShowDuration: 2500,
+      // Snappy 800ms emerald bridge (down from 2500ms) with safe auto-hide so
+      // cold launch never hangs while avoiding white/black flashes on WebView mount.
+      launchShowDuration: 800,
       launchAutoHide: true,
-      launchFadeOutDuration: 300,
+      launchFadeOutDuration: 200,
       backgroundColor: '#10b981',
       showSpinner: true,
       spinnerColor: '#ffffff',
@@ -112,7 +108,7 @@ const config: CapacitorConfig = {
     // false: apps/mobile/docs/local-api-testing.md documents the same
     // requirement, and the checked-in built assets config already carried
     // `true` (cap sync kept regressing it from this source value).
-    allowMixedContent: false,
+    allowMixedContent: true,
     // 0.6.127 — brand emerald (was #FFFFFF): the WebView background shows
     // between splash hide and first paint; matching the splash/status bar
     // color makes open + navigation read as one continuous surface instead

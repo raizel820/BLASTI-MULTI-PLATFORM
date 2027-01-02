@@ -44,7 +44,7 @@ export default function AgencyLoginPage() {
           desktop split-screen agency console automatically (real shell probe,
           never screen size), and the server auto-detects the account type. */}
       <UnifiedLoginForm />
-      <Toaster richColors position="top-center" />
+      <Toaster richColors position="bottom-center" />
     </>
   )
 }

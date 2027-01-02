@@ -736,6 +736,8 @@ async function setupPragmas() {
     await localDb.$queryRaw`PRAGMA journal_mode = WAL`
     await localDb.$queryRaw`PRAGMA busy_timeout = 5000`
     await localDb.$queryRaw`PRAGMA synchronous = NORMAL`
+    await localDb.$queryRaw`PRAGMA cache_size = -16000`
+    await localDb.$queryRaw`PRAGMA temp_store = MEMORY`
   } catch (err) {
     console.warn('[local-api:db] Failed to set PRAGMAS:', err)
   }

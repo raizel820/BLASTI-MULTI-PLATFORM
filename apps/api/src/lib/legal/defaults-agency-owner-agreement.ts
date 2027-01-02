@@ -8,7 +8,7 @@ import type { LegalDocDefault } from './defaults-customer-agreement'
 export const agencyOwnerAgreementDefault: LegalDocDefault = {
   docType: 'AGREEMENT_AGENCY_OWNER',
   title: 'Blasti Agency Owner Agreement — Anonymous Guest Mode (Zero-PII)',
-  content: `Version: {{DOCUMENT_VERSION}} | Last Updated: {{LAST_UPDATED_DATE}} | Platform Release: 0.8.20 | Operator: {{OPERATOR_LEGAL_NAME}} — Card/RC: {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — Bank account (RIB): {{OPERATOR_RIB}} — NIF: {{OPERATOR_NIF}} — Address: {{OPERATOR_ADDRESS}} — Email: {{OPERATOR_EMAIL}} — Phone: {{OPERATOR_PHONE}}
+  content: `Version: {{DOCUMENT_VERSION}} | Last Updated: {{LAST_UPDATED_DATE}} | Platform Release: 0.8.40 | Operator: {{OPERATOR_LEGAL_NAME}} — Card/RC: {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — Bank account (RIB): {{OPERATOR_RIB}} — NIF: {{OPERATOR_NIF}} — Address: {{OPERATOR_ADDRESS}} — Email: {{OPERATOR_EMAIL}} — Phone: {{OPERATOR_PHONE}}
 
 1–2. Eligibility & Zero-PII Rules: The Agency warrants legal registration in Algeria (RC, professional license, artisan or auto-entrepreneur card, NIF/NIS) and provides tax records locally in Algeria for invoicing only. Public profiles are restricted to trade name, hours, automatic closing-time stop/resume schedules, and DZD tariffs; entering customer personal names, phones, or medical data is prohibited. Staff accounts must remain strictly functional.
 

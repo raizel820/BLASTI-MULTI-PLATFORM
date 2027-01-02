@@ -1624,11 +1624,13 @@ export class ApiClient {
     const isAuthConfirm = isAuthConfirmPath(path);
     const isAgencyWrite = method.toUpperCase() !== 'GET' && /^\/api\/agencies(\/|$)/.test(path);
     const isOnboardingWrite = isAuthConfirm || isAgencyWrite;
-    // Never auto-retry non-idempotent payment mutations (prevents creating
-    // duplicate checkout sessions / FAILED transaction rows on HTTP 502).
-    const isPaymentMutation = method.toUpperCase() !== 'GET' && /^\/api\/payment(\/|$)/.test(path);
+    // Never auto-retry non-idempotent write mutations (prevents duplicate
+    // checkout sessions, duplicate reviews, double queue updates, or 2× logout).
+    const isNonIdempotentMutation =
+      method.toUpperCase() !== 'GET' &&
+      /^\/api\/(payment|reservations|agency\/queue|reviews|auth\/logout)(\/|$)/.test(path);
     const maxRetries = options?.retries
-      ?? (isPaymentMutation
+      ?? (isNonIdempotentMutation
         ? 0
         : (isOnboardingWrite
           ? 2

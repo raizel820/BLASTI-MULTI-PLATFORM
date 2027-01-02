@@ -55,8 +55,14 @@ export function PeriodSelector({
   return (
     <div className="flex flex-wrap items-center gap-2" role="group" aria-label="billing period">
       {allPeriods.map((p) => {
-        // Show the max discount available for this period across plans.
-        const maxDisc = Math.max(...plans.map((pl) => getDiscountForPeriod(pl, p)));
+        // Show the max discount available for this period across paid plans;
+        // prefix with "up to" when plans differ so users aren't misled.
+        const paidPlans = plans.filter((pl) => !pl.isEnterprise && pl.price > 0);
+        const discounts = (paidPlans.length > 0 ? paidPlans : plans).map((pl) => getDiscountForPeriod(pl, p));
+        const maxDisc = discounts.length > 0 ? Math.max(...discounts) : 0;
+        const minDisc = discounts.length > 0 ? Math.min(...discounts) : 0;
+        const differs = maxDisc > 0 && minDisc !== maxDisc;
+        const upToPrefix = lang === 'ar' ? 'حتى ' : lang === 'fr' ? "jusqu'à " : 'up to ';
         const selected = period === p;
         return (
           <button
@@ -75,7 +81,7 @@ export function PeriodSelector({
             </span>
             {maxDisc > 0 && (
               <span className="rounded-full bg-amber-100 px-1.5 py-px text-[9px] font-bold text-amber-700 dark:bg-amber-900/50 dark:text-amber-300">
-                −{maxDisc}%
+                {differs ? `${upToPrefix}−${maxDisc}%` : `−${maxDisc}%`}
               </span>
             )}
           </button>

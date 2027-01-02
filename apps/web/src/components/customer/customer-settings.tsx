@@ -570,7 +570,7 @@ export function CustomerSettings() {
             {/* Save */}
             <div className="p-4">
               <Button
-                className="w-full h-10 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl"
+                className="w-full h-12 min-h-[48px] bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-sm rounded-xl"
                 onClick={handleSaveProfile}
                 disabled={saving || !fullName.trim()}
               >
@@ -679,7 +679,7 @@ export function CustomerSettings() {
                 );
               })}
               <Button
-                className="w-full h-10 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl"
+                className="w-full h-12 min-h-[48px] bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-sm rounded-xl"
                 onClick={handleSaveNotifs}
                 disabled={notifSaving}
               >
@@ -737,7 +737,7 @@ export function CustomerSettings() {
               </div>
 
               <Button
-                className="w-full h-10 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl"
+                className="w-full h-12 min-h-[48px] bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-sm rounded-xl"
                 onClick={handleSaveAlerts}
                 disabled={alertSaving}
               >
@@ -835,7 +835,7 @@ export function CustomerSettings() {
                 />
               </div>
               <Button
-                className="w-full h-10 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl"
+                className="w-full h-12 min-h-[48px] bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-sm rounded-xl"
                 onClick={handleChangePassword}
                 disabled={passwordLoading || !currentPassword || !newPassword || !confirmPassword}
               >

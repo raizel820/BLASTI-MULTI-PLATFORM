@@ -401,9 +401,10 @@ export function AgencyChat() {
           <h2 className="mb-2 text-lg font-bold">{t('chatLockedTitle')}</h2>
           {/* 0.7.18 — the direct-edition default text instructs "upgrade your
               agency subscription" (steering); the Play AAB shows the neutral
-              feature-availability copy and no upgrade CTA at all. */}
+              feature-availability copy and no upgrade CTA at all. Always prefer
+              localized copy over raw English server 402 strings. */}
           <p className="mb-5 text-sm text-muted-foreground">
-            {lock.message || (IN_APP_PAYMENTS_ENABLED ? t('chatLockedDesc') : t('chatLockedNeutral'))}
+            {IN_APP_PAYMENTS_ENABLED ? t('chatLockedDesc') : t('chatLockedNeutral')}
           </p>
           {/* 0.7.18 — direct editions only: the upgrade CTA is a payment-flow
               entry point, so it never renders in the Google Play AAB. */}

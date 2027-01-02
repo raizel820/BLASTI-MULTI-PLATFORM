@@ -2761,6 +2761,19 @@ app.get('/peak-hours', async (c) => {
 // Task 3: helpers + computation extracted to lib/analytics-dashboard.ts
 // (shared with GET /api/admin/analytics/*); GLOBAL mode = agencyId null.
 
+// Short-lived bounded in-memory cache for /analytics/dashboard (30s TTL) to
+// shield the 2 GB National Node from repeated dashboard refreshes under peak load.
+const ANALYTICS_DASHBOARD_CACHE = new Map<string, { data: unknown; expiresAt: number }>()
+const ANALYTICS_DASHBOARD_TTL_MS = 30_000
+const ANALYTICS_DASHBOARD_MAX_ENTRIES = 200
+
+function invalidateAgencyAnalyticsCache(agencyId: string) {
+  const prefix = `${agencyId}:`
+  for (const key of ANALYTICS_DASHBOARD_CACHE.keys()) {
+    if (key.startsWith(prefix)) ANALYTICS_DASHBOARD_CACHE.delete(key)
+  }
+}
+
 app.get('/analytics/dashboard', async (c) => {
   try {
     const user = await requireAuth(c)
@@ -2778,13 +2791,18 @@ app.get('/analytics/dashboard', async (c) => {
     const dashboardGate = await analyticsGate(agencyId, 'BASIC')
     if (dashboardGate) return dashboardGate
 
-    // Task 3: computation (range math, aggregation, payload assembly) moved to
-    // lib/analytics-dashboard.ts so the SUPER ADMIN analytics endpoints run the
-    // EXACT same engine (GLOBAL mode = agencyId null). The returned payload is
-    // the 42-b contract plus ADDITIVE extensions (kpis.walkInRate/onlineRate,
-    // timeseries.walkIn/online per point, trailing `channel` block); auth,
-    // agency resolution and the response envelope are unchanged.
+    const cacheKey = `${agencyId}:${period}`
+    const cached = ANALYTICS_DASHBOARD_CACHE.get(cacheKey)
+    if (cached && cached.expiresAt > Date.now()) {
+      return c.json({ success: true, data: cached.data })
+    }
+
     const data = await computeAnalyticsDashboard({ agencyId, period })
+    if (ANALYTICS_DASHBOARD_CACHE.size >= ANALYTICS_DASHBOARD_MAX_ENTRIES) {
+      const oldestKey = ANALYTICS_DASHBOARD_CACHE.keys().next().value
+      if (oldestKey) ANALYTICS_DASHBOARD_CACHE.delete(oldestKey)
+    }
+    ANALYTICS_DASHBOARD_CACHE.set(cacheKey, { data, expiresAt: Date.now() + ANALYTICS_DASHBOARD_TTL_MS })
     return c.json({ success: true, data })
   } catch (error) {
     const err = authErrorResponse(error)
@@ -4849,7 +4867,7 @@ app.patch('/queue/:id', async (c) => {
     // UNIFIED QUEUE: serve/recall accepted so desktop workstations can route
     // their FULL status-update surface through the central API when online.
     const queueActionSchema = z.object({
-      action: z.enum(['complete', 'no_show', 'cancel', 'serve', 'recall']),
+      action: z.enum(['complete', 'no_show', 'cancel', 'serve', 'recall', 'postpone']),
     })
     const validation = validateBody(queueActionSchema, body)
     if (validation.error) {
@@ -4903,6 +4921,7 @@ app.patch('/queue/:id', async (c) => {
       cancel: 'CANCELLED',
       serve: 'SERVING',
       recall: 'CALLED',
+      postpone: 'WAITING',
     }
 
     const status = statusMap[action]
@@ -4912,9 +4931,11 @@ app.patch('/queue/:id', async (c) => {
       cancelledAt: action === 'cancel' ? new Date() : undefined,
       // Parity with the desktop route + stats expectations: NO_SHOW rows carry
       // skippedAt (stats count NO_SHOW by skippedAt); recall re-announces, so
-      // calledAt moves to the new announcement time.
+      // calledAt moves to the new announcement time; postpone returns the
+      // ticket to WAITING and releases its counter assignment.
       skippedAt: action === 'no_show' ? new Date() : undefined,
-      calledAt: action === 'recall' ? new Date() : undefined,
+      calledAt: action === 'recall' ? new Date() : action === 'postpone' ? null : undefined,
+      ...(action === 'postpone' ? { counterId: null, postponeCount: { increment: 1 } } : {}),
     }
 
     const actionOutcome = await withTxRetry(async (tx) => {
@@ -4937,10 +4958,11 @@ app.patch('/queue/:id', async (c) => {
       // INSIDE the transaction (Spec Part O).
       await recordSyncChange({ tx, agencyId: reservation.agencyId, model: 'Reservation', recordId: id, operation: 'update' })
 
-      // Clear the counter's currentReservationId on terminal actions
-      // (complete/no_show/cancel — serve/recall keep the ticket at the desk).
+      // Clear the counter's currentReservationId on terminal/release actions
+      // (complete/no_show/cancel/postpone — serve/recall keep the ticket at the desk).
       const effectiveCounterId = current.counterId || reservation.counterId || null
-      if (effectiveCounterId && ['complete', 'no_show', 'cancel'].includes(action)) {
+      if (effectiveCounterId && ['complete', 'no_show', 'cancel', 'postpone'].includes(action)) {
+        invalidateAgencyAnalyticsCache(reservation.agencyId)
         await tx.counter.updateMany({
           where: { currentReservationId: id },
           data: { currentReservationId: null },
@@ -6612,11 +6634,14 @@ app.get('/stats', async (c) => {
       db.reservation.count({
         where: { agencyId, isWalkIn: false, userId: { not: null }, joinedAt: { gte: todayStart, lte: todayEnd } },
       }),
-      // active counters (with staff assigned)
+      // active counters (with staff assigned OR leased by an active operator/owner)
       db.counter.count({
         where: {
           isActive: true,
-          staffId: { not: null },
+          OR: [
+            { staffId: { not: null } },
+            { controlledByUserId: { not: null } },
+          ],
           branch: { agencyId, isActive: true },
         },
       }),

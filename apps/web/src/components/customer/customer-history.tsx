@@ -404,7 +404,12 @@ export function CustomerHistory() {
     setRatingDialogOpen(true);
   };
 
-  const handleRatingSubmitted = () => {
+  const handleRatingSubmitted = (submittedRating?: number) => {
+    if (ratingItem) {
+      const targetId = ratingItem.id;
+      const value = submittedRating ?? 5;
+      setHistory((prev) => prev.map((h) => (h.id === targetId ? { ...h, rating: value } : h)));
+    }
     fetchHistory();
   };
 
@@ -786,12 +791,12 @@ export function CustomerHistory() {
                                 <div className="rounded-xl bg-muted/50 dark:bg-gray-800/50 p-2.5 space-y-1.5 text-xs">
                                   <div className="flex items-center justify-between gap-2">
                                     <span className="text-muted-foreground">{t('joinedAt')}</span>
-                                    <span className="font-medium text-foreground" dir="ltr">{formatDate(item.joinedAt)}</span>
+                                    <span className="font-medium text-foreground" dir="auto">{formatDate(item.joinedAt)}</span>
                                   </div>
                                   {item.completedAt && (
                                     <div className="flex items-center justify-between gap-2">
                                       <span className="text-muted-foreground">{t('completedAt')}</span>
-                                      <span className="font-medium text-foreground" dir="ltr">{formatDate(item.completedAt)}</span>
+                                      <span className="font-medium text-foreground" dir="auto">{formatDate(item.completedAt)}</span>
                                     </div>
                                   )}
                                   <div className="flex items-center justify-between gap-2">

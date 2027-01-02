@@ -565,7 +565,29 @@ export function AgencyDashboard() {
       const data = await res.json();
       const rows = (data?.counters ?? data?.data ?? (Array.isArray(data) ? data : [])) as Array<Record<string, unknown>>;
       const mine = rows.find((r) => r.controlledByUserId === user.id);
-      setMyControlledCounterId(mine ? String(mine.id) : null);
+      if (mine) {
+        setMyControlledCounterId(String(mine.id));
+        return;
+      }
+      // UX for non-technical receptionists: when an agency has only ONE active
+      // counter and nobody is currently controlling it, auto-claim it so the
+      // operator can click "Call Next" immediately without seeing "Counter 0".
+      const activeRows = rows.filter((r) => r.isActive !== false);
+      if (activeRows.length === 1 && !activeRows[0].controlledByUserId && activeRows[0].id) {
+        const soleId = String(activeRows[0].id);
+        try {
+          const claimRes = await apiFetch(`/api/agency/counters/${encodeURIComponent(soleId)}/claim`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ agencyId }),
+          });
+          if (claimRes.ok) {
+            setMyControlledCounterId(soleId);
+            return;
+          }
+        } catch { /* fallback to manual claim */ }
+      }
+      setMyControlledCounterId(null);
     } catch { /* silent — server still validates */ }
   }, [agencyId, user?.id]);
 
@@ -726,23 +748,26 @@ export function AgencyDashboard() {
     }
   };
 
-  const handleAction = async (entryId: string, action: 'complete' | 'no_show' | 'cancel' | 'recall') => {
+  const handleAction = async (entryId: string, action: 'complete' | 'no_show' | 'cancel' | 'recall' | 'postpone') => {
     setActionLoading(`${entryId}-${action}`);
     // Queue event slugs mirror the PATCH action.
     const slug =
       action === 'complete' ? 'ticket_completed'
         : action === 'no_show' ? 'ticket_no_show'
         : action === 'recall' ? 'ticket_recalled'
+        : action === 'postpone' ? 'ticket_postponed'
         : 'ticket_cancelled';
     const actionStatus =
       action === 'complete' ? 'COMPLETED'
         : action === 'no_show' ? 'NO_SHOW'
         : action === 'recall' ? 'CALLED'
+        : action === 'postpone' ? 'WAITING'
         : 'CANCELLED';
     const actionLabel =
       action === 'complete' ? 'Mark-complete'
         : action === 'no_show' ? 'Mark no-show'
         : action === 'recall' ? 'Recall'
+        : action === 'postpone' ? 'Postpone'
         : 'Cancel';
     try {
       const res = await apiFetch(`/api/agency/queue/${entryId}`, {
@@ -1882,6 +1907,17 @@ export function AgencyDashboard() {
                               disabled={!!actionLoading}
                             >
                               <UserCheck className="h-4 w-4" />
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-9 px-2.5 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-800 hover:bg-amber-50 dark:hover:bg-amber-900/20"
+                              onClick={() => handleAction(entry.id, 'postpone')}
+                              title={lang === 'ar' ? 'تأجيل الدور' : lang === 'fr' ? 'Reporter le ticket' : 'Postpone ticket'}
+                              aria-label={lang === 'ar' ? 'تأجيل الدور' : lang === 'fr' ? 'Reporter le ticket' : 'Postpone ticket'}
+                              disabled={!!actionLoading}
+                            >
+                              <Clock className="h-4 w-4" />
                             </Button>
                             <AlertDialog>
                               <AlertDialogTrigger asChild>

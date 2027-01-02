@@ -1240,29 +1240,21 @@ export function RegisterForm() {
                                     whileHover={{ scale: 1.02 }}
                                     whileTap={{ scale: 0.98 }}
                                     onClick={() => setRole(roleOption.value)}
-                                    className={`relative h-14 rounded-xl border-2 transition-all duration-300 flex flex-col items-center justify-center gap-0.5 overflow-hidden ${
+                                    className={`relative min-h-[56px] h-14 rounded-xl border-2 transition-all duration-300 flex flex-col items-center justify-center gap-0.5 overflow-hidden ${
                                       role === roleOption.value
-                                        ? 'border-emerald-400 dark:border-emerald-500 shadow-lg shadow-emerald-500/20'
-                                        : 'border-gray-200 dark:border-gray-700 hover:border-emerald-200 dark:hover:border-emerald-800'
+                                        ? 'border-emerald-700 bg-emerald-700 text-white shadow-lg shadow-emerald-700/25 dark:border-emerald-500 dark:bg-emerald-600'
+                                        : 'border-gray-300 dark:border-gray-700 bg-card text-foreground hover:border-emerald-400 dark:hover:border-emerald-700'
                                     }`}
                                   >
-                                    {/* Gradient background for active state */}
-                                    {role === roleOption.value && (
-                                      <motion.div
-                                        layoutId="roleGradientBg"
-                                        className="absolute inset-0 bg-gradient-to-br from-emerald-500 to-teal-500 opacity-10 dark:opacity-20"
-                                        transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-                                      />
-                                    )}
                                     <span className="text-base relative z-10">{roleOption.icon}</span>
-                                    <span className={`text-[10px] sm:text-xs font-semibold relative z-10 leading-tight ${
+                                    <span className={`text-xs sm:text-sm font-bold relative z-10 leading-tight ${
                                       role === roleOption.value
-                                        ? 'bg-gradient-to-r from-emerald-600 to-teal-600 dark:from-emerald-400 dark:to-teal-400 bg-clip-text text-transparent'
-                                        : 'text-muted-foreground'
+                                        ? 'text-white'
+                                        : 'text-foreground'
                                     }`}>{roleOption.label}</span>
                                     {roleOption.sublabel && (
-                                      <span className={`text-[8px] relative z-10 ${
-                                        role === roleOption.value ? 'text-emerald-500/70 dark:text-emerald-400/70' : 'text-muted-foreground/60'
+                                      <span className={`text-[11px] relative z-10 ${
+                                        role === roleOption.value ? 'text-emerald-100' : 'text-muted-foreground'
                                       }`}>({roleOption.sublabel})</span>
                                     )}
                                   </motion.button>

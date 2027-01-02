@@ -48,9 +48,8 @@ apps/web/public/blasti-edition.json
 # Keep .env.example files — they are templates without real secrets
 !.env.example
 !apps/*/.env.example
-# @blasti/db Prisma CLI default (localhost-only dev credentials, no secrets —
-# lets `bun run db:push` work with zero setup; real DATABASE_URL env wins)
-!packages/db/.env
+# Local Prisma env stays untracked (keep credentials out of git)
+# packages/db/.env removed from git index in 0.8.40
 # Mobile build target config (no secrets — emulator/phone API URL so the
 # Android build works out of the box; committed on purpose)
 !apps/web/.env.production

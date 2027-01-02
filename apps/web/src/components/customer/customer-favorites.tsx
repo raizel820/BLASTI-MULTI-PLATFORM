@@ -14,6 +14,7 @@ import { fetchWithRetry } from '@/lib/fetch-with-retry';
  * open/closed badge, working hours, sponsored star.
  */
 import { apiFetch } from '@/lib/api-fetch';
+import { ApiClient } from '@/lib/api-client';
 import { apiErrorText } from '@/lib/api-error-i18n';
 import { toLocalDateString } from '@/lib/date-utils';
 // Task 84 — IndexedDB stale-while-revalidate: favorites render instantly from
@@ -25,6 +26,7 @@ import { logQueue } from '@/lib/remote-logger';
 
 import { useState, useEffect, useMemo } from 'react';
 import { useAppStore } from '@/store/use-app-store';
+import { getCardQueueStatus } from './home/types';
 import { useLanguage } from '@/hooks/use-language';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -79,8 +81,13 @@ export function CustomerFavorites() {
   const user = useAppStore((s) => s.user);
   const setView = useAppStore((s) => s.setView);
   const { t, lang } = useLanguage();
-  const [favorites, setFavorites] = useState<FavoriteAgency[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialFavs = useMemo(() => {
+    const peek = ApiClient.peekCache('/api/favorites');
+    const list = (peek?.data as { favorites?: FavoriteAgency[] } | null)?.favorites;
+    return Array.isArray(list) ? list : null;
+  }, []);
+  const [favorites, setFavorites] = useState<FavoriteAgency[]>(() => initialFavs ?? []);
+  const [loading, setLoading] = useState(() => initialFavs === null);
   const [fetchError, setFetchError] = useState(false);
   const [unfavoriting, setUnfavoriting] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState<SortOption>('recent');
@@ -98,7 +105,7 @@ export function CustomerFavorites() {
 
   const fetchFavorites = async () => {
     if (!user?.id) return;
-    setLoading(true);
+    if (favorites.length === 0) setLoading(true);
     setFetchError(false);
     // Task 84 — instant cache paint (same key as customer-home's favorites fetch).
     const favKey = cacheKeyFor('/api/favorites', { userId: user.id });
@@ -396,7 +403,13 @@ export function CustomerFavorites() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             <AnimatePresence>
               {sortedFavorites.map((fav, idx) => {
-                const open = isOpenNow(fav.workingHoursStart, fav.workingHoursEnd);
+                const open = getCardQueueStatus({
+                  isQueueOpen: (fav as { isQueueOpen?: boolean }).isQueueOpen ?? true,
+                  isPaused: (fav as { isPaused?: boolean }).isPaused ?? false,
+                  workingHoursStart: fav.workingHoursStart,
+                  workingHoursEnd: fav.workingHoursEnd,
+                  workingDays: (fav as { workingDays?: string | null }).workingDays ?? null,
+                }) === 'open';
                 const isBreaking = heartBreakingId === fav.agencyId;
                 return (
                   <motion.div

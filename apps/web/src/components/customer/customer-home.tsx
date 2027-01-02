@@ -87,7 +87,7 @@ import {
 } from '@/components/ui/dialog';
 import { Calendar } from '@/components/ui/calendar';
 import { CustomerQrScanner } from '@/components/customer/customer-qr-scanner';
-import { getAgencyName, getCategoryLabel, isOpenNow, type AgencyListItem, type AgencyDetail } from './home/types';
+import { getAgencyName, getCategoryLabel, getCardQueueStatus, isOpenNow, type AgencyListItem, type AgencyDetail } from './home/types';
 import { CategoryFilters } from './home/CategoryFilters';
 import type { BranchListItem } from './home/BranchCard';
 import { useCustomerLocation } from '@/hooks/use-customer-location';
@@ -661,19 +661,23 @@ export function CustomerHome() {
     const fetchActiveReservations = async () => {
       try {
         const activeKey = cacheKeyFor('/api/reservations/active', { userId: user.id });
-        // First tick only: paint the last-known active ticket instantly so the
-        // strip is visible offline / on a dead API (the polling loop keeps it fresh).
+        // First tick only: paint the last-known active ticket instantly ONLY if
+        // the live network response has not already landed (prevents stale IDB
+        // tickets like a completed A-001 from overwriting a fresh empty list).
+        let liveResolved = false;
         if (!activeCachePainted.current) {
           activeCachePainted.current = true;
-          const cachedActive = await cacheGet<{ reservations?: Array<Record<string, unknown>> }>(activeKey);
-          if (cachedActive?.data?.reservations?.length && !stopped) {
-            setActiveReservations(mapActiveReservations(cachedActive.data.reservations));
-          }
+          void cacheGet<{ reservations?: Array<Record<string, unknown>> }>(activeKey).then((cachedActive) => {
+            if (!liveResolved && !stopped && cachedActive?.data?.reservations?.length) {
+              setActiveReservations(mapActiveReservations(cachedActive.data.reservations));
+            }
+          }).catch(() => { /* ignore */ });
         }
         // 0.6.126 — cacheTtl 0: the active-ticket strip is a live surface
         // (called/next moves it) — never serve the 30s cached snapshot.
         const res = await apiFetch(`/api/reservations/active?userId=${user.id}`, { cacheTtl: 0 });
         if (res.ok) {
+          liveResolved = true;
           const data = await res.json();
           void cacheSet(activeKey, data);
           const reservations = data.reservations ?? [];
@@ -936,35 +940,40 @@ export function CustomerHome() {
                 {t('inactiveAgency')}
               </Badge>
             )}
-            <Badge
-              variant="outline"
-              className={
-                selectedAgency.isQueueOpen && !selectedAgency.isPaused
-                  ? 'text-[10px] bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400 border-emerald-200'
-                  : 'text-[10px] bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-400 border-red-200'
-              }
-            >
-              {selectedAgency.isPaused ? t('paused') : selectedAgency.isQueueOpen ? t('openNow') : t('closed')}
-            </Badge>
-            {selectedAgency.workingHoursStart && selectedAgency.workingHoursEnd && (() => {
-              const open = isOpenNow(selectedAgency.workingHoursStart, selectedAgency.workingHoursEnd);
+            {(() => {
+              const cardStatus = getCardQueueStatus(selectedAgency);
+              const isActuallyOpen = cardStatus === 'open';
               return (
-                <Badge
-                  variant="outline"
-                  className={
-                    open
-                      ? 'text-[10px] bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400 border-emerald-200'
-                      : 'text-[10px] bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-400 border-red-200'
-                  }
-                >
-                  <Clock className="h-2.5 w-2.5 me-1" />
-                  {open
-                    ? `${t('openUntil')} ${selectedAgency.workingHoursEnd}`
-                    : selectedAgency.isPaused
-                      ? t('paused')
-                      : `${t('closedNow')} · ${t('openFrom')} ${selectedAgency.workingHoursStart}`
-                  }
-                </Badge>
+                <>
+                  <Badge
+                    variant="outline"
+                    className={
+                      isActuallyOpen
+                        ? 'text-[10px] bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400 border-emerald-200'
+                        : 'text-[10px] bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-400 border-red-200'
+                    }
+                  >
+                    {cardStatus === 'paused' ? t('paused') : isActuallyOpen ? t('openNow') : t('closed')}
+                  </Badge>
+                  {selectedAgency.workingHoursStart && selectedAgency.workingHoursEnd && (
+                    <Badge
+                      variant="outline"
+                      className={
+                        isActuallyOpen
+                          ? 'text-[10px] bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400 border-emerald-200'
+                          : 'text-[10px] bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-400 border-red-200'
+                      }
+                    >
+                      <Clock className="h-2.5 w-2.5 me-1" />
+                      {isActuallyOpen
+                        ? `${t('openUntil')} ${selectedAgency.workingHoursEnd}`
+                        : cardStatus === 'paused'
+                          ? t('paused')
+                          : `${t('closedNow')} · ${t('openFrom')} ${selectedAgency.workingHoursStart}`
+                      }
+                    </Badge>
+                  )}
+                </>
               );
             })()}
           </div>
@@ -1325,9 +1334,8 @@ export function CustomerHome() {
       ) : (
         <div className="grid gap-2 sm:grid-cols-2">
           {filteredAgencies.map((agency) => {
-            const open = agency.workingHoursStart && agency.workingHoursEnd
-              ? isOpenNow(agency.workingHoursStart, agency.workingHoursEnd)
-              : null;
+            const cardStatus = getCardQueueStatus(agency);
+            const open = cardStatus === 'open';
             const km = distanceByAgencyId?.[agency.id];
             return (
               <div
@@ -1352,12 +1360,12 @@ export function CustomerHome() {
                     <Badge
                       variant="outline"
                       className={
-                        agency.isQueueOpen && !agency.isPaused
+                        open
                           ? 'text-[10px] bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400 border-emerald-200'
                           : 'text-[10px] bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-400 border-red-200'
                       }
                     >
-                      {agency.isPaused ? t('paused') : agency.isQueueOpen ? t('openNow') : t('closed')}
+                      {cardStatus === 'paused' ? t('paused') : open ? t('openNow') : t('closed')}
                     </Badge>
                     {agency.waitingCount > 0 && (
                       <span className="text-[10px] text-muted-foreground flex items-center gap-0.5">

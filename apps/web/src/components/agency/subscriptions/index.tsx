@@ -113,11 +113,11 @@ export function AgencySubscription() {
 
   // ─── Data fetching ────────────────────────────────────────────────────────
 
-  const fetchSubscription = useCallback(async (silent = false) => {
+  const fetchSubscription = useCallback(async (silent = false, bypassCache = false) => {
     if (!silent) setLoading(true);
     try {
       const params = user?.agencyId ? `?agencyId=${user.agencyId}` : '';
-      const res = await apiFetch(`/api/agency/subscription${params}`);
+      const res = await apiFetch(`/api/agency/subscription${params}`, bypassCache ? { cacheTtl: 0 } : undefined);
       if (res.ok) {
         const body = (await res.json()) as SubscriptionData | { data?: SubscriptionData };
         const inner = body && typeof body === 'object' && 'data' in body ? body.data : (body as SubscriptionData);
@@ -133,9 +133,9 @@ export function AgencySubscription() {
     }
   }, [user?.agencyId]);
 
-  const fetchPaymentHistory = useCallback(async (silent = false) => {
+  const fetchPaymentHistory = useCallback(async (silent = false, bypassCache = false) => {
     try {
-      const res = await apiFetch('/api/transactions?limit=20');
+      const res = await apiFetch('/api/transactions?limit=20', bypassCache ? { cacheTtl: 0 } : undefined);
       if (res.ok) {
         const body = (await res.json()) as { transactions?: Transaction[] };
         setPaymentHistory(body.transactions ?? []);
@@ -215,22 +215,31 @@ export function AgencySubscription() {
     }
   }, []);
 
-  // Live settlement refresh — immediate + 4s double pass (unchanged contract).
-  // 0.8.00 — guarded by IN_APP_PAYMENTS_ENABLED so the play AAB never emits
-  // payment event listeners or payment/order refetch paths.
+  // Live settlement refresh — immediate + 4s double pass (unchanged contract)
+  // plus visibility/focus cache-bypass refresh so returning from Chargily never
+  // displays stale FREE state until manual reload.
   useEffect(() => {
     if (process.env.NEXT_PUBLIC_BLASTI_EDITION === 'play' || !IN_APP_PAYMENTS_ENABLED) return;
     const refresh = () => {
-      void fetchSubscription(true);
-      void fetchPaymentHistory(true);
+      void fetchSubscription(true, true);
+      void fetchPaymentHistory(true, true);
       void fetchHardwareOrders();
     };
     const onSettled = () => {
       refresh();
       setTimeout(refresh, 4000);
     };
+    const onVisible = () => {
+      if (typeof document === 'undefined' || !document.hidden) refresh();
+    };
     window.addEventListener('blasti:payment-settled', onSettled);
-    return () => window.removeEventListener('blasti:payment-settled', onSettled);
+    window.addEventListener('focus', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('blasti:payment-settled', onSettled);
+      window.removeEventListener('focus', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [fetchSubscription, fetchPaymentHistory, fetchHardwareOrders]);
 
   // ─── Derived ──────────────────────────────────────────────────────────────
@@ -248,6 +257,11 @@ export function AgencySubscription() {
   // 0.7.18 — the plan object the agency currently holds. On the Google Play
   // edition its features are rendered instead of the purchasable plans grid.
   const currentPlan = data?.availablePlans?.find((p) => p.name === data?.currentPlan) ?? null;
+  const hasUpgrades = useMemo(() => {
+    if (!data?.availablePlans?.length) return isFree;
+    const curPrice = currentPlan?.price ?? 0;
+    return data.availablePlans.some((p) => !p.isEnterprise && p.id !== currentPlan?.id && p.price > curPrice);
+  }, [data?.availablePlans, currentPlan, isFree]);
 
   // ─── Actions ──────────────────────────────────────────────────────────────
 
@@ -362,6 +376,7 @@ export function AgencySubscription() {
           isFree={isFree}
           cycleDays={cycleDays}
           paymentsEnabled={IN_APP_PAYMENTS_ENABLED}
+          canUpgrade={hasUpgrades}
           onRenew={scrollToPlans}
           onUpgrade={scrollToPlans}
           onCancel={() => setCancelDialogOpen(true)}

@@ -1257,7 +1257,7 @@ export default function Home() {
             {currentView === 'agency-fullscreen' ? <AgencyFullscreen /> : <AgencyFullscreenHistory />}
           </Suspense>
         </div>
-        <Toaster richColors position="top-center" />
+        <Toaster richColors position="bottom-center" />
       </>
     );
   }
@@ -1277,7 +1277,7 @@ export default function Home() {
             ) : <LandingClassic />}
           </Suspense>
         </div>
-        <Toaster richColors position="top-center" />
+        <Toaster richColors position="bottom-center" />
         <OfflineDiagnosisPanel
           open={showDiagnosis}
           onClose={() => setShowDiagnosis(false)}
@@ -1293,7 +1293,7 @@ export default function Home() {
         <div key={currentView} className="blasti-view-enter">
           <ViewRouter />
         </div>
-        <Toaster richColors position="top-center" />
+        <Toaster richColors position="bottom-center" />
         <OfflineDiagnosisPanel
           open={showDiagnosis}
           onClose={() => setShowDiagnosis(false)}
@@ -1418,7 +1418,7 @@ export default function Home() {
         {/* Customer bottom nav is handled by CustomerNavigation above */}
       </main>
 
-      <Toaster richColors position="top-center" />
+      <Toaster richColors position="bottom-center" />
 
 
       {/* Task 46: Post-login initial-sync loading gate — holds the UI on a
