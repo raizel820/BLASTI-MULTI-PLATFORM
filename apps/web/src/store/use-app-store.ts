@@ -932,7 +932,7 @@ function sanitizePersistedState(state: any): {
 
 export const useAppStore = create<AppState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       user: null,
       isAuthenticated: false,
       sessionToken: '',
