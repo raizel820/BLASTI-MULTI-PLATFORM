@@ -918,7 +918,7 @@ export function CustomerSettings() {
         {/* ─── Delete account ─── */}
         <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25, delay: 0.35 }}>
           <button
-            className="w-full h-11 rounded-xl border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors flex items-center justify-center gap-2 text-sm font-semibold"
+            className="w-full h-11 rounded-xl border border-red-300 bg-red-50 text-red-700 hover:bg-red-100 dark:border-red-700 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-900/40 transition-colors flex items-center justify-center gap-2 text-sm font-semibold"
             onClick={() => setDeleteOpen(true)}
           >
             <Trash2 className="h-4 w-4" />

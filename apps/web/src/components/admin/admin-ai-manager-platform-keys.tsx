@@ -669,7 +669,8 @@ export function PlatformKeysTab({ onRegistryChanged }: { onRegistryChanged?: () 
 
   return (
     <div className="space-y-4" data-testid="platform-keys-tab">
-      {/* ─── 1. Legacy AI keys (translation agent) ─── */}
+      {/* ─── 1. Legacy AI keys (shown ONLY when rows actually exist to migrate) ─── */}
+      {legacy && legacy.length > 0 && (
       <Card>
         {sectionHeader(
           <div className="h-8 w-8 rounded-lg bg-gradient-to-br from-emerald-200 to-teal-300 dark:from-emerald-900/40 dark:to-teal-800/40 flex items-center justify-center shadow-sm">
@@ -677,72 +678,62 @@ export function PlatformKeysTab({ onRegistryChanged }: { onRegistryChanged?: () 
           </div>,
           'aiManagerPlatformLegacyTitle',
           'aiManagerPlatformLegacyDesc',
-          legacy && legacy.length > 0 ? (
-            <Button size="sm" variant="outline" className="ms-auto h-8 gap-1.5" onClick={() => void importAllLegacy()} disabled={importingAll}>
-              {importingAll ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
-              {t('aiManagerPlatformImportAll')}
-            </Button>
-          ) : undefined,
+          <Button size="sm" variant="outline" className="ms-auto h-8 gap-1.5" onClick={() => void importAllLegacy()} disabled={importingAll}>
+            {importingAll ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+            {t('aiManagerPlatformImportAll')}
+          </Button>,
         )}
         <CardContent className="pt-0">
-          {legacyLoading ? (
-            loadingSkeleton
-          ) : !legacy || legacy.length === 0 ? (
-            <div className="flex items-center gap-2 rounded-xl border border-emerald-200/70 dark:border-emerald-900/40 bg-emerald-50/60 dark:bg-emerald-950/20 p-3">
-              <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              <p className="text-xs text-emerald-800 dark:text-emerald-300">{t('aiManagerPlatformLegacyEmpty')}</p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              <p className="text-[11px] text-muted-foreground leading-relaxed">{t('aiManagerPlatformImportHint')}</p>
-              <div className="max-h-80 overflow-y-auto rounded-lg border">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead className="text-xs">{t('aiManagerKeyColumn')}</TableHead>
-                      <TableHead className="text-xs">{t('aiManagerProviderColumn')}</TableHead>
-                      <TableHead className="text-xs hidden md:table-cell">{t('aiManagerModelColumn')}</TableHead>
-                      <TableHead className="text-xs">{t('aiManagerStatusColumn')}</TableHead>
-                      <TableHead className="text-xs text-end">{t('aiManagerActionsColumn')}</TableHead>
+          <div className="space-y-3">
+            <p className="text-[11px] text-muted-foreground leading-relaxed">{t('aiManagerPlatformImportHint')}</p>
+            <div className="max-h-80 overflow-y-auto rounded-lg border">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="text-xs">{t('aiManagerKeyColumn')}</TableHead>
+                    <TableHead className="text-xs">{t('aiManagerProviderColumn')}</TableHead>
+                    <TableHead className="text-xs hidden md:table-cell">{t('aiManagerModelColumn')}</TableHead>
+                    <TableHead className="text-xs">{t('aiManagerStatusColumn')}</TableHead>
+                    <TableHead className="text-xs text-end">{t('aiManagerActionsColumn')}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {legacy.map((row) => (
+                    <TableRow key={row.id}>
+                      <TableCell className="max-w-40">
+                        <p className="text-xs font-semibold truncate">{row.label}</p>
+                        <p className="font-mono text-[10px] text-muted-foreground" dir="ltr">{row.maskedKey}</p>
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="outline" className="text-[10px] gap-1">
+                          {row.mappedProvider}
+                          <span className="text-muted-foreground">← {row.provider}</span>
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="hidden md:table-cell">
+                        <span className="font-mono text-[10px]">{row.model || '—'}</span>
+                      </TableCell>
+                      <TableCell>{statusBadges(row.lastTestOk ?? null, row.lastTestAt)}</TableCell>
+                      <TableCell className="text-end">
+                        <Button
+                          size="sm"
+                          className="h-8 gap-1.5"
+                          onClick={() => void importLegacy(row)}
+                          disabled={importingId === row.id || importingAll}
+                        >
+                          {importingId === row.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+                          {t('aiManagerPlatformImport')}
+                        </Button>
+                      </TableCell>
                     </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {legacy.map((row) => (
-                      <TableRow key={row.id}>
-                        <TableCell className="max-w-40">
-                          <p className="text-xs font-semibold truncate">{row.label}</p>
-                          <p className="font-mono text-[10px] text-muted-foreground" dir="ltr">{row.maskedKey}</p>
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant="outline" className="text-[10px] gap-1">
-                            {row.mappedProvider}
-                            <span className="text-muted-foreground">← {row.provider}</span>
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="hidden md:table-cell">
-                          <span className="font-mono text-[10px]">{row.model || '—'}</span>
-                        </TableCell>
-                        <TableCell>{statusBadges(row.lastTestOk ?? null, row.lastTestAt)}</TableCell>
-                        <TableCell className="text-end">
-                          <Button
-                            size="sm"
-                            className="h-8 gap-1.5"
-                            onClick={() => void importLegacy(row)}
-                            disabled={importingId === row.id || importingAll}
-                          >
-                            {importingId === row.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
-                            {t('aiManagerPlatformImport')}
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
+                  ))}
+                </TableBody>
+              </Table>
             </div>
-          )}
+          </div>
         </CardContent>
       </Card>
+      )}
 
       {/* ─── 2. Messaging channels ─── */}
       <Card>

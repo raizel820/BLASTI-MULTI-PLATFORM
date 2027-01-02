@@ -16,7 +16,8 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, Hourglass, Loader2, RefreshCw } from 'lucide-react';
+import { useAppStore } from '@/store/use-app-store';
+import { Check, Copy, Hourglass, Loader2, RefreshCw } from 'lucide-react';
 import { apiFetch } from '@/lib/api-fetch';
 import { useLanguage } from '@/hooks/use-language';
 import { Button } from '@/components/ui/button';
@@ -111,14 +112,16 @@ export function AdminBootStallsSection() {
     fetchData();
   }, [fetchData]);
 
-  // Light auto-refresh while visible (60s — stalls accumulate slowly).
+  // Light auto-refresh while visible (60s — paused while hidden in Keep-Alive LRU).
+  const currentView = useAppStore((s) => s.currentView);
   useEffect(() => {
+    if (currentView !== 'admin-logs-manager') return;
     const id = setInterval(() => {
       if (document.visibilityState !== 'visible') return;
       fetchData();
     }, 60_000);
     return () => clearInterval(id);
-  }, [fetchData]);
+  }, [fetchData, currentView]);
 
   const openDetail = (e: BootStallEntry) => {
     setDetail(e);
@@ -307,35 +310,38 @@ export function AdminBootStallsSection() {
                   <p className="font-medium" dir="ltr">{detail.bootReloads ?? 0}</p>
                 </div>
                 <div className="rounded-lg border p-2">
-                  <span className="text-muted-foreground">view / session</span>
+                  <span className="text-muted-foreground">{lang === 'ar' ? 'الحالة / الجلسة' : lang === 'fr' ? 'Vue / Session' : 'View / session'}</span>
                   <p className="font-medium truncate" dir="ltr">{detail.viewState ?? '?'} / {detail.sessionState ?? '?'}</p>
                 </div>
                 <div className="rounded-lg border p-2">
-                  <span className="text-muted-foreground">page age</span>
+                  <span className="text-muted-foreground">{lang === 'ar' ? 'عمر الصفحة' : lang === 'fr' ? 'Âge de la page' : 'Page age'}</span>
                   <p className="font-medium" dir="ltr">{detail.pageMs != null ? `${Math.round(detail.pageMs / 1000)}s` : '?'}</p>
                 </div>
               </div>
               {detail.chunkFail?.url && (
                 <div className="rounded-lg border border-red-200 dark:border-red-900 bg-red-50/50 dark:bg-red-950/20 p-2">
-                  <span className="text-[11px] font-medium text-red-700 dark:text-red-300">Dead chunk{detail.chunkFail.status ? ` — HTTP ${detail.chunkFail.status}` : ''}</span>
+                  <span className="text-[11px] font-medium text-red-700 dark:text-red-300">
+                    {lang === 'ar' ? 'ملف Chunk مفقود' : lang === 'fr' ? 'Chunk manquant' : 'Dead chunk'}
+                    {detail.chunkFail.status ? ` — HTTP ${detail.chunkFail.status}` : ''}
+                  </span>
                   <p className="font-mono text-[10px] text-red-700 dark:text-red-300 mt-1 break-all" dir="ltr">{detail.chunkFail.url}</p>
                   <p className="font-mono text-[10px] text-red-600/80 dark:text-red-400/80 mt-0.5 break-all" dir="ltr">{detail.chunkFail.message}</p>
                 </div>
               )}
               <div>
-                <p className="text-[11px] font-semibold mb-1">Boot event timeline</p>
+                <p className="text-[11px] font-semibold mb-1">{lang === 'ar' ? 'الخط الزمني لأحداث الإقلاع' : lang === 'fr' ? 'Chronologie du démarrage' : 'Boot event timeline'}</p>
                 <pre className="text-[11px] leading-4 font-mono whitespace-pre-wrap break-all bg-muted/50 rounded-lg p-3 max-h-44 overflow-y-auto border" dir="ltr">
                   {(detail.events ?? []).map((ev) => `+${ev.ms ?? 0}ms ${ev.ev}${ev.d ? ` ${JSON.stringify(ev.d).slice(0, 160)}` : ''}`).join('\n') || '(no events captured)'}
                 </pre>
               </div>
               <div>
-                <p className="text-[11px] font-semibold mb-1">Full report</p>
+                <p className="text-[11px] font-semibold mb-1">{lang === 'ar' ? 'التقرير الكامل' : lang === 'fr' ? 'Rapport complet' : 'Full report'}</p>
                 <pre className="text-[10px] leading-4 font-mono whitespace-pre-wrap break-all bg-muted/50 rounded-lg p-3 max-h-56 overflow-y-auto border" dir="ltr">{detailData}</pre>
               </div>
               <div className="flex justify-end">
                 <Button variant="outline" size="sm" onClick={() => void doCopy(detailData)}>
-                  {copied ? <Check className="h-3.5 w-3.5 me-1" /> : <RefreshCw className="h-3.5 w-3.5 me-1" />}
-                  Copy report
+                  {copied ? <Check className="h-3.5 w-3.5 me-1" /> : <Copy className="h-3.5 w-3.5 me-1" />}
+                  {lang === 'ar' ? 'نسخ التقرير' : lang === 'fr' ? 'Copier le rapport' : 'Copy report'}
                 </Button>
               </div>
             </div>

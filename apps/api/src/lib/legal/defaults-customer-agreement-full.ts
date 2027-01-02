@@ -8,7 +8,7 @@ import type { LegalDocDefault } from './defaults-customer-agreement'
 export const customerAgreementFullDefault: LegalDocDefault = {
   docType: 'AGREEMENT_CUSTOMER_FULL',
   title: 'Blasti Customer Agreement — Full Standard Mode (Full Mode)',
-  content: `Version: {{DOCUMENT_VERSION}} | Last Updated: {{LAST_UPDATED_DATE}} | Platform Release: 0.8.42 | Operator: {{OPERATOR_LEGAL_NAME}} — Card/RC: {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — Bank account (RIB): {{OPERATOR_RIB}} — NIF: {{OPERATOR_NIF}} — Address: {{OPERATOR_ADDRESS}} — Email: {{OPERATOR_EMAIL}} — Phone: {{OPERATOR_PHONE}}
+  content: `Version: {{DOCUMENT_VERSION}} | Last Updated: {{LAST_UPDATED_DATE}} | Platform Release: 0.8.43 | Operator: {{OPERATOR_LEGAL_NAME}} — Card/RC: {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — Bank account (RIB): {{OPERATOR_RIB}} — NIF: {{OPERATOR_NIF}} — Address: {{OPERATOR_ADDRESS}} — Email: {{OPERATOR_EMAIL}} — Phone: {{OPERATOR_PHONE}}
 
 1–3. Account, Intermediary & Tickets: Legal capacity (parental consent for minors), one account per person, safeguarding credentials/OTP. Blasti is a technical intermediary across Web, Android (Google Play and Direct APK editions), and Desktop; Agencies bear sole Law 09-03 liability. Estimated wait times; agencies may apply automatic closing-time stop/resume policies and repeated no-shows may trigger booking limits. Entering medical/health or third-party data in chat or reviews is strictly prohibited.
 

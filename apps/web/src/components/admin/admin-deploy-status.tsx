@@ -1,7 +1,8 @@
 'use client';
 import { apiFetch } from '@/lib/api-fetch';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useAppStore } from '@/store/use-app-store';
 import { useLanguage } from '@/hooks/use-language';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -112,6 +113,8 @@ export function AdminDeployStatus() {
 
   const [data, setData] = useState<DeployStatusData | null>(null);
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'unavailable'>('loading');
+  const loadStateRef = useRef<'loading' | 'ready' | 'unavailable'>('loading');
+  loadStateRef.current = loadState;
   const [refreshing, setRefreshing] = useState(false);
 
   const fetchStatus = useCallback(async (isRefresh = false) => {
@@ -127,19 +130,21 @@ export function AdminDeployStatus() {
         }
       }
       // 401/403/404 → the endpoint exists but is not reachable/authorized here
-      if (loadState !== 'ready') setLoadState('unavailable');
+      if (loadStateRef.current !== 'ready') setLoadState('unavailable');
     } catch {
-      if (loadState !== 'ready') setLoadState('unavailable');
+      if (loadStateRef.current !== 'ready') setLoadState('unavailable');
     } finally {
       setRefreshing(false);
     }
-  }, [loadState]);
+  }, []);
 
+  const currentView = useAppStore((s) => s.currentView);
   useEffect(() => {
+    if (currentView !== 'admin-settings-vps' && currentView !== 'admin-app-settings') return;
     fetchStatus();
     const interval = setInterval(() => fetchStatus(true), 60_000);
     return () => clearInterval(interval);
-  }, [fetchStatus]);
+  }, [fetchStatus, currentView]);
 
   if (loadState === 'loading') {
     return <Skeleton className="h-40 w-full rounded-2xl" />;

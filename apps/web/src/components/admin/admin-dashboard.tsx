@@ -1390,7 +1390,7 @@ export function AdminDashboard() {
                       </div>
                       <button
                         type="button"
-                        onClick={() => setView('admin-server-info')}
+                        onClick={() => setView('admin-settings-vps')}
                         className="text-xs font-bold text-emerald-700 dark:text-emerald-400 hover:underline"
                       >
                         {t('viewDetails')}

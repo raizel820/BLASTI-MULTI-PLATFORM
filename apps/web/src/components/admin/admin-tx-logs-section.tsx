@@ -29,6 +29,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useAppStore } from '@/store/use-app-store';
 import {
   Check,
   ChevronDown,
@@ -290,14 +291,16 @@ export function AdminTxLogsSection() {
     fetchData();
   }, [fetchData]);
 
-  // Realtime feel: light auto-refresh while visible (30s — money moves fast).
+  // Realtime feel: light auto-refresh while visible (30s — paused while hidden in Keep-Alive LRU).
+  const currentView = useAppStore((s) => s.currentView);
   useEffect(() => {
+    if (currentView !== 'admin-logs-manager') return;
     const id = setInterval(() => {
       if (document.visibilityState !== 'visible') return;
       fetchData();
     }, 30_000);
     return () => clearInterval(id);
-  }, [fetchData]);
+  }, [fetchData, currentView]);
 
   const openDetail = (e: TxEvent) => {
     setDetail(e);

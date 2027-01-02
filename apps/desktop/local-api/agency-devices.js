@@ -4648,7 +4648,7 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
       // the command was aimed at (payload fingerprint, else the row's).
       const expectedFp = (typeof payload.fingerprint === 'string' && payload.fingerprint)
         || device.deviceFingerprint || ''
-      if (expectedFp && fingerprint && fingerprint !== expectedFp) {
+      if (expectedFp && (!fingerprint || fingerprint !== expectedFp)) {
         return c.json({ success: false, error: 'Fingerprint mismatch' }, 403)
       }
       const pairingToken = (payload && typeof payload.deviceToken === 'string' && payload.deviceToken)
@@ -4656,9 +4656,11 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
       if (!pairingToken) {
         return c.json({ success: false, error: 'No pairing token available for this command' }, 409)
       }
-      // Single-use: consume the nonce so a replayed redemption fails.
+      // Single-use: consume the nonce and record adoptedAt so the redeemed
+      // device token can authorize accept-pairing/reject-pairing bootstrap.
       try {
         payload.adoptionNonce = null
+        payload.adoptedAt = new Date().toISOString()
         await db.deviceCommand.update({
           where: { id: command.id },
           data: { payload: JSON.stringify(payload) },
@@ -4869,16 +4871,16 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
         const header = c.req.header('authorization') || ''
         const presented = header.startsWith('Bearer ') ? header.slice(7).trim()
           : (c.req.header('x-device-token') || '').trim()
-        const minted = commandPayload && typeof commandPayload.deviceToken === 'string'
-          ? commandPayload.deviceToken
-          : ''
+        const cmdDevice = await db.agencyDevice.findUnique({ where: { id: command.deviceId } }).catch(() => null)
+        const expected = (commandPayload && typeof commandPayload.deviceToken === 'string' && commandPayload.deviceToken)
+          || (commandPayload && commandPayload.adoptedAt && cmdDevice && cmdDevice.deviceToken ? cmdDevice.deviceToken : '')
         const crypto = require('crypto')
         const presBuf = Buffer.from(presented, 'utf8')
-        const mintBuf = Buffer.from(minted, 'utf8')
+        const expBuf = Buffer.from(expected, 'utf8')
         if (command && command.type === 'PAIRING_REQUEST' && command.status === 'PENDING'
-            && minted && presented && presBuf.length === mintBuf.length
-            && crypto.timingSafeEqual(presBuf, mintBuf)) {
-          device = await db.agencyDevice.findUnique({ where: { id: command.deviceId } }).catch(() => null)
+            && cmdDevice && expected && presented && presBuf.length === expBuf.length
+            && crypto.timingSafeEqual(presBuf, expBuf)) {
+          device = cmdDevice
         }
       }
       if (!device) return c.json({ success: false, error: 'Device not authenticated' }, 401)
@@ -4961,17 +4963,51 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
         select: { isPaused: true },
         orderBy: { updatedAt: 'desc' },
       }).catch(() => null)
+      // ── Read-back registration verification (cloud 0.6.113 parity) ──
+      let registeredRow = null
+      try {
+        registeredRow = await db.agencyDevice.findUnique({
+          where: { id: device.id },
+          select: { id: true, name: true, status: true, agencyId: true, branchId: true, deviceToken: true, connectedAt: true },
+        })
+      } catch { /* read failure = unverified */ }
+      const expectedToken = canonicalToken || device.deviceToken || ''
+      const registrationVerified = !!(
+        registeredRow &&
+        registeredRow.agencyId === agencyId &&
+        registeredRow.status === 'ONLINE' &&
+        (!registeredRow.deviceToken || !expectedToken || registeredRow.deviceToken === expectedToken)
+      )
+      if (!registrationVerified) {
+        return c.json({
+          success: false,
+          registered: false,
+          error: 'Registration could not be persisted — access token not granted',
+        }, 500)
+      }
       broadcastSafe('agency-device:connected', {
         agencyId,
         deviceId: device.id,
         deviceName: device.name,
         deviceType: device.type,
+        deviceFingerprint: device.deviceFingerprint || undefined,
       })
       try {
         deviceEvents.deviceEvent('pairing_accepted', `Kiosk accepted pairing with agency ${agency.name}`, { deviceId: device.id, deviceName: device.name, deviceType: device.type, agencyId, status: 'ONLINE' })
       } catch { /* log only */ }
       return c.json({
         success: true,
+        registered: true,
+        registration: {
+          verified: true,
+          deviceId: registeredRow.id,
+          deviceName: registeredRow.name,
+          agencyId: registeredRow.agencyId,
+          branchId: registeredRow.branchId || null,
+          status: registeredRow.status,
+          registeredAt: registeredRow.connectedAt || now,
+          verifiedAt: new Date(),
+        },
         device: updated,
         agency: { ...agency, isPaused: qs ? qs.isPaused : false },
         services,
@@ -4979,6 +5015,90 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
     } catch (err) {
       if (diagLog) diagLog('AGENCY-DEVICE kiosk accept-pairing error: ' + (err && err.message))
       return c.json({ success: false, error: 'Failed to accept pairing' }, 500)
+    }
+  })
+
+  // ─── GET /public/pairing-verify — FINAL REGISTRATION CHECK (cloud parity) ─
+  // Phase B of the kiosk hardened pairing protocol calls this route on the
+  // accepting manager desktop to independently verify the device row is
+  // bound to the agency, ONLINE, and that the PAIRING_REQUEST completed.
+  app.get('/api/agency-devices/public/pairing-verify', async (c) => {
+    const db = kioskLocalDb()
+    if (!db) return c.json({ success: false, registered: false, error: 'Local database not ready' }, 503)
+    try {
+      const device = await kioskDeviceAuth(db, c)
+      if (!device) {
+        return c.json({ success: true, registered: false, reason: 'NOT_AUTHENTICATED' })
+      }
+      const expectedAgencyId = c.req.query('agencyId') || ''
+      const commandId = c.req.query('commandId') || ''
+      const row = await db.agencyDevice.findUnique({
+        where: { id: device.id },
+        select: {
+          id: true, name: true, type: true, status: true,
+          agencyId: true, branchId: true, screenLayout: true, deviceToken: true,
+        },
+      })
+      if (!row) return c.json({ success: true, registered: false, reason: 'DEVICE_GONE' })
+      const bound = !!row.agencyId && (!expectedAgencyId || row.agencyId === expectedAgencyId)
+      const online = row.status === 'ONLINE'
+      let commandConfirmed = true
+      if (commandId) {
+        try {
+          const cmd = await db.deviceCommand.findFirst({
+            where: { id: commandId, deviceId: row.id, type: 'PAIRING_REQUEST' },
+            select: { status: true },
+          })
+          if (cmd && cmd.status !== 'COMPLETED') commandConfirmed = false
+        } catch { /* legacy store without DeviceCommand — tolerated */ }
+      }
+      if (!(bound && online && commandConfirmed)) {
+        return c.json({
+          success: true,
+          registered: false,
+          reason: !bound ? 'NOT_BOUND' : !online ? 'NOT_ONLINE' : 'COMMAND_PENDING',
+          device: { id: row.id, name: row.name, status: row.status, agencyId: row.agencyId || null, branchId: row.branchId || null },
+        })
+      }
+      const agency = await db.agency.findUnique({
+        where: { id: row.agencyId, isActive: true },
+        select: {
+          id: true, name: true, nameAr: true, nameFr: true, customCode: true,
+          category: true, logoUrl: true, isQueueOpen: true,
+          workingHoursStart: true, workingHoursEnd: true,
+        },
+      })
+      if (!agency) {
+        return c.json({ success: true, registered: false, reason: 'AGENCY_INACTIVE', device: { id: row.id, name: row.name, status: row.status, agencyId: row.agencyId } })
+      }
+      const services = await db.service.findMany({
+        where: { agencyId: row.agencyId, isActive: true },
+        select: { id: true, name: true, nameAr: true, nameFr: true, prefix: true },
+      }).catch(() => [])
+      const qs = await db.queueSettings.findFirst({
+        where: { agencyId: row.agencyId },
+        select: { isPaused: true },
+        orderBy: { updatedAt: 'desc' },
+      }).catch(() => null)
+      return c.json({
+        success: true,
+        registered: true,
+        registration: {
+          verified: true,
+          deviceId: row.id,
+          deviceName: row.name,
+          agencyId: row.agencyId,
+          branchId: row.branchId || null,
+          status: row.status,
+          verifiedAt: new Date(),
+        },
+        device: { id: row.id, name: row.name, status: row.status, agencyId: row.agencyId, branchId: row.branchId, screenLayout: row.screenLayout },
+        agency: { ...agency, isPaused: qs ? qs.isPaused : false },
+        services,
+      })
+    } catch (err) {
+      if (diagLog) diagLog('AGENCY-DEVICE kiosk pairing-verify error: ' + (err && err.message))
+      return c.json({ success: false, registered: false, error: 'Failed to verify pairing' }, 500)
     }
   })
 
@@ -4998,9 +5118,15 @@ module.exports = function registerAgencyDeviceRoutes(app, ctx) {
         const header = c.req.header('authorization') || ''
         const presented = header.startsWith('Bearer ') ? header.slice(7).trim()
           : (c.req.header('x-device-token') || '').trim()
-        const minted = payload && typeof payload.deviceToken === 'string' ? payload.deviceToken : ''
-        if (cmd && cmd.type === 'PAIRING_REQUEST' && minted && presented && presented === minted) {
-          device = await db.agencyDevice.findUnique({ where: { id: cmd.deviceId } }).catch(() => null)
+        const cmdDevice = await db.agencyDevice.findUnique({ where: { id: cmd ? cmd.deviceId : '' } }).catch(() => null)
+        const expected = (payload && typeof payload.deviceToken === 'string' && payload.deviceToken)
+          || (payload && payload.adoptedAt && cmdDevice && cmdDevice.deviceToken ? cmdDevice.deviceToken : '')
+        const crypto = require('crypto')
+        const presBuf = Buffer.from(presented, 'utf8')
+        const expBuf = Buffer.from(expected, 'utf8')
+        if (cmd && cmd.type === 'PAIRING_REQUEST' && cmdDevice && expected && presented
+            && presBuf.length === expBuf.length && crypto.timingSafeEqual(presBuf, expBuf)) {
+          device = cmdDevice
         }
       }
       if (!device) return c.json({ success: false, error: 'Device not authenticated' }, 401)

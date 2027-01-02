@@ -293,6 +293,9 @@ export function DeviceKiosk() {
   // runs: the button can no longer "look dead".
   const [pairingActionId, setPairingActionId] = useState<string | null>(null);
   const pairingActionRef = useRef(false);
+  // Cache redeemed single-use adoption tokens by commandId so retries after a
+  // transient accept/verify blip never fail with "Invalid pairing nonce".
+  const redeemedTokensRef = useRef<Map<string, string>>(new Map());
 
   // ─── 0.6.101 — LIVE pairing-request delivery (socket rooms) ──────────────
   // The fallback poll is 2s (0.6.106 — the 5s poll made a request that missed
@@ -1484,7 +1487,11 @@ export function DeviceKiosk() {
           if (statusRes.ok) {
             const statusData = await statusRes.json();
             if (statusData.success && statusData.pairingRequests?.length > 0) {
-              setPairingRequests(statusData.pairingRequests);
+              setPairingRequests((prev) => {
+                const seen = new Set(prev.map((r) => r.id));
+                const added = statusData.pairingRequests.filter((r: PairingRequest) => r && r.id && !seen.has(r.id));
+                return added.length > 0 ? [...prev, ...added] : prev;
+              });
             }
             // If device was paired via another mechanism (e.g. auto-register), load agency
             if (statusData.status === 'ONLINE' && statusData.agency) {
@@ -1678,38 +1685,86 @@ export function DeviceKiosk() {
   const handleAcceptPairing = useCallback(async (request: PairingRequest) => {
     // 0.6.103 — single-flight: ignore extra taps while one accept runs.
     if (pairingActionRef.current) return;
-    // Use ref to avoid stale closure — discoveryToken may not be in the React
-    // state yet when the user clicks Accept (it was set by handleStartDiscovery
-    // in a prior render cycle but the callback captures the old '' value).
     const token = discoveryTokenRef.current || discoveryToken;
-    // 0.6.112 — a LAN UDP offer / socket push / poll request carries the
-    // MANAGER-MINTED deviceToken: the accept can run even when this kiosk
-    // never managed a cloud register (token-less waiting mode). Only a
-    // request that carries NO token at all cannot proceed.
-    // 0.7.00 (audit D1): when the request carries a single-use adoptionNonce
-    // instead of the raw token (new server), redeem it first — proving this
-    // kiosk owns the announced fingerprint — and use the returned token.
-    let acceptTokenAvailable = request.deviceToken || token;
-    if (!acceptTokenAvailable && request.adoptionNonce) {
-      try {
-        const adoptRes = await apiFetch('/api/agency-devices/public/adopt-pairing-token', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            commandId: request.id,
-            nonce: request.adoptionNonce,
-            fingerprint: getStableKioskFingerprint(),
-          }),
-        });
-        const adoptData = await adoptRes.json();
-        if (adoptData?.success && typeof adoptData.deviceToken === 'string' && adoptData.deviceToken) {
-          request.deviceToken = adoptData.deviceToken;
-          acceptTokenAvailable = adoptData.deviceToken;
-          try { logDevice('kiosk_token_adopted', 'Redeemed the adoption nonce for the manager-issued token (single-use)', { deviceType: 'KIOSK', status: 'PAIRING' }); } catch { /* never block */ }
-        }
-      } catch { /* fall through — the guard below reports it */ }
+
+    // Validate & verify any offered LAN manager desktop BEFORE sending nonces
+    // or device tokens (strict RFC1918 IPv4 + port + /api/discover marker).
+    let verifiedManagerBase = '';
+    if (request.managerIp && typeof request.managerIp === 'string') {
+      const ipTrim = request.managerIp.trim();
+      const ipMatch = ipTrim.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+      const octets = ipMatch ? [Number(ipMatch[1]), Number(ipMatch[2]), Number(ipMatch[3]), Number(ipMatch[4])] : null;
+      const isSafePrivateIp = Boolean(
+        octets &&
+        octets.every((o) => Number.isInteger(o) && o >= 0 && o <= 255) &&
+        (octets[0] === 10 || (octets[0] === 192 && octets[1] === 168) || (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31))
+      );
+      const safePort = Number(request.managerPort) || 3080;
+      if (isSafePrivateIp && Number.isInteger(safePort) && safePort >= 1 && safePort <= 65535) {
+        const candidateBase = `http://${ipTrim}:${safePort}`;
+        try {
+          const ctl = new AbortController();
+          const timer = setTimeout(() => ctl.abort(), 3000);
+          const probe = await fetch(`${candidateBase}/api/discover`, { signal: ctl.signal });
+          clearTimeout(timer);
+          const probeData = probe.ok ? await probe.json().catch(() => null) : null;
+          if (probeData && (probeData.service === 'blasti-local' || probeData.data?.service === 'blasti-local')) {
+            verifiedManagerBase = candidateBase;
+          }
+        } catch { /* LAN probe failed — fall back to pinned/cloud store below */ }
+      }
     }
-    if (!acceptTokenAvailable) {
+
+    // Resolve the token for THIS pairing command.
+    // Root-cause fix: when the phone already registered on the cloud (so `token`
+    // is non-empty), old code SKIPPED redeeming `request.adoptionNonce` and sent
+    // the CLOUD token to the DESKTOP local API → permanent 401! Always redeem
+    // `adoptionNonce` first when present and not yet cached for this commandId.
+    let offerToken = request.deviceToken || redeemedTokensRef.current.get(request.id) || '';
+    if (!offerToken && request.adoptionNonce) {
+      const redeemBody = JSON.stringify({
+        commandId: request.id,
+        nonce: request.adoptionNonce,
+        fingerprint: getStableKioskFingerprint(),
+      });
+      if (verifiedManagerBase) {
+        try {
+          const ctl = new AbortController();
+          const timer = setTimeout(() => ctl.abort(), 6000);
+          const adoptRes = await fetch(`${verifiedManagerBase}/api/agency-devices/public/adopt-pairing-token`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: redeemBody,
+            signal: ctl.signal,
+          });
+          clearTimeout(timer);
+          const adoptData = await adoptRes.json().catch(() => null);
+          if (adoptRes.ok && adoptData?.success && typeof adoptData.deviceToken === 'string' && adoptData.deviceToken) {
+            offerToken = adoptData.deviceToken;
+            redeemedTokensRef.current.set(request.id, offerToken);
+            try { logDevice('kiosk_token_adopted', 'Redeemed single-use adoption nonce directly from manager desktop', { deviceType: 'KIOSK', status: 'PAIRING' }); } catch { /* never block */ }
+          }
+        } catch { /* fall through to apiFetch fallback */ }
+      }
+      if (!offerToken) {
+        try {
+          const adoptRes = await apiFetch('/api/agency-devices/public/adopt-pairing-token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: redeemBody,
+            timeout: 6000,
+          });
+          const adoptData = await adoptRes.json().catch(() => null);
+          if (adoptRes.ok && adoptData?.success && typeof adoptData.deviceToken === 'string' && adoptData.deviceToken) {
+            offerToken = adoptData.deviceToken;
+            redeemedTokensRef.current.set(request.id, offerToken);
+            try { logDevice('kiosk_token_adopted', 'Redeemed the adoption nonce for the manager-issued token (single-use)', { deviceType: 'KIOSK', status: 'PAIRING' }); } catch { /* never block */ }
+          }
+        } catch { /* fall through — try local/cloud token below */ }
+      }
+    }
+    if (!offerToken) offerToken = token;
+    if (!offerToken) {
       console.warn('[Kiosk] Accept pairing called but no device token available (neither local nor manager-minted)');
       toast.error(t('kioskNoDeviceToken' as TranslationKeys));
       setDiscoveryStatus('waiting');
@@ -1730,20 +1785,18 @@ export function DeviceKiosk() {
     // Runs ONLY after the final registration check passed.
     const grantAccessAndEnter = (data: { agency?: any; services?: any[] }) => {
       if (!(data && data.agency)) return false;
-      // ADOPT the manager-issued device token when the pairing request
-      // carries one: from now on the manager store and THIS device share
-      // ONE canonical token (this is what authorizes shared-printer jobs
-      // and other cross-store commands).
-      const adoptedToken = request.deviceToken;
-      if (adoptedToken && adoptedToken !== token) {
+      // ADOPT the manager-issued device token when one was carried/redeemed:
+      // from now on the manager store and THIS device share ONE canonical token.
+      if (offerToken && offerToken !== token) {
         try {
-          saveDeviceToken(adoptedToken);
-          discoveryTokenRef.current = adoptedToken;
-          setDiscoveryToken(adoptedToken);
-          setDeviceToken(adoptedToken);
+          saveDeviceToken(offerToken);
+          discoveryTokenRef.current = offerToken;
+          setDiscoveryToken(offerToken);
+          setDeviceToken(offerToken);
           logDevice('kiosk_token_adopted', 'Adopted the manager-issued device token AFTER the registration was verified', { deviceType: 'KIOSK', status: 'ONLINE' });
         } catch { /* keep the old token — pairing still works */ }
       }
+      redeemedTokensRef.current.delete(request.id);
       setAgency({
         id: data.agency.id,
         name: data.agency.name,
@@ -1775,26 +1828,22 @@ export function DeviceKiosk() {
       discoveryFlowActiveRef.current = false;
       // Restart heartbeat to ensure it uses the correct token post-pairing
       // (the ADOPTED manager-issued token when one was carried).
-      startDeviceHeartbeat(discoveryTokenRef.current || token);
+      startDeviceHeartbeat(discoveryTokenRef.current || offerToken);
       setStep('services');
       toast.success(t('kioskPairedSuccessfully') || 'Successfully connected!');
       return true;
     };
     try {
       // ── PHASE A — ACCEPT (registration request; LAN-direct → pinned store) ──
-      const offerToken = request.deviceToken || token;
       let acceptData: { success?: boolean; error?: string; registered?: boolean; registration?: PairingRegistrationProof; agency?: any; services?: any[]; device?: any } | null = null;
-      if (request.managerIp && typeof request.managerIp === 'string') {
+      let directError = '';
+      if (verifiedManagerBase) {
         try {
-          const base = `http://${request.managerIp}:${request.managerPort || 3080}`;
           const ctl = new AbortController();
           const timer = setTimeout(() => ctl.abort(), 6000);
-          const directRes = await fetch(`${base}/api/agency-devices/device/accept-pairing`, {
+          const directRes = await fetch(`${verifiedManagerBase}/api/agency-devices/device/accept-pairing`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${offerToken}` },
-            // 0.6.126 — fingerprint rides the accept so the desktop can match
-            // the offer's device row even when token lookup misses (bootstrap
-            // auth path) and the log vault can correlate the pair.
             body: JSON.stringify({ commandId: request.id, agencyId: request.agencyId, fingerprint: getStableKioskFingerprint() }),
             signal: ctl.signal,
           });
@@ -1802,19 +1851,16 @@ export function DeviceKiosk() {
           const directData = await directRes.json().catch(() => null);
           if (directData && directData.success && directData.agency) {
             acceptData = directData;
-            // 0.6.107 — the accepting desktop becomes this kiosk's permanent
-            // device-to-device base: heartbeat/services/tickets/printing and
-            // the realtime queue channel all run against it, offline-first.
             try {
-              if (getKioskLanBase() !== base) {
-                setKioskLanBase(base);
-                repointRealtimeToLanBase(base);
+              if (getKioskLanBase() !== verifiedManagerBase) {
+                setKioskLanBase(verifiedManagerBase);
+                repointRealtimeToLanBase(verifiedManagerBase);
               }
             } catch { /* pin best-effort */ }
             try { logDevice('kiosk_accept_lan', 'Pairing accepted DIRECTLY against the manager desktop over the LAN', { deviceType: 'KIOSK', agencyId: request.agencyId, status: 'ONLINE' }); } catch { /* never block */ }
+          } else if (directData && directData.error) {
+            directError = String(directData.error);
           }
-          // Direct failed (401/404/409/network) — fall through to the
-          // pinned-store accept below.
         } catch { /* LAN unreachable — pinned-store accept still runs */ }
       }
       if (!acceptData) {
@@ -1824,11 +1870,11 @@ export function DeviceKiosk() {
           body: JSON.stringify({ commandId: request.id, agencyId: request.agencyId, fingerprint: getStableKioskFingerprint() }),
           timeout: 8000,
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({} as { success?: boolean; error?: string; agency?: any; services?: any[]; registered?: boolean }));
         if (data.success && data.agency) {
           acceptData = data;
         } else {
-          pairingDeclined(apiErrorText(data.error, lang, ['فشل الاقتران — حاول مجدداً', 'Échec de l\u2019appairage — réessayez', 'Pairing failed — please try again']));
+          pairingDeclined(apiErrorText(data.error || directError, lang, ['فشل الاقتران — حاول مجدداً', 'Échec de l\u2019appairage — réessayez', 'Pairing failed — please try again']));
           return;
         }
       }
@@ -1842,14 +1888,10 @@ export function DeviceKiosk() {
       }
 
       // ── PHASE B — FINAL CHECK: verify the kiosk IS REGISTERED ──
-      // Independent read-back through /public/pairing-verify. The token the
-      // request carries is still only a CANDIDATE — access is granted when
-      // the manager store's row proves the registration.
+      // Keep the pairing card mounted until verification succeeds so a transient
+      // failure never strands the operator on an empty waiting screen.
       setDiscoveryStatus('verifying');
-      setPairingRequests([]);
-      const managerBase = (request.managerIp && typeof request.managerIp === 'string'
-        ? `http://${request.managerIp}:${request.managerPort || 3080}`
-        : getKioskLanBase()) || '';
+      const managerBase = verifiedManagerBase || getKioskLanBase() || '';
       const VERIFY_ATTEMPTS = 6;
       const VERIFY_GAP_MS = 700;
       let verified: { registered?: boolean; registration?: PairingRegistrationProof; device?: { id?: string; agencyId?: string; status?: string }; agency?: any; services?: any[] } | null = null;
@@ -1858,7 +1900,6 @@ export function DeviceKiosk() {
         params.set('agencyId', request.agencyId);
         if (request.id) params.set('commandId', request.id);
         if (managerBase) {
-          // LAN-direct verification against the manager desktop (offline OK).
           const ctl = new AbortController();
           const timer = setTimeout(() => ctl.abort(), 4000);
           try {
@@ -1874,7 +1915,6 @@ export function DeviceKiosk() {
             clearTimeout(timer);
           }
         } else {
-          // Cloud store verification (kiosk never pinned a LAN desktop).
           const vRes = await apiFetch(`/api/agency-devices/public/pairing-verify?${params.toString()}`, {
             headers: { 'Authorization': `Bearer ${offerToken}` },
             timeout: 4000,
@@ -1892,11 +1932,12 @@ export function DeviceKiosk() {
         } catch { /* retry — the manager write may still be settling */ }
       }
       if (!verified) {
-        // Registration could NOT be confirmed on the manager store → the
-        // access token is NOT granted and the kiosk NEVER reaches the
-        // service selector. Back to waiting; the operator can retry.
         try { logDevice('kiosk_pairing_verify_failed', 'Final registration check FAILED — access token withheld, kiosk returned to waiting', { deviceType: 'KIOSK', agencyId: request.agencyId, status: 'PAIRING' }, 'warn'); } catch { /* never block */ }
-        pairingDeclined('Registration could not be verified — pairing cancelled, access not granted');
+        pairingDeclined(lang === 'ar'
+          ? 'تعذّر التحقق من تسجيل الجهاز لدى سطح المكتب — حاول مجدداً'
+          : lang === 'fr'
+            ? 'Impossible de vérifier l\u2019enregistrement sur le poste — réessayez'
+            : 'Registration could not be verified — pairing cancelled, access not granted');
         return;
       }
       try { logDevice('kiosk_pairing_verified', 'Final registration check PASSED — token granted, entering the service selector', { deviceType: 'KIOSK', agencyId: request.agencyId, status: 'ONLINE' }); } catch { /* never block */ }

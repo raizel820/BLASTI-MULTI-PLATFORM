@@ -93,14 +93,7 @@ export function AdminAppSettings() {
         transition={{ duration: 0.4 }}
         className="relative rounded-2xl overflow-hidden"
       >
-        <div
-          className="p-5 md:p-6 text-white"
-          style={{
-            background: 'linear-gradient(135deg, #d97706 0%, #ea580c 40%, #f59e0b 70%, #d97706 100%)',
-            backgroundSize: '200% 200%',
-            animation: 'gradient-flow-bar 6s ease-in-out infinite',
-          }}
-        >
+        <div className="premium-header-gradient p-5 md:p-6 text-white">
           <div className="absolute inset-0 overflow-hidden">
             <div className="absolute -top-10 -end-10 w-40 h-40 rounded-full bg-white/10" />
             <div className="absolute -bottom-8 -start-8 w-32 h-32 rounded-full bg-white/5" />

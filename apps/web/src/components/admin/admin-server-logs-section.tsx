@@ -22,6 +22,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useAppStore } from '@/store/use-app-store';
 import {
   Activity,
   Download,
@@ -260,15 +261,16 @@ export function AdminServerLogsSection() {
     }
   }, [selected, lines, levelFilter, fetchView, fetchFormats]);
 
-  // Auto-refresh (30 s) while enabled
+  // Auto-refresh (30 s) while enabled and view is active
+  const currentView = useAppStore((s) => s.currentView);
   useEffect(() => {
-    if (!autoRefresh || !selected) return;
+    if (!autoRefresh || !selected || currentView !== 'admin-logs-manager') return;
     const id = setInterval(() => {
       if (document.visibilityState !== 'visible') return;
       fetchView(true);
     }, 30_000);
     return () => clearInterval(id);
-  }, [autoRefresh, selected, fetchView]);
+  }, [autoRefresh, selected, fetchView, currentView]);
 
   const runAnalysis = useCallback(async () => {
     setAnalysisLoading(true);

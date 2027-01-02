@@ -25,7 +25,7 @@ const I18N_ADDITIONS_06152 = {
   // ─── Keys tab: table + actions ──
   aiManagerAddKey: 'إضافة مفتاح API|Ajouter une clé API|Add API Key',
   aiManagerNoKeys: 'لا مفاتيح مسجلة بعد|Aucune clé enregistrée pour le moment|No keys registered yet',
-  aiManagerNoKeysHint: 'أضف مفتاح API من ZAI GLM أو Gemini أو Claude أو DeepSeek أو ChatGPT لبدء ربط الخدمات|Ajoutez une clé API (ZAI GLM, Gemini, Claude, DeepSeek ou ChatGPT) pour commencer à lier les services|Add an API key from ZAI GLM, Gemini, Claude, DeepSeek or ChatGPT to start binding services',
+  aiManagerNoKeysHint: 'أضف مفتاح API من Z.ai أو Gemini أو Claude أو DeepSeek أو ChatGPT أو Cloudflare Workers AI لبدء ربط الخدمات|Ajoutez une clé API (Z.ai, Gemini, Claude, DeepSeek, ChatGPT ou Cloudflare Workers AI) pour commencer à lier les services|Add an API key from Z.ai, Gemini, Claude, DeepSeek, ChatGPT or Cloudflare Workers AI to start binding services',
   aiManagerKeyColumn: 'المفتاح|Clé|Key',
   aiManagerProviderColumn: 'الموفر|Fournisseur|Provider',
   aiManagerModelColumn: 'النموذج|Modèle|Model',

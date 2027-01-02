@@ -12,7 +12,7 @@ import type { LegalDocDefault } from './defaults-customer-agreement'
 export const privacyPolicyFullDefault: LegalDocDefault = {
   docType: 'PRIVACY_POLICY_FULL',
   title: 'Blasti Privacy Policy — Full Standard Mode (Full Mode)',
-  content: `Version: {{DOCUMENT_VERSION}} | Last Updated: {{LAST_UPDATED_DATE}} | Platform Release: 0.8.42 | ANPDP Ref: {{ANPDP_REF_NUMBER}} | Operator: {{OPERATOR_LEGAL_NAME}} ({{OPERATOR_LEGAL_STATUS}}) — Card/RC: {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — Bank account (RIB): {{OPERATOR_RIB}} — NIF: {{OPERATOR_NIF}} — Address: {{OPERATOR_ADDRESS}} — Email: {{OPERATOR_EMAIL}} — Phone: {{OPERATOR_PHONE}} — DPO: {{DPO_NAME}} ({{DPO_EMAIL}})
+  content: `Version: {{DOCUMENT_VERSION}} | Last Updated: {{LAST_UPDATED_DATE}} | Platform Release: 0.8.43 | ANPDP Ref: {{ANPDP_REF_NUMBER}} | Operator: {{OPERATOR_LEGAL_NAME}} ({{OPERATOR_LEGAL_STATUS}}) — Card/RC: {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — Bank account (RIB): {{OPERATOR_RIB}} — NIF: {{OPERATOR_NIF}} — Address: {{OPERATOR_ADDRESS}} — Email: {{OPERATOR_EMAIL}} — Phone: {{OPERATOR_PHONE}} — DPO: {{DPO_NAME}} ({{DPO_EMAIL}})
 
 1. Legal Framework & Roles: Drafted under Law No. 18-07 as amended by Law No. 25-11, Laws 18-05, 09-03, 15-04, and Presidential Decree 20-05. Covers Web, Android (Google Play edition and Direct APK), Electron Desktop, and connected Kiosk/TV/Printer devices. Blasti acts as Data Controller for platform accounts, security, and billing, and as Data Processor (Art. 38) for Agency-level customer processing.
 

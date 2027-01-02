@@ -1592,6 +1592,7 @@ public class BlastiNativeStatus extends Plugin {
                         JSONObject ack = new JSONObject();
                         ack.put("type", "blasti-pairing-offer-ack");
                         ack.put("uid", offer.optString("fingerprint", ""));
+                        ack.put("commandId", offer.optString("commandId", ""));
                         byte[] ackData = ack.toString().getBytes("UTF-8");
                         DatagramPacket ackPkt = new DatagramPacket(
                                 ackData, ackData.length, pkt.getAddress(), pkt.getPort());

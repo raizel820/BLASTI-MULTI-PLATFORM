@@ -62,8 +62,8 @@ export function ProfileDangerZone({
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.4 }}
       >
-        <div className="relative p-[2px] rounded-2xl bg-gradient-to-r from-red-500 via-rose-500 to-red-600 shadow-lg shadow-red-500/10 danger-gradient-border">
-          <div className="bg-white dark:bg-gray-900 rounded-[14px] p-4">
+        <div className="relative p-[2px] rounded-2xl bg-gradient-to-r from-red-500 via-rose-500 to-red-600 shadow-lg shadow-red-500/10">
+          <div className="relative z-10 bg-white dark:bg-gray-900 rounded-[14px] p-4">
             <div className="flex items-center gap-3 mb-3">
               <div className="h-10 w-10 rounded-xl bg-red-100 dark:bg-red-900/30 flex items-center justify-center">
                 <AlertTriangle className="h-5 w-5 text-red-600 dark:text-red-400" />
@@ -77,7 +77,7 @@ export function ProfileDangerZone({
               <AlertDialogTrigger asChild>
                 <Button
                   variant="outline"
-                  className="w-full h-11 rounded-xl border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-all"
+                  className="w-full h-11 rounded-xl border-red-300 bg-red-50 text-red-700 hover:bg-red-100 dark:border-red-700 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-900/40 font-semibold transition-all"
                 >
                   <Trash2 className="h-4 w-4 me-2" />
                   {t('deleteAccount')}

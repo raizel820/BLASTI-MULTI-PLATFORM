@@ -52,8 +52,8 @@ function getFirebaseMessaging(): Messaging | null {
   const jsonPath = (process.env.FIREBASE_SERVICE_ACCOUNT_PATH || '').trim()
 
   if (!jsonRaw && !jsonPath) {
-    console.log(
-      '[NotificationRouter] Push disabled: FIREBASE_SERVICE_ACCOUNT_JSON not configured'
+    console.warn(
+      '[NotificationRouter] WARNING: FCM Push DISABLED — neither FIREBASE_SERVICE_ACCOUNT_JSON nor FIREBASE_SERVICE_ACCOUNT_PATH is set. Lock-screen turn-call alerts will NOT be delivered when the app is closed or backgrounded.'
     )
     return null
   }

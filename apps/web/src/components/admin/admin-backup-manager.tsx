@@ -22,6 +22,7 @@
 
 import { apiFetch } from '@/lib/api-fetch';
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { useAppStore } from '@/store/use-app-store';
 import { useLanguage } from '@/hooks/use-language';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -312,27 +313,30 @@ export function AdminBackupManager() {
     },
   );
 
-  // initial load + poll while busy
+  // initial load + poll while busy (paused when hidden in Keep-Alive LRU + always cleared on unmount)
+  const currentView = useAppStore((s) => s.currentView);
   useEffect(() => {
+    if (currentView !== 'admin-backups') return;
     fetchOverview();
-  }, [fetchOverview]);
+  }, [fetchOverview, currentView]);
 
   useEffect(() => {
-    if (overview?.busy && !pollRef.current) {
+    const isActive = currentView === 'admin-backups';
+    if (isActive && overview?.busy && !pollRef.current) {
       pollRef.current = setInterval(() => fetchOverview(true), 2500);
-    } else if (!overview?.busy && pollRef.current) {
+    } else if ((!isActive || !overview?.busy) && pollRef.current) {
       clearInterval(pollRef.current);
       pollRef.current = null;
-      // job finished — one final authoritative refresh + feedback
-      fetchOverview(true);
+      // job finished while visible — one final authoritative refresh + feedback
+      if (isActive && !overview?.busy) fetchOverview(true);
     }
     return () => {
-      if (pollRef.current && !overview?.busy) {
+      if (pollRef.current) {
         clearInterval(pollRef.current);
         pollRef.current = null;
       }
     };
-  }, [overview?.busy, fetchOverview]);
+  }, [overview?.busy, fetchOverview, currentView]);
 
   const prevBusy = useRef(false);
   useEffect(() => {

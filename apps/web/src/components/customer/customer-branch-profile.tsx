@@ -310,9 +310,24 @@ export function CustomerBranchProfile() {
     ? [branch.address, branch.city, branch.wilaya].map((v) => (v ?? '').trim()).filter(Boolean).join(', ')
     : '';
   const mapsSearchUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(branchAddressText)}`;
-  const websiteHref = agency?.website
-    ? (agency.website.startsWith('http://') || agency.website.startsWith('https://') ? agency.website : `https://${agency.website}`)
-    : null;
+  const websiteHref = (() => {
+    const raw = agency?.website?.trim();
+    if (!raw || raw.startsWith('//')) return null;
+    const compact = raw.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
+    if (/^(javascript|vbscript|data):/.test(compact)) return null;
+    const candidate = /^https?:\/\//i.test(raw)
+      ? raw
+      : /^[a-z][a-z0-9+.-]*:(?!\d+(?:[/?#]|$))/i.test(raw)
+        ? raw
+        : `https://${raw}`;
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+      return parsed.toString();
+    } catch {
+      return null;
+    }
+  })();
 
   const CatIcon = agency ? (categoryKeys.find((c) => c.value === agency.category.toUpperCase())?.icon ?? Building2) : Building2;
 

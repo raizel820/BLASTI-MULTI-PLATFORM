@@ -15,7 +15,7 @@ export const legalDefaultsAr: Record<string, LegalDocDefaultAr> = {
   // ── 1.2 اتفاقية استخدام الزبون — نمط الضيف المجهول (Zero-PII) ──
   AGREEMENT_CUSTOMER: {
     title: 'اتفاقية استخدام الزبون — نمط الضيف المجهول (Zero-PII)',
-    content: `الإصدار: {{DOCUMENT_VERSION}} | التحديث: {{LAST_UPDATED_DATE}} | إصدار المنصة: 0.8.42 | المشغّل: {{OPERATOR_LEGAL_NAME}} — البطاقة/السجل: {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — الحساب البنكي (RIB): {{OPERATOR_RIB}} — NIF: {{OPERATOR_NIF}} — العنوان: {{OPERATOR_ADDRESS}} — البريد: {{OPERATOR_EMAIL}} — الهاتف: {{OPERATOR_PHONE}}
+    content: `الإصدار: {{DOCUMENT_VERSION}} | التحديث: {{LAST_UPDATED_DATE}} | إصدار المنصة: 0.8.43 | المشغّل: {{OPERATOR_LEGAL_NAME}} — البطاقة/السجل: {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — الحساب البنكي (RIB): {{OPERATOR_RIB}} — NIF: {{OPERATOR_NIF}} — العنوان: {{OPERATOR_ADDRESS}} — البريد: {{OPERATOR_EMAIL}} — الهاتف: {{OPERATOR_PHONE}}
 
 المادة 1 (وضع الضيف والمنصات): يُتاح حجز التذاكر مجاناً بصفة ضيف مجهول دون إنشاء حساب عبر الويب، أندرويد (نسخة Google Play ونسخة APK المباشرة)، تطبيق سطح المكتب (Electron)، وشاشات الكشك والتلفاز. يُحفظ رقم التذكرة محلياً على جهازك فقط. يشترط توافر الأهلية القانونية أو موافقة الولي للقُصّر.
 
@@ -33,7 +33,7 @@ export const legalDefaultsAr: Record<string, LegalDocDefaultAr> = {
   // ── 1.3 اتفاقية صاحب الوكالة — نمط الضيف المجهول (Zero-PII) ──
   AGREEMENT_AGENCY_OWNER: {
     title: 'اتفاقية صاحب الوكالة — نمط الضيف المجهول (Zero-PII)',
-    content: `الإصدار: {{DOCUMENT_VERSION}} | التحديث: {{LAST_UPDATED_DATE}} | إصدار المنصة: 0.8.42 | المشغّل: {{OPERATOR_LEGAL_NAME}} — البطاقة/السجل: {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — الحساب البنكي (RIB): {{OPERATOR_RIB}} — NIF: {{OPERATOR_NIF}} — العنوان: {{OPERATOR_ADDRESS}} — البريد: {{OPERATOR_EMAIL}} — الهاتف: {{OPERATOR_PHONE}}
+    content: `الإصدار: {{DOCUMENT_VERSION}} | التحديث: {{LAST_UPDATED_DATE}} | إصدار المنصة: 0.8.43 | المشغّل: {{OPERATOR_LEGAL_NAME}} — البطاقة/السجل: {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — الحساب البنكي (RIB): {{OPERATOR_RIB}} — NIF: {{OPERATOR_NIF}} — العنوان: {{OPERATOR_ADDRESS}} — البريد: {{OPERATOR_EMAIL}} — الهاتف: {{OPERATOR_PHONE}}
 
 المادة 1 (الأهلية): تقرّ الوكالة بممارستها نشاطاً مشروعاً مرخّصاً في الجزائر (RC، اعتماد مهني، بطاقة حرفي أو مقاول ذاتي مع NIS/NIF)، وتقدّم وثائقها الجبائية للمشغّل محلياً في الجزائر خارج خادم التشغيل لأغراض الفوترة فقط.
 
@@ -51,7 +51,7 @@ export const legalDefaultsAr: Record<string, LegalDocDefaultAr> = {
   // ── 1.4 اتفاقية المستخدم الموظف — نمط الضيف المجهول (Zero-PII) ──
   AGREEMENT_STAFF: {
     title: 'اتفاقية المستخدم الموظف — نمط الضيف المجهول (Zero-PII)',
-    content: `الإصدار: {{DOCUMENT_VERSION}} | التحديث: {{LAST_UPDATED_DATE}} | إصدار المنصة: 0.8.42 | المشغّل: {{OPERATOR_LEGAL_NAME}} — NIF: {{OPERATOR_NIF}} — البريد: {{OPERATOR_EMAIL}} — الهاتف: {{OPERATOR_PHONE}}
+    content: `الإصدار: {{DOCUMENT_VERSION}} | التحديث: {{LAST_UPDATED_DATE}} | إصدار المنصة: 0.8.43 | المشغّل: {{OPERATOR_LEGAL_NAME}} — NIF: {{OPERATOR_NIF}} — البريد: {{OPERATOR_EMAIL}} — الهاتف: {{OPERATOR_PHONE}}
 
 المادة 1 (الحساب الوظيفي): يُنشأ الحساب من طرف صاحب الوكالة باسم مستخدم وظيفي تقني وكلمة مرور فقط دون جمع بيانات شخصية أو رموز OTP. يُمنع مشاركة بيانات الدخول ويجب الإبلاغ عن أي اختراق فوراً.
 
@@ -65,7 +65,7 @@ export const legalDefaultsAr: Record<string, LegalDocDefaultAr> = {
   // ── 1.1 سياسة الخصوصية — نمط الضيف المجهول (Zero-PII) ──
   PRIVACY_POLICY: {
     title: 'سياسة الخصوصية — نمط الضيف المجهول (Zero-PII)',
-    content: `الإصدار: {{DOCUMENT_VERSION}} | التحديث: {{LAST_UPDATED_DATE}} | إصدار المنصة: 0.8.42 | المشغّل: {{OPERATOR_LEGAL_NAME}} ({{OPERATOR_LEGAL_STATUS}}) — البطاقة/السجل: {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — الحساب البنكي (RIB): {{OPERATOR_RIB}} — NIF: {{OPERATOR_NIF}} — العنوان: {{OPERATOR_ADDRESS}} — البريد: {{OPERATOR_EMAIL}} — الهاتف: {{OPERATOR_PHONE}} — DPO: {{DPO_NAME}} ({{DPO_EMAIL}})
+    content: `الإصدار: {{DOCUMENT_VERSION}} | التحديث: {{LAST_UPDATED_DATE}} | إصدار المنصة: 0.8.43 | المشغّل: {{OPERATOR_LEGAL_NAME}} ({{OPERATOR_LEGAL_STATUS}}) — البطاقة/السجل: {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — الحساب البنكي (RIB): {{OPERATOR_RIB}} — NIF: {{OPERATOR_NIF}} — العنوان: {{OPERATOR_ADDRESS}} — البريد: {{OPERATOR_EMAIL}} — الهاتف: {{OPERATOR_PHONE}} — DPO: {{DPO_NAME}} ({{DPO_EMAIL}})
 
 1. نطاق السياسة والخصوصية التصميمية: توضّح هذه السياسة عمل منصة «بلاصتي» (blastidz.online) عبر الويب وأندرويد (نسخة Google Play ونسخة APK المباشرة) وتطبيق سطح المكتب وشاشات الكشك/التلفاز في وضع الضيف المجهول (Zero-PII)، وفق مبادئ تقليص البيانات في القانون 18-07 المعدّل بالقانون 25-11، والقانون 18-05، والمرسوم الرئاسي 20-05. تُيسَّر الطوابير دون جمع أو تخزين معطيات شخصية للزبائن أو الموظفين على خوادم التشغيل.
 
@@ -81,7 +81,7 @@ export const legalDefaultsAr: Record<string, LegalDocDefaultAr> = {
   // ── 2.2 اتفاقية استخدام الزبون — الوضع الشامل (Full Mode) ──
   AGREEMENT_CUSTOMER_FULL: {
     title: 'اتفاقية استخدام الزبون — الوضع الشامل (Full Mode)',
-    content: `الإصدار: {{DOCUMENT_VERSION}} | التحديث: {{LAST_UPDATED_DATE}} | إصدار المنصة: 0.8.42 | المشغّل: {{OPERATOR_LEGAL_NAME}} — البطاقة/السجل: {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — الحساب البنكي (RIB): {{OPERATOR_RIB}} — NIF: {{OPERATOR_NIF}} — العنوان: {{OPERATOR_ADDRESS}} — البريد: {{OPERATOR_EMAIL}} — الهاتف: {{OPERATOR_PHONE}}
+    content: `الإصدار: {{DOCUMENT_VERSION}} | التحديث: {{LAST_UPDATED_DATE}} | إصدار المنصة: 0.8.43 | المشغّل: {{OPERATOR_LEGAL_NAME}} — البطاقة/السجل: {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — الحساب البنكي (RIB): {{OPERATOR_RIB}} — NIF: {{OPERATOR_NIF}} — العنوان: {{OPERATOR_ADDRESS}} — البريد: {{OPERATOR_EMAIL}} — الهاتف: {{OPERATOR_PHONE}}
 
 المواد 1–3 (الأهلية والحساب والتذاكر): الأهلية القانونية (موافقة الولي للقُصّر)، حساب واحد لكل شخص مسؤول، وحفظ كلمة المرور ورموز OTP. «بلاصتي» وسيط تقني عبر الويب وأندرويد (Google Play وAPK المباشر) وسطح المكتب؛ وتتحمل الوكالة وحدها مسؤولية الخدمة والأسعار وواجبات القانون 09-03. أوقات الانتظار تقديرية؛ وقد تفرض الوكالة الإيقاف/الاستئناف التلقائي عند الإغلاق أو قيوداً بسبب التغيبات المتكررة. يُحظر قطعياً إدراج معطيات صحية أو بيانات أطراف ثالثة في المحادثات والتقييمات.
 
@@ -91,7 +91,7 @@ export const legalDefaultsAr: Record<string, LegalDocDefaultAr> = {
   // ── 2.3 اتفاقية صاحب الوكالة مع ملحق المعالجة من الباطن — الوضع الشامل ──
   AGREEMENT_AGENCY_OWNER_FULL: {
     title: 'اتفاقية صاحب الوكالة مع ملحق المعالجة من الباطن — الوضع الشامل (Full Mode)',
-    content: `الإصدار: {{DOCUMENT_VERSION}} | التحديث: {{LAST_UPDATED_DATE}} | إصدار المنصة: 0.8.42 | المشغّل: {{OPERATOR_LEGAL_NAME}} — البطاقة/السجل: {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — الحساب البنكي (RIB): {{OPERATOR_RIB}} — NIF: {{OPERATOR_NIF}} — العنوان: {{OPERATOR_ADDRESS}} — البريد: {{OPERATOR_EMAIL}} — الهاتف: {{OPERATOR_PHONE}}
+    content: `الإصدار: {{DOCUMENT_VERSION}} | التحديث: {{LAST_UPDATED_DATE}} | إصدار المنصة: 0.8.43 | المشغّل: {{OPERATOR_LEGAL_NAME}} — البطاقة/السجل: {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — الحساب البنكي (RIB): {{OPERATOR_RIB}} — NIF: {{OPERATOR_NIF}} — العنوان: {{OPERATOR_ADDRESS}} — البريد: {{OPERATOR_EMAIL}} — الهاتف: {{OPERATOR_PHONE}}
 
 المواد 1–5 (الأهلية، الموظفون، التجارة الإلكترونية، الاشتراكات والأجهزة): تضمن الوكالة صفتها القانونية في الجزائر، وتدير أفرعها وحسابات موظفيها بمسؤولية كاملة، وتلتزم بصدق بياناتها وواجبات التجارة الإلكترونية (القانونان 18-05 و09-03 مع استبعاد المادتين 3 و5 من 18-05) وأمن حواسيب Electron المحلية وأجهزة الكشك/التلفاز والطابعات وإشارات مزامنة LAN الموقّعة بـ HMAC-SHA256. تُسدَّد الاشتراكات بالدينار عبر Chargily (تجديد يدوي لـ CIB/EDAHABIA) أو متاجر التطبيقات وفق أحكامها، وتُصدر فواتير إلكترونية مطابقة للمرسومين 05-468 و19-89. تتحمل الوكالة مسؤولية ضبط قواعد الإيقاف/الاستئناف التلقائي عند الإغلاق.
 
@@ -103,7 +103,7 @@ export const legalDefaultsAr: Record<string, LegalDocDefaultAr> = {
   // ── 2.4 اتفاقية المستخدم الموظف — الوضع الشامل (Full Mode) ──
   AGREEMENT_STAFF_FULL: {
     title: 'اتفاقية المستخدم الموظف — الوضع الشامل (Full Mode)',
-    content: `الإصدار: {{DOCUMENT_VERSION}} | التحديث: {{LAST_UPDATED_DATE}} | إصدار المنصة: 0.8.42 | المشغّل: {{OPERATOR_LEGAL_NAME}} — NIF: {{OPERATOR_NIF}} — البريد: {{OPERATOR_EMAIL}} — الهاتف: {{OPERATOR_PHONE}}
+    content: `الإصدار: {{DOCUMENT_VERSION}} | التحديث: {{LAST_UPDATED_DATE}} | إصدار المنصة: 0.8.43 | المشغّل: {{OPERATOR_LEGAL_NAME}} — NIF: {{OPERATOR_NIF}} — البريد: {{OPERATOR_EMAIL}} — الهاتف: {{OPERATOR_PHONE}}
 
 المواد 1–2 (الحساب الشخصي وعقد العمل): حساب فرعي شخصي صارم يديره صاحب الوكالة؛ يُمنع مشاركة بيانات الدخول أو رموز OTP. لا يُنشئ ولا يُعدّل علاقة عمل محكومة حصراً بالقانون 90-11.
 
@@ -113,7 +113,7 @@ export const legalDefaultsAr: Record<string, LegalDocDefaultAr> = {
   // ── 2.1 سياسة الخصوصية — الوضع الشامل (Full Mode) ──
   PRIVACY_POLICY_FULL: {
     title: 'سياسة الخصوصية — الوضع الشامل (Full Mode)',
-    content: `الإصدار: {{DOCUMENT_VERSION}} | التحديث: {{LAST_UPDATED_DATE}} | إصدار المنصة: 0.8.42 | مرجع ANPDP: {{ANPDP_REF_NUMBER}} | المشغّل: {{OPERATOR_LEGAL_NAME}} ({{OPERATOR_LEGAL_STATUS}}) — البطاقة/السجل: {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — الحساب البنكي (RIB): {{OPERATOR_RIB}} — NIF: {{OPERATOR_NIF}} — العنوان: {{OPERATOR_ADDRESS}} — البريد: {{OPERATOR_EMAIL}} — الهاتف: {{OPERATOR_PHONE}} — DPO: {{DPO_NAME}} ({{DPO_EMAIL}})
+    content: `الإصدار: {{DOCUMENT_VERSION}} | التحديث: {{LAST_UPDATED_DATE}} | إصدار المنصة: 0.8.43 | مرجع ANPDP: {{ANPDP_REF_NUMBER}} | المشغّل: {{OPERATOR_LEGAL_NAME}} ({{OPERATOR_LEGAL_STATUS}}) — البطاقة/السجل: {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — الحساب البنكي (RIB): {{OPERATOR_RIB}} — NIF: {{OPERATOR_NIF}} — العنوان: {{OPERATOR_ADDRESS}} — البريد: {{OPERATOR_EMAIL}} — الهاتف: {{OPERATOR_PHONE}} — DPO: {{DPO_NAME}} ({{DPO_EMAIL}})
 
 1. الإطار القانوني وتوزيع الأدوار: أُعدّت هذه السياسة وفق القانون 18-07 المعدّل بالقانون 25-11، والقوانين 18-05 و09-03 و15-04، والمرسوم الرئاسي 20-05، وتشمل الويب وأندرويد (نسخة Google Play وAPK المباشر) وسطح المكتب وأجهزة الكشك/التلفاز/الطابعات. تعمل «بلاصتي» كمسؤول عن المعالجة لإدارة الحسابات والأمن والفوترة، وكمعالج من الباطن (المادة 38) بخصوص معالجة الوكالة لبيانات زبائنها.
 

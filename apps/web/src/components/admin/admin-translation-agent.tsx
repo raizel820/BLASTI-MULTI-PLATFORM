@@ -141,18 +141,18 @@ const DOMAIN_OPTIONS = ['agency', 'service', 'category', 'term', 'manual', 'gene
 // Keys now, which also imports the existing rows.
 const KEY_MOVED_BANNER: Record<'ar' | 'fr' | 'en', { title: string; desc: string; cta: string }> = {
   ar: {
-    title: 'مفاتيح API أصبحت في مدير خدمات الذكاء الاصطناعي',
-    desc: 'مفاتيح وكيل الترجمة (مفاتيح GLM / OpenAI-compatible القديمة) — مثل كل مفاتيح المنصة: SMS، البريد، واتساب، الخرائط، Chargily — تُدار من مكان واحد: مدير خدمات الذكاء الاصطناعي ← مفاتيح المنصة، مع استيراد المفاتيح المحفوظة تلقائياً.',
+    title: 'إدارة مفاتيح ونماذج الذكاء الاصطناعي',
+    desc: 'تُدار جميع مفاتيح مزوّدي الذكاء الاصطناعي (Z.ai وGemini وClaude وDeepSeek وOpenAI وCloudflare) ومفاتيح المنصة الأخرى من مكان واحد: مدير خدمات الذكاء الاصطناعي.',
     cta: 'فتح مدير خدمات الذكاء الاصطناعي',
   },
   fr: {
-    title: 'Les clés API vivent désormais dans le Gestionnaire des services IA',
-    desc: 'Les clés de l\'agent de traduction (GLM / OpenAI-compatible) — comme toutes les clés de la plateforme : SMS, e-mail, WhatsApp, Maps, Chargily — sont gérées au même endroit : Gestionnaire des services IA → Clés de la plateforme, avec import automatique des clés existantes.',
+    title: 'Gestion des clés et modèles IA',
+    desc: 'Toutes les clés des fournisseurs IA (Z.ai, Gemini, Claude, DeepSeek, OpenAI, Cloudflare) ainsi que les autres clés de la plateforme sont gérées au même endroit : Gestionnaire des services IA.',
     cta: 'Ouvrir le Gestionnaire des services IA',
   },
   en: {
-    title: 'API keys now live in AI Services Manager',
-    desc: 'The translation-agent keys (legacy GLM / OpenAI-compatible keys) — like all platform keys: SMS, Email, WhatsApp, Maps, Chargily — are managed in one place: AI Services Manager → Platform Keys, which imports the existing rows automatically.',
+    title: 'AI keys & models management',
+    desc: 'All AI provider keys (Z.ai, Gemini, Claude, DeepSeek, OpenAI, Cloudflare) and platform keys are managed in one place: AI Services Manager.',
     cta: 'Open AI Services Manager',
   },
 };
@@ -504,12 +504,12 @@ export function AdminTranslationAgent() {
                     </div>
                     <div className="space-y-1.5">
                       <Label className="text-xs">{t('trAgentModel')}</Label>
-                      {/* 0.6.64 — the model is PINNED server-side to the free
-                          flash id in ALL cases (stored key ids / hand-typed
-                          ids kept pointing at models that do not exist on
-                          api.z.ai and broke key connections). Display-only —
-                          there is nothing to edit anymore. */}
-                      <Input value="glm-4.7-flash" readOnly dir="ltr" className="font-mono bg-muted/50 cursor-default" aria-readonly />
+                      <Input
+                        value={lang === 'ar' ? 'مدار عبر مدير خدمات الذكاء الاصطناعي' : lang === 'fr' ? 'Géré via Services IA' : 'Managed via AI Services Manager'}
+                        readOnly
+                        className="bg-muted/50 cursor-default text-xs"
+                        aria-readonly
+                      />
                       <p className="text-[11px] text-muted-foreground">{t('trAgentModelHint')}</p>
                     </div>
                   </div>

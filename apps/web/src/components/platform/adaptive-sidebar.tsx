@@ -604,6 +604,9 @@ function AdminNavGroupItem({
 }) {
   const isChildActive = item.children?.some((c) => c.view === currentView) ?? false;
   const [open, setOpen] = useState(isChildActive);
+  useEffect(() => {
+    if (isChildActive) setOpen(true);
+  }, [isChildActive]);
   const Icon = item.icon;
   const ChevronClosed = rtl ? ChevronLeft : ChevronRight;
 
@@ -711,105 +714,79 @@ export function AdaptiveAdminSidebar({ open, onClose }: { open: boolean; onClose
   // 0.6.51 — body scroll-lock + Escape-to-close while any drawer is open.
   useDrawerChrome(open, onClose);
 
+  const groupLabel = (ar: string, fr: string, en: string) =>
+    lang === 'ar' ? ar : lang === 'fr' ? fr : en;
+
+  // Reorganized Admin IA (zero duplicates, task-oriented 5 groups + 2 pinned overview views)
   const navItems: SidebarNavItem[] = [
     { view: 'admin-dashboard', icon: LayoutDashboard, label: t('dashboard') },
-    // Task 2-b: Maps & Location promoted to its own findable entry.
-    { view: 'admin-maps', icon: MapPin, label: t('adminMaps') },
-    // Task 2: "Database and Storage Management" group — splits the flat
-    // Database Manager entry into two subsections: the PostgreSQL console
-    // and the on-disk file store browser (Storage Manager).
-    {
-      view: '__data_storage_group__',
-      icon: Database,
-      label: t('dataStorageGroup'),
-      children: [
-        { view: 'admin-db', icon: Database, label: t('dbManagerTitle') },
-        { view: 'admin-storage', icon: HardDrive, label: t('storageManagerTitle') },
-        // logs-2 (0.6.19): the Logs Manager moved OUT of the Storage Manager
-        // into its own page here (realtime analysis + severity + reports).
-        { view: 'admin-logs-manager', icon: ScrollText, label: t('logsManagerTitle') },
-        { view: 'admin-backups', icon: DatabaseBackup, label: t('backupManagerTitle') },
-        // 0.7.25 — Performance Monitoring Engine console (RED/USE + traces
-        // + e2e latency + k6 load tests with automatic residue cleanup)
-        { view: 'admin-monitoring', icon: Activity, label: t('perfMon.title') },
-      ],
-    },
-    // Task 5: the old monolithic "Platform Settings" long-scroll page became
-    // a collapsible sidebar group — one page per section, mirroring the
-    // "Managing Sales & Operations" group pattern below. 'admin-settings'
-    // stays the first child (General/Overview hub).
-    {
-      view: '__platform_settings_group__',
-      icon: Settings,
-      label: t('platformSettings'),
-      children: [
-        { view: 'admin-settings', icon: Settings2, label: t('settingsGeneral') },
-        { view: 'admin-settings-vps', icon: Server, label: t('settingsVps') },
-        { view: 'admin-settings-providers', icon: BellRing, label: t('settingsProviders') },
-        { view: 'admin-settings-maps', icon: MapPin, label: t('settingsMapsSub') },
-        // r21-6 — ONE unified "Payment Center" entry replaces the retired
-        // admin-settings-payments (gateway) + admin-settings-financial
-        // (financial engine) pair. The old views stay wired but unreachable
-        // from this menu.
-        { view: 'admin-payment-settings', icon: Wallet, label: t('settingsPaymentCenter') },
-        { view: 'admin-settings-security', icon: ShieldCheck, label: t('settingsSecuritySub') },
-        // 0.6.164 — Fraud Guard.
-        { view: 'admin-settings-fraud', icon: ShieldAlert, label: t('fraudGuardTitle') },
-        { view: 'admin-settings-faq', icon: HelpCircle, label: t('settingsFaqSub') },
-        { view: 'admin-settings-config', icon: SlidersHorizontal, label: t('settingsSystemConfig') },
-        // 0.6.156 — Environment Manager: super-admin secure configuration
-        // service for the platform's .env file(s) (masked secrets, password
-        // confirmation, backups, audit trail). Platform-level only.
-        { view: 'admin-settings-env', icon: FileCog, label: t('settingsEnvSub') },
-      ],
-    },
-    { view: 'admin-app-settings', icon: Smartphone, label: t('publicAppsSettings') },
     { view: 'admin-analytics', icon: BarChart3, label: t('analytics') },
-    // Task 5-a: the flat Agencies + Services Management entries became a
-    // collapsible group — same pattern as "__platform_settings_group__"
-    // above. 'admin-agencies-management' is the first child (hub) and every
-    // subsection page shows a back button to it.
     {
-      view: '__agencies_management_group__',
-      icon: Building2,
-      label: t('agenciesManagement' as TranslationKeys),
+      view: '__people_agencies_group__',
+      icon: Users,
+      label: groupLabel('المستخدمون والوكالات', 'Utilisateurs & Agences', 'People & Agencies'),
       children: [
-        { view: 'admin-agencies-management', icon: Building2, label: t('agenciesManagement' as TranslationKeys) },
+        { view: 'admin-users', icon: Users, label: t('userManagement') },
+        { view: 'admin-tickets', icon: LifeBuoy, label: t('supportTickets' as TranslationKeys) },
+        { view: 'admin-agencies-management', icon: LayoutGrid, label: t('agenciesManagement' as TranslationKeys) },
         { view: 'admin-agencies', icon: Building2, label: t('agencies' as TranslationKeys) },
         { view: 'admin-services-management', icon: Tags, label: t('servicesManagement' as TranslationKeys) },
-        { view: 'admin-category-manager', icon: LayoutGrid, label: t('agenciesMgmtCategories' as TranslationKeys) },
-        { view: 'admin-category-language', icon: Languages, label: t('agenciesMgmtCategoryLanguage' as TranslationKeys) },
-        { view: 'admin-translation-agent', icon: Bot, label: t('trAgentTitle' as TranslationKeys) },
       ],
     },
-    // 0.6.154 — AI Services Manager is a DEDICATED top-level manager (same
-    // level as Agencies Management), not a subsection of the agencies group:
-    // it governs platform-wide provider keys + AI service bindings.
-    { view: 'admin-ai-services-manager', icon: Sparkles, label: t('aiManagerTitle' as TranslationKeys) },
-    // 0.6.157 — Posters Manager: AI poster service console (same dedicated
-    // top-level manager level as the AI Services Manager above).
-    { view: 'admin-posters-manager', icon: ImageIcon, label: t('postersManagerTitle' as TranslationKeys) },
-    { view: 'admin-audit', icon: ClipboardList, label: t('auditLogsPage') },
-    // Legal & Agreements — SUPER_ADMIN trilingual legal-document console
-    // (edit-publish / download / rollback) + consent ledger.
-    { view: 'admin-legal', icon: BookOpen, label: t('adminLegalTitle') },
-    { view: 'admin-users', icon: Users, label: t('userManagement') },
-    // Support desk — triage/reply incoming complaints, suggestions,
-    // questions and notes from customers and agencies.
-    { view: 'admin-tickets', icon: LifeBuoy, label: t('supportTickets' as TranslationKeys) },
     {
       view: '__sales_ops_group__',
       icon: Briefcase,
       label: t('managingSalesOps'),
       children: [
-        // Task 5 (0.6.53): Billing Manager replaces the old transactions page
-        // here (merged transactions + invoices + legal info). The legacy
-        // 'admin-transactions' view stays wired for stale hashes.
         { view: 'admin-billing-manager', icon: Wallet, label: t('billingManager') },
+        { view: 'admin-payment-settings', icon: CreditCard, label: t('settingsPaymentCenter') },
         { view: 'admin-subscription-plans', icon: Crown, label: t('subscriptionPlans') },
         { view: 'admin-hardware', icon: Cpu, label: t('hardwareManagement') },
         { view: 'admin-hardware-requests', icon: Package, label: t('hardwareRequests') },
         { view: 'admin-enterprise-requests', icon: MailCheck, label: t('enterpriseContracts') },
+      ],
+    },
+    {
+      view: '__ai_content_group__',
+      icon: Sparkles,
+      label: groupLabel('الذكاء الاصطناعي والمحتوى', 'IA & Contenu', 'AI & Content'),
+      children: [
+        { view: 'admin-ai-services-manager', icon: Sparkles, label: t('aiManagerTitle' as TranslationKeys) },
+        { view: 'admin-translation-agent', icon: Bot, label: t('trAgentTitle' as TranslationKeys) },
+        { view: 'admin-category-manager', icon: LayoutGrid, label: t('agenciesMgmtCategories' as TranslationKeys) },
+        { view: 'admin-category-language', icon: Languages, label: t('agenciesMgmtCategoryLanguage' as TranslationKeys) },
+        { view: 'admin-posters-manager', icon: ImageIcon, label: t('postersManagerTitle' as TranslationKeys) },
+        { view: 'admin-settings-faq', icon: HelpCircle, label: t('settingsFaqSub') },
+        { view: 'admin-legal', icon: BookOpen, label: t('adminLegalTitle') },
+      ],
+    },
+    {
+      view: '__data_storage_group__',
+      icon: Server,
+      label: groupLabel('البنية التحتية والمراقبة', 'Infrastructure & Ops', 'Infrastructure & Ops'),
+      children: [
+        { view: 'admin-settings-vps', icon: Server, label: t('settingsVps') },
+        { view: 'admin-monitoring', icon: Activity, label: t('perfMon.title') },
+        { view: 'admin-logs-manager', icon: ScrollText, label: t('logsManagerTitle') },
+        { view: 'admin-audit', icon: ClipboardList, label: t('auditLogsPage') },
+        { view: 'admin-backups', icon: DatabaseBackup, label: t('backupManagerTitle') },
+        { view: 'admin-db', icon: Database, label: t('dbManagerTitle') },
+        { view: 'admin-storage', icon: HardDrive, label: t('storageManagerTitle') },
+        { view: 'admin-app-settings', icon: Smartphone, label: t('publicAppsSettings') },
+      ],
+    },
+    {
+      view: '__platform_settings_group__',
+      icon: ShieldCheck,
+      label: groupLabel('الإعدادات والأمان', 'Paramètres & Sécurité', 'Settings & Security'),
+      children: [
+        { view: 'admin-settings', icon: Settings2, label: t('settingsGeneral') },
+        { view: 'admin-settings-security', icon: ShieldCheck, label: t('settingsSecuritySub') },
+        { view: 'admin-settings-fraud', icon: ShieldAlert, label: t('fraudGuardTitle') },
+        { view: 'admin-settings-providers', icon: BellRing, label: t('settingsProviders') },
+        { view: 'admin-settings-maps', icon: MapPin, label: t('settingsMapsSub') },
+        { view: 'admin-settings-config', icon: SlidersHorizontal, label: t('settingsSystemConfig') },
+        { view: 'admin-settings-env', icon: FileCog, label: t('settingsEnvSub') },
       ],
     },
   ];
@@ -852,7 +829,12 @@ export function AdaptiveAdminSidebar({ open, onClose }: { open: boolean; onClose
           // sales ops + platform settings) get the section divider above
           // them — the flat platform-settings entry this check used to test
           // against no longer exists.
-          const isGroup = item.view === '__sales_ops_group__' || item.view === '__platform_settings_group__' || item.view === '__data_storage_group__' || item.view === '__agencies_management_group__';
+          const isGroup =
+            item.view === '__people_agencies_group__' ||
+            item.view === '__sales_ops_group__' ||
+            item.view === '__ai_content_group__' ||
+            item.view === '__data_storage_group__' ||
+            item.view === '__platform_settings_group__';
           if (item.children) {
             return (
               <div key={item.view}>
@@ -960,7 +942,7 @@ export function AdaptiveAdminSidebar({ open, onClose }: { open: boolean; onClose
               return (
                 <CommandItem
                   key={item.view}
-                  value={item.label}
+                  value={`${item.label} ${item.view}`}
                   onSelect={() => {
                     setView(item.view as Parameters<typeof setView>[0]);
                     setCmdOpen(false);
@@ -982,7 +964,7 @@ export function AdaptiveAdminSidebar({ open, onClose }: { open: boolean; onClose
                 return (
                   <CommandItem
                     key={child.view}
-                    value={`${group.label} ${child.label}`}
+                    value={`${group.label} ${child.label} ${child.view}`}
                     onSelect={() => {
                       setView(child.view as Parameters<typeof setView>[0]);
                       setCmdOpen(false);
@@ -1022,9 +1004,9 @@ export function AdaptiveAdminSidebar({ open, onClose }: { open: boolean; onClose
         <MobileBottomActionBar
           onMenuOpen={() => useAppStore.getState().toggleSidebar()}
           onHome={() => { setView('admin-dashboard'); onClose(); }}
-          onSecondary={() => { setView('admin-users'); onClose(); }}
-          secondaryLabel={t('userManagement')}
-          secondaryIcon={Users}
+          onSecondary={() => { setCmdOpen(true); onClose(); }}
+          secondaryLabel={lang === 'ar' ? 'انتقال سريع' : lang === 'fr' ? 'Aller à' : 'Jump'}
+          secondaryIcon={Search}
           t={t}
         />
       </>

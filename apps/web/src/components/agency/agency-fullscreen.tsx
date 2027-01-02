@@ -1531,8 +1531,17 @@ export function AgencyFullscreen() {
   const executePrint = () => {
     if (ticketPrintRef.current) {
       const printContent = ticketPrintRef.current.innerHTML;
+      const escapeHtml = (s: string) =>
+        s
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      const fallbackText = () =>
+        `<pre style="white-space:pre-wrap;font:inherit">${escapeHtml(ticketPrintRef.current?.textContent || '')}</pre>`;
       // Sanitize the serialized ticket markup (DOMParser round-trip).
-      let sanitized = printContent;
+      let sanitized = '';
       try {
         const parsed = new DOMParser().parseFromString(`<div id="__t">${printContent}</div>`, 'text/html');
         const root = parsed.getElementById('__t');
@@ -1541,14 +1550,35 @@ export function AgencyFullscreen() {
           root.querySelectorAll('*').forEach((el) => {
             for (const attr of Array.from(el.attributes)) {
               const name = attr.name.toLowerCase();
-              if (name.startsWith('on') || (name === 'href' || name === 'src' || name === 'xlink:href' || name === 'srcset') && /^\s*javascript:/i.test(attr.value)) {
+              const isUrlAttr =
+                name === 'href' ||
+                name === 'src' ||
+                name === 'xlink:href' ||
+                name === 'srcset' ||
+                name === 'formaction' ||
+                name === 'action';
+              const normalized = attr.value.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
+              const isDangerousUri = isUrlAttr && (
+                /^(javascript|vbscript):/.test(normalized) ||
+                (name === 'srcset'
+                  ? /(?:^|,)(javascript|vbscript):|(?:^|,)data:text\/html/.test(normalized)
+                  : name === 'src'
+                    ? /^data:/.test(normalized) && !/^data:image\/(png|jpe?g|webp|gif|svg\+xml)[;,]/.test(normalized)
+                    : /^data:/.test(normalized))
+              );
+              if (name.startsWith('on') || name === 'srcdoc' || isDangerousUri) {
                 el.removeAttribute(attr.name);
               }
             }
           });
           sanitized = root.innerHTML;
+        } else {
+          sanitized = fallbackText();
         }
-      } catch { /* sanitizer unavailable — keep raw (current content is React-escaped) */ }
+      } catch {
+        sanitized = fallbackText();
+      }
+      const safeDir = dir === 'rtl' ? 'rtl' : 'ltr';
       const win = window.open('', '_blank', 'width=400,height=600');
       if (win) {
         win.document.write(`
@@ -1564,7 +1594,7 @@ export function AgencyFullscreen() {
             hr { border: none; border-top: 1px dashed #333; margin: 6px 0; }
             .qr { text-align: center; margin: 8px 0; }
             .qr img { width: 180px; height: 180px; }
-          </style></head><body dir="${dir}">
+          </style></head><body dir="${safeDir}">
           ${sanitized}
           <script>window.onload=function(){window.print();window.close();}</script>
           </body></html>

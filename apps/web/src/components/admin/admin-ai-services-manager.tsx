@@ -101,7 +101,7 @@ import { PlatformKeysTab } from '@/components/admin/admin-ai-manager-platform-ke
 type ProviderId = 'ZAI' | 'GEMINI' | 'CLAUDE' | 'DEEPSEEK' | 'OPENAI' | 'CLOUDFLARE';
 
 const PROVIDER_LABELS: Record<ProviderId, string> = {
-  ZAI: 'ZAI GLM',
+  ZAI: 'Z.ai',
   GEMINI: 'Google Gemini',
   CLAUDE: 'Claude (Anthropic)',
   DEEPSEEK: 'DeepSeek',
@@ -175,7 +175,6 @@ const PROVIDER_STATIC_MODELS: Record<ProviderId, string[]> = {
     'gemini-3.8-flash',
     'gemini-3.6-flash',
     'gemini-3.5-flash-lite',
-    'gemini-2.5-flash-lite',
   ],
   CLAUDE: ['claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-5-5'],
   DEEPSEEK: ['deepseek-chat', 'deepseek-reasoner'],
@@ -693,7 +692,7 @@ export function AdminAiServicesManager() {
                       </div>
                     </Card>
                   ))
-                : Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} className="h-11" />)}
+                : Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-11" />)}
             </div>
           </div>
 

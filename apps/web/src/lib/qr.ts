@@ -179,11 +179,11 @@ export function printQrCard(opts: {
   dark?: string;
 }): boolean {
   const { payload, title, subtitle, code, footer } = opts;
-  const dark = opts.dark ?? QR_COLORS.branchDark;
+  const dark = opts.dark && /^#[0-9a-fA-F]{3,8}$/.test(opts.dark) ? opts.dark : QR_COLORS.branchDark;
   const win = window.open('', '_blank', 'width=560,height=760');
   if (!win) return false;
   win.document.write(
-    `<!DOCTYPE html><html><head><meta charset="utf-8"/><title>${title} — BLASTI QR</title>` +
+    `<!DOCTYPE html><html><head><meta charset="utf-8"/><title>BLASTI QR</title>` +
     `<style>
       *{box-sizing:border-box;margin:0;padding:0}
       body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
@@ -215,6 +215,7 @@ export function printQrCard(opts: {
   // render the QR with the parent window's bundled qrcode package — no
   // scripts inside the print doc.
   try {
+    win.document.title = `${title} — BLASTI QR`;
     const t = win.document.querySelector('.title');
     if (t) t.textContent = title;
     const s = win.document.querySelector('.subtitle');

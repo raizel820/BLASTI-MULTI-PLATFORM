@@ -42,7 +42,7 @@
  */
 
 import { db } from '@blasti/db'
-import { encrypt, decrypt } from './encryption'
+import { encrypt, decrypt, isEncryptedEnvelope } from './encryption'
 
 // ─── Provider registry ───────────────────────────────────────────────────────
 
@@ -260,9 +260,13 @@ export function maskApiKey(plain: string): string {
 function decryptKey(encrypted: string): string {
   try {
     return decrypt(encrypted)
-  } catch {
-    // Legacy/plaintext rows (or a rotated ENCRYPTION_KEY) — use as-is rather
-    // than fail the whole call; the admin will see the failure in testing.
+  } catch (err) {
+    // If the stored value is a real encrypted envelope (e.g. ENCRYPTION_KEY rotated),
+    // fail explicitly instead of sending raw ciphertext to the AI provider.
+    if (typeof encrypted === 'string' && isEncryptedEnvelope(encrypted)) {
+      throw new Error('Failed to decrypt stored API key — ENCRYPTION_KEY may have changed; re-enter this key.')
+    }
+    // Legacy plaintext rows remain readable.
     return encrypted
   }
 }
@@ -437,7 +441,7 @@ function specialtyOfCloudflareTask(task: string, id: string): ModelSpecialty {
 function specialtyOfModelId(id: string): ModelSpecialty {
   const m = String(id || '').toLowerCase()
   if (/embed/.test(m)) return 'embedding'
-  if (/(dall-e|dalle|imagen|stable-diffusion|sdxl|flux|image-gen)/.test(m)) return 'image'
+  if (/(dall-e|dalle|imagen|stable-diffusion|sdxl|flux|image-gen|cogview|gpt-image)/i.test(m)) return 'image'
   if (/(whisper|tts|audio|speech|voice)/.test(m)) return 'audio'
   if (/(sora|video|veo)/.test(m)) return 'video'
   if (/(vision|llava|-vl|-vlm)/.test(m)) return 'llm'
@@ -533,7 +537,8 @@ export async function aiChatAttempt(opts: {
     if (spec.kind === 'cloudflare') {
       const creds = parseCloudflareCredentials(opts.apiKey, opts.baseUrl, opts.extra)
       if ('error' in creds) return { ok: false, error: creds.error }
-      res = await fetch(`${cloudflareBase(opts.baseUrl)}/accounts/${creds.accountId}/ai/run/${encodeURIComponent(opts.model)}`, {
+      const encodedModel = opts.model.split('/').map(encodeURIComponent).join('/')
+      res = await fetch(`${cloudflareBase(opts.baseUrl)}/accounts/${creds.accountId}/ai/run/${encodedModel}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${creds.token}` },
         body: JSON.stringify({
@@ -563,9 +568,9 @@ export async function aiChatAttempt(opts: {
     }
 
     if (spec.kind === 'gemini') {
-      res = await fetch(`${base}/models/${encodeURIComponent(opts.model)}:generateContent?key=${encodeURIComponent(opts.apiKey)}`, {
+      res = await fetch(`${base}/models/${encodeURIComponent(opts.model)}:generateContent`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': opts.apiKey },
         body: JSON.stringify({
           ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
           contents: nonSystem.map((m) => ({
@@ -625,6 +630,7 @@ export async function aiChatAttempt(opts: {
           model: opts.model,
           // Anthropic REQUIRES max_tokens — default 4096 keeps answers whole.
           max_tokens: opts.maxTokens ?? 4096,
+          ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
           ...(system ? { system } : {}),
           messages: nonSystem.map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content })),
         }),
@@ -745,7 +751,8 @@ export async function listProviderModels(
         discoveryError = 'the account lists no models'
       }
     } else if (spec.kind === 'gemini') {
-      const res = await fetch(`${base}/models?key=${encodeURIComponent(apiKey)}&pageSize=200`, {
+      const res = await fetch(`${base}/models?pageSize=200`, {
+        headers: { 'x-goog-api-key': apiKey },
         signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
       })
       if (res.ok) {
@@ -840,6 +847,16 @@ export async function testAiKeyMaterial(opts: {
     source: discovery.source,
   }
   if (!model) return result
+  const explicitModel = String(opts.model || '').trim()
+  if (explicitModel && specialtyOfModelId(explicitModel) === 'image') {
+    result.chatOk = discovery.ok
+    result.chatMessage = `image model ${explicitModel} selected — chat probe skipped`
+    result.ok = discovery.ok
+    if (discovery.ok) {
+      result.message = `key OK — ${discovery.models.length} models available (image model ${explicitModel}; chat probe skipped)`
+    }
+    return result
+  }
   const probe = await aiChatAttempt({
     provider: opts.provider,
     apiKey: opts.apiKey,

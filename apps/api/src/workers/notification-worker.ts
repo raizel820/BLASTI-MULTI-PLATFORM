@@ -61,6 +61,8 @@ interface DelayedJobPayload {
   userId: string
   channel?: 'SMS' | 'WHATSAPP' | 'BOTH' // defaults to SMS
   reservationId?: string
+  ticketNumber?: string
+  counterName?: string
   type?: string // TURN_CALL | ADVANCE_WARNING | ...
 }
 
@@ -145,9 +147,12 @@ async function processPendingJobs(): Promise<number> {
           // Stop button or guarantee background delivery).
           const pushSent = await sendDataPush(job.user.fcmToken, {
             type: payload.type || 'ADVANCE_WARNING',
-            title: payload.type === 'TURN_CALL' ? "It's your turn!" : 'BLASTI',
+            title: payload.type === 'TURN_CALL' ? 'دورك الآن!' : 'BLASTI',
             body: message,
             reservationId: payload.reservationId ?? '',
+            ticketNumber: payload.ticketNumber ?? '',
+            agencyName: agency.name ?? '',
+            counterName: payload.counterName ?? '',
             agencyId,
           })
           if (pushSent) {

@@ -514,6 +514,8 @@ export async function enqueueAgencyContentTranslations(input: {
   descriptionFr?: string | null
   /** Street address as typed — language detected heuristically. */
   address?: string | null
+  addressAr?: string | null
+  addressFr?: string | null
   /** The agency OWNER's display name (User.fullName). */
   owner?: { id: string; fullName: string; fullNameAr?: string | null; fullNameFr?: string | null } | null
   /** Staff members to cover (User rows linked to the agency). */
@@ -576,6 +578,7 @@ export async function enqueueAgencyContentTranslations(input: {
     for (const targetLang of AGENT_LANGS) {
       if (targetLang === addressSourceLang || targetLang === 'en') continue
       const field = targetLang === 'ar' ? 'addressAr' : 'addressFr'
+      if (!empty(targetLang === 'ar' ? input.addressAr : input.addressFr)) continue
       mergeSummaries(total, await enqueueTextTranslation({
         text: address, sourceLang: addressSourceLang, domain: 'agency',
         refType: 'agency', refId: input.agencyId, field,
@@ -716,17 +719,18 @@ export async function enqueueCategoryTranslations(categoryId: string, actor?: st
     }
   }
 
-  // ── Terms: source = the one filled value, targets = the other two ──
+  // ── Terms: pick first filled value as source, queue ONLY empty missing target columns ──
   for (const term of category.terms) {
-    const values: Array<{ lang: AgentLang; field: 'valueAr' | 'valueEn' | 'valueFr'; text: string }> = ([
-      { lang: 'ar' as AgentLang, field: 'valueAr' as const, text: term.valueAr || '' },
-      { lang: 'en' as AgentLang, field: 'valueEn' as const, text: term.valueEn || '' },
-      { lang: 'fr' as AgentLang, field: 'valueFr' as const, text: term.valueFr || '' },
-    ]).filter((v) => v.text.trim())
-    if (!values.length) continue
-    const termSource = values[0]
-    for (const target of values) {
+    const allFields: Array<{ lang: AgentLang; field: 'valueAr' | 'valueEn' | 'valueFr'; text: string }> = [
+      { lang: 'ar', field: 'valueAr', text: term.valueAr || '' },
+      { lang: 'en', field: 'valueEn', text: term.valueEn || '' },
+      { lang: 'fr', field: 'valueFr', text: term.valueFr || '' },
+    ]
+    const termSource = allFields.find((v) => v.text.trim())
+    if (!termSource) continue
+    for (const target of allFields) {
       if (target.lang === termSource.lang) continue
+      if (target.text.trim()) continue
       mergeSummaries(total, await enqueueTextTranslation({
         text: termSource.text, sourceLang: termSource.lang, domain: 'term', key: term.key,
         refType: 'category-term', refId: term.id, field: target.field,
@@ -784,9 +788,16 @@ export async function createPendingCategory(
   const name = normalizeForDictionary(rawName).slice(0, 60)
   if (!name) throw new Error('EMPTY_CATEGORY_NAME')
 
-  // Case-insensitive dedup — an existing category is REUSED, never duplicated.
+  // Case-insensitive dedup across English, Arabic, French, and slug — an existing category is REUSED, never duplicated.
   const existing = await db.agencyCategory.findFirst({
-    where: { name: { equals: name, mode: 'insensitive' } },
+    where: {
+      OR: [
+        { name: { equals: name, mode: 'insensitive' } },
+        { nameAr: { equals: name, mode: 'insensitive' } },
+        { nameFr: { equals: name, mode: 'insensitive' } },
+        { slug: { equals: name, mode: 'insensitive' } },
+      ],
+    },
     select: { id: true, slug: true, name: true },
   })
   if (existing) {
@@ -836,10 +847,19 @@ export async function createPendingCategory(
     if (i === 19) slug = `CUSTOM_${Date.now().toString(36).toUpperCase()}`
   }
 
-  const row = await db.agencyCategory.create({
-    data: { slug, name, isCustom: true, createdBy: createdBy ?? null, isActive: true, sortOrder: 100 },
-    select: { id: true, slug: true, name: true },
+  const row = await db.$transaction(async (tx) => {
+    const created = await tx.agencyCategory.create({
+      data: { slug, name, isCustom: true, createdBy: createdBy ?? null, isActive: true, sortOrder: 100 },
+      select: { id: true, slug: true, name: true },
+    })
+    await tx.servicePolicy.createMany({
+      data: [{ agencyCategory: created.slug }],
+      skipDuplicates: true,
+    })
+    return created
   })
+  invalidateResponseCacheTag('categories')
+  void import('../routes/posters').then((m) => m.invalidatePosterCategoryCache()).catch(() => {})
 
   await db.translationJob.create({
     data: {
@@ -903,7 +923,7 @@ export async function enqueueCategoryTermGeneration(categoryId: string, actor?: 
       type: 'create-category', status: 'pending',
       payload: JSON.stringify({
         categoryRowId: category.id, slug: category.slug, name: category.name,
-        sourceLang: 'en', generateTerms: true, termKeys: [...CATEGORY_TERM_KEYS],
+        sourceLang: detectLang(category.name), generateTerms: true, termKeys: [...CATEGORY_TERM_KEYS],
         // 0.6.98 — the same window also fills an EMPTY specialty catalog.
         ...(category._count.specialties === 0
           ? { generateSpecialties: true, specialtiesCount: CATEGORY_SPECIALTIES_COUNT }
@@ -1144,7 +1164,7 @@ async function runSdkPath(userPrompt: string): Promise<LLMCallResult> {
         // 0.6.64 — the SDK path calls the SAME pinned flash model.
         model: DEFAULT_AGENT_MODEL,
         messages: [
-          { role: 'assistant', content: AGENT_SYSTEM_PROMPT },
+          { role: 'system', content: AGENT_SYSTEM_PROMPT },
           { role: 'user', content: userPrompt },
         ],
         thinking: { type: 'disabled' },

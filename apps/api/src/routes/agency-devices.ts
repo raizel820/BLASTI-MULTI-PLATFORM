@@ -2253,20 +2253,23 @@ app.post('/device/accept-pairing', async (c) => {
     const body = await c.req.json().catch(() => ({})) as { commandId?: string; agencyId?: string; branchId?: string }
     if (!device && body.commandId) {
       const cmd = await db.deviceCommand.findUnique({ where: { id: body.commandId } }).catch(() => null)
-      let minted = ''
       if (cmd && cmd.type === 'PAIRING_REQUEST' && cmd.status === 'PENDING') {
-        try {
-          const payload = JSON.parse(cmd.payload || '{}') as { deviceToken?: string }
-          if (typeof payload.deviceToken === 'string') minted = payload.deviceToken
-        } catch { /* payload parse — stay unauthenticated */ }
-      }
-      const authHeader = c.req.header('Authorization') || ''
-      const presented = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : ''
-      if (cmd && minted && presented && presented === minted) {
-        device = await db.agencyDevice.findUnique({
+        const authHeader = c.req.header('Authorization') || ''
+        const presented = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : ''
+        let cmdPayload: { deviceToken?: string; adoptedAt?: string } = {}
+        try { cmdPayload = JSON.parse(cmd.payload || '{}') } catch { /* payload parse — stay unauthenticated */ }
+        const cmdDevice = await db.agencyDevice.findUnique({
           where: { id: cmd.deviceId },
           include: DEVICE_INCLUDE,
         })
+        const expected =
+          (typeof cmdPayload.deviceToken === 'string' && cmdPayload.deviceToken)
+          || (cmdPayload.adoptedAt && cmdDevice?.deviceToken ? cmdDevice.deviceToken : '')
+        const presBuf = Buffer.from(presented, 'utf8')
+        const expBuf = Buffer.from(expected, 'utf8')
+        if (cmdDevice && expected && presented && presBuf.length === expBuf.length && crypto.timingSafeEqual(presBuf, expBuf)) {
+          device = cmdDevice
+        }
       }
     }
     if (!device) {

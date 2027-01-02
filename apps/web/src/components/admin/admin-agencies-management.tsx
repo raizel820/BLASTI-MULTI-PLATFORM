@@ -21,6 +21,8 @@ import {
   Tags,
   LayoutGrid,
   Languages,
+  Bot,
+  Sparkles,
   ArrowRight,
   type LucideIcon,
 } from 'lucide-react';
@@ -48,7 +50,8 @@ const AGENCIES_SECTIONS: AgenciesSection[] = [
   { view: 'admin-services-management', icon: Tags, titleKey: 'agenciesMgmtServices', descKey: 'agenciesMgmtServicesDesc' },
   { view: 'admin-category-manager', icon: LayoutGrid, titleKey: 'agenciesMgmtCategories', descKey: 'agenciesMgmtCategoriesDesc' },
   { view: 'admin-category-language', icon: Languages, titleKey: 'agenciesMgmtCategoryLanguage', descKey: 'agenciesMgmtCategoryLanguageDesc' },
-  { view: 'admin-translation-agent', icon: Languages, titleKey: 'trAgentTitle', descKey: 'trAgentDesc' },
+  { view: 'admin-translation-agent', icon: Bot, titleKey: 'trAgentTitle', descKey: 'trAgentDesc' },
+  { view: 'admin-ai-services-manager', icon: Sparkles, titleKey: 'aiManagerTitle', descKey: 'aiManagerDesc' },
 ];
 
 // ─── Component ─────────────────────────────────────────────────────

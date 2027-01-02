@@ -21,6 +21,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
+import { useAppStore } from '@/store/use-app-store';
 import {
   Bot,
   ChevronDown,
@@ -253,14 +254,16 @@ export function AdminAgentLogsSection() {
     fetchData();
   }, [fetchData]);
 
-  // Light auto-refresh while visible (60s) — matches the manager's rhythm.
+  // Light auto-refresh while visible (60s) — paused while hidden in Keep-Alive LRU.
+  const currentView = useAppStore((s) => s.currentView);
   useEffect(() => {
+    if (currentView !== 'admin-logs-manager') return;
     const id = setInterval(() => {
       if (document.visibilityState !== 'visible') return;
       fetchData();
     }, 60_000);
     return () => clearInterval(id);
-  }, [fetchData]);
+  }, [fetchData, currentView]);
 
   const doCopy = async (text: string) => {
     try {

@@ -188,7 +188,23 @@ app.post('/keys', async (c) => {
     const label = String(body.label || '').trim() || `${provider} key`
     const baseUrl = String(body.baseUrl || '').trim() || null
     const model = String(body.model || '').trim() || null
-    const discovered = Array.isArray(body.models) ? body.models.filter((m: unknown): m is string => typeof m === 'string' && m.length > 0) : null
+    const rawModelList = Array.isArray(body.modelEntries) ? body.modelEntries : Array.isArray(body.models) ? body.models : null
+    const discovered = rawModelList
+      ? rawModelList
+          .map((m: unknown) => {
+            if (typeof m === 'string' && m.trim()) return m.trim()
+            if (m && typeof m === 'object' && typeof (m as { id?: unknown }).id === 'string' && (m as { id: string }).id.trim()) {
+              const s = (m as { specialty?: unknown }).specialty
+              const specialty =
+                s === 'llm' || s === 'image' || s === 'embedding' || s === 'audio' || s === 'video' || s === 'other'
+                  ? s
+                  : 'llm'
+              return { id: (m as { id: string }).id.trim(), specialty }
+            }
+            return null
+          })
+          .filter((m: unknown) => m !== null)
+      : null
     const key = await db.aiApiKey.create({
       data: {
         label: label.slice(0, 120),

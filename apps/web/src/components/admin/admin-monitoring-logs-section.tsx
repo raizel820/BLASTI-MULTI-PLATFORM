@@ -17,6 +17,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
+import { useAppStore } from '@/store/use-app-store';
 import { Check, Copy, Gauge, Loader2, RefreshCw, Wrench } from 'lucide-react';
 import { apiFetch } from '@/lib/api-fetch';
 import { useLanguage } from '@/hooks/use-language';
@@ -105,14 +106,16 @@ export function AdminMonitoringLogsSection() {
     fetchData();
   }, [fetchData]);
 
-  // Light auto-refresh while visible (45s — events are low-frequency).
+  // Light auto-refresh while visible (45s — paused while hidden in Keep-Alive LRU).
+  const currentView = useAppStore((s) => s.currentView);
   useEffect(() => {
+    if (currentView !== 'admin-logs-manager') return;
     const id = setInterval(() => {
       if (document.visibilityState !== 'visible') return;
       fetchData();
     }, 45_000);
     return () => clearInterval(id);
-  }, [fetchData]);
+  }, [fetchData, currentView]);
 
   const openDetail = (e: MonEntry) => {
     setDetail(e);

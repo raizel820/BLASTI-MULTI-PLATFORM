@@ -207,12 +207,14 @@ export function AdminHomeStats() {
     }
   }, []);
 
-  // 30s auto-refresh + manual refresh via `tick`
+  // 30s auto-refresh + manual refresh via `tick` (paused while view is hidden in Keep-Alive LRU)
+  const currentView = useAppStore((s) => s.currentView);
   useEffect(() => {
+    if (currentView !== 'admin-dashboard') return;
     void fetchOverview();
     const timer = setInterval(() => { void fetchOverview(); }, 30_000);
     return () => clearInterval(timer);
-  }, [fetchOverview, tick]);
+  }, [fetchOverview, tick, currentView]);
 
   const win = data?.window;
   const day = data?.day24h;

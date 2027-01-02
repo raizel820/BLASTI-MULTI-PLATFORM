@@ -70,6 +70,11 @@ const CORS_ORIGINS = [
   'http://127.0.0.1:3000',
   'http://127.0.0.1:3080',
   'http://127.0.0.1:3111',
+  // Capacitor mobile shell origins (Android WebView = https://localhost, iOS = capacitor://localhost)
+  // — required so kiosk/phone APKs can complete LAN /api/discover, adopt-pairing-token,
+  // accept-pairing, and pairing-verify directly against this desktop over Wi-Fi.
+  'https://localhost',
+  'capacitor://localhost',
 ]
 
 // ─── Module-level State ───────────────────────────────────────────────────

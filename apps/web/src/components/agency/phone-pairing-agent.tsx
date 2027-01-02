@@ -151,6 +151,7 @@ export function PhonePairingAgent() {
   const [pairBusy, setPairBusy] = useState<'accept' | 'reject' | null>(null);
   const [requests, setRequests] = useState<PhonePairingRequest[]>([]);
   const storedTokenRef = useRef<string>('');
+  const redeemedTokensRef = useRef<Map<string, string>>(new Map());
   const heartbeatRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -344,73 +345,87 @@ export function PhonePairingAgent() {
   const handleAccept = useCallback(async (request: PhonePairingRequest) => {
     setPairBusy('accept');
     const stored = loadStoredDevice();
-    // 0.7.16 (audit F-3): the phone may reach the accept with NO usable token
-    // — its discover-register failed at boot (offline / guest isolation) and
-    // the manager created the row itself, so the delivered request carries a
-    // single-use adoptionNonce instead of a token. Redeem it first (same
-    // redemption the kiosk has had since 0.7.00) — across stores, since the
-    // command may live in the LAN manager's store or the cloud store.
-    let acceptToken = request.deviceToken || stored?.token || storedTokenRef.current;
-    if (!acceptToken && request.adoptionNonce) {
-      try {
-        const redeem = await deviceApiAcrossStores('/api/agency-devices/public/adopt-pairing-token', {
-          method: 'POST',
-          body: {
-            commandId: request.id,
-            nonce: request.adoptionNonce,
-            fingerprint: fingerprintRef.current || getStableDeviceFingerprint(),
-          },
-        });
-        const redeemData = redeem.data as { success?: boolean; deviceToken?: string; device?: { id?: string } } | null;
-        if (redeem.ok && redeemData?.success && typeof redeemData.deviceToken === 'string' && redeemData.deviceToken) {
-          acceptToken = redeemData.deviceToken;
-          request.deviceToken = redeemData.deviceToken;
-        }
-      } catch { /* fall through — the guard below reports it */ }
+    // Validate & verify any offered LAN manager desktop BEFORE sending nonces or tokens.
+    let verifiedManagerBase = '';
+    if (request.managerIp && typeof request.managerIp === 'string') {
+      const ipTrim = request.managerIp.trim();
+      const ipMatch = ipTrim.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+      const octets = ipMatch ? [Number(ipMatch[1]), Number(ipMatch[2]), Number(ipMatch[3]), Number(ipMatch[4])] : null;
+      const isSafePrivateIp = Boolean(
+        octets &&
+        octets.every((o) => Number.isInteger(o) && o >= 0 && o <= 255) &&
+        (octets[0] === 10 || (octets[0] === 192 && octets[1] === 168) || (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31))
+      );
+      const targetPort = Number(request.managerPort) || 3080;
+      if (isSafePrivateIp && Number.isInteger(targetPort) && targetPort >= 1 && targetPort <= 65535) {
+        const candidateBase = `http://${ipTrim}:${targetPort}`;
+        try {
+          const probeRes = await fetch(`${candidateBase}/api/discover`, { signal: AbortSignal.timeout(2500) });
+          const probeJson = probeRes.ok ? await probeRes.json().catch(() => null) : null;
+          if (probeJson?.service === 'blasti-local' || probeJson?.data?.service === 'blasti-local') {
+            verifiedManagerBase = candidateBase;
+          }
+        } catch { /* LAN unreachable — fall back to across-stores */ }
+      }
     }
-    const token = acceptToken;
+    // Always redeem single-use adoptionNonce when present (even if stored cloud token exists!)
+    // so a LAN manager desktop receives its OWN canonical token instead of a foreign cloud token.
+    let acceptToken = request.deviceToken || redeemedTokensRef.current.get(request.id) || '';
+    if (!acceptToken && request.adoptionNonce) {
+      const fp = fingerprintRef.current || getStableDeviceFingerprint();
+      if (verifiedManagerBase) {
+        try {
+          const ctl = new AbortController();
+          const timer = setTimeout(() => ctl.abort(), 6000);
+          const redeemRes = await fetch(`${verifiedManagerBase}/api/agency-devices/public/adopt-pairing-token`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ commandId: request.id, nonce: request.adoptionNonce, fingerprint: fp }),
+            signal: ctl.signal,
+          });
+          clearTimeout(timer);
+          const redeemData = await redeemRes.json().catch(() => null) as { success?: boolean; deviceToken?: string } | null;
+          if (redeemRes.ok && redeemData?.success && typeof redeemData.deviceToken === 'string' && redeemData.deviceToken) {
+            acceptToken = redeemData.deviceToken;
+            redeemedTokensRef.current.set(request.id, acceptToken);
+          }
+        } catch { /* fall through to across-stores redemption */ }
+      }
+      if (!acceptToken) {
+        try {
+          const redeem = await deviceApiAcrossStores('/api/agency-devices/public/adopt-pairing-token', {
+            method: 'POST',
+            body: { commandId: request.id, nonce: request.adoptionNonce, fingerprint: fp },
+          });
+          const redeemData = redeem.data as { success?: boolean; deviceToken?: string } | null;
+          if (redeem.ok && redeemData?.success && typeof redeemData.deviceToken === 'string' && redeemData.deviceToken) {
+            acceptToken = redeemData.deviceToken;
+            redeemedTokensRef.current.set(request.id, acceptToken);
+          }
+        } catch { /* fall through */ }
+      }
+    }
+    const token = acceptToken || stored?.token || storedTokenRef.current;
     try {
       let settled = false;
-      // 0.7.16 (audit F-6): the accept response carries the device row on
-      // both stores — capture the REAL id here so it can be persisted.
       let acceptedDeviceId = '';
-      if (request.managerIp && typeof request.managerIp === 'string') {
-        // 0.8.00 SECURITY (P0 anti-MITM): validate strict private RFC1918 IPv4,
-        // port range, AND /api/discover service marker BEFORE sending Bearer token.
-        const ipMatch = request.managerIp.trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-        const octets = ipMatch ? [Number(ipMatch[1]), Number(ipMatch[2]), Number(ipMatch[3]), Number(ipMatch[4])] : null;
-        const isSafePrivateIp = Boolean(
-          octets &&
-          octets.every((o) => Number.isInteger(o) && o >= 0 && o <= 255) &&
-          (octets[0] === 10 || (octets[0] === 192 && octets[1] === 168) || (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31))
-        );
-        const targetPort = Number(request.managerPort) || 3080;
-        if (isSafePrivateIp && Number.isInteger(targetPort) && targetPort >= 1 && targetPort <= 65535) {
-          try {
-            const base = `http://${request.managerIp.trim()}:${targetPort}`;
-            const probeRes = await fetch(`${base}/api/discover`, { signal: AbortSignal.timeout(2500) });
-            const probeJson = probeRes.ok ? await probeRes.json().catch(() => null) : null;
-            const isBlastiServer = Boolean(
-              probeJson?.service === 'blasti-local' ||
-              probeJson?.data?.service === 'blasti-local'
-            );
-            if (!isBlastiServer) throw new Error('Untrusted LAN host');
-            const ctl = new AbortController();
-            const timer = setTimeout(() => ctl.abort(), 6000);
-            const directRes = await fetch(`${base}/api/agency-devices/device/accept-pairing`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-              body: JSON.stringify({ commandId: request.id, agencyId: request.agencyId, fingerprint: fingerprintRef.current || getStableDeviceFingerprint() }),
-              signal: ctl.signal,
-            });
-            clearTimeout(timer);
-            const directData = await directRes.json().catch(() => null);
-            if (directRes.ok && directData && directData.success) {
-              settled = true;
-              acceptedDeviceId = (directData.device && typeof directData.device.id === 'string' && directData.device.id) || '';
-            }
-          } catch { /* LAN unreachable or untrusted — across-stores accept still runs */ }
-        }
+      if (verifiedManagerBase) {
+        try {
+          const ctl = new AbortController();
+          const timer = setTimeout(() => ctl.abort(), 6000);
+          const directRes = await fetch(`${verifiedManagerBase}/api/agency-devices/device/accept-pairing`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ commandId: request.id, agencyId: request.agencyId, fingerprint: fingerprintRef.current || getStableDeviceFingerprint() }),
+            signal: ctl.signal,
+          });
+          clearTimeout(timer);
+          const directData = await directRes.json().catch(() => null);
+          if (directRes.ok && directData && directData.success) {
+            settled = true;
+            acceptedDeviceId = (directData.device && typeof directData.device.id === 'string' && directData.device.id) || '';
+          }
+        } catch { /* LAN unreachable — across-stores accept still runs */ }
       }
       if (!settled) {
         const res = await deviceApiAcrossStores('/api/agency-devices/device/accept-pairing', {
@@ -437,11 +452,12 @@ export function PhonePairingAgent() {
         // next boot → a second discover-register minted a duplicate row and
         // the paired card kept its own token → heartbeat 401 → the
         // clear/re-register loop with duplicate device cards.
-        const finalToken = request.deviceToken || stored?.token || storedTokenRef.current || '';
-        const finalId = stored?.id || acceptedDeviceId;
+        const finalToken = acceptToken || stored?.token || storedTokenRef.current || '';
+        const finalId = acceptedDeviceId || stored?.id || '';
         if (finalId && finalToken) {
           saveStoredDevice(finalId, finalToken);
         }
+        redeemedTokensRef.current.delete(request.id);
         storedTokenRef.current = finalToken;
         setPaired(true);
         setRequests([]);

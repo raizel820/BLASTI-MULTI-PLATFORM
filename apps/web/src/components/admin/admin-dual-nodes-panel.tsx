@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useAppStore } from '@/store/use-app-store';
 import { apiFetch } from '@/lib/api-fetch';
 import { apiErrorText } from '@/lib/api-error-i18n';
 import { useLanguage } from '@/hooks/use-language';
@@ -224,14 +225,19 @@ export function AdminDualNodesPanel() {
     }
   }, [lang]);
 
+  const currentView = useAppStore((s) => s.currentView);
   useEffect(() => {
+    if (currentView !== 'admin-settings-vps') return;
     fetchNodes(false);
     fetchPackages('national');
     pollTimer.current = setInterval(() => fetchNodes(true), 30_000);
     return () => {
-      if (pollTimer.current) clearInterval(pollTimer.current);
+      if (pollTimer.current) {
+        clearInterval(pollTimer.current);
+        pollTimer.current = null;
+      }
     };
-  }, [fetchNodes, fetchPackages]);
+  }, [fetchNodes, fetchPackages, currentView]);
 
   useEffect(() => {
     if (activeNode === 'oracle' && packages.oracle.length === 0 && !loadingPkg.oracle && !pkgError.oracle) {

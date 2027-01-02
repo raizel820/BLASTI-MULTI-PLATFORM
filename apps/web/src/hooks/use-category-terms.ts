@@ -61,8 +61,14 @@ export interface AgencyCategoryWithSpecialties {
 
 // ─── Module-level memo caches (survive remounts, shared per session) ───
 
-const termsCache = new Map<string, Record<string, TermTriple>>();
+const TERMS_CACHE_TTL_MS = 5 * 60_000;
+const termsCache = new Map<string, { map: Record<string, TermTriple>; expiresAt: number }>();
 const termsInflight = new Map<string, Promise<Record<string, TermTriple> | null>>();
+
+export function invalidateCategoryTermsCache(slug?: string): void {
+  if (slug) termsCache.delete(slug);
+  else termsCache.clear();
+}
 
 /**
  * Loads (and caches) one category's term map. Resolves null on ANY failure —
@@ -70,7 +76,7 @@ const termsInflight = new Map<string, Promise<Record<string, TermTriple> | null>
  */
 function loadCategoryTerms(slug: string): Promise<Record<string, TermTriple> | null> {
   const cached = termsCache.get(slug);
-  if (cached) return Promise.resolve(cached);
+  if (cached && cached.expiresAt > Date.now()) return Promise.resolve(cached.map);
   const inflight = termsInflight.get(slug);
   if (inflight) return inflight;
 
@@ -102,7 +108,7 @@ function loadCategoryTerms(slug: string): Promise<Record<string, TermTriple> | n
           fr: typeof term.valueFr === 'string' ? term.valueFr : '',
         };
       }
-      termsCache.set(slug, map);
+      termsCache.set(slug, { map, expiresAt: Date.now() + TERMS_CACHE_TTL_MS });
       return map;
     } catch {
       // Silent-degrade: standard dictionary words stay active.

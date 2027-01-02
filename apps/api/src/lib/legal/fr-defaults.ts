@@ -15,7 +15,7 @@ export const legalDefaultsFr: Record<string, LegalDocDefaultFr> = {
   // ── 1.2 Conditions d'Utilisation Client — Mode Invité Anonyme (Zero-PII) ──
   AGREEMENT_CUSTOMER: {
     title: "Conditions d'Utilisation Client — Mode Invité Anonyme (Zero-PII)",
-    content: `Version : {{DOCUMENT_VERSION}} (Plateforme 0.8.42) | Mise à jour : {{LAST_UPDATED_DATE}} | Opérateur : {{OPERATOR_LEGAL_NAME}} — Carte/RC : {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — RIB : {{OPERATOR_RIB}} — NIF : {{OPERATOR_NIF}} — Adresse : {{OPERATOR_ADDRESS}} — Email : {{OPERATOR_EMAIL}} — Tél : {{OPERATOR_PHONE}}
+    content: `Version : {{DOCUMENT_VERSION}} (Plateforme 0.8.43) | Mise à jour : {{LAST_UPDATED_DATE}} | Opérateur : {{OPERATOR_LEGAL_NAME}} — Carte/RC : {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — RIB : {{OPERATOR_RIB}} — NIF : {{OPERATOR_NIF}} — Adresse : {{OPERATOR_ADDRESS}} — Email : {{OPERATOR_EMAIL}} — Tél : {{OPERATOR_PHONE}}
 
 Art. 1 (Mode Invité) : La réservation de tickets est gratuite en mode invité anonyme sans création de compte. Le ticket est conservé localement sur votre appareil. La capacité juridique (ou accord parental pour les mineurs) est requise.
 
@@ -33,7 +33,7 @@ Art. 6 (Droit et Juridiction) : Les présentes sont régies par le droit algéri
   // ── 1.3 Contrat Propriétaire d'Agence — Mode Invité Anonyme (Zero-PII) ──
   AGREEMENT_AGENCY_OWNER: {
     title: "Contrat Propriétaire d'Agence — Mode Invité Anonyme (Zero-PII)",
-    content: `Version : {{DOCUMENT_VERSION}} (Plateforme 0.8.42) | Mise à jour : {{LAST_UPDATED_DATE}} | Opérateur : {{OPERATOR_LEGAL_NAME}} — Carte/RC : {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — RIB : {{OPERATOR_RIB}} — NIF : {{OPERATOR_NIF}} — Adresse : {{OPERATOR_ADDRESS}} — Email : {{OPERATOR_EMAIL}} — Tél : {{OPERATOR_PHONE}}
+    content: `Version : {{DOCUMENT_VERSION}} (Plateforme 0.8.43) | Mise à jour : {{LAST_UPDATED_DATE}} | Opérateur : {{OPERATOR_LEGAL_NAME}} — Carte/RC : {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — RIB : {{OPERATOR_RIB}} — NIF : {{OPERATOR_NIF}} — Adresse : {{OPERATOR_ADDRESS}} — Email : {{OPERATOR_EMAIL}} — Tél : {{OPERATOR_PHONE}}
 
 Art. 1–2 (Éligibilité et Règles Zero-PII) : L'Agence garantit son immatriculation légale en Algérie (RC, agrément, carte d'artisan ou d'auto-entrepreneur, NIF/NIS) et transmet ses pièces fiscales localement en Algérie pour facturation. Le profil public se limite au nom commercial, horaires et tarifs DZD ; il est interdit de saisir des noms personnels, téléphones ou données médicales de clients. Les comptes du personnel sont strictement fonctionnels.
 
@@ -49,7 +49,7 @@ Art. 6 (Responsabilité et Résiliation) : L'Agence indemnise Blasti de tout man
   // ── 1.4 Accord Utilisateur Personnel (Staff) — Mode Invité Anonyme (Zero-PII) ──
   AGREEMENT_STAFF: {
     title: 'Accord Utilisateur Personnel (Staff) — Mode Invité Anonyme (Zero-PII)',
-    content: `Version : {{DOCUMENT_VERSION}} (Plateforme 0.8.42) | Mise à jour : {{LAST_UPDATED_DATE}} | Opérateur : {{OPERATOR_LEGAL_NAME}} — NIF : {{OPERATOR_NIF}} — Email : {{OPERATOR_EMAIL}} — Tél : {{OPERATOR_PHONE}}
+    content: `Version : {{DOCUMENT_VERSION}} (Plateforme 0.8.43) | Mise à jour : {{LAST_UPDATED_DATE}} | Opérateur : {{OPERATOR_LEGAL_NAME}} — NIF : {{OPERATOR_NIF}} — Email : {{OPERATOR_EMAIL}} — Tél : {{OPERATOR_PHONE}}
 
 Art. 1–2 (Compte Fonctionnel et Relation de Travail) : Compte créé par le Propriétaire d'Agence avec identifiant fonctionnel et mot de passe uniquement, sans données personnelles ni OTP. Ne constitue pas un contrat de travail (régi exclusivement par la Loi n° 90-11) ; Blasti n'en est pas partie.
 
@@ -61,7 +61,7 @@ Art. 4 (Désactivation et Juridiction) : Désactivation possible à tout moment.
   // ── 1.1 Politique de Confidentialité — Mode Invité Anonyme (Zero-PII) ──
   PRIVACY_POLICY: {
     title: 'Politique de Confidentialité — Mode Invité Anonyme (Zero-PII)',
-    content: `Version : {{DOCUMENT_VERSION}} (Plateforme 0.8.42) | Mise à jour : {{LAST_UPDATED_DATE}} | Opérateur : {{OPERATOR_LEGAL_NAME}} ({{OPERATOR_LEGAL_STATUS}}) — Carte/RC : {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — RIB : {{OPERATOR_RIB}} — NIF : {{OPERATOR_NIF}} — Adresse : {{OPERATOR_ADDRESS}} — Email : {{OPERATOR_EMAIL}} — Tél : {{OPERATOR_PHONE}} — DPO : {{DPO_NAME}} ({{DPO_EMAIL}})
+    content: `Version : {{DOCUMENT_VERSION}} (Plateforme 0.8.43) | Mise à jour : {{LAST_UPDATED_DATE}} | Opérateur : {{OPERATOR_LEGAL_NAME}} ({{OPERATOR_LEGAL_STATUS}}) — Carte/RC : {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — RIB : {{OPERATOR_RIB}} — NIF : {{OPERATOR_NIF}} — Adresse : {{OPERATOR_ADDRESS}} — Email : {{OPERATOR_EMAIL}} — Tél : {{OPERATOR_PHONE}} — DPO : {{DPO_NAME}} ({{DPO_EMAIL}})
 
 1. Champ d'application et Privacy by Design : La présente politique régit le fonctionnement de Blasti (blastidz.online) en mode Invité Anonyme (Zero-PII), conçu selon le principe de minimisation de la Loi n° 18-07 modifiée par la Loi n° 25-11, la Loi n° 18-05 et le Décret présidentiel n° 20-05. Aucune donnée personnelle de client ou d'employé n'est collectée ou stockée sur les serveurs d'exploitation.
 
@@ -79,7 +79,7 @@ Art. 4 (Désactivation et Juridiction) : Désactivation possible à tout moment.
   // ── 2.2 Conditions d'Utilisation Client — Mode Complet (Full Mode) ──
   AGREEMENT_CUSTOMER_FULL: {
     title: "Conditions d'Utilisation Client — Mode Complet (Full Mode)",
-    content: `Version : {{DOCUMENT_VERSION}} (Plateforme 0.8.42) | Mise à jour : {{LAST_UPDATED_DATE}} | Opérateur : {{OPERATOR_LEGAL_NAME}} — Carte/RC : {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — RIB : {{OPERATOR_RIB}} — NIF : {{OPERATOR_NIF}} — Adresse : {{OPERATOR_ADDRESS}} — Email : {{OPERATOR_EMAIL}} — Tél : {{OPERATOR_PHONE}}
+    content: `Version : {{DOCUMENT_VERSION}} (Plateforme 0.8.43) | Mise à jour : {{LAST_UPDATED_DATE}} | Opérateur : {{OPERATOR_LEGAL_NAME}} — Carte/RC : {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — RIB : {{OPERATOR_RIB}} — NIF : {{OPERATOR_NIF}} — Adresse : {{OPERATOR_ADDRESS}} — Email : {{OPERATOR_EMAIL}} — Tél : {{OPERATOR_PHONE}}
 
 Art. 1–3 (Compte, Intermédiaire et Tickets) : Capacité juridique (accord parental pour mineurs), un compte par personne, protection des identifiants/OTP. Blasti est un intermédiaire technique ; l'Agence assume seule les obligations de la Loi 09-03. Temps d'attente estimatifs ; arrêt automatique possible avant fermeture selon les horaires de l'Agence ; restrictions possibles en cas de no-shows répétés. Interdiction absolue d'inscrire des données médicales ou de tiers dans les avis ou messages.
 
@@ -91,7 +91,7 @@ Art. 6–8 (Paiements, Preuve, Conduite et Suppression de Compte) : Paiements é
   // ── 2.3 Contrat Propriétaire d'Agence avec Annexe Sous-Traitance — Mode Complet ──
   AGREEMENT_AGENCY_OWNER_FULL: {
     title: "Contrat Propriétaire d'Agence avec Annexe Sous-Traitance — Mode Complet (Full Mode)",
-    content: `Version : {{DOCUMENT_VERSION}} (Plateforme 0.8.42) | Mise à jour : {{LAST_UPDATED_DATE}} | Opérateur : {{OPERATOR_LEGAL_NAME}} — Carte/RC : {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — RIB : {{OPERATOR_RIB}} — NIF : {{OPERATOR_NIF}} — Adresse : {{OPERATOR_ADDRESS}} — Email : {{OPERATOR_EMAIL}} — Tél : {{OPERATOR_PHONE}}
+    content: `Version : {{DOCUMENT_VERSION}} (Plateforme 0.8.43) | Mise à jour : {{LAST_UPDATED_DATE}} | Opérateur : {{OPERATOR_LEGAL_NAME}} — Carte/RC : {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — RIB : {{OPERATOR_RIB}} — NIF : {{OPERATOR_NIF}} — Adresse : {{OPERATOR_ADDRESS}} — Email : {{OPERATOR_EMAIL}} — Tél : {{OPERATOR_PHONE}}
 
 Art. 1–5 (Éligibilité, Personnel, E-Commerce, Abonnements et Équipements) : L'Agence garantit sa légalité en Algérie, gère ses comptes Staff, respecte les Lois 18-05 (hors activités prohibées Art. 3 et 5) et 09-03, configure fidèlement ses horaires et son arrêt automatique avant fermeture, et sécurise ses équipements locaux (authentification d'appairage et signatures HMAC-SHA256 sur le réseau LAN privé). Abonnements DZD via Chargily (renouvellement manuel CIB/EDAHABIA) ou stores mobiles ; facturation conforme aux Décrets 05-468 et 19-89.
 
@@ -103,7 +103,7 @@ Art. 7–8 (Responsabilité et Export) : Indemnisation mutuelle en cas de manque
   // ── 2.4 Accord Utilisateur Personnel (Staff) — Mode Complet (Full Mode) ──
   AGREEMENT_STAFF_FULL: {
     title: 'Accord Utilisateur Personnel (Staff) — Mode Complet (Full Mode)',
-    content: `Version : {{DOCUMENT_VERSION}} (Plateforme 0.8.42) | Mise à jour : {{LAST_UPDATED_DATE}} | Opérateur : {{OPERATOR_LEGAL_NAME}} — NIF : {{OPERATOR_NIF}} — Email : {{OPERATOR_EMAIL}} — Tél : {{OPERATOR_PHONE}}
+    content: `Version : {{DOCUMENT_VERSION}} (Plateforme 0.8.43) | Mise à jour : {{LAST_UPDATED_DATE}} | Opérateur : {{OPERATOR_LEGAL_NAME}} — NIF : {{OPERATOR_NIF}} — Email : {{OPERATOR_EMAIL}} — Tél : {{OPERATOR_PHONE}}
 
 Art. 1–2 (Compte et Contrat de Travail) : Compte strictement personnel géré par le Propriétaire d'Agence ; ne jamais partager identifiants ou OTP. Ne constitue pas un contrat de travail (Loi n° 90-11).
 
@@ -113,7 +113,7 @@ Art. 3–5 (Interdictions, Confidentialité et Juridiction) : Interdiction d'acc
   // ── 2.1 Politique de Confidentialité — Mode Complet (Full Mode) ──
   PRIVACY_POLICY_FULL: {
     title: 'Politique de Confidentialité — Mode Complet (Full Mode)',
-    content: `Version : {{DOCUMENT_VERSION}} (Plateforme 0.8.42) | Mise à jour : {{LAST_UPDATED_DATE}} | Référence ANPDP : {{ANPDP_REF_NUMBER}} | Opérateur : {{OPERATOR_LEGAL_NAME}} ({{OPERATOR_LEGAL_STATUS}}) — Carte/RC : {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — RIB : {{OPERATOR_RIB}} — NIF : {{OPERATOR_NIF}} — Adresse : {{OPERATOR_ADDRESS}} — Email : {{OPERATOR_EMAIL}} — Tél : {{OPERATOR_PHONE}} — DPO : {{DPO_NAME}} ({{DPO_EMAIL}})
+    content: `Version : {{DOCUMENT_VERSION}} (Plateforme 0.8.43) | Mise à jour : {{LAST_UPDATED_DATE}} | Référence ANPDP : {{ANPDP_REF_NUMBER}} | Opérateur : {{OPERATOR_LEGAL_NAME}} ({{OPERATOR_LEGAL_STATUS}}) — Carte/RC : {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — RIB : {{OPERATOR_RIB}} — NIF : {{OPERATOR_NIF}} — Adresse : {{OPERATOR_ADDRESS}} — Email : {{OPERATOR_EMAIL}} — Tél : {{OPERATOR_PHONE}} — DPO : {{DPO_NAME}} ({{DPO_EMAIL}})
 
 1. Cadre légal et rôles : Conforme à la Loi n° 18-07 modifiée par la Loi n° 25-11, aux Lois 18-05, 09-03, 15-04 et au Décret présidentiel 20-05. Blasti agit comme Responsable de traitement pour la plateforme et la facturation, et comme Sous-traitant (Art. 38) pour les traitements effectués par l'Agence sur ses clients.
 

@@ -3,6 +3,7 @@ import { apiFetch } from '@/lib/api-fetch';
 import { apiErrorText } from '@/lib/api-error-i18n';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useAppStore } from '@/store/use-app-store';
 import { useLanguage } from '@/hooks/use-language';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -187,13 +188,18 @@ export function AdminVpsStatus() {
     }
   }, []);
 
+  const currentView = useAppStore((s) => s.currentView);
   useEffect(() => {
+    if (currentView !== 'admin-settings-vps') return;
     fetchStatus();
     pollTimer.current = setInterval(() => fetchStatus(true), 15_000);
     return () => {
-      if (pollTimer.current) clearInterval(pollTimer.current);
+      if (pollTimer.current) {
+        clearInterval(pollTimer.current);
+        pollTimer.current = null;
+      }
     };
-  }, [fetchStatus]);
+  }, [fetchStatus, currentView]);
 
   // ── Manual GitHub check (fetches the remote — button only) ──
   const runGithubCheck = useCallback(async () => {

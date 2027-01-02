@@ -971,14 +971,16 @@ textarea:focus {
 /* Gradient border for danger zone */
 .danger-gradient-border {
   position: relative;
+  isolation: isolate;
 }
 .danger-gradient-border::before {
   content: '';
   position: absolute;
   inset: 0;
+  z-index: -1;
   border-radius: inherit;
   padding: 2px;
-  background: linear-gradient(135deg, #ef4444, #f97316, #ef4444);
+  background: linear-gradient(135deg, #ef4444, #e11d48, #ef4444);
   background-size: 200% 200%;
   animation: gradient-flow-bar 3s ease-in-out infinite;
   mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
