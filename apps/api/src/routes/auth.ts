@@ -14,7 +14,7 @@
 import { Hono } from 'hono'
 import { setCookie, deleteCookie } from 'hono/cookie'
 import { db } from '@blasti/db'
-import { createSessionToken, getSessionUser, requireAuth, AuthError, REMEMBER_ME_MAX_AGE, resolveClientPlatform, assertPlatformLoginAllowed, readSessionIdFromContext, type ClientPlatform, type SessionUser } from '../lib/auth'
+import { createSessionToken, getSessionUser, requireAuth, AuthError, REMEMBER_ME_MAX_AGE, resolveClientPlatform, assertPlatformLoginAllowed, readSessionIdFromContext, invalidateAuthUserCache, type ClientPlatform, type SessionUser } from '../lib/auth'
 import { verifyPassword, hashPassword } from '../lib/password'
 import crypto from 'crypto'
 import { getConnInfo } from '@hono/node-server/conninfo'
@@ -446,6 +446,7 @@ app.post('/login', async (c) => {
     // on and is returned to its login screen by the client's 401 handling.
     const sessionId = globalThis.crypto.randomUUID()
     await db.user.update({ where: { id: sessionUser.id }, data: { activeSessionId: sessionId } })
+    invalidateAuthUserCache(sessionUser.id)
     const token = await createSessionToken(sessionUser, sessionMaxAge, clientPlatform, sessionId)
     await setCookie(c, getCookieName(), token, {
       httpOnly: true,
@@ -952,6 +953,7 @@ app.post('/register', async (c) => {
         // login — it becomes the account's only valid session.
         const sessionId = globalThis.crypto.randomUUID()
         await db.user.update({ where: { id: sessionUser.id }, data: { activeSessionId: sessionId } })
+        invalidateAuthUserCache(sessionUser.id)
         const token = await createSessionToken(sessionUser, SESSION_MAX_AGE, registerPlatform, sessionId)
         await setSessionCookie(c, sessionUser, registerPlatform, sessionId)
 
@@ -1363,6 +1365,7 @@ app.post('/verify', async (c) => {
       // login — the account's only valid session starts here.
       const sessionId = globalThis.crypto.randomUUID()
       await db.user.update({ where: { id: sessionUser.id }, data: { activeSessionId: sessionId } })
+      invalidateAuthUserCache(sessionUser.id)
       const token = await createSessionToken(sessionUser, SESSION_MAX_AGE, verifyPlatform, sessionId)
       await setSessionCookie(c, sessionUser, verifyPlatform, sessionId)
 
@@ -1486,6 +1489,7 @@ app.post('/verify', async (c) => {
     // the account's only valid session starts here.
     const sessionId = globalThis.crypto.randomUUID()
     await db.user.update({ where: { id: sessionUser.id }, data: { activeSessionId: sessionId } })
+    invalidateAuthUserCache(sessionUser.id)
     const token = await createSessionToken(sessionUser, SESSION_MAX_AGE, verifyPlatform, sessionId)
     await setSessionCookie(c, sessionUser, verifyPlatform, sessionId)
 

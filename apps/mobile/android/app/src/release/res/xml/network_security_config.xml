@@ -26,6 +26,13 @@
   (net::ERR_CLEARTEXT_NOT_PERMITTED on every LAN call).
 -->
 <network-security-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">blastidz.online</domain>
+        <domain includeSubdomains="true">downloads.blastidz.online</domain>
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </domain-config>
     <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />

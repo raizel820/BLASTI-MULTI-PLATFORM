@@ -13,6 +13,7 @@ import {
 import { sendSms } from '../lib/sms-service'
 import { sendEmail } from '../lib/messaging/email-service'
 import { cancelAllPendingAlertsForUser } from '../lib/cancel-pending-alerts'
+import { invalidateAuthUserCache } from '../lib/auth'
 
 // ─── Public no-auth account deletion (Law 18-07 §34-36 erasure right) ───────
 //
@@ -398,6 +399,7 @@ app.post('/confirm', async (c) => {
         username: `deleted.${anonMarker}`,
       },
     })
+    invalidateAuthUserCache(user.id)
 
     // Personal-data tables that exist ONLY for this user.
     await db.favorite.deleteMany({ where: { userId: user.id } })

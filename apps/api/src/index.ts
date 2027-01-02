@@ -375,7 +375,7 @@ app.use('*', cors({
   // breaking login and every other browser-surface API call. Same rule as
   // above: any new x-blasti-* client header MUST be added HERE in the same
   // change that introduces it.
-  allowHeaders: ['Content-Type', 'Authorization', 'Cookie', 'x-internal-secret', 'X-Idempotency-Key', 'x-request-id', 'x-blasti-network', 'x-blasti-device', 'x-blasti-client', 'x-blasti-attest', 'x-blasti-fingerprint', 'x-blasti-android-id'],
+  allowHeaders: ['Content-Type', 'Authorization', 'Cookie', 'X-Idempotency-Key', 'x-request-id', 'x-blasti-network', 'x-blasti-device', 'x-blasti-client', 'x-blasti-attest', 'x-blasti-fingerprint', 'x-blasti-android-id'],
   exposeHeaders: ['Set-Cookie', 'X-Idempotency-Replayed', 'x-request-id'],
   credentials: true,
   maxAge: 86400,

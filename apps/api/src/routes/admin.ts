@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { db, dbRaw, Prisma } from '@blasti/db'
-import { requireAuth, requireAdmin, authErrorResponse } from '../lib/auth'
+import { requireAuth, requireAdmin, authErrorResponse, invalidateAuthUserCache } from '../lib/auth'
 import { validateBody, adminCreateAgencySchema, adminUserActionSchema, faqSchema, paymentSettingsSchema, createSubscriptionPlanSchema, updateSubscriptionPlanSchema, createHardwareProductSchema, updateHardwareProductSchema, updateHardwareSettingsSchema, updateHardwareCommitmentTierSchema, updateEnterpriseRequestStatusSchema, createEnterprisePlanFromRequestSchema, changeUsernameSchema, adminChangePasswordSchema } from '../lib/validations'
 import { hashPassword, verifyPassword } from '../lib/password'
 import { checkRateLimit, RateLimitError, ADMIN_ACCOUNT_CHANGE_RATE_LIMIT } from '../lib/rate-limit'
@@ -4650,6 +4650,7 @@ app.delete('/users', async (c) => {
         await tx.user.delete({ where: { id: userId } })
       }
     })
+    invalidateAuthUserCache(userId)
 
     // Fire-and-forget audit log so DELETE /users returns immediately after tx commit.
     void db.auditLog.create({

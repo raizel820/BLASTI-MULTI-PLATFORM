@@ -25,7 +25,11 @@ const abuseStore = new Map<string, AbuseEntry>()
 // ─── Configuration ────────────────────────────────────────────────────────────
 
 /** Number of failed requests (4xx errors from public routes) before blocking */
-const ABUSE_FAIL_THRESHOLD = 10
+const ABUSE_FAIL_THRESHOLD = 25
+
+/** Hard cap on in-memory rate-limit/abuse map entries to bound heap usage */
+const MAX_STORE_ENTRIES = 10_000
+const MAX_ABUSE_ENTRIES = 10_000
 
 /** Window in ms for counting failed requests */
 const ABUSE_WINDOW_MS = 5 * 60 * 1000 // 5 minutes
@@ -95,6 +99,10 @@ export function checkRateLimit(identifier: string, options: RateLimitOptions): n
 
   if (!entry || now > entry.resetTime) {
     // New window
+    if (!entry && store.size >= MAX_STORE_ENTRIES) {
+      const oldestKey = store.keys().next().value
+      if (oldestKey) store.delete(oldestKey)
+    }
     store.set(key, {
       count: 1,
       resetTime: now + options.windowMs,
@@ -210,6 +218,10 @@ export function recordFailedRequest(ip: string): void {
   let entry = abuseStore.get(ip)
 
   if (!entry || now - entry.firstFailAt > ABUSE_WINDOW_MS) {
+    if (!entry && abuseStore.size >= MAX_ABUSE_ENTRIES) {
+      const oldestKey = abuseStore.keys().next().value
+      if (oldestKey) abuseStore.delete(oldestKey)
+    }
     entry = {
       failCount: 1,
       firstFailAt: now,

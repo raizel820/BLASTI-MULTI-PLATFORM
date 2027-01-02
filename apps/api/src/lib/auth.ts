@@ -156,7 +156,49 @@ export const SESSION_MAX_AGE = 30 * 24 * 60 * 60 // 30 days
 export const REMEMBER_ME_MAX_AGE = 3 * 24 * 60 * 60 // 3 days
 
 function getAuthSecret(): string {
-  return process.env.NEXTAUTH_SECRET || FALLBACK_SECRET
+  const secret = process.env.NEXTAUTH_SECRET
+  if (!secret) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('FATAL: NEXTAUTH_SECRET must be set in production')
+    }
+    return FALLBACK_SECRET
+  }
+  return secret
+}
+
+// ─── Short-TTL Auth User Cache (prevents DB lookup on every request at high VU) ──
+const AUTH_USER_CACHE_TTL_MS = 5_000
+const AUTH_USER_CACHE_MAX = 5_000
+interface CachedAuthUser {
+  value: { lastRoleChangeAt: Date | null; passwordHash: string | null; activeSessionId: string | null } | null
+  expiresAt: number
+}
+const authUserCache = new Map<string, CachedAuthUser>()
+
+export function invalidateAuthUserCache(userId?: string): void {
+  if (userId) {
+    authUserCache.delete(userId)
+  } else {
+    authUserCache.clear()
+  }
+}
+
+async function getCachedAuthUser(userId: string) {
+  const now = Date.now()
+  const hit = authUserCache.get(userId)
+  if (hit && hit.expiresAt > now) {
+    return hit.value
+  }
+  const user = await db.user.findUnique({
+    where: { id: userId },
+    select: { lastRoleChangeAt: true, passwordHash: true, activeSessionId: true },
+  })
+  if (authUserCache.size >= AUTH_USER_CACHE_MAX) {
+    const oldestKey = authUserCache.keys().next().value
+    if (oldestKey) authUserCache.delete(oldestKey)
+  }
+  authUserCache.set(userId, { value: user, expiresAt: now + AUTH_USER_CACHE_TTL_MS })
+  return user
 }
 
 function getSecretKey(): Uint8Array {
@@ -244,10 +286,7 @@ export async function verifySessionToken(token: string, options?: { checkStaleRo
     // session gate (always on — this is what makes a second login anywhere
     // invalidate every other device's session for the account).
     if (sessionToken.id) {
-      const user = await db.user.findUnique({
-        where: { id: sessionToken.id },
-        select: { lastRoleChangeAt: true, passwordHash: true, activeSessionId: true },
-      })
+      const user = await getCachedAuthUser(sessionToken.id)
       if (!user) {
         // Ghost session guard: the JWT signature is valid, but the account it
         // refers to no longer exists in the cloud database (e.g. the DB was

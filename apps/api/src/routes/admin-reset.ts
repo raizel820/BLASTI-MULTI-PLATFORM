@@ -59,6 +59,7 @@
  */
 
 import { Hono } from 'hono'
+import { invalidateAuthUserCache } from '../lib/auth'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -441,6 +442,7 @@ async function resetSessions(tx: any, summary: Summary, callerId: string): Promi
     where: { id: { not: callerId } },
     data: { lastRoleChangeAt: new Date() },
   })
+  invalidateAuthUserCache()
   bump(summary, 'sessionsInvalidated', res.count)
 }
 

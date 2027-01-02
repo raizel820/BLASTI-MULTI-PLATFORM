@@ -200,6 +200,7 @@ export function useAgencyChat() {
         if (!res.ok) {
           if (res.status === 402 || res.status === 403) {
             setLock({ locked: true, code: (data as { code?: string }).code, message: (data as { error?: string }).error })
+            return data as T & { success?: boolean }
           }
           throw new Error((data as { error?: string }).error || `${res.status}`)
         }
@@ -242,29 +243,25 @@ export function useAgencyChat() {
     void (async () => {
       const s = await refreshSettings()
       if (!alive) return
-      // Feature gated at the plan level → no further chatter.
+      // Feature gated at the plan level → no further chatter (no E2EE key POST or conversations fetch).
       if (!s?.success) {
         setLoadingList(false)
         return
       }
+      // E2EE bootstrap: publish my device key ONLY after plan/settings gate passes.
+      void publishDeviceKey(async (path, init) => {
+        const res = await chatApi(path, {
+          method: init?.method,
+          headers: init?.headers as Record<string, string> | undefined,
+          body: init?.body as BodyInit | null | undefined,
+        })
+        return { ok: res.ok, status: res.status } as { ok: boolean; status: number }
+      }).catch(() => null)
       await refreshConversations()
       if (alive) setLoadingList(false)
     })()
     return () => { alive = false }
-  }, [agencyId, refreshSettings, refreshConversations])
-
-  // ── E2EE bootstrap: publish my device key ──
-  useEffect(() => {
-    if (!agencyId) return
-    void publishDeviceKey(async (path, init) => {
-      const res = await chatApi(path, {
-        method: init?.method,
-        headers: init?.headers as Record<string, string> | undefined,
-        body: init?.body as BodyInit | null | undefined,
-      })
-      return { ok: res.ok, status: res.status } as { ok: boolean; status: number }
-    }).catch(() => null)
-  }, [agencyId, chatApi])
+  }, [agencyId, refreshSettings, refreshConversations, chatApi])
 
   // ── E2EE key material for a conversation ──
   const ensureConversationKey = useCallback(

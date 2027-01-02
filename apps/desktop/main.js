@@ -1654,7 +1654,7 @@ function createWindow() {
       nodeIntegration: false,
       webSecurity: true,
       allowRunningInsecureContent: false,
-      sandbox: false, // Needed for some IPC patterns
+      sandbox: true,
       // Task 65: hand the resolved CLOUD base URL to the renderer WITHOUT a
       // sync IPC roundtrip. The preload script parses this flag out of
       // process.argv and exposes it as window.electronAPI.cloudBaseUrl, so
@@ -4809,7 +4809,7 @@ ipcMain.handle('tv-screen:open', async (event, { url } = {}) => {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
 
