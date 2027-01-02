@@ -1606,11 +1606,15 @@ async function _runInitialSyncInner(options, activeSync, syncId, startTime) {
           hasMore = false
         }
 
-        // PRODUCTION FIX — polite pacing between pages (the old loop issued
-        // bare awaited fetches back-to-back, so one busy agency legitimately
-        // looked like an API storm in the journal).
+        // PRODUCTION FIX — stage-aware polite pacing:
+        // Stage 1 (core operational tables needed to open the reception desk)
+        // uses a snappy 25ms gap; Stage 2 (historical/secondary tables) stays
+        // polite at 150ms so one busy agency never looks like an API storm.
         if (hasMore) {
-          await new Promise((r) => setTimeout(r, STAGE_PAGE_DELAY_MS))
+          const paceMs = CORE_DIAG_MODELS.has(stage.id) || stage.id === 'queueSettings' || stage.id === 'subscriptionPlans' || stage.id === 'planFeatures'
+            ? 25
+            : STAGE_PAGE_DELAY_MS
+          await new Promise((r) => setTimeout(r, paceMs))
         }
 
         // Emit progress
@@ -1641,6 +1645,13 @@ async function _runInitialSyncInner(options, activeSync, syncId, startTime) {
         stageLabel: stage.label || stage.id,
         count: stageCount,
       })
+
+      // 2-stage readiness signal: once core queue + reservations land, the UI
+      // can already surface live counts while secondary tables (faqs/reviews/
+      // announcements/supportTickets) finish importing in the background.
+      if (stage.id === 'reservations') {
+        emit({ type: 'SYNC_CORE_READY', agencyId, stage: stage.id, count: stageCount })
+      }
     } catch (e) {
       // Auth/validation failures — stop entirely
       if (e.isAuthFailure || e.isValidationFailure) {

@@ -1,6 +1,7 @@
 package com.blasti.dz;
 
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
@@ -111,6 +112,17 @@ public class MainActivity extends BridgeActivity {
         BlastiFlavorPlugins.register(this);
 
         super.onCreate(savedInstanceState);
+
+        // Lock down WebView remote debugging in release builds (prevents
+        // chrome://inspect tampering of UI subscription gates/local storage).
+        boolean isDebuggable = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        if (!isDebuggable) {
+            try {
+                WebView.setWebContentsDebuggingEnabled(false);
+            } catch (Throwable ignored) {
+                // Non-fatal on older WebView builds
+            }
+        }
 
         // 3) Defensive Firebase initialization:
         //      - google-services.json present  → no-op (already initialized),

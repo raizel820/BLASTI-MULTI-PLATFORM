@@ -8,7 +8,7 @@ import type { LegalDocDefault } from './defaults-customer-agreement'
 export const staffAgreementFullDefault: LegalDocDefault = {
   docType: 'AGREEMENT_STAFF_FULL',
   title: 'Blasti Staff User Agreement — Full Standard Mode (Full Mode)',
-  content: `Version: {{DOCUMENT_VERSION}} | Last Updated: {{LAST_UPDATED_DATE}} | Platform Release: 0.8.40 | Operator: {{OPERATOR_LEGAL_NAME}} — NIF: {{OPERATOR_NIF}} — Email: {{OPERATOR_EMAIL}} — Phone: {{OPERATOR_PHONE}}
+  content: `Version: {{DOCUMENT_VERSION}} | Last Updated: {{LAST_UPDATED_DATE}} | Platform Release: 0.8.41 | Operator: {{OPERATOR_LEGAL_NAME}} — NIF: {{OPERATOR_NIF}} — Email: {{OPERATOR_EMAIL}} — Phone: {{OPERATOR_PHONE}}
 
 1–2. Personal Account & No Employment Contract: Strictly personal sub-account managed by the Agency Owner; never share credentials or OTP codes. Does not create or modify employment governed exclusively by Law No. 90-11.
 

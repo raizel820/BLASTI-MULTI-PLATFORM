@@ -12,7 +12,7 @@ export interface LegalDocDefault {
 export const customerAgreementDefault: LegalDocDefault = {
   docType: 'AGREEMENT_CUSTOMER',
   title: 'Blasti Customer Agreement — Anonymous Guest Mode (Zero-PII)',
-  content: `Version: {{DOCUMENT_VERSION}} | Last Updated: {{LAST_UPDATED_DATE}} | Platform Release: 0.8.40 | Operator: {{OPERATOR_LEGAL_NAME}} — Card/RC: {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — Bank account (RIB): {{OPERATOR_RIB}} — NIF: {{OPERATOR_NIF}} — Address: {{OPERATOR_ADDRESS}} — Email: {{OPERATOR_EMAIL}} — Phone: {{OPERATOR_PHONE}}
+  content: `Version: {{DOCUMENT_VERSION}} | Last Updated: {{LAST_UPDATED_DATE}} | Platform Release: 0.8.41 | Operator: {{OPERATOR_LEGAL_NAME}} — Card/RC: {{OPERATOR_AUTO_ENTREPRENEUR_OR_RC}} — Bank account (RIB): {{OPERATOR_RIB}} — NIF: {{OPERATOR_NIF}} — Address: {{OPERATOR_ADDRESS}} — Email: {{OPERATOR_EMAIL}} — Phone: {{OPERATOR_PHONE}}
 
 1. Guest Use & Platforms: Queue tickets are issued free of charge in anonymous guest mode without account registration across Web, Android (Google Play edition and Direct APK), Electron Desktop, and Kiosk/TV displays. Tickets are stored locally on your device. Legal capacity (or parental consent for minors) is required.
 

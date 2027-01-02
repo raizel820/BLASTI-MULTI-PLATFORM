@@ -8,7 +8,7 @@ import type { LegalDocDefault } from './defaults-customer-agreement'
 export const staffAgreementDefault: LegalDocDefault = {
   docType: 'AGREEMENT_STAFF',
   title: 'Blasti Staff User Agreement — Anonymous Guest Mode (Zero-PII)',
-  content: `Version: {{DOCUMENT_VERSION}} | Last Updated: {{LAST_UPDATED_DATE}} | Platform Release: 0.8.40 | Operator: {{OPERATOR_LEGAL_NAME}} — NIF: {{OPERATOR_NIF}} — Email: {{OPERATOR_EMAIL}} — Phone: {{OPERATOR_PHONE}}
+  content: `Version: {{DOCUMENT_VERSION}} | Last Updated: {{LAST_UPDATED_DATE}} | Platform Release: 0.8.41 | Operator: {{OPERATOR_LEGAL_NAME}} — NIF: {{OPERATOR_NIF}} — Email: {{OPERATOR_EMAIL}} — Phone: {{OPERATOR_PHONE}}
 
 1–2. Functional Account & No Employment Contract: Created by the Agency Owner using a functional username and password only, with no personal data or OTP. Governs software access only and does not alter employment governed exclusively by Algerian Labour Law No. 90-11.
 

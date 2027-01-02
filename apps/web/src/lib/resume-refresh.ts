@@ -78,8 +78,10 @@ function wireWeb(): void {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       hiddenAt = Date.now();
+      notifyAppState(false);
       return;
     }
+    notifyAppState(true);
     const hiddenFor = hiddenAt ? Date.now() - hiddenAt : 0;
     if (hiddenFor >= MIN_HIDDEN_MS) {
       dispatch(`visible after ${Math.round(hiddenFor / 1000)}s`);
@@ -95,6 +97,31 @@ function wireWeb(): void {
   });
 }
 
+let appActive = true;
+const appStateListeners = new Set<(active: boolean) => void>();
+
+function notifyAppState(active: boolean): void {
+  if (appActive === active) return;
+  appActive = active;
+  for (const fn of [...appStateListeners]) {
+    try { fn(active); } catch { /* isolated */ }
+  }
+}
+
+export function isAppInForeground(): boolean {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false;
+  return appActive;
+}
+
+export function onAppStateChange(fn: (active: boolean) => void): () => void {
+  wireWeb();
+  void wireNative();
+  appStateListeners.add(fn);
+  return () => {
+    appStateListeners.delete(fn);
+  };
+}
+
 async function wireNative(): Promise<void> {
   if (nativeWired || typeof window === 'undefined') return;
   try {
@@ -104,7 +131,15 @@ async function wireNative(): Promise<void> {
     nativeWired = true;
     appPlugin.addListener('appStateChange', (state: unknown) => {
       const isActive = (state as { isActive?: boolean } | null)?.isActive === true;
-      if (isActive) dispatch('capacitor-active');
+      notifyAppState(isActive);
+      if (!isActive) {
+        hiddenAt = Date.now();
+        return;
+      }
+      const hiddenFor = hiddenAt ? Date.now() - hiddenAt : 0;
+      if (hiddenFor >= MIN_HIDDEN_MS) {
+        dispatch('capacitor-active');
+      }
     });
   } catch {
     /* not a native shell — web listeners above are enough */

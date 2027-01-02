@@ -1,22 +1,20 @@
-# BLASTI release R8 rules (0.7.05).
+# BLASTI release R8 rules (gradual safe shrinking enabled in 0.8.40+).
 #
-# WHY PASS-THROUGH: 7004 shipped with minifyEnabled false, so Play Console
-# flagged "App Bundle has no deobfuscation file" (no mapping.txt). Turning
-# real shrinking on for a Capacitor WebView app without device testing risks
-# stripping reflective plugin bridges. These rules run R8 in pass-through
-# mode instead:
-#   - mapping.txt is still emitted (identity mapping — the app was never
-#     obfuscated before, so stack traces stay human-readable),
-#   - the produced bytecode is behaviorally identical to the old unminified
-#     build (nothing removed, renamed, or rewritten),
-#   - the Play Console warning clears because the deobfuscation file exists.
-# Enable real -optimization / shrinking per-release ONLY after device tests.
-#
-# Belt-and-suspenders keeps for the Capacitor bridge stack (the runtime AAR
-# and most plugins already ship consumer rules; these make the pass-through
-# contract explicit and survive future plugin changes):
+# Phase 1 R8 hardening:
+#   - Code SHRINKING is now ENABLED (strips unused library/dead bytecode to
+#     reduce APK/AAB size).
+#   - Keep -dontobfuscate and -dontoptimize temporarily so stack traces remain
+#     100% readable and zero reflective bridges break until physical-device
+#     verification completes; Phase 2 can remove them for full obfuscation.
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,Exceptions
+
+# App code & native Capacitor plugins (direct + play flavors)
+-keep class com.blasti.dz.** { *; }
+
+# Capacitor & Cordova bridge stack + third-party plugins
 -keep class com.getcapacitor.** { *; }
 -keep class * extends com.getcapacitor.Plugin { *; }
+-keep class com.capacitorjs.** { *; }
 -keep class org.apache.cordova.** { *; }
 -keep class * extends org.apache.cordova.CordovaPlugin { *; }
 -keep class com.capgo.** { *; }
@@ -26,7 +24,14 @@
     @android.webkit.JavascriptInterface <methods>;
 }
 
-# R8 pass-through — the three donts below are THE contract of this release:
--dontshrink
+# Firebase / Google Play Services / AndroidX reflective entrypoints
+-keep class com.google.firebase.** { *; }
+-keep class com.google.android.gms.** { *; }
+-keep class androidx.core.app.CoreComponentFactory { *; }
+-keep class androidx.biometric.** { *; }
+-keep class org.json.** { *; }
+
+# Keep readable stack traces and conservative bytecode optimization until
+# physical Android 14+ verification approves full obfuscation.
 -dontoptimize
 -dontobfuscate

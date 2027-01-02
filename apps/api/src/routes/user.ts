@@ -234,28 +234,36 @@ app.post('/onboarding/status', async (c) => {
       where: { userId_deviceId: { userId: user.id, deviceId } },
     })
 
-    if (!row?.onboardingCompletedAt && deviceFingerprint) {
-      // Unknown deviceId — is this the same PHYSICAL device as an
-      // already-onboarded one (its localStorage was cleared)? Re-bind the
-      // completed state to the current deviceId so the next check is a
-      // direct hit instead of re-running the fingerprint lookup.
-      const fpRow = await db.deviceRegistration.findFirst({
-        where: { userId: user.id, deviceFingerprint, onboardingCompletedAt: { not: null } },
-        orderBy: { lastActiveAt: 'desc' },
-      })
-      if (fpRow) {
+    if (!row?.onboardingCompletedAt) {
+      // Account-level DB check (zero migration): if the user ALREADY completed
+      // onboarding on ANY device/browser (matching fingerprint first, then any
+      // completed DeviceRegistration row for this userId), stop re-showing the
+      // welcome wizard in fresh browsers, incognito tabs, or new PCs, and bind
+      // the completed timestamp to the current deviceId.
+      const completedRow =
+        (deviceFingerprint
+          ? await db.deviceRegistration.findFirst({
+              where: { userId: user.id, deviceFingerprint, onboardingCompletedAt: { not: null } },
+              orderBy: { lastActiveAt: 'desc' },
+            })
+          : null) ??
+        (await db.deviceRegistration.findFirst({
+          where: { userId: user.id, onboardingCompletedAt: { not: null } },
+          orderBy: { onboardingCompletedAt: 'desc' },
+        }))
+      if (completedRow) {
         row = await db.deviceRegistration.upsert({
           where: { userId_deviceId: { userId: user.id, deviceId } },
           create: {
             userId: user.id,
             deviceId,
-            platform: fpRow.platform,
-            deviceFingerprint,
-            onboardingCompletedAt: fpRow.onboardingCompletedAt,
+            platform: completedRow.platform,
+            deviceFingerprint: deviceFingerprint ?? completedRow.deviceFingerprint,
+            onboardingCompletedAt: completedRow.onboardingCompletedAt,
           },
           update: {
-            deviceFingerprint,
-            onboardingCompletedAt: fpRow.onboardingCompletedAt,
+            ...(deviceFingerprint ? { deviceFingerprint } : {}),
+            onboardingCompletedAt: completedRow.onboardingCompletedAt,
             lastActiveAt: new Date(),
           },
         })

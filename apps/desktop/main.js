@@ -1652,6 +1652,8 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
       sandbox: false, // Needed for some IPC patterns
       // Task 65: hand the resolved CLOUD base URL to the renderer WITHOUT a
       // sync IPC roundtrip. The preload script parses this flag out of
